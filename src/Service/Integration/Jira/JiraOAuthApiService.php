@@ -793,16 +793,10 @@ class JiraOAuthApiService
             foreach ($this->extractIssueKeys($response) as $key) {
                 $keys[] = $key;
             }
-            $total = $this->extractTotal($response);
             $startAt += $pageCount;
 
-            // A short page is the last page (also covers a missing/absent total).
-            if ($pageCount < $limit) {
-                break;
-            }
-
-            // Reached the known total.
-            if (null !== $total && $startAt >= $total) {
+            // A page Jira Server capped below $limit is not the last page while the total is not reached (#1083).
+            if ($this->isLastOffsetPage($pageCount, $limit, $startAt, $this->extractTotal($response))) {
                 break;
             }
 
@@ -967,14 +961,10 @@ class JiraOAuthApiService
      */
     private function getEpicSubtickets(string $sTicket): array
     {
-        $epicSearchResponse = $this->searchTicket('"Epic Link" = ' . $sTicket, ['key', 'subtasks'], 100);
-
-        if (!is_object($epicSearchResponse)) {
-            return [];
-        }
-
         $subtickets = [];
-        $epicSearchResult = JiraSearchResult::fromApiResponse($epicSearchResponse);
+        $epicSearchResult = JiraSearchResult::fromApiResponse((object) [
+            'issues' => $this->searchAllIssues('"Epic Link" = ' . $sTicket, ['key', 'subtasks']),
+        ]);
 
         foreach ($epicSearchResult->issues as $epicSubtask) {
             if (null !== $epicSubtask->key) {
