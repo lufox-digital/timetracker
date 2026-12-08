@@ -162,11 +162,18 @@ function todayDmy(): string {
   return `${String(now.getDate()).padStart(2, '0')}/${String(now.getMonth() + 1).padStart(2, '0')}/${now.getFullYear()}`
 }
 
-// Current wall-clock time as H:i.
+// Current wall-clock time as H:i, rounded to the nearest 5 minutes — every time
+// the worklog prefills from the clock (a new or continued entry's start and end,
+// Prolong's end) — as v4 did (#1077): roundTime/round5 in the ExtJS Tracking.js
+// (v4.5.0 lines 1159–1169) dropped the seconds and moved a remainder of 3 or 4
+// minutes up, 0 to 2 down, so 11:19 and 11:22 both read 11:20 and 11:23 reads
+// 11:25. Where v4 rolled 23:58 over to 00:00, this stops at the day's last minute.
 function nowHi(): string {
   const now = new Date()
+  const minutes = now.getMinutes()
+  const total = Math.min(now.getHours() * 60 + minutes - (minutes % 5) + (minutes % 5 >= 3 ? 5 : 0), 23 * 60 + 59)
 
-  return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`
+  return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`
 }
 
 // End prefill for a fresh row (#588, v4 parity): when the target day is today
