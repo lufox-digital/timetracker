@@ -95,7 +95,7 @@ final class JiraOAuthApiServiceSearchTicketTest extends TestCase
 
     /**
      * Jira Server/DC `POST search/` over $issueCount issues, answering at most $cap
-     * per page whatever `maxResults` asks for (`jira.search.views.default.max`),
+     * per page whatever `maxResults` asks for (its configured page maximum),
      * with `total` and `startAt` as Jira Server sends them.
      */
     private function cappedServer(int $issueCount, int $cap, ?object $issue = null): JiraOAuthApiService

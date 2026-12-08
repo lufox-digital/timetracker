@@ -53,7 +53,8 @@ final class ExportServiceTicketPaginationTest extends TestCase
 {
     use TokenEncryptionTestTrait;
 
-    private const int TICKETS = 1200;
+    /** More than the 5000 issues Jira Cloud allows as `maxResults` of one search. */
+    private const int TICKETS = 5001;
 
     /** Largest `key in (...)` list the export may put into one JQL. */
     private const int MAX_KEYS_PER_SEARCH = 500;
@@ -127,7 +128,7 @@ final class ExportServiceTicketPaginationTest extends TestCase
 
     /**
      * Jira Server/DC `POST search/`: offset pages, capped below what
-     * `maxResults` asks for (the server's `jira.search.views.default.max`).
+     * `maxResults` asks for (the server's configured page maximum).
      */
     private function serverJira(): JiraOAuthApiService
     {
@@ -154,7 +155,7 @@ final class ExportServiceTicketPaginationTest extends TestCase
 
     /**
      * Jira Cloud `POST search/jql`: cursor pages, 400 for `maxResults` above
-     * 5000 (measured) and for the undocumented `startAt`.
+     * 5000 (measured against Jira Cloud in #1083) and for the undocumented `startAt`.
      */
     private function cloudJira(): JiraOAuthApiService
     {

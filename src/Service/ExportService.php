@@ -46,7 +46,7 @@ class ExportService
      * and Jira Server/DC stops a query above `jira.search.maxclauses`, 65000
      * clauses by default (JRASERVER-69930); 500 keys stay below both.
      */
-    public const int TICKET_SEARCH_CHUNK_SIZE = 500;
+    private const int TICKET_SEARCH_CHUNK_SIZE = 500;
 
     public function __construct(private readonly ManagerRegistry $managerRegistry, private readonly JiraOAuthApiFactory $jiraOAuthApiFactory, private readonly LoggerInterface $logger = new NullLogger())
     {

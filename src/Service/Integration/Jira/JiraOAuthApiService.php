@@ -640,8 +640,8 @@ class JiraOAuthApiService
     /**
      * Every issue a JQL search matches, read page by page over `startAt`.
      *
-     * Jira Server/DC caps a page at its `jira.search.views.default.max`
-     * whatever `maxResults` asks for, so a page shorter than $pageSize is the
+     * Jira Server/DC caps a page at its configured maximum whatever
+     * `maxResults` asks for, so a page shorter than $pageSize is the
      * last one only when the response carries no `total` (#1083).
      *
      * @param array<int, string> $fields
