@@ -1082,6 +1082,28 @@ describe('Tracking (Worklog grid)', () => {
     unmount()
   })
 
+  it('picking a global project keeps the entry\'s customer (#1084)', async () => {
+    mockTracking({
+      entries: [{ entry: { ...DEFAULT_ENTRY, customer: 1, project: 4, class: 0 } }],
+      customers: [{ customer: { id: 1, name: 'ACME' } }, { customer: { id: 2, name: 'Globex' } }],
+      projects: [{ project: { id: 4, name: 'Site', customer: 1 } }, { project: { id: 9, name: 'Internal', customer: 2, global: true } }],
+      activities: [{ activity: { id: 5, name: 'Dev' } }],
+    })
+    postJson.mockResolvedValue({})
+    const { getByRole, container, unmount } = renderTracking()
+    await waitFor(() => expect(getByRole('gridcell', { name: 'Site' })).toBeInTheDocument())
+
+    editCell(container, 'project')
+    fireEvent.click(await screen.findByRole('option', { name: 'Internal' }))
+
+    await waitFor(() =>
+      expect(postJson).toHaveBeenCalledWith('/tracking/save', expect.objectContaining({ project: 9, customer: 1 })),
+    )
+    expect(container.querySelector('td[data-col-key="customer"]')?.textContent).toBe('ACME')
+
+    unmount()
+  })
+
   it('changing the customer clears a project of another customer (#1084)', async () => {
     mockTracking({
       entries: [{ entry: { ...DEFAULT_ENTRY, customer: 1, project: 4, class: 0 } }],

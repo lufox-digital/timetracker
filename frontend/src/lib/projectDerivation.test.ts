@@ -101,7 +101,7 @@ describe('deriveProjectForTicket', () => {
 
 // #1084: the customer and project of an entry (or a preset) belong together.
 describe('linkCustomerAndProject', () => {
-  const owned = [{ id: 9, customer: 7 }, { id: 10, customer: 8 }, { id: 11, customer: 0 }, { id: 12 }]
+  const owned = [{ id: 9, customer: 7 }, { id: 10, customer: 8 }, { id: 11, customer: 0 }, { id: 12 }, { id: 13, customer: 8, global: true }]
 
   it('picking a project sets its customer when none is chosen', () => {
     expect(linkCustomerAndProject('project', { customer: 0, project: 9 }, owned)).toEqual({ customer: 7 })
@@ -132,6 +132,20 @@ describe('linkCustomerAndProject', () => {
   it('changing the customer keeps a project whose customer is unknown', () => {
     expect(linkCustomerAndProject('customer', { customer: 8, project: 12 }, owned)).toEqual({})
     expect(linkCustomerAndProject('customer', { customer: 8, project: 0 }, owned)).toEqual({})
+  })
+
+  // A global project is offered under every customer, so it keeps the customer
+  // already chosen, as v4 did; only an empty customer takes the project's own.
+  it('picking a global project keeps the chosen customer', () => {
+    expect(linkCustomerAndProject('project', { customer: 7, project: 13 }, owned)).toEqual({})
+  })
+
+  it('picking a global project sets its customer when none is chosen', () => {
+    expect(linkCustomerAndProject('project', { customer: 0, project: 13 }, owned)).toEqual({ customer: 8 })
+  })
+
+  it('changing the customer keeps a global project', () => {
+    expect(linkCustomerAndProject('customer', { customer: 7, project: 13 }, owned)).toEqual({})
   })
 
   it('any other field changes nothing', () => {

@@ -131,6 +131,32 @@ describe('Admin', () => {
     unmount()
   })
 
+  it('picking a global project for a preset in the grid keeps its customer (#1084)', async () => {
+    mockPresets({ id: 3, name: 'Standup', customer: 1, project: 0, activity: 5, description: '' })
+    getJson.mockImplementation(((base) => (path: string) =>
+      path === '/getAllProjects'
+        ? Promise.resolve([
+          { project: { id: 4, name: 'Site', customer: 1, jiraId: 'ABC', active: true, global: false } },
+          { project: { id: 6, name: 'Internal', customer: 2, jiraId: '', active: true, global: true } },
+        ])
+        : base(path))(getJson.getMockImplementation()!))
+    postJson.mockResolvedValue({})
+    const { container, getByRole, unmount } = renderAdmin('/admin/presets')
+    await waitFor(() => expect(getByRole('gridcell', { name: 'Standup' })).toBeInTheDocument())
+    await waitFor(() => expect(getByRole('gridcell', { name: 'Dev' })).toBeInTheDocument())
+
+    const projectCell = container.querySelector<HTMLElement>('td[data-col-key="project"]')!
+    projectCell.focus()
+    fireEvent.keyDown(projectCell, { key: 'Enter' })
+    fireEvent.click(await screen.findByRole('option', { name: 'Internal' }))
+
+    await waitFor(() =>
+      expect(postJson).toHaveBeenCalledWith('/preset/save', expect.objectContaining({ id: 3, customer: 1, project: 6 })),
+    )
+
+    unmount()
+  })
+
   it('changing a preset\'s customer in the grid clears a project of another customer (#1084)', async () => {
     mockPresets({ id: 3, name: 'Standup', customer: 1, project: 4, activity: 5, description: '' })
     getJson.mockImplementation(((base) => (path: string) =>

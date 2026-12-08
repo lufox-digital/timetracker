@@ -103,10 +103,12 @@ final readonly class EntryUpdateService
 
     /**
      * The customer the saved entry gets: a new project brings its own (#1084),
-     * otherwise the entry keeps its current one. SaveEntryAction derives
-     * nothing — a missing customer is a 400 there — so this must be sent. An
-     * unknown project id keeps the current customer, so SaveEntryAction reports
-     * the unknown project rather than a missing customer.
+     * otherwise the entry keeps its current one. A global project is offered
+     * under every customer (ProjectRepository), so it keeps the entry's
+     * customer when one is set, as v4 did. SaveEntryAction derives nothing — a
+     * missing customer is a 400 there — so this must be sent. An unknown
+     * project id keeps the current customer, so SaveEntryAction reports the
+     * unknown project rather than a missing customer.
      */
     private function customerIdFor(?int $projectId, Entry $entry): ?int
     {
@@ -115,6 +117,10 @@ final readonly class EntryUpdateService
         }
 
         $project = $this->projectRepository->find($projectId);
+        if ($project instanceof Project && $project->getGlobal() && null !== $entry->getCustomerId()) {
+            return $entry->getCustomerId();
+        }
+
         $customer = $project instanceof Project ? $project->getCustomer() : null;
 
         return $customer instanceof Customer ? $customer->getId() : $entry->getCustomerId();

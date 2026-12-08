@@ -788,7 +788,7 @@ A static OpenAPI 3.0 specification ships at `public/api.yml` (title "Time Tracke
 
 ### PATCH /api/v2/entries/{id}
 
-**Purpose**: Partial edit of one of the caller's own entries (ADR-022 Phase 4; MCP mirror: `update_entry`). Omitted fields keep their value; a duration re-derives the end from the start; a new `project_id` also sets the entry's customer to that project's customer.
+**Purpose**: Partial edit of one of the caller's own entries (ADR-022 Phase 4; MCP mirror: `update_entry`). Omitted fields keep their value; a duration re-derives the end from the start; a new `project_id` also sets the entry's customer to that project's customer, except for a global project (offered under every customer), which keeps the entry's current customer.
 
 **Authentication**: Session, or Bearer PAT with `entries:write`. Owner-scoped — foreign/unknown ids answer `404`; invalid times `422 {message}`.
 

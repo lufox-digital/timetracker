@@ -82,10 +82,12 @@ export function deriveProjectForTicket<T extends DerivableProject>(ticket: strin
 }
 
 /** A project as far as the customer/project link reads it. `customer` is
- *  undefined (or 0) where the source does not say which customer owns it. */
+ *  undefined (or 0) where the source does not say which customer owns it;
+ *  `global` marks a project offered under every customer. */
 export interface CustomerOwnedProject {
   id: number
   customer?: number
+  global?: boolean
 }
 
 /**
@@ -95,15 +97,18 @@ export interface CustomerOwnedProject {
  * change; an empty object means nothing to do.
  *
  * A project whose customer is unknown changes nothing in either direction, so a
- * gap in the option data never blanks a value the person chose.
+ * gap in the option data never blanks a value the person chose. A global project
+ * is offered under every customer, so it keeps a chosen customer and survives a
+ * customer change; only an empty customer takes the project's own, as in v4.
  */
 export function linkCustomerAndProject(
   changed: string,
   values: { customer: number; project: number },
   projects: readonly CustomerOwnedProject[],
 ): { customer?: number; project?: number } {
-  const owner = projects.find((project) => project.id === values.project)?.customer ?? 0
-  if (owner <= 0) {
+  const project = projects.find((candidate) => candidate.id === values.project)
+  const owner = project?.customer ?? 0
+  if (owner <= 0 || (project?.global === true && values.customer > 0)) {
     return {}
   }
   if (changed === 'project' && owner !== values.customer) {

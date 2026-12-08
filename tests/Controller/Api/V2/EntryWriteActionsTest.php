@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace Tests\Controller\Api\V2;
 
 use App\Entity\Customer;
+use App\Entity\Project;
 use Symfony\Component\HttpFoundation\Request;
 use Tests\AbstractWebTestCase;
 use Tests\Traits\CreatesTestEntries;
@@ -68,6 +69,31 @@ final class EntryWriteActionsTest extends AbstractWebTestCase
         self::assertIsArray($data);
         self::assertIsArray($data['result']);
         self::assertSame(1, $data['result']['project']);
+        self::assertSame(1, $data['result']['customer']);
+    }
+
+    /**
+     * #1084, v4 parity: a global project is offered under every customer, so
+     * moving an entry onto one keeps the entry's customer instead of taking
+     * the project's own.
+     */
+    public function testPatchToAGlobalProjectKeepsTheCustomer(): void
+    {
+        $entry = $this->createEntryFor('unittest', ticket: 'SA-35', description: 'global project');
+        $entityManager = $this->testEntityManager();
+        $globalProject = $entityManager->getRepository(Project::class)->find(3);
+        self::assertInstanceOf(Project::class, $globalProject);
+        self::assertSame(3, $globalProject->getCustomer()?->getId());
+        $globalProject->setGlobal(true)->setActive(true)->setJiraId('');
+        $entityManager->flush();
+
+        $this->patchJson(sprintf('/api/v2/entries/%d', (int) $entry->getId()), ['project_id' => 3]);
+        $this->assertStatusCode(200);
+
+        $data = json_decode((string) $this->client->getResponse()->getContent(), true);
+        self::assertIsArray($data);
+        self::assertIsArray($data['result']);
+        self::assertSame(3, $data['result']['project']);
         self::assertSame(1, $data['result']['customer']);
     }
 

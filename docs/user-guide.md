@@ -133,7 +133,9 @@ browser.
   the matching project and its customer are filled in automatically, based on
   the ticket prefixes configured on each project.
 - **Customer ↔ project consistency:** changing the customer clears a project
-  that doesn't belong to it; picking a project sets its customer.
+  that doesn't belong to it; picking a project sets its customer. A global
+  project is listed under every customer and keeps the customer you chose; it
+  sets its own customer only when none is chosen yet.
 - **Suggested times:** with *Suggest time* enabled (Settings), a new entry's
   start continues from your last end time of the day (the first entry of a day
   starts at the current time), and its end pre-fills to the current time — but
@@ -296,7 +298,7 @@ In the sidebar layout each panel also gets a quick-add "+" button.
 | **Users** | Accounts: username, abbreviation, language, user type, teams. Inactive users cannot log in; their entries are kept |
 | **Teams** | Team names and team leads; teams group users and customers |
 | **Holidays** | Public holidays (date + name) counted as non-working days; add, delete, or bulk-import from an iCal feed URL or `.ics` file (existing dates updated, new ones added) |
-| **Presets** | Templates for bulk entry: name + customer + project + activity + description. Picking a project sets its customer; changing the customer clears a project that belongs to another one |
+| **Presets** | Templates for bulk entry: name + customer + project + activity + description. Picking a project sets its customer; changing the customer clears a project that belongs to another one. A global project keeps the chosen customer |
 | **Ticket systems** | Ticket-system connections (Jira), see [Jira integration](#jira-integration): URLs, *time booking* flag, OAuth credentials (write-only — leave blank to keep the stored value) |
 | **Activities** | Activity types with a *needs ticket* flag and a factor that weights durations in evaluations |
 | **Contracts** | Per-user work contracts: validity period and target hours for each weekday (drive the Overview targets and contract-based bulk entry) |

@@ -11,6 +11,7 @@ namespace Tests\Mcp;
 
 use App\Entity\Customer;
 use App\Entity\Entry;
+use App\Entity\Project;
 use App\Enum\EntrySource;
 use App\Mcp\Tool\BulkLogTimeTool;
 use App\Mcp\Tool\ListCustomersTool;
@@ -72,6 +73,28 @@ final class EditBulkAdminToolsTest extends AbstractWebTestCase
 
         self::assertIsArray($result['result']);
         self::assertSame(1, $result['result']['project']);
+        self::assertSame(1, $result['result']['customer']);
+    }
+
+    /**
+     * #1084, v4 parity: a global project is offered under every customer, so
+     * moving an entry onto one keeps the entry's customer.
+     */
+    public function testUpdateEntryToAGlobalProjectKeepsTheCustomer(): void
+    {
+        $this->useToken(['entries:write']);
+        $entry = $this->createEntryFor('unittest', ticket: 'SA-3', description: 'global project');
+        $entityManager = $this->testEntityManager();
+        $globalProject = $entityManager->getRepository(Project::class)->find(3);
+        self::assertInstanceOf(Project::class, $globalProject);
+        self::assertSame(3, $globalProject->getCustomer()?->getId());
+        $globalProject->setGlobal(true)->setActive(true)->setJiraId('');
+        $entityManager->flush();
+
+        $result = self::getContainer()->get(UpdateEntryTool::class)->updateEntry(entryId: (int) $entry->getId(), project: '3');
+
+        self::assertIsArray($result['result']);
+        self::assertSame(3, $result['result']['project']);
         self::assertSame(1, $result['result']['customer']);
     }
 
