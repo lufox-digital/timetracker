@@ -2152,6 +2152,10 @@ paths:
                 nameTooShort:
                   value:
                     message: Please provide a valid preset name with at least 3 letters.
+                projectOfAnotherCustomer:
+                  summary: The project is neither global nor owned by the customer
+                  value:
+                    message: Project "Website" does not belong to customer "Acme".
         '404':
           description: No entry for id
           content:
@@ -2502,6 +2506,16 @@ paths:
                 - project
                 - activity
       responses:
+        '422':
+          description: Validation error, for example a project that is neither global nor owned by the customer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                projectOfAnotherCustomer:
+                  value:
+                    message: Project "Website" does not belong to customer "Acme".
         '500':
           description: Error
         '401':
