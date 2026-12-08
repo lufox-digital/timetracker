@@ -33,6 +33,14 @@ use function sprintf;
 
 final class JiraOAuthCallbackAction extends BaseController
 {
+    /**
+     * An authorization transfers one pending entry. The oldest pending entries may
+     * be ones Jira does not book (e.g. their ticket does not exist there); they stay
+     * pending and would come first again on every reconnect. So the callback reads
+     * this many candidates, oldest first, and stops after the first that got a worklog.
+     */
+    private const int AUTHORIZATION_SYNC_CANDIDATES = 10;
+
     private JiraOAuthApiFactory $jiraOAuthApiFactory;
 
     private CloudOAuthStateCodec $stateCodec;
@@ -114,7 +122,7 @@ final class JiraOAuthCallbackAction extends BaseController
             }
 
             $jiraApi->exchangeAuthorizationCode($code);
-            $jiraApi->updateEntriesJiraWorkLogsLimited(1);
+            $jiraApi->updateEntriesJiraWorkLogsLimited(self::AUTHORIZATION_SYNC_CANDIDATES, 1);
 
             return $this->redirectToRoute('_start');
         } catch (JiraApiException $jiraApiException) {
@@ -143,7 +151,7 @@ final class JiraOAuthCallbackAction extends BaseController
         try {
             $jiraOAuthApi = $this->jiraOAuthApiFactory->create($user, $ticketSystem);
             $jiraOAuthApi->fetchOAuthAccessToken($oauthToken, $oauthVerifier);
-            $jiraOAuthApi->updateEntriesJiraWorkLogsLimited(1);
+            $jiraOAuthApi->updateEntriesJiraWorkLogsLimited(self::AUTHORIZATION_SYNC_CANDIDATES, 1);
 
             return $this->redirectToRoute('_start');
         } catch (JiraApiException $jiraApiException) {
