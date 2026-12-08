@@ -4,7 +4,7 @@
  */
 
 import { useQuery, useQueryClient } from '@tanstack/solid-query'
-import { createSignal, For, Show, type JSX } from 'solid-js'
+import { createSignal, createUniqueId, For, Show, type JSX } from 'solid-js'
 
 import { apiErrorMessage } from '../api/client'
 import { refreshEntriesAndWorktime, ticketSystemsQuery, usersQuery } from '../api/queries'
@@ -96,6 +96,9 @@ export default function WorklogSync(): JSX.Element {
 }
 
 function WorklogSyncArea(): JSX.Element {
+  // <label for> instead of a wrapping <label>: inside one, the calendar trigger's
+  // aria-label would join the date input's accessible name (#1091).
+  const dateId = createUniqueId()
   const queryClient = useQueryClient()
   const ticketSystems = useQuery(ticketSystemsQuery)
 
@@ -194,15 +197,19 @@ function WorklogSyncArea(): JSX.Element {
               disabled={busy()}
             />
 
-            <label class="field">
-              <span>{m.worklogsync_from()}</span>
-              <DateField value={from()} onChange={setFrom} disabled={busy()} calendar />
-            </label>
+            <div class="field">
+              <span>
+                <label for={`${dateId}-from`}>{m.worklogsync_from()}</label>
+              </span>
+              <DateField id={`${dateId}-from`} value={from()} onChange={setFrom} disabled={busy()} calendar />
+            </div>
 
-            <label class="field">
-              <span>{m.worklogsync_to()}</span>
-              <DateField value={to()} onChange={setTo} disabled={busy()} calendar />
-            </label>
+            <div class="field">
+              <span>
+                <label for={`${dateId}-to`}>{m.worklogsync_to()}</label>
+              </span>
+              <DateField id={`${dateId}-to`} value={to()} onChange={setTo} disabled={busy()} calendar />
+            </div>
 
             {/* A sync run targets a single user (the backend rejects >1 with 422);
                 verify/import accept several. Remount across the mode switch so

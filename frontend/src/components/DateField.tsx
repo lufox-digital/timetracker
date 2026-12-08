@@ -145,9 +145,10 @@ export function DateField(props: DateFieldProps) {
           />
         </Show>
       </span>
-      {/* Callers wrap the field in a <label>, whose text would otherwise name the
-          input "From" + hint. aria-hidden keeps the hint out of the name;
-          aria-describedby (which reads hidden targets) makes it the description. */}
+      {/* Inside a wrapping <label> the hint would join the input's name; aria-hidden
+          keeps it out, aria-describedby (which reads hidden targets) makes it the
+          description. The calendar trigger cannot be hidden that way, so callers
+          use <label for> beside the field instead of wrapping it (#1091). */}
       <span id={hintId} class="field-hint" aria-hidden="true">
         {dateFormatPlaceholder()}
       </span>

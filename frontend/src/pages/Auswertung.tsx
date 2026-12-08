@@ -4,7 +4,7 @@
  */
 
 import { useQuery } from '@tanstack/solid-query'
-import { createMemo, createSignal, For, Show } from 'solid-js'
+import { createMemo, createSignal, createUniqueId, For, Show } from 'solid-js'
 
 import {
   activitiesQuery,
@@ -137,6 +137,9 @@ function GroupChart(props: { group: InterpretationGroup; title: string; filters:
 }
 
 export default function Auswertung() {
+  // <label for> instead of a wrapping <label>: inside one, the calendar trigger's
+  // aria-label would join the date input's accessible name (#1091).
+  const dateId = createUniqueId()
   const config = appConfig()
   const [filters, setFilters] = createSignal(defaultFilters(config.userId))
   const [applied, setApplied] = createSignal(defaultFilters(config.userId))
@@ -238,14 +241,18 @@ export default function Auswertung() {
         </div>
 
         <div class="field-row">
-          <label class="field">
-            <span>{m.auswertung_date_start()}</span>
-            <DateField value={filters().datestart} onChange={(iso) => set('datestart', iso)} calendar />
-          </label>
-          <label class="field">
-            <span>{m.auswertung_date_end()}</span>
-            <DateField value={filters().dateend} onChange={(iso) => set('dateend', iso)} calendar />
-          </label>
+          <div class="field">
+            <span>
+              <label for={`${dateId}-start`}>{m.auswertung_date_start()}</label>
+            </span>
+            <DateField id={`${dateId}-start`} value={filters().datestart} onChange={(iso) => set('datestart', iso)} calendar />
+          </div>
+          <div class="field">
+            <span>
+              <label for={`${dateId}-end`}>{m.auswertung_date_end()}</label>
+            </span>
+            <DateField id={`${dateId}-end`} value={filters().dateend} onChange={(iso) => set('dateend', iso)} calendar />
+          </div>
         </div>
 
         <div class="filter-grid">

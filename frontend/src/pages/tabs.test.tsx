@@ -122,6 +122,9 @@ describe('Bulk entry form', () => {
 
     // The format hint inside the <label> stays out of the name (#1091).
     expect(getByRole('textbox', { name: label })).toHaveAccessibleDescription(dateFormatPlaceholder())
+    // jsdom leaves a button inside the <label> out of the name; Chromium adds its
+    // aria-label ("Start date Open calendar"), so the calendar trigger must sit outside.
+    expect((getByRole('textbox', { name: label }) as HTMLInputElement).labels?.[0]?.querySelector('button')).toBeNull()
 
     unmount()
   })

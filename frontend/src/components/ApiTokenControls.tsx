@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  */
 
-import { createEffect, createMemo, createResource, createSignal, For, Show, type JSX } from 'solid-js'
+import { createEffect, createMemo, createResource, createSignal, createUniqueId, For, Show, type JSX } from 'solid-js'
 
 import { apiErrorMessage } from '../api/client'
 import { DateField } from './DateField'
@@ -149,6 +149,9 @@ function scopeTitle(resource: string, action: string): string {
  * TokensSection's legend.
  */
 export function ApiTokenControls(): JSX.Element {
+  // <label for> instead of a wrapping <label>: inside one, the calendar trigger's
+  // aria-label would join the date input's accessible name (#1091).
+  const dateId = createUniqueId()
   const [data, { refetch }] = createResource(listApiTokens)
 
   const [name, setName] = createSignal('')
@@ -437,10 +440,12 @@ export function ApiTokenControls(): JSX.Element {
           </Show>
         </fieldset>
 
-        <label class="field">
-          <span>{m.settings_apitoken_expiry_label()}</span>
-          <DateField value={expiresAt()} onChange={setExpiresAt} calendar />
-        </label>
+        <div class="field">
+          <span>
+            <label for={`${dateId}-expiry`}>{m.settings_apitoken_expiry_label()}</label>
+          </span>
+          <DateField id={`${dateId}-expiry`} value={expiresAt()} onChange={setExpiresAt} calendar />
+        </div>
 
         <div class="security-row">
           <button type="submit" class="primary-button" disabled={busy()}>

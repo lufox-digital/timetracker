@@ -68,6 +68,9 @@ describe('ApiTokenControls', () => {
 
     // The format hint inside the <label> stays out of the name (#1091).
     expect(screen.getByRole('textbox', { name: 'Expires (optional)' })).toHaveAccessibleDescription(dateFormatPlaceholder())
+    // jsdom leaves a button inside the <label> out of the name; Chromium adds its
+    // aria-label ("Expires (optional) Open calendar"), so the trigger must sit outside.
+    expect((screen.getByRole('textbox', { name: 'Expires (optional)' }) as HTMLInputElement).labels?.[0]?.querySelector('button')).toBeNull()
   })
 
   it('blocks submit when the expiry date is in the past', async () => {

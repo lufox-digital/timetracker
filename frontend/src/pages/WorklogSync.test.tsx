@@ -251,6 +251,9 @@ describe('WorklogSync', () => {
 
     // The format hint inside the <label> stays out of the name (#1091).
     expect(screen.getByRole('textbox', { name: label })).toHaveAccessibleDescription(dateFormatPlaceholder())
+    // jsdom leaves a button inside the <label> out of the name; Chromium adds its
+    // aria-label ("From Open calendar"), so the calendar trigger must sit outside.
+    expect((screen.getByRole('textbox', { name: label }) as HTMLInputElement).labels?.[0]?.querySelector('button')).toBeNull()
   })
 
   it('does not expose the sync area to a non-admin', () => {
