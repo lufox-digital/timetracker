@@ -655,8 +655,9 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
     }
     // A Tab move (left/right) stays in the same row and opens the next cell's
     // editor; auto-saving now would refetch and remount that editor away (#481),
-    // so defer the save to row-leave. ENTER on a pick in a select's list does the
-    // same (#1078): it takes the pick and moves on, and the row saves when it is
+    // so defer the save to row-leave. Every ENTER commit of a select or
+    // multiselect (a pick in the open list, or ENTER on the closed list) does the
+    // same (#1078): it takes the value and moves on, and the row saves when it is
     // left. Every other commit auto-saves as before. An Enter commit ('next') of a
     // text field keeps the user in the row, so a save it triggers may resume the
     // edit session after a new row is re-keyed (#588).

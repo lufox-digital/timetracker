@@ -94,8 +94,9 @@ See [`README.md`](README.md) for the full stack description.
   invariant. Save is auto-save-on-completeness (`config.invalidFields`
   auto-flushes a valid draft; a quiet auto-fail sets hints not a rowError; the
   disk icon forces a save and row-leave shows the full error). Two commits do not
-  auto-save: Tab, and ENTER on a pick in a select's list (#1078) — both stay in the
-  row, and the row saves when it is left. ENTER that completes a NEW row in a select
+  auto-save: Tab, and every ENTER commit of a select or multiselect, from the open
+  list or the closed one (#1078) — both stay in the row, and the row saves when it
+  is left. ENTER that completes a NEW row in a select
   walks on like Tab; ENTER in a text field still saves a complete row and, for a new
   one, resumes in the description after the re-key (#588). Relation cells
   use `ChipSelect` (`src/lib/chipSelect.tsx`, an Ark Combobox) body-portalled
