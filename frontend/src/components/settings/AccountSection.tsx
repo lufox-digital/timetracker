@@ -148,7 +148,7 @@ export function AccountSection() {
             <label for="settings-min-entry-duration">{m.settings_min_entry_duration()}</label>
             <HelpPopover topic={m.settings_min_entry_duration()}>{m.settings_help_min_duration()}</HelpPopover>
           </span>
-          <input id="settings-min-entry-duration" type="number" name="min_entry_duration" min="0" max="1440" step="5" value={values().min_entry_duration} />
+          <input id="settings-min-entry-duration" type="number" name="min_entry_duration" min="0" max="1440" step="1" value={values().min_entry_duration} />
           <small class="field-hint">{m.settings_min_entry_duration_hint()}</small>
         </div>
       </fieldset>

@@ -370,6 +370,112 @@ describe('Admin', () => {
   })
 })
 
+describe('Admin decimal number fields (#1075)', () => {
+  // Contract hours and the activity factor are decimals: a 36h week is 7.2h a
+  // day. The fields accept a decimal point and a German decimal comma alike.
+  it.each([['7,5', 7.5], ['7.2', 7.2], [' 7,25 ', 7.25]])('saves the contract hours typed as %j as %d', async (typed, expected) => {
+    mockEndpoints()
+    postJson.mockResolvedValue([1])
+    const { getByRole, unmount } = renderAdmin('/admin/contracts')
+    await waitFor(() => expect(getByRole('button', { name: 'Add' })).toBeInTheDocument())
+
+    fireEvent.click(getByRole('button', { name: 'Add' }))
+    const dialog = await screen.findByRole('dialog')
+    const monday = within(dialog).getByLabelText(/Monday/) as HTMLInputElement
+    // A decimal keypad on touch devices, and no browser step that refuses 7.5.
+    expect(monday.getAttribute('inputmode')).toBe('decimal')
+    fireEvent.input(monday, { target: { value: typed } })
+    expect(monday.validity.valid).toBe(true)
+    fireEvent.submit(dialog.querySelector('form') as HTMLFormElement)
+
+    await waitFor(() => expect(postJson).toHaveBeenCalledWith('/contract/save', expect.objectContaining({ hours_1: expected })))
+
+    unmount()
+  })
+
+  it('flags a contract hours value that is not a number instead of saving it as 0', async () => {
+    mockEndpoints()
+    const { getByRole, unmount } = renderAdmin('/admin/contracts')
+    await waitFor(() => expect(getByRole('button', { name: 'Add' })).toBeInTheDocument())
+
+    fireEvent.click(getByRole('button', { name: 'Add' }))
+    const dialog = await screen.findByRole('dialog')
+    const monday = within(dialog).getByLabelText(/Monday/) as HTMLInputElement
+    fireEvent.input(monday, { target: { value: '7h' } })
+
+    expect(monday.validity.valid).toBe(false)
+    expect(monday.value).toBe('7h')
+
+    unmount()
+  })
+
+  it('saves the activity factor typed with a decimal comma in the edit dialog', async () => {
+    mockEndpoints()
+    postJson.mockResolvedValue([5, 'Dev', false, 1.5])
+    const { getByRole, unmount } = renderAdmin('/admin/activities')
+    await waitFor(() => expect(getByRole('gridcell', { name: 'Dev' })).toBeInTheDocument())
+
+    fireEvent.click(getByRole('button', { name: /^Edit: / }))
+    const dialog = await screen.findByRole('dialog')
+    // The last field of the activity form. Not found by its label: the help
+    // button inside the label is the label's first labelable element.
+    const factor = [...dialog.querySelectorAll<HTMLInputElement>('label.field input')].at(-1) as HTMLInputElement
+    fireEvent.input(factor, { target: { value: '1,5' } })
+    fireEvent.submit(dialog.querySelector('form') as HTMLFormElement)
+
+    await waitFor(() => expect(postJson).toHaveBeenCalledWith('/activity/save', expect.objectContaining({ id: 5, factor: 1.5 })))
+
+    unmount()
+  })
+
+  it('saves the activity factor typed with a decimal comma in the inline grid editor', async () => {
+    mockEndpoints()
+    postJson.mockResolvedValue([5, 'Dev', false, 0.75])
+    const { getByRole, unmount } = renderAdmin('/admin/activities')
+    await waitFor(() => expect(getByRole('gridcell', { name: 'Dev' })).toBeInTheDocument())
+
+    const cell = getByRole('gridcell', { name: '1' })
+    cell.focus()
+    fireEvent.keyDown(cell, { key: 'Enter' })
+    const editor = await waitFor(() => {
+      const input = cell.querySelector('input.inline-editor')
+      expect(input).not.toBeNull()
+      return input as HTMLInputElement
+    })
+    expect(editor.getAttribute('inputmode')).toBe('decimal')
+    fireEvent.input(editor, { target: { value: '0,75' } })
+    fireEvent.keyDown(editor, { key: 'Enter' })
+
+    await waitFor(() => expect(postJson).toHaveBeenCalledWith('/activity/save', expect.objectContaining({ id: 5, factor: 0.75 })))
+
+    unmount()
+  })
+
+  it('keeps the inline factor editor open on Enter when the text is not a number, and saves nothing', async () => {
+    mockEndpoints()
+    const { getByRole, unmount } = renderAdmin('/admin/activities')
+    await waitFor(() => expect(getByRole('gridcell', { name: 'Dev' })).toBeInTheDocument())
+
+    const cell = getByRole('gridcell', { name: '1' })
+    cell.focus()
+    fireEvent.keyDown(cell, { key: 'Enter' })
+    const editor = await waitFor(() => {
+      const input = cell.querySelector('input.inline-editor')
+      expect(input).not.toBeNull()
+      return input as HTMLInputElement
+    })
+    fireEvent.input(editor, { target: { value: '1,5x' } })
+    fireEvent.keyDown(editor, { key: 'Enter' })
+
+    expect(cell.querySelector('input.inline-editor')).toBe(editor)
+    expect(editor.getAttribute('aria-invalid')).toBe('true')
+    expect(editor.validity.valid).toBe(false)
+    expect(postJson).not.toHaveBeenCalled()
+
+    unmount()
+  })
+})
+
 describe('Admin inline cell editing', () => {
   it('auto-saves a complete row on commit (no need to leave the row)', async () => {
     mockEndpoints() // the customer row has its required name → editing keeps it complete

@@ -572,6 +572,7 @@
   "admin_day_5": "Vendredi (h)",
   "admin_day_6": "Samedi (h)",
   "admin_day_0": "Dimanche (h)",
+  "admin_number_invalid": "Saisissez un nombre, par exemple 7,5 ou 7.5.",
   "app_cancel": "Annuler",
   "settings_section_security": "Sécurité",
   "settings_section_security_hint": "Gérez votre mot de passe et l'authentification à deux facteurs.",

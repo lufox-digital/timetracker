@@ -16,6 +16,7 @@ import { gridNav } from '../lib/gridNavigation'
 import { DiskIcon, DownloadIcon, EditIcon, RefreshIcon, ResetIcon, TrashIcon } from '../lib/icons'
 import { getFitColumns, setFitColumns } from '../lib/adminColumnFit'
 import { createAdminTableLayout } from '../lib/adminTableLayout'
+import { parseDecimal } from '../lib/decimal'
 import { AdminFitControl } from './AdminFitControl'
 import { CellOverflowTip } from './CellOverflowTip'
 import { DateField } from './DateField'
@@ -1050,6 +1051,34 @@ function FieldControl(props: {
       .map((option) => ({ value: option.id, label: option.label }))
   })
 
+  // Number fields keep the text as typed ("7,5") while the form holds the parsed
+  // value (7.5). Text that is not a number is kept and flagged, and the form
+  // value stays at the last valid number; an empty field means 0.
+  const [numberDraft, setNumberDraft] = createSignal<string | null>(null)
+  const numberInvalid = () => {
+    const draft = numberDraft()
+
+    return draft !== null && draft.trim() !== '' && parseDecimal(draft) === null
+  }
+  const numberText = () => {
+    const draft = numberDraft()
+    if (draft === null) {
+      return text()
+    }
+    const parsed = draft.trim() === '' ? 0 : parseDecimal(draft)
+
+    return parsed === null || parsed === value() ? draft : text()
+  }
+  const onNumberInput = (input: HTMLInputElement) => {
+    const draft = input.value
+    setNumberDraft(draft)
+    const parsed = draft.trim() === '' ? 0 : parseDecimal(draft)
+    input.setCustomValidity(parsed === null ? m.admin_number_invalid() : '')
+    if (parsed !== null) {
+      props.setField(props.field.name, parsed)
+    }
+  }
+
   const toggleMulti = (optionValue: number, checked: boolean) => {
     const current = new Set((props.values[props.field.name] as number[] | undefined) ?? [])
     if (checked) {
@@ -1134,15 +1163,33 @@ function FieldControl(props: {
           />
         </label>
       </Match>
+      <Match when={props.field.type === 'number'}>
+        {/* A text input, not type="number": the native control's default step of 1
+            refuses 7.2 hours, and it cannot take the German decimal comma (#1075).
+            The typed text stays as typed; the form value is the parsed number. */}
+        <label class="field">
+          <FieldLabel field={props.field} />
+          <input
+            type="text"
+            inputmode="decimal"
+            autocomplete="off"
+            required={props.field.required}
+            disabled={disabled()}
+            aria-invalid={numberInvalid() ? 'true' : undefined}
+            value={numberText()}
+            onInput={(e) => onNumberInput(e.currentTarget)}
+          />
+        </label>
+      </Match>
       <Match when={true}>
         <label class="field">
           <FieldLabel field={props.field} />
           <input
-            type={props.field.type === 'number' ? 'number' : 'text'}
+            type="text"
             required={props.field.required}
             disabled={disabled()}
             value={text()}
-            onInput={(e) => props.setField(props.field.name, props.field.type === 'number' ? Number(e.currentTarget.value) : e.currentTarget.value)}
+            onInput={(e) => props.setField(props.field.name, e.currentTarget.value)}
           />
         </label>
       </Match>

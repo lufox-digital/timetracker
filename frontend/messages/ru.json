@@ -572,6 +572,7 @@
   "admin_day_5": "Пятница (ч)",
   "admin_day_6": "Суббота (ч)",
   "admin_day_0": "Воскресенье (ч)",
+  "admin_number_invalid": "Введите число, например 7,5 или 7.5.",
   "app_cancel": "Отмена",
   "settings_section_security": "Безопасность",
   "settings_section_security_hint": "Управляйте паролем и двухфакторной аутентификацией.",

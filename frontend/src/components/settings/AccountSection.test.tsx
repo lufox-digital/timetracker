@@ -53,6 +53,17 @@ describe('AccountSection', () => {
     expect(await screen.findByRole('status')).toBeInTheDocument()
   })
 
+  it('accepts any whole number of minutes as the minimum entry duration (#1075)', () => {
+    // The API takes any integer from 0 to 1440; a step of 5 made the browser
+    // refuse 7 minutes on submit.
+    const { container } = render(() => <AccountSection />)
+    const input = container.querySelector('input[name="min_entry_duration"]') as HTMLInputElement
+
+    fireEvent.input(input, { target: { value: '7' } })
+
+    expect(input.validity.valid).toBe(true)
+  })
+
   it('reloads on a locale change', async () => {
     patchSettings.mockResolvedValue({ locale: 'fr' })
     const reload = vi.fn()

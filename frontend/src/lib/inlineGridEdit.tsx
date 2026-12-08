@@ -10,6 +10,7 @@ import type { FieldDef, FormValues, OptionLookup } from '../admin/types'
 import { DatePopover } from '../components/DatePopover'
 import { isRealIsoDate, type DateFormatPref } from './dateFormat'
 import { dateGhost, parseDateInput } from './dateInput'
+import { parseDecimal } from './decimal'
 import { isoDate } from './format'
 import { getEnterBehavior } from './gridEditPref'
 import type { ActivateKey, GridMoveHandle } from './gridNavigation'
@@ -112,7 +113,9 @@ export function InlineEditor(props: {
   // editor then unmounts and blurs — the blur must not re-commit.
   let done = false
 
-  function coerced(): FormValues[string] {
+  const [numberInvalid, setNumberInvalid] = createSignal(false)
+
+  function coerced(): FormValues[string] | null {
     if (isCheckbox()) {
       return value() as boolean
     }
@@ -124,7 +127,12 @@ export function InlineEditor(props: {
     if (isEnhancedDate()) {
       return isRealIsoDate(raw) ? raw : (parseDateInput(raw, today(), ISO_PREF) ?? raw)
     }
-    if (props.field.type === 'number' || (props.field.type === 'select' && props.field.stringValue !== true)) {
+    if (props.field.type === 'number') {
+      // A point or a German decimal comma (#1075); empty is 0. Not a number:
+      // null, which finish() refuses to commit.
+      return raw.trim() === '' ? 0 : parseDecimal(raw)
+    }
+    if (props.field.type === 'select' && props.field.stringValue !== true) {
       return Number(raw)
     }
 
@@ -142,8 +150,25 @@ export function InlineEditor(props: {
     if (done) {
       return
     }
+    const committed = coerced()
+    if (committed === null) {
+      // Not a number: Enter/Tab keep the editor open and say why; leaving the
+      // cell (blur) drops the edit, so neither 0 nor NaN is saved.
+      if (direction === undefined) {
+        cancel()
+
+        return
+      }
+      setNumberInvalid(true)
+      if (control instanceof HTMLInputElement) {
+        control.setCustomValidity(m.admin_number_invalid())
+        control.reportValidity()
+      }
+
+      return
+    }
     done = true
-    props.onCommit(coerced(), direction)
+    props.onCommit(committed, direction)
   }
   const cancel = () => {
     if (done) {
@@ -266,13 +291,16 @@ export function InlineEditor(props: {
           // Dates use a text input with the ISO value, not type="date": a native
           // date control renders in the browser's locale (mm/dd/yyyy, dd.mm.yyyy),
           // which changes the format on edit. Text keeps it yyyy-mm-dd throughout.
-          type={props.field.type === 'number' ? 'number' : 'text'}
+          // Numbers too: type="number" refuses 7.2 (step 1) and a decimal comma.
+          type="text"
+          inputmode={props.field.type === 'number' ? 'decimal' : undefined}
+          aria-invalid={numberInvalid() ? 'true' : undefined}
           placeholder={props.field.type === 'date' ? 'YYYY-MM-DD' : props.placeholder}
           aria-describedby={props.field.type === 'date' ? dateHintId : undefined}
           class="inline-editor"
           aria-label={props.label}
           value={value() as string}
-          onInput={(e) => setValue(e.currentTarget.value)}
+          onInput={(e) => { setValue(e.currentTarget.value); setNumberInvalid(false); e.currentTarget.setCustomValidity('') }}
           onKeyDown={onKeyDown}
           onBlur={() => finish()}
         />
