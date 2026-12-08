@@ -4,7 +4,7 @@
  */
 
 import { useQuery, useQueryClient } from '@tanstack/solid-query'
-import { createSignal, Show, type JSX } from 'solid-js'
+import { createSignal, Match, Show, Switch, type JSX } from 'solid-js'
 
 import { apiErrorMessage } from '../api/client'
 import { jiraConnectionsQuery } from '../api/jiraConnections'
@@ -17,6 +17,9 @@ import { HelpPopover } from './HelpPopover'
 import { SearchableSelect } from './SearchableSelect'
 import { SyncRunSummary } from './SyncRunSummary'
 import { m } from '../paraglide/messages.js'
+
+// A run that ran to its end: completed, or partial (finished with item errors, #1095).
+const finished = (run: SyncRun): boolean => run.status === 'completed' || run.status === 'partial'
 
 // The default import window is the current month up to today: the common case is
 // "pull in what I logged in Jira this month".
@@ -145,20 +148,26 @@ export function WorklogImportSection(): JSX.Element {
           </div>
 
           {/* Preview result: a dry-run summary with an explicit "nothing yet" note
-              and the button that commits the import. A preview run that did not
-              complete (201 with a failed run, e.g. no Jira token) is an error and
-              offers nothing to execute (#1049). */}
+              and the button that commits the import. A preview that finished with
+              item errors (partial) warns with their count but still offers the
+              import, so one unreadable issue does not block the rest (#1095). A
+              preview run that did not finish (201 with a failed run, e.g. no Jira
+              token) is an error and offers nothing to execute (#1049). */}
           <Show when={preview()}>
             {(run) => (
               <div class="sync-preview">
-                <Show
-                  when={run().status === 'completed'}
-                  fallback={<p role="alert" class="form-status is-error">{m.worklogsync_preview_error()}</p>}
-                >
-                  <p role="status" class="form-status is-ok">{m.worklogsync_dryrun_note()}</p>
-                </Show>
+                <Switch fallback={<p role="alert" class="form-status is-error">{m.worklogsync_preview_error()}</p>}>
+                  <Match when={run().status === 'completed'}>
+                    <p role="status" class="form-status is-ok">{m.worklogsync_dryrun_note()}</p>
+                  </Match>
+                  <Match when={run().status === 'partial'}>
+                    <p role="alert" class="form-status is-warning">
+                      {m.worklogsync_preview_partial({ count: run().counters.errors ?? 0 })}
+                    </p>
+                  </Match>
+                </Switch>
                 <SyncRunSummary run={run()} />
-                <Show when={run().status === 'completed'}>
+                <Show when={finished(run())}>
                   <div class="form-actions">
                     <button type="button" class="primary-button" disabled={!canRun()} onClick={() => void runImport(false)}>
                       {busy() ? m.app_saving() : m.worklogsync_execute()}
@@ -174,13 +183,19 @@ export function WorklogImportSection(): JSX.Element {
             {(run) => (
               <div class="sync-result">
                 {/* The run is created with 201 even when it ended failed: only a
-                    completed run is "Import complete", anything else is an error (#1049). */}
-                <Show
-                  when={run().status === 'completed'}
-                  fallback={<p role="alert" class="form-status is-error">{m.worklogsync_import_error()}</p>}
-                >
-                  <p role="status" class="form-status is-ok">{m.worklogsync_import_done()}</p>
-                </Show>
+                    completed run is "Import complete" (#1049); a partial run finished
+                    with item errors and is a warning naming their count (#1095);
+                    anything else is an error. */}
+                <Switch fallback={<p role="alert" class="form-status is-error">{m.worklogsync_import_error()}</p>}>
+                  <Match when={run().status === 'completed'}>
+                    <p role="status" class="form-status is-ok">{m.worklogsync_import_done()}</p>
+                  </Match>
+                  <Match when={run().status === 'partial'}>
+                    <p role="alert" class="form-status is-warning">
+                      {m.worklogsync_import_partial({ count: run().counters.errors ?? 0 })}
+                    </p>
+                  </Match>
+                </Switch>
                 <SyncRunSummary run={run()} />
               </div>
             )}

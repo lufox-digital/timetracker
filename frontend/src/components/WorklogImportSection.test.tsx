@@ -205,6 +205,49 @@ describe('WorklogImportSection', () => {
     expect(screen.queryByText('Import complete.')).not.toBeInTheDocument()
   })
 
+  it('reports an import run that completed with item errors as a warning naming the error count (#1095)', async () => {
+    mockRefs()
+    createSyncRun
+      .mockResolvedValueOnce(makeRun({ counters: { would_create: 2 } }))
+      .mockResolvedValueOnce(makeRun({ status: 'partial', counters: { created: 1, errors: 2 } }))
+    const { container } = renderWithProviders(() => <WorklogImportSection />)
+
+    await pickOption('Ticket system', 'Jira Cloud')
+    await pickOption('Default activity', 'Development')
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Execute import' }))
+
+    await waitFor(() => expect(container.querySelector('.sync-result .form-status')).toBeInTheDocument())
+    const status = container.querySelector('.sync-result .form-status')
+    expect(status).toHaveTextContent('Import finished with errors: 2.')
+    expect(status).toHaveClass('is-warning')
+    expect(status).toHaveAttribute('role', 'alert')
+    expect(screen.queryByText('Import complete.')).not.toBeInTheDocument()
+    expect(container.querySelector('.form-status.is-ok')).not.toBeInTheDocument()
+
+    expect(await axe(container)).toHaveNoViolations()
+  })
+
+  it('warns about the errors of a preview that completed with item errors and still offers the execute (#1095)', async () => {
+    mockRefs()
+    // One unreadable issue must not block importing the rest of the window.
+    createSyncRun.mockResolvedValue(makeRun({ status: 'partial', counters: { would_create: 4, errors: 1 } }))
+    const { container } = renderWithProviders(() => <WorklogImportSection />)
+
+    await pickOption('Ticket system', 'Jira Cloud')
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+
+    await waitFor(() => expect(container.querySelector('.sync-preview .form-status')).toBeInTheDocument())
+    const status = container.querySelector('.sync-preview .form-status')
+    expect(status).toHaveTextContent('Preview only — nothing has been imported yet. Errors: 1.')
+    expect(status).toHaveClass('is-warning')
+    expect(status).toHaveAttribute('role', 'alert')
+    expect(container.querySelector('.form-status.is-ok')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Execute import' })).toBeEnabled()
+
+    expect(await axe(container)).toHaveNoViolations()
+  })
+
   it('reports a preview run that ended failed as an alert and offers no execute (#1049)', async () => {
     mockRefs()
     // The backend answers 201 with a failed run, e.g. when the Jira OAuth token is missing.

@@ -288,6 +288,25 @@ describe('WorklogSync', () => {
     expect(container.querySelector('.form-status.is-ok')).not.toBeInTheDocument()
   })
 
+  it('shows a run that completed with item errors as a warning naming the error count, not as a success (#1095)', async () => {
+    mockRefs()
+    createSyncRun.mockResolvedValue(makeRun({ status: 'partial', counters: { created: 2, errors: 3 } }))
+    const { container } = renderWithProviders(() => <WorklogSync />)
+
+    await pickTriggerTicketSystem()
+    fireEvent.click(screen.getByRole('button', { name: 'Trigger a run' }))
+
+    await waitFor(() => expect(container.querySelector('.sync-result .form-status')).toBeInTheDocument())
+    const status = container.querySelector('.sync-result .form-status')
+    expect(status).toHaveTextContent('Finished with errors: 3')
+    expect(status).toHaveClass('is-warning')
+    expect(status).not.toHaveClass('is-error')
+    expect(status).toHaveAttribute('role', 'alert')
+    expect(container.querySelector('.form-status.is-ok')).not.toBeInTheDocument()
+
+    expect(await axe(container)).toHaveNoViolations()
+  })
+
   it('re-mounts the failed-run alert on a retry so a second identical failure is announced again', async () => {
     mockRefs()
     const retry = pendingRun()

@@ -1224,6 +1224,11 @@ main:has(.tracking) {
   color: var(--color-danger-text);
 }
 
+/* Finished, but with item errors (#1095): neither a success nor a failure. */
+.form-status.is-warning {
+  color: var(--color-warning-text);
+}
+
 /* Saved, but Jira refused the user's token (#911): a persistent caution box with
    the connect link, not the transient save toast. Text and links use the warning
    text colour, which carries the contrast on the warning background in both

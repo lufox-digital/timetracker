@@ -4,7 +4,7 @@
  */
 
 import { useQuery, useQueryClient } from '@tanstack/solid-query'
-import { createSignal, For, Show, type JSX } from 'solid-js'
+import { createSignal, For, Match, Show, Switch, type JSX } from 'solid-js'
 
 import { apiErrorMessage } from '../api/client'
 import { refreshEntriesAndWorktime, ticketSystemsQuery, usersQuery } from '../api/queries'
@@ -251,13 +251,19 @@ function WorklogSyncArea(): JSX.Element {
               {(run) => (
                 <div class="sync-result">
                   {/* The run is created with 201 even when it ended failed: only a
-                      completed run is a success status, anything else is an error (#1049). */}
-                  <Show
-                    when={run().status === 'completed'}
-                    fallback={<p role="alert" class="form-status is-error">{statusLabel(run().status)}</p>}
-                  >
-                    <p role="status" class="form-status is-ok">{statusLabel(run().status)}</p>
-                  </Show>
+                      completed run is a success status (#1049); a partial run finished
+                      with item errors and is a warning naming their count (#1095);
+                      anything else is an error. */}
+                  <Switch fallback={<p role="alert" class="form-status is-error">{statusLabel(run().status)}</p>}>
+                    <Match when={run().status === 'completed'}>
+                      <p role="status" class="form-status is-ok">{statusLabel(run().status)}</p>
+                    </Match>
+                    <Match when={run().status === 'partial'}>
+                      <p role="alert" class="form-status is-warning">
+                        {m.worklogsync_run_partial({ count: run().counters.errors ?? 0 })}
+                      </p>
+                    </Match>
+                  </Switch>
                   <SyncRunSummary run={run()} />
                 </div>
               )}
