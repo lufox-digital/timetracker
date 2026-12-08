@@ -1582,6 +1582,28 @@ describe('Tracking (Worklog grid)', () => {
     unmount()
   })
 
+  // Only a field the commit CHANGED counts as filled: an unchanged ticket re-derives
+  // the customer and project the entry already holds, and Tab goes on to the
+  // customer as it did before #1076.
+  it('Tab out of an unchanged mapped ticket on an existing entry still opens the customer (#1076)', async () => {
+    mockTracking({
+      entries: [{ entry: { ...DEFAULT_ENTRY, ticket: 'FH-1', customer: 7, project: 9 } }],
+      customers: [{ customer: { id: 1, name: 'ACME' } }, { customer: { id: 7, name: 'Fischer' } }],
+      projects: [{ project: { id: 4, name: 'Site' } }, { project: { id: 9, name: 'Haus', customer: 7, jiraId: 'FH' } }],
+      activities: [{ activity: { id: 5, name: 'Dev' } }, { activity: { id: 6, name: 'QA' } }],
+    })
+    postJson.mockResolvedValue({})
+    const { getByRole, container, unmount } = renderTracking()
+    await waitFor(() => expect(getByRole('gridcell', { name: 'FH-1' })).toBeInTheDocument())
+
+    const ticket = editCell(container, 'ticket')
+    fireEvent.keyDown(ticket, { key: 'Tab' })
+
+    await waitFor(() => expect(focusedField()).toBe('Customer'))
+
+    unmount()
+  })
+
   // The skip is for fields a commit FILLED: a customer change clears a project of
   // another customer, and that project is the next thing to pick.
   it('Tab out of a changed customer still opens the project it cleared (#1076)', async () => {

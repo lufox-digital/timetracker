@@ -1074,11 +1074,14 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
     resetRow,
     flushRow,
     // Set a sibling field on an existing draft (e.g. after a ticket→project map).
-    // Called from onCommit, the field counts as filled in by that commit.
+    // Called from onCommit, the field counts as filled in by that commit only when
+    // the call changes it: an unchanged ticket re-derives the values the row holds.
     setDraftField: (id: number, colKey: string, value: FormValues[string]): void => {
-      if (drafts[id] !== undefined) {
+      const draft = drafts[id]
+      if (draft !== undefined) {
+        const changed = JSON.stringify(draft[colKey]) !== JSON.stringify(value)
         setDrafts(id, colKey, value)
-        if (derivingRowId === id) {
+        if (derivingRowId === id && changed) {
           derivedFields.add(colKey)
         }
       }
