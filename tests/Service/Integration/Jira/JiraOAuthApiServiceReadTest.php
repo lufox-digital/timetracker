@@ -12,6 +12,7 @@ namespace Tests\Service\Integration\Jira;
 use App\Dto\Jira\JiraWorkLog;
 use App\Entity\TicketSystem;
 use App\Entity\User;
+use App\Exception\Integration\Jira\JiraApiException;
 use App\Exception\Integration\Jira\JiraApiInvalidResourceException;
 use App\Service\Integration\Jira\JiraOAuthApiService;
 use App\Service\Security\TokenEncryptionService;
@@ -112,11 +113,19 @@ final class JiraOAuthApiServiceReadTest extends TestCase
         self::assertSame(1, $workLogs[0]->id);
     }
 
-    public function testGetIssueWorklogsToleratesMalformedResponse(): void
+    /**
+     * A 200 without a `worklogs` list is no answer. Read as "no worklogs", the
+     * issue's worklogs would be missing from the remote read, and sync and
+     * verify count a missing remote worklog as deleted unless the read reported
+     * a gap (RemoteReadGaps). The exception makes RemoteWorklogReader report one.
+     */
+    public function testGetIssueWorklogsRejectsAResponseWithoutAWorklogList(): void
     {
         $service = $this->serviceWithCannedResponses(['issue/ABC-1/worklog?maxResults=1000&startAt=0' => (object) ['unexpected' => true]]);
 
-        self::assertSame([], $service->getIssueWorklogs('ABC-1'));
+        $this->expectException(JiraApiException::class);
+        $this->expectExceptionMessageIsOrContains('without a worklog list');
+        $service->getIssueWorklogs('ABC-1');
     }
 
     public function testGetIssueWorklogsPaginatesUntilTotal(): void

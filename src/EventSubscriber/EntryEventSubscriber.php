@@ -486,9 +486,13 @@ class EntryEventSubscriber implements EventSubscriberInterface
             1,
         );
 
-        $issues = is_object($searchResult) && property_exists($searchResult, 'issues') && is_array($searchResult->issues)
-            ? $searchResult->issues
-            : [];
+        // Without an `issues` list the answer does not say whether the mirror
+        // issue exists; creating one could duplicate it.
+        if (!is_object($searchResult) || !property_exists($searchResult, 'issues') || !is_array($searchResult->issues)) {
+            throw new JiraApiException('Jira returned a mirror issue search without issues.', 500);
+        }
+
+        $issues = $searchResult->issues;
 
         if (count($issues) > 0) {
             $issue = reset($issues);

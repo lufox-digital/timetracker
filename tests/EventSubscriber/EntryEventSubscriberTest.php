@@ -1369,6 +1369,36 @@ final class EntryEventSubscriberTest extends TestCase
         self::assertNull($entry->getInternalJiraTicketOriginalKey());
     }
 
+    /**
+     * A search answer without an `issues` list says nothing about whether the
+     * mirror issue exists; creating one would duplicate it.
+     */
+    public function testInternalTicketSystemCreatesNoIssueWhenTheSearchAnswerHasNoIssueList(): void
+    {
+        [$entry] = $this->createInternalProjectEntry('DHLSUP-9');
+
+        $this->jiraOAuthApiFactory->method('create')
+            ->willReturn($this->jiraOAuthApiService);
+
+        $this->jiraOAuthApiService->method('searchTicket')
+            ->willReturn((object) ['startAt' => 0, 'total' => 0]);
+
+        $this->jiraOAuthApiService->expects(self::never())
+            ->method('createTicket');
+
+        $this->worklogWriteService->expects(self::never())
+            ->method('push');
+
+        $this->logger->expects(self::once())
+            ->method('error')
+            ->with('Auto-sync to JIRA failed', self::anything());
+
+        $this->subscriber->onEntryCreated(new EntryEvent($entry));
+
+        self::assertSame('DHLSUP-9', $entry->getTicket());
+        self::assertNull($entry->getInternalJiraTicketOriginalKey());
+    }
+
     public function testInternalTicketSystemSkippedWhenInternalSystemNotBookable(): void
     {
         $internalTicketSystem = self::createStub(TicketSystem::class);

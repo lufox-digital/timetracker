@@ -775,8 +775,10 @@ class JiraOAuthApiService
         do {
             $response = $this->get(sprintf('issue/%s/worklog?maxResults=1000&startAt=%d', $issueKey, $startAt));
 
+            // A page without `worklogs` is no answer; read as "no worklogs" it
+            // would make the issue's worklogs look deleted to sync and verify.
             if (!is_object($response) || !isset($response->worklogs) || !is_array($response->worklogs)) {
-                return $workLogs;
+                throw new JiraApiException(sprintf('Jira returned the worklogs of %s without a worklog list.', $issueKey));
             }
 
             $pageSize = 0;
@@ -813,8 +815,8 @@ class JiraOAuthApiService
             $response = $this->searchTicket($jql, ['key'], $limit, $startAt);
 
             // A page without `issues` must not read as "no issue has a worklog":
-            // RemoteWorklogReader reads a worklog missing from the result as
-            // deleted in Jira.
+            // sync and verify count a worklog missing from the remote read as
+            // deleted in Jira unless the read reported a gap (RemoteReadGaps).
             $pageCount = count($this->requirePageIssues($response));
             foreach ($this->extractIssueKeys($response) as $key) {
                 $keys[] = $key;
