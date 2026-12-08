@@ -209,7 +209,7 @@ return "strftime('%Y', {$field})";
 | `getUsersWithTime` | `(string $ticket): array` | Ticket user breakdown |
 | `getCalendarDaysByWorkDays` | `(int $workingDays): int` | Working day calculations |
 | `findByRecentDaysOfUser` | `(User $user, int $days): array` | Recent work entries |
-| `findByUserAndTicketSystemToSync` | `(int $userId, int $ticketSystemId, int $limit): array` | Entries still to push as worklogs (not synced or edited since), oldest first |
+| `findByUserAndTicketSystemToSync` | `(int $userId, int $ticketSystemId, int $limit): array` | Entries of the last 30 days with a duration still to push as worklogs (not synced or edited since), oldest first |
 | `getEntrySummary` | `(int $entryId, int $userId, array $data): array` | Entry context summaries |
 | `findByDay` | `(int $userId, string $day): array` | Single day entries |
 | `findByFilterArray` | `(array $arFilter): array` | Direct filtered results |

@@ -15,12 +15,15 @@ use App\Entity\TicketSystem;
 use App\Entity\User;
 use App\Enum\EntrySource;
 use App\Repository\EntryRepository;
+use App\Service\ClockInterface;
 use DateTime;
+use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\AbstractWebTestCase;
 
 use function in_array;
+use function sprintf;
 
 /**
  * @internal
@@ -31,8 +34,8 @@ final class EntryRepositorySyncCandidatesTest extends AbstractWebTestCase
 {
     private const string IN_RANGE_DAY = '2026-06-15';
 
-    /** Earlier than every entry in the test fixtures (the oldest is on 0500-01-30). */
-    private const string BEFORE_FIXTURES_DAY = '0100-03-04';
+    /** The days back from today that findByUserAndTicketSystemToSync() considers (#1097). */
+    private const int SYNC_WINDOW_DAYS = 30;
 
     private const string NINE = '09:00';
 
@@ -47,6 +50,9 @@ final class EntryRepositorySyncCandidatesTest extends AbstractWebTestCase
     private TicketSystem $ticketSystem;
 
     private Project $project;
+
+    /** Today of the clock EntryRepository reads (frozen in the test env). */
+    private DateTimeImmutable $today;
 
     protected function setUp(): void
     {
@@ -70,13 +76,22 @@ final class EntryRepositorySyncCandidatesTest extends AbstractWebTestCase
         self::assertInstanceOf(Project::class, $project, 'fixture project missing');
         $project->setTicketSystem($ticketSystem);
         $this->project = $project;
+
+        $clock = self::getContainer()->get(ClockInterface::class);
+        self::assertInstanceOf(ClockInterface::class, $clock);
+        $this->today = $clock->today();
+    }
+
+    private function daysAgo(int $days): string
+    {
+        return $this->today->modify(sprintf('%+d days', -$days))->format('Y-m-d');
     }
 
     private function persistEntry(string $ticket, string $day, string $start, string $end, EntrySource $source = EntrySource::HUMAN): Entry
     {
         $entry = new Entry()
             ->setUser($this->user)->setProject($this->project)->setTicket($ticket)->setSource($source)
-            ->setDay(new DateTime($day))->setStart(new DateTime($start))->setEnd(new DateTime($end));
+            ->setDay(new DateTime($day))->setStart(new DateTime($start))->setEnd(new DateTime($end))->calcDuration();
         $this->entityManager->persist($entry);
 
         return $entry;
@@ -113,9 +128,8 @@ final class EntryRepositorySyncCandidatesTest extends AbstractWebTestCase
     {
         // The legacy bulk push (JiraOAuthApiService, after the OAuth callback) books every
         // entry this returns; agent walltime must not be among them (ADR-025 §7).
-        // A day before every fixture entry puts both entries first in the oldest-first result.
-        $human = $this->persistEntry('ABC-10', self::BEFORE_FIXTURES_DAY, self::NINE, self::TEN);
-        $agentWalltime = $this->persistEntry('ABC-10', self::BEFORE_FIXTURES_DAY, self::NINE, '12:00', EntrySource::AGENT);
+        $human = $this->persistEntry('ABC-10', $this->daysAgo(1), self::NINE, self::TEN);
+        $agentWalltime = $this->persistEntry('ABC-10', $this->daysAgo(1), self::NINE, '12:00', EntrySource::AGENT);
         $this->entityManager->flush();
 
         $userId = $this->user->getId();
@@ -135,7 +149,7 @@ final class EntryRepositorySyncCandidatesTest extends AbstractWebTestCase
      */
     public function testFindByUserAndTicketSystemToSyncSkipsSyncedEntries(): void
     {
-        $newestSynced = $this->persistEntry('ABC-40', '2035-05-06', self::NINE, self::TEN)
+        $newestSynced = $this->persistEntry('ABC-40', $this->daysAgo(0), self::NINE, self::TEN)
             ->setWorklogId(900040)->setSyncedToTicketsystem(true);
         $this->entityManager->flush();
 
@@ -148,16 +162,18 @@ final class EntryRepositorySyncCandidatesTest extends AbstractWebTestCase
      * #1097: the callback catches up the user's OLDEST pending entry. Pending is
      * the sync flag being false (an edited entry keeps its worklog id while the
      * flag is reset) or NULL (the column is nullable). An older entry that is
-     * already synced is passed over.
+     * already synced is passed over. The entries sit on the first day of the
+     * sync window, before every fixture entry inside it.
      */
     #[DataProvider('pendingEntryProvider')]
     public function testFindByUserAndTicketSystemToSyncReturnsTheOldestPendingEntryFirst(?int $worklogId, bool $flagIsNull): void
     {
-        $this->persistEntry('ABC-44', self::BEFORE_FIXTURES_DAY, '08:00', self::NINE)
+        $windowStart = $this->daysAgo(self::SYNC_WINDOW_DAYS);
+        $this->persistEntry('ABC-44', $windowStart, '08:00', self::NINE)
             ->setWorklogId(900044)->setSyncedToTicketsystem(true);
-        $oldestPending = $this->persistEntry('ABC-41', self::BEFORE_FIXTURES_DAY, self::NINE, self::TEN)->setWorklogId($worklogId);
-        $this->persistEntry('ABC-42', self::BEFORE_FIXTURES_DAY, self::TEN, '11:00');
-        $this->persistEntry('ABC-43', '2035-05-06', self::NINE, self::TEN);
+        $oldestPending = $this->persistEntry('ABC-41', $windowStart, self::NINE, self::TEN)->setWorklogId($worklogId);
+        $this->persistEntry('ABC-42', $windowStart, self::TEN, '11:00');
+        $this->persistEntry('ABC-43', $this->daysAgo(0), self::NINE, self::TEN);
         $this->entityManager->flush();
         if ($flagIsNull) {
             $this->entityManager->getConnection()->executeStatement(
@@ -179,6 +195,83 @@ final class EntryRepositorySyncCandidatesTest extends AbstractWebTestCase
         yield 'never pushed' => [null, false];
         yield 'edited after its push' => [900041, false];
         yield 'flag is NULL' => [null, true];
+    }
+
+    /**
+     * #1097: only the last SYNC_WINDOW_DAYS days up to today are pushed; an
+     * older pending entry is no longer caught up, and a future one waits for
+     * its day.
+     */
+    #[DataProvider('outsideWindowProvider')]
+    public function testFindByUserAndTicketSystemToSyncSkipsEntriesOutsideTheWindow(int $daysAgo): void
+    {
+        $outside = $this->persistEntry('ABC-50', $this->daysAgo($daysAgo), self::NINE, self::TEN);
+        $this->entityManager->flush();
+
+        $ids = self::idsOf($this->entryRepository->findByUserAndTicketSystemToSync($this->userId(), $this->ticketSystemId(), 50));
+
+        self::assertNotContains($outside->getId(), $ids);
+    }
+
+    /**
+     * @return iterable<string, array{int}>
+     */
+    public static function outsideWindowProvider(): iterable
+    {
+        yield 'one day before the window' => [self::SYNC_WINDOW_DAYS + 1];
+        yield 'tomorrow' => [-1];
+    }
+
+    /**
+     * #1097: both ends of the window count: today and the day SYNC_WINDOW_DAYS ago.
+     */
+    #[DataProvider('windowEdgeProvider')]
+    public function testFindByUserAndTicketSystemToSyncReturnsEntriesOnTheWindowEdges(int $daysAgo): void
+    {
+        $onEdge = $this->persistEntry('ABC-55', $this->daysAgo($daysAgo), self::NINE, self::TEN);
+        $this->entityManager->flush();
+
+        $ids = self::idsOf($this->entryRepository->findByUserAndTicketSystemToSync($this->userId(), $this->ticketSystemId(), 50));
+
+        self::assertContains($onEdge->getId(), $ids);
+    }
+
+    /**
+     * @return iterable<string, array{int}>
+     */
+    public static function windowEdgeProvider(): iterable
+    {
+        yield 'today' => [0];
+        yield 'first day of the window' => [self::SYNC_WINDOW_DAYS];
+    }
+
+    /**
+     * #1097: the oldest pending entry inside the window comes first, ahead of
+     * a later one; an older entry outside the window does not take its place.
+     */
+    public function testFindByUserAndTicketSystemToSyncReturnsTheOldestPendingEntryInsideTheWindow(): void
+    {
+        $this->persistEntry('ABC-51', $this->daysAgo(self::SYNC_WINDOW_DAYS + 1), self::NINE, self::TEN);
+        $oldestInWindow = $this->persistEntry('ABC-52', $this->daysAgo(self::SYNC_WINDOW_DAYS), self::NINE, self::TEN);
+        $this->persistEntry('ABC-53', $this->daysAgo(2), self::NINE, self::TEN);
+        $this->entityManager->flush();
+
+        $ids = self::idsOf($this->entryRepository->findByUserAndTicketSystemToSync($this->userId(), $this->ticketSystemId(), 1));
+
+        self::assertSame([$oldestInWindow->getId()], $ids);
+    }
+
+    /**
+     * #1097: an entry without a duration has nothing to book as a worklog.
+     */
+    public function testFindByUserAndTicketSystemToSyncSkipsZeroDurationEntries(): void
+    {
+        $zeroDuration = $this->persistEntry('ABC-54', $this->daysAgo(1), self::NINE, self::TEN)->setDuration(0);
+        $this->entityManager->flush();
+
+        $ids = self::idsOf($this->entryRepository->findByUserAndTicketSystemToSync($this->userId(), $this->ticketSystemId(), 50));
+
+        self::assertNotContains($zeroDuration->getId(), $ids);
     }
 
     private function userId(): int
@@ -214,11 +307,11 @@ final class EntryRepositorySyncCandidatesTest extends AbstractWebTestCase
         $this->project->setInternalJiraProjectKey($internalKey);
         $this->project->setInternalJiraTicketSystem(null === $internalSystemOffset ? null : (string) ($ticketSystemId + $internalSystemOffset));
 
-        // A day before every fixture entry puts the entry first in the oldest-first, limited result.
-        $entry = $this->persistEntry($ticket, self::BEFORE_FIXTURES_DAY, self::NINE, self::TEN)->setInternalJiraTicketOriginalKey($originalKey);
+        $day = $this->daysAgo(1);
+        $entry = $this->persistEntry($ticket, $day, self::NINE, self::TEN)->setInternalJiraTicketOriginalKey($originalKey);
         $this->entityManager->flush();
 
-        $candidates = self::idsOf($this->entryRepository->findJiraSyncCandidates($this->user, $this->ticketSystem, new DateTime('0100-03-01'), new DateTime('0100-03-31')));
+        $candidates = self::idsOf($this->entryRepository->findJiraSyncCandidates($this->user, $this->ticketSystem, new DateTime($day), new DateTime($day)));
         $toSync = self::idsOf($this->entryRepository->findByUserAndTicketSystemToSync($userId, $ticketSystemId, 50));
 
         self::assertSame($expectedCandidate, in_array($entry->getId(), $candidates, true), 'findJiraSyncCandidates');
