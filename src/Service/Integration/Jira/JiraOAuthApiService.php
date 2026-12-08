@@ -637,7 +637,8 @@ class JiraOAuthApiService
             'search/',
             [
                 'jql' => $jql,
-                'fields' => $fields,
+                // A list, or json_encode() writes an object and Jira answers 400 (#1048).
+                'fields' => array_values($fields),
                 'maxResults' => $limit,
                 'startAt' => $startAt,
             ],

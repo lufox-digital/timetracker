@@ -39,9 +39,15 @@ use PHPUnit\Framework\MockObject\Stub;
 use PHPUnit\Framework\TestCase;
 use ReflectionMethod;
 use ReflectionProperty;
+use stdClass;
 use Symfony\Component\Routing\RouterInterface;
 use Tests\Traits\TokenEncryptionTestTrait;
 
+use function array_filter;
+use function array_values;
+use function file_get_contents;
+use function get_object_vars;
+use function is_int;
 use function is_string;
 use function json_decode;
 use function json_encode;
@@ -50,6 +56,7 @@ use function parse_url;
 use function sprintf;
 use function str_starts_with;
 
+use const JSON_THROW_ON_ERROR;
 use const PHP_URL_QUERY;
 
 /**
@@ -64,6 +71,8 @@ final class JiraCloudApiServiceTest extends TestCase
     use TokenEncryptionTestTrait;
 
     private const string CALLBACK_URL = 'https://tt.example.com/jiraoauthcallback';
+
+    private const string SEARCH_REQUEST_SCHEMA = __DIR__ . '/../../../Fixtures/Jira/cloud-search-jql-request.schema.json';
 
     private User&Stub $user;
     private TicketSystem $ticketSystem;
@@ -623,6 +632,121 @@ final class JiraCloudApiServiceTest extends TestCase
         }
 
         self::assertSame([null, 'p2', 'p3'], $tokens, 'each page threads the previous nextPageToken');
+    }
+
+    /**
+     * Every body the Cloud service posts to `search/jql` must fit the documented
+     * request schema: Jira Cloud answers any undocumented field (`startAt`) or a
+     * wrong shape (`fields` as an object) with 400 "Invalid request payload" (#1048).
+     */
+    #[DataProvider('cloudSearchCalls')]
+    public function testEverySearchRequestBodyMatchesTheDocumentedSchema(string $call, int $expectedSearches): void
+    {
+        $this->givenStoredTokens('access-1', 'refresh-1', '+1 hour');
+        $this->ticketSystem->setCloudId('cloud-id-9');
+        $service = $this->createService();
+
+        switch ($call) {
+            case 'epic children':
+                $this->restResponseBody = '{"key":"ABC-1","fields":{"issuetype":{"name":"Epic"},"subtasks":[]}}';
+                $this->restResponsePages = [
+                    '{"issues":[{"key":"ABC-2","fields":{"subtasks":[]}}],"isLast":false,"nextPageToken":"p2"}',
+                    '{"issues":[],"isLast":true}',
+                ];
+                $service->getSubtickets('ABC-1');
+                break;
+            case 'ticket search':
+                $this->restResponseBody = '{"issues":[]}';
+                $service->searchTicket('key in (ABC-1,ABC-2)', ['labels', 'summary'], 2);
+                break;
+            case 'ticket search with a non-list field array':
+                $this->restResponseBody = '{"issues":[]}';
+                $service->searchTicket('key in (ABC-1)', [1 => 'labels', 3 => 'summary'], 1);
+                break;
+            case 'worklog issue keys':
+                $this->restResponsePages = [
+                    '{"issues":[{"key":"K1"}],"isLast":false,"nextPageToken":"p2"}',
+                    '{"issues":[{"key":"K2"}],"isLast":true}',
+                ];
+                $service->searchIssueKeysWithWorklogs('worklogDate >= "2026-06-01"');
+                break;
+            default:
+                self::fail('Unknown call ' . $call);
+        }
+
+        $searches = array_values(array_filter($this->restRequests, static fn (array $request): bool => 'search/jql' === $request['url']));
+        self::assertCount($expectedSearches, $searches);
+        foreach ($searches as $search) {
+            self::assertSame('POST', $search['method']);
+            self::assertDocumentedSearchBody($search['options']['body'] ?? null);
+        }
+    }
+
+    /** @return iterable<string, array{string, int}> */
+    public static function cloudSearchCalls(): iterable
+    {
+        yield 'epic children, both pages' => ['epic children', 2];
+        yield 'ticket search (export, mirror lookup)' => ['ticket search', 1];
+        yield 'ticket search with a non-list field array' => ['ticket search with a non-list field array', 1];
+        yield 'worklog issue keys, both pages' => ['worklog issue keys', 2];
+    }
+
+    /**
+     * Checks a request body against the vendored SearchAndReconcileRequestBean
+     * schema (tests/Fixtures/Jira, copied from Atlassian's OpenAPI document).
+     */
+    private static function assertDocumentedSearchBody(mixed $body): void
+    {
+        self::assertIsString($body);
+        $schema = json_decode((string) file_get_contents(self::SEARCH_REQUEST_SCHEMA), true, 16, JSON_THROW_ON_ERROR);
+        self::assertIsArray($schema);
+        self::assertFalse($schema['additionalProperties'] ?? null);
+        $properties = $schema['properties'] ?? null;
+        self::assertIsArray($properties);
+
+        $request = json_decode($body, false, 16, JSON_THROW_ON_ERROR);
+        self::assertInstanceOf(stdClass::class, $request, 'search/jql takes a JSON object');
+        foreach (get_object_vars($request) as $name => $value) {
+            self::assertArrayHasKey($name, $properties, sprintf('"%s" is not a documented search/jql field: %s', $name, $body));
+            $property = $properties[$name];
+            self::assertIsArray($property);
+            self::assertDocumentedValue($property, $value, $name);
+        }
+    }
+
+    /**
+     * @param array<mixed> $property
+     */
+    private static function assertDocumentedValue(array $property, mixed $value, string $path): void
+    {
+        switch ($property['type'] ?? null) {
+            case 'string':
+                self::assertIsString($value, $path . ' must be a string');
+                break;
+            case 'boolean':
+                self::assertIsBool($value, $path . ' must be a boolean');
+                break;
+            case 'integer':
+                self::assertIsInt($value, $path . ' must be an integer');
+                if (is_int($property['minimum'] ?? null)) {
+                    self::assertGreaterThanOrEqual($property['minimum'], $value, $path);
+                }
+                if (is_int($property['maximum'] ?? null)) {
+                    self::assertLessThanOrEqual($property['maximum'], $value, $path);
+                }
+                break;
+            case 'array':
+                // json_decode(…, false) turns a JSON object into stdClass, so only a JSON array is a PHP array here.
+                self::assertIsArray($value, $path . ' must be a JSON array');
+                $items = $property['items'] ?? null;
+                self::assertIsArray($items);
+                foreach ($value as $index => $item) {
+                    self::assertDocumentedValue($items, $item, sprintf('%s[%d]', $path, $index));
+                }
+                break;
+            default:
+                self::fail('Unsupported schema type at ' . $path);
+        }
     }
 
     public function testOAuth1CallbackIsRejected(): void
