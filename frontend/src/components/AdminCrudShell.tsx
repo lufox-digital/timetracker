@@ -1010,8 +1010,9 @@ export function AdminCrudShell(props: {
 }
 
 /** The optional ⓘ tooltip (hover title + AT aria-label). A real <button> so it's
- *  keyboard-focusable, and a click on it inside a <label> isn't forwarded to the
- *  field's own control (no toggle/focus). */
+ *  keyboard-focusable. It always sits BESIDE the field's <label>/<legend>, never
+ *  inside: inside a <label> it would be the label's first labelable element, so
+ *  the label would name the button and leave the field's control unnamed (#1091). */
 function FieldHelp(props: { field: FieldDef }) {
   return (
     <Show when={props.field.help !== undefined}>
@@ -1020,11 +1021,15 @@ function FieldHelp(props: { field: FieldDef }) {
   )
 }
 
-/** A field's label plus its optional ⓘ tooltip, for the non-checkbox label span. */
+/** The id that ties a non-checkbox field's <label for> to its control. */
+const fieldControlId = (field: FieldDef): string => `field-${field.name}`
+
+/** A field's <label> plus its optional ⓘ tooltip beside it, for the first-child
+ *  span of a <div class="field"> (the AccountSection pattern). */
 function FieldLabel(props: { field: FieldDef }) {
   return (
     <span class="field-label">
-      {props.field.label()}
+      <label for={fieldControlId(props.field)}>{props.field.label()}</label>
       <FieldHelp field={props.field} />
     </span>
   )
@@ -1107,8 +1112,15 @@ function FieldControl(props: {
         </div>
       </Match>
       <Match when={props.field.type === 'multiselect'}>
-        <fieldset class="field multiselect">
-          <legend><FieldLabel field={props.field} /></legend>
+        <fieldset class="field multiselect" aria-labelledby={`${fieldControlId(props.field)}-legend`}>
+          {/* The group is named by the legend's text alone: the help button sits in
+              the legend for layout but outside the element the name comes from. */}
+          <legend>
+            <span class="field-label">
+              <span id={`${fieldControlId(props.field)}-legend`}>{props.field.label()}</span>
+              <FieldHelp field={props.field} />
+            </span>
+          </legend>
           <For each={selectOptions()}>
             {(option) => (
               <label class="field-check">
@@ -1124,9 +1136,10 @@ function FieldControl(props: {
         </fieldset>
       </Match>
       <Match when={props.field.type === 'select'}>
-        <label class="field">
+        <div class="field">
           <FieldLabel field={props.field} />
           <select
+            id={fieldControlId(props.field)}
             required={props.field.required}
             disabled={disabled()}
             value={props.field.stringValue ? String(value() ?? '') : Number(value() ?? 0)}
@@ -1135,29 +1148,31 @@ function FieldControl(props: {
             <option value={props.field.stringValue ? '' : 0}>—</option>
             <For each={selectOptions()}>{(option) => <option value={option.value}>{option.label}</option>}</For>
           </select>
-        </label>
+        </div>
       </Match>
       <Match when={props.field.type === 'textarea'}>
-        <label class="field">
+        <div class="field">
           <FieldLabel field={props.field} />
-          <textarea disabled={disabled()} value={text()} onInput={(e) => props.setField(props.field.name, e.currentTarget.value)} />
-        </label>
+          <textarea id={fieldControlId(props.field)} disabled={disabled()} value={text()} onInput={(e) => props.setField(props.field.name, e.currentTarget.value)} />
+        </div>
       </Match>
       <Match when={props.field.type === 'date'}>
-        <label class="field">
+        <div class="field">
           <FieldLabel field={props.field} />
           <DateField
+            id={fieldControlId(props.field)}
             value={text()}
             onChange={(iso) => props.setField(props.field.name, iso)}
             required={props.field.required}
             disabled={disabled()}
           />
-        </label>
+        </div>
       </Match>
       <Match when={props.field.type === 'password'}>
-        <label class="field">
+        <div class="field">
           <FieldLabel field={props.field} />
           <input
+            id={fieldControlId(props.field)}
             type="password"
             autocomplete="new-password"
             required={props.field.required}
@@ -1165,7 +1180,7 @@ function FieldControl(props: {
             value={text()}
             onInput={(e) => props.setField(props.field.name, e.currentTarget.value)}
           />
-        </label>
+        </div>
       </Match>
       <Match when={props.field.type === 'number'}>
         {/* A text input, not type="number": the native control's default step of 1
@@ -1186,16 +1201,17 @@ function FieldControl(props: {
         </label>
       </Match>
       <Match when={true}>
-        <label class="field">
+        <div class="field">
           <FieldLabel field={props.field} />
           <input
+            id={fieldControlId(props.field)}
             type="text"
             required={props.field.required}
             disabled={disabled()}
             value={text()}
             onInput={(e) => props.setField(props.field.name, e.currentTarget.value)}
           />
-        </label>
+        </div>
       </Match>
     </Switch>
   )

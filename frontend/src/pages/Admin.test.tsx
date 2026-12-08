@@ -8,6 +8,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { axe } from 'vitest-axe'
 
 import { ApiError } from '../api/client'
+import { adminEntities } from '../admin/entities'
+import type { EntityDescriptor, FieldDef } from '../admin/types'
+import { AdminCrudShell } from '../components/AdminCrudShell'
 import { renderWithProviders } from '../test/renderWithProviders'
 import Admin from './Admin'
 
@@ -1122,6 +1125,85 @@ describe('Admin ticket-system sync configuration', () => {
     await waitFor(() =>
       expect(postJson).toHaveBeenCalledWith('/ticketsystem/save', expect.objectContaining({ syncDefaultActivityId: null })),
     )
+
+    unmount()
+  })
+})
+
+// #1091: a help button rendered INSIDE a field's <label> was the label's first
+// labelable descendant, so the label named the button and left the field's own
+// control without a name. Every field of every generic admin dialog must carry
+// exactly its label text as accessible name, and its help button must stay
+// reachable on its own.
+describe('Admin dialog field names', () => {
+  const controlOf = (dialog: HTMLElement, field: FieldDef): HTMLElement => {
+    const name = field.label()
+    switch (field.type) {
+      case 'checkbox': return within(dialog).getByRole('checkbox', { name })
+      case 'multiselect': return within(dialog).getByRole('group', { name })
+      case 'select': return within(dialog).getByRole('combobox', { name })
+      case 'number': return within(dialog).getByRole('spinbutton', { name })
+      case 'password': return dialog.querySelector('input[type="password"]') as HTMLElement
+      default: return within(dialog).getByRole('textbox', { name })
+    }
+  }
+
+  const expectNamedByLabel = (dialog: HTMLElement, field: FieldDef): void => {
+    const control = controlOf(dialog, field)
+    expect(control).toHaveAccessibleName(field.label())
+    if (field.help !== undefined) {
+      expect(within(dialog).getByRole('button', { name: field.help() })).toBeInTheDocument()
+    }
+  }
+
+  const cases = adminEntities()
+    .filter((entity) => entity.formBody === undefined)
+    .flatMap((entity) => entity.fields.map((field) => [entity.key, field.name, field] as const))
+
+  it.each(cases)('%s.%s is named by its label alone', async (key, _name, field) => {
+    mockEndpoints()
+    const { getByRole, unmount } = renderAdmin(`/admin/${key}`)
+    await waitFor(() => expect(getByRole('button', { name: 'Add' })).toBeInTheDocument())
+    fireEvent.click(getByRole('button', { name: 'Add' }))
+
+    expectNamedByLabel(await screen.findByRole('dialog'), field)
+
+    unmount()
+  })
+
+  // The entities above give only select, password, text and number fields a
+  // help button; this descriptor gives one to every field type.
+  it('names every field type by its label when it carries a help button', async () => {
+    getJson.mockResolvedValue([])
+    const types: FieldDef['type'][] = ['text', 'password', 'number', 'checkbox', 'date', 'select', 'multiselect', 'textarea']
+    const fields: FieldDef[] = types.map((type) => ({
+      name: `f_${type}`,
+      label: () => `Label ${type}`,
+      type,
+      help: () => `Help ${type}`,
+      ...(type === 'select' || type === 'multiselect' ? { staticOptions: [{ value: 1, label: () => 'One' }] } : {}),
+    }))
+    const descriptor: EntityDescriptor = {
+      key: 'synthetic',
+      title: () => 'Synthetic',
+      listEndpoint: '/getSynthetic',
+      rowKey: 'synthetic',
+      saveEndpoint: '/synthetic/save',
+      deleteEndpoint: '/synthetic/delete',
+      columns: [{ key: 'f_text', label: () => 'Label text' }],
+      fields,
+      rowLabel: () => '',
+      toForm: () => ({}),
+      toPayload: (values) => values,
+    }
+    const { getByRole, unmount } = renderWithProviders(() => <AdminCrudShell descriptor={descriptor} options={() => []} />)
+    await waitFor(() => expect(getByRole('button', { name: 'Add' })).toBeInTheDocument())
+    fireEvent.click(getByRole('button', { name: 'Add' }))
+    const dialog = await screen.findByRole('dialog')
+
+    for (const field of fields) {
+      expectNamedByLabel(dialog, field)
+    }
 
     unmount()
   })
