@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace Tests\Mcp;
 
+use App\Entity\Customer;
 use App\Entity\Entry;
 use App\Enum\EntrySource;
 use App\Mcp\Tool\BulkLogTimeTool;
@@ -20,6 +21,7 @@ use App\Mcp\Tool\UpdateEntryTool;
 use Mcp\Exception\ToolCallException;
 use Tests\AbstractWebTestCase;
 use Tests\Traits\ActsAsApiTokenUser;
+use Tests\Traits\CreatesTestEntries;
 
 /**
  * The Phase-4 write/list/manage MCP tools (ADR-022): edit, bulk, list and the
@@ -31,6 +33,7 @@ use Tests\Traits\ActsAsApiTokenUser;
 final class EditBulkAdminToolsTest extends AbstractWebTestCase
 {
     use ActsAsApiTokenUser;
+    use CreatesTestEntries;
 
     public function testUpdateEntryChangesOnlyTheGivenField(): void
     {
@@ -48,6 +51,28 @@ final class EditBulkAdminToolsTest extends AbstractWebTestCase
         // Ticket and duration were not passed → kept.
         self::assertSame('SA-1', $result['result']['ticket']);
         self::assertSame('01:00', $result['result']['duration']);
+    }
+
+    /**
+     * #1084: a changed project brings its own customer. The merged DTO used to
+     * send no customer at all once a project was given, and SaveEntryAction
+     * refused the update with "Customer ID is required".
+     */
+    public function testUpdateEntryToAProjectTakesItsCustomer(): void
+    {
+        $this->useToken(['entries:write']);
+        $entry = $this->createEntryFor('unittest', ticket: 'SA-2', description: 'project change');
+        $entityManager = $this->testEntityManager();
+        $otherCustomer = $entityManager->getRepository(Customer::class)->find(3);
+        self::assertInstanceOf(Customer::class, $otherCustomer);
+        $entry->setCustomer($otherCustomer);
+        $entityManager->flush();
+
+        $result = self::getContainer()->get(UpdateEntryTool::class)->updateEntry(entryId: (int) $entry->getId(), project: '1');
+
+        self::assertIsArray($result['result']);
+        self::assertSame(1, $result['result']['project']);
+        self::assertSame(1, $result['result']['customer']);
     }
 
     public function testUpdateEntryKeepsAgentAttributionOfADualWrittenPair(): void

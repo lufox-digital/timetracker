@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace Tests\Controller\Api\V2;
 
+use App\Entity\Customer;
 use Symfony\Component\HttpFoundation\Request;
 use Tests\AbstractWebTestCase;
 use Tests\Traits\CreatesTestEntries;
@@ -44,6 +45,30 @@ final class EntryWriteActionsTest extends AbstractWebTestCase
         self::assertIsArray($data['result']);
         self::assertSame('after', $data['result']['description']);
         self::assertSame('SA-30', $data['result']['ticket']); // kept
+    }
+
+    /**
+     * #1084: a changed project brings its own customer. The merged DTO used to
+     * send no customer at all once a project was given, and SaveEntryAction
+     * answered 400 "Customer ID is required".
+     */
+    public function testPatchProjectTakesItsCustomer(): void
+    {
+        $entry = $this->createEntryFor('unittest', ticket: 'SA-34', description: 'project change');
+        $entityManager = $this->testEntityManager();
+        $otherCustomer = $entityManager->getRepository(Customer::class)->find(3);
+        self::assertInstanceOf(Customer::class, $otherCustomer);
+        $entry->setCustomer($otherCustomer);
+        $entityManager->flush();
+
+        $this->patchJson(sprintf('/api/v2/entries/%d', (int) $entry->getId()), ['project_id' => 1]);
+        $this->assertStatusCode(200);
+
+        $data = json_decode((string) $this->client->getResponse()->getContent(), true);
+        self::assertIsArray($data);
+        self::assertIsArray($data['result']);
+        self::assertSame(1, $data['result']['project']);
+        self::assertSame(1, $data['result']['customer']);
     }
 
     public function testPatchForeignEntryIsNotFound(): void

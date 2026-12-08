@@ -10,8 +10,11 @@ declare(strict_types=1);
 namespace App\Service;
 
 use App\Dto\EntrySaveDto;
+use App\Entity\Customer;
 use App\Entity\Entry;
+use App\Entity\Project;
 use App\Repository\EntryRepository;
+use App\Repository\ProjectRepository;
 use InvalidArgumentException;
 
 use function intdiv;
@@ -39,8 +42,10 @@ final readonly class EntryUpdateService
 {
     private const int MINUTES_PER_DAY = 24 * 60;
 
-    public function __construct(private EntryRepository $entryRepository)
-    {
+    public function __construct(
+        private EntryRepository $entryRepository,
+        private ProjectRepository $projectRepository,
+    ) {
     }
 
     /**
@@ -74,9 +79,7 @@ final readonly class EntryUpdateService
 
         [$startTime, $endTime] = $this->resolveTimes($entry, $start, $end, $durationMinutes);
 
-        $customerId = null !== $projectId
-            ? null // let SaveEntryAction derive the customer from the new project
-            : $entry->getCustomerId();
+        $customerId = $this->customerIdFor($projectId, $entry);
 
         $newTicket = null !== $ticket ? strtoupper(trim($ticket)) : $entry->getTicket();
 
@@ -96,6 +99,25 @@ final readonly class EntryUpdateService
             // repeats the current ticket has not changed it.
             extTicket: $newTicket === $entry->getTicket() ? (string) $entry->getInternalJiraTicketOriginalKey() : '',
         );
+    }
+
+    /**
+     * The customer the saved entry gets: a new project brings its own (#1084),
+     * otherwise the entry keeps its current one. SaveEntryAction derives
+     * nothing — a missing customer is a 400 there — so this must be sent. An
+     * unknown project id keeps the current customer, so SaveEntryAction reports
+     * the unknown project rather than a missing customer.
+     */
+    private function customerIdFor(?int $projectId, Entry $entry): ?int
+    {
+        if (null === $projectId) {
+            return $entry->getCustomerId();
+        }
+
+        $project = $this->projectRepository->find($projectId);
+        $customer = $project instanceof Project ? $project->getCustomer() : null;
+
+        return $customer instanceof Customer ? $customer->getId() : $entry->getCustomerId();
     }
 
     /**
