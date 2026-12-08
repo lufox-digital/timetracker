@@ -7,6 +7,7 @@ import { fireEvent, waitFor } from '@solidjs/testing-library'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { axe } from 'vitest-axe'
 
+import { dateFormatPlaceholder } from '../lib/dateFormat'
 import { renderWithProviders } from '../test/renderWithProviders'
 import Auswertung from './Auswertung'
 
@@ -154,6 +155,17 @@ describe('Auswertung', () => {
 
     // The by-customer chart surfaces the agent hours in their own column.
     expect(getByRole('columnheader', { name: 'Agent hours' })).toBeInTheDocument()
+
+    unmount()
+  })
+
+  it.each(['From', 'To'])('names the %s date field by its label alone, with the date format as its description', async (label) => {
+    mockEndpoints()
+    const { getByRole, unmount } = renderPage()
+    await waitFor(() => expect(getByRole('rowheader', { name: 'ACME' })).toBeInTheDocument())
+
+    // The format hint inside the <label> stays out of the name (#1091).
+    expect(getByRole('textbox', { name: label })).toHaveAccessibleDescription(dateFormatPlaceholder())
 
     unmount()
   })

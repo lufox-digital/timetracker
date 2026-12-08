@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  */
 
-import { createEffect, createMemo, createSignal, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, createUniqueId, Show } from 'solid-js'
 
 import { dateFormatPlaceholder, formatUserDate, parseUserDate } from '../lib/dateFormat'
 import { dateGhost, parseDateInput } from '../lib/dateInput'
@@ -50,6 +50,7 @@ export function DateField(props: DateFieldProps) {
   const [text, setText] = createSignal(formatted())
   const [invalid, setInvalid] = createSignal(false)
   const [open, setOpen] = createSignal(false)
+  const hintId = createUniqueId()
 
   const enhanced = (): boolean => props.calendar === true || props.autocomplete === true
   const today = (): string => isoDate(new Date())
@@ -111,6 +112,7 @@ export function DateField(props: DateFieldProps) {
       required={props.required}
       disabled={props.disabled}
       aria-invalid={invalid() ? 'true' : undefined}
+      aria-describedby={enhanced() ? hintId : undefined}
       placeholder={dateFormatPlaceholder()}
       // Width follows the content so custom date patterns (up to 32 chars) are
       // never clipped; the CSS min-width keeps ISO/DE compact.
@@ -143,7 +145,12 @@ export function DateField(props: DateFieldProps) {
           />
         </Show>
       </span>
-      <span class="field-hint">{dateFormatPlaceholder()}</span>
+      {/* Callers wrap the field in a <label>, whose text would otherwise name the
+          input "From" + hint. aria-hidden keeps the hint out of the name;
+          aria-describedby (which reads hidden targets) makes it the description. */}
+      <span id={hintId} class="field-hint" aria-hidden="true">
+        {dateFormatPlaceholder()}
+      </span>
     </Show>
   )
 }

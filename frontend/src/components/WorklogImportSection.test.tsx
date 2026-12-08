@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { axe } from 'vitest-axe'
 
 import { renderWithProviders } from '../test/renderWithProviders'
+import { dateFormatPlaceholder } from '../lib/dateFormat'
 import type { SyncRun } from '../api/worklogSync'
 
 const createSyncRun = vi.fn()
@@ -149,6 +150,14 @@ describe('WorklogImportSection', () => {
     expect(container.querySelector('.form-status.is-ok')).not.toBeInTheDocument()
 
     expect(await axe(container)).toHaveNoViolations()
+  })
+
+  it.each(['From', 'To'])('names the %s date field by its label alone, with the date format as its description', (label) => {
+    mockRefs()
+    renderWithProviders(() => <WorklogImportSection />)
+
+    // The format hint inside the <label> stays out of the name (#1091).
+    expect(screen.getByRole('textbox', { name: label })).toHaveAccessibleDescription(dateFormatPlaceholder())
   })
 
   it('disables the preview until a ticket system is chosen', async () => {

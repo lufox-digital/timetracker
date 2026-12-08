@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  */
 
-import { cleanup, fireEvent, render, waitFor } from '@solidjs/testing-library'
+import { cleanup, fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { AppConfig } from '../config'
@@ -107,6 +107,21 @@ describe('DateField', () => {
   it('renders a persistent format hint when enhanced', () => {
     const { container } = render(() => <DateField value="" onChange={vi.fn()} autocomplete />)
     expect(container.querySelector('.field-hint')?.textContent).toBe('DD.MM.YYYY')
+  })
+
+  // Callers wrap the field in a <label>: the format hint must not join the
+  // label text in the input's name, but stay reachable as its description (#1091).
+  it.each([
+    ['calendar', { calendar: true }],
+    ['autocomplete', { autocomplete: true }],
+  ])('names a labelled %s field by its label alone and describes it with the format hint', (_mode, flags) => {
+    render(() => (
+      <label class="field">
+        <span>From</span>
+        <DateField value="" onChange={vi.fn()} {...flags} />
+      </label>
+    ))
+    expect(screen.getByRole('textbox', { name: 'From' })).toHaveAccessibleDescription('DD.MM.YYYY')
   })
 
   it('calendar trigger opens the picker and choosing a day commits its ISO', async () => {

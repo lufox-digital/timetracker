@@ -7,6 +7,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@solidjs/testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ApiToken, ApiTokenList, CreatedApiToken } from '../lib/apiTokens'
+import { dateFormatPlaceholder } from '../lib/dateFormat'
 
 const listApiTokens = vi.fn()
 const createApiToken = vi.fn()
@@ -59,6 +60,14 @@ describe('ApiTokenControls', () => {
     // Exact group name: the "Help: …" trigger inside the legend is kept out of
     // the accessible name by the fieldset's aria-labelledby.
     expect(screen.getByRole('group', { name: 'Scopes' })).toBeInTheDocument()
+  })
+
+  it('names the expiry field by its label alone, with the date format as its description', async () => {
+    render(() => <ApiTokenControls />)
+    await waitFor(() => screen.getByLabelText('entries:read'))
+
+    // The format hint inside the <label> stays out of the name (#1091).
+    expect(screen.getByRole('textbox', { name: 'Expires (optional)' })).toHaveAccessibleDescription(dateFormatPlaceholder())
   })
 
   it('blocks submit when the expiry date is in the past', async () => {

@@ -8,6 +8,7 @@ import { fireEvent, waitFor } from '@solidjs/testing-library'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { axe } from 'vitest-axe'
 
+import { dateFormatPlaceholder } from '../lib/dateFormat'
 import { renderWithProviders } from '../test/renderWithProviders'
 import Billing from './Billing'
 import { BulkEntryForm } from '../components/BulkEntryForm'
@@ -111,6 +112,16 @@ describe('Bulk entry form', () => {
 
     await waitFor(() => expect(getByText('Please choose a preset.')).toBeInTheDocument())
     expect(postForm).not.toHaveBeenCalled()
+
+    unmount()
+  })
+
+  it.each(['Start date', 'End date'])('names the %s field by its label alone, with the date format as its description', (label) => {
+    getJson.mockResolvedValue([])
+    const { getByRole, unmount } = renderPage('/bulk', () => <BulkEntryForm />)
+
+    // The format hint inside the <label> stays out of the name (#1091).
+    expect(getByRole('textbox', { name: label })).toHaveAccessibleDescription(dateFormatPlaceholder())
 
     unmount()
   })
