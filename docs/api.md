@@ -423,9 +423,9 @@ A static OpenAPI 3.0 specification ships at `public/api.yml` (title "Time Tracke
 {
   "id": 0,
   "name": "Meeting Template",  // Required
-  "customer_id": 5,           // Required
-  "project_id": 10,           // Required
-  "activity_id": 2,           // Required
+  "customer": 5,              // Required
+  "project": 10,              // Required
+  "activity": 2,              // Required
   "description": "Template for meetings"
 }
 ```
