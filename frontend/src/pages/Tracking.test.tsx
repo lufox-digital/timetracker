@@ -1900,81 +1900,71 @@ describe('Tracking (Worklog grid)', () => {
   // rounds up, 0–2 down); the rewrite prefilled the exact minute. The frozen 12:00
   // the cases above run at is already round, so none of them could see it.
   it.each([
-    ['11:19', '11:20'],
-    ['11:22', '11:20'],
-    ['11:23', '11:25'],
-    ['11:58', '12:00'],
-    // 24:00 is no time of day: the last minute of the day is as far as it goes.
-    ['23:58', '23:59'],
-  ])('Add at %s prefills the start of the day\'s first entry with %s (suggest-time on, #1077)', async (clock, expected) => {
+    // [action, clock, end of today's last entry (null: none today), start, end]
+    ['Add entry', '11:19', null, '11:20', '11:25'],
+    ['Add entry', '11:22', null, '11:20', '11:25'],
+    ['Add entry', '11:23', null, '11:25', '11:30'],
+    ['Add entry', '11:58', null, '12:00', '12:05'],
+    // Rounding up would reach 24:00, which is no time of day: round down instead,
+    // so the row keeps room for an end after its start.
+    ['Add entry', '23:58', null, '23:55', '23:59'],
+    ['Add entry', '11:22', '10:30', '10:30', '11:20'],
+    ['Add entry', '11:23', '10:30', '10:30', '11:25'],
+    ['Continue', '11:22', null, '11:20', '11:25'],
+  ])('%s at %s (today\'s last end %s) prefills start %s and end %s (suggest-time on, #1077)', async (action, clock, todaysLastEnd, start, end) => {
     vi.setSystemTime(new Date(`2024-01-15T${clock}:40`))
     window.APP_CONFIG!.suggestTime = true
     try {
-      mockApi()
-      const { getByRole, container, unmount } = renderTracking()
-      await waitFor(() => expect(getByRole('gridcell', { name: 'ABC-1' })).toBeInTheDocument())
+      mockApiWith([{ entry: todaysLastEnd === null ? DEFAULT_ENTRY : { ...DEFAULT_ENTRY, date: todayDmy(), end: todaysLastEnd, class: 0 } }])
+      const view = renderTracking()
+      await waitFor(() => expect(view.getByRole('gridcell', { name: 'ABC-1' })).toBeInTheDocument())
 
-      fireEvent.click(getByRole('button', { name: 'Add entry' }))
-      await waitFor(() => expect(container.querySelector('tbody td[data-col-key="start"]')?.textContent).toBe(expected))
+      fireEvent.click(view.getByRole('button', { name: action }))
+      const newRowTime = (key: string): string | undefined => view.container.querySelector(`tr.tracking-row.is-new td[data-col-key="${key}"]`)?.textContent ?? undefined
+      await waitFor(() => expect([newRowTime('start'), newRowTime('end')]).toEqual([start, end]))
 
-      unmount()
+      view.unmount()
     } finally {
       window.APP_CONFIG!.suggestTime = false
     }
   })
+
+  // Renders one entry starting at `start` and clicks Prolong at `clock`.
+  async function prolongAt(clock: string, start: string, end: string): Promise<ReturnType<typeof renderTracking>> {
+    vi.setSystemTime(new Date(`2024-01-15T${clock}:40`))
+    mockApiWith([{ entry: { ...DEFAULT_ENTRY, start, end } }])
+    postJson.mockResolvedValue({})
+    const view = renderTracking()
+    await waitFor(() => expect(view.getByRole('gridcell', { name: 'ABC-1' })).toBeInTheDocument())
+    fireEvent.click(view.getByRole('button', { name: 'Prolong' }))
+
+    return view
+  }
 
   it.each([
-    ['11:22', '11:20'],
-    ['11:23', '11:25'],
-  ])('Add at %s prefills the end with %s after today\'s last entry (suggest-time on, #1077)', async (clock, expected) => {
-    vi.setSystemTime(new Date(`2024-01-15T${clock}:00`))
-    window.APP_CONFIG!.suggestTime = true
-    window.APP_CONFIG!.minEntryDuration = 15
-    try {
-      mockApiWith([{ entry: { ...DEFAULT_ENTRY, date: todayDmy(), end: '10:30', class: 0 } }])
-      const { getByRole, container, unmount } = renderTracking()
-      await waitFor(() => expect(getByRole('gridcell', { name: 'ABC-1' })).toBeInTheDocument())
+    // [clock, entry start, entry end, saved end]
+    ['11:22', '09:00', '10:30', '11:20'],
+    // The rounded 11:20 is not after the start (equal, then below it), so the
+    // exact minute is saved.
+    ['11:21', '11:20', '11:25', '11:21'],
+    ['11:22', '11:21', '11:25', '11:22'],
+  ])('Prolong at %s on an entry starting at %s (ending %s) saves the end %s (#1077)', async (clock, start, end, savedEnd) => {
+    const view = await prolongAt(clock, start, end)
 
-      fireEvent.click(getByRole('button', { name: 'Add entry' }))
-      await waitFor(() => expect(container.querySelector('tbody td[data-col-key="start"]')?.textContent).toBe('10:30'))
-      expect(container.querySelector('tbody td[data-col-key="end"]')?.textContent).toBe(expected)
+    await waitFor(() => expect(saveCalls()[0]?.[1]).toMatchObject({ id: 1, start, end: savedEnd }))
 
-      unmount()
-    } finally {
-      window.APP_CONFIG!.suggestTime = false
-      window.APP_CONFIG!.minEntryDuration = 5
-    }
+    view.unmount()
   })
 
-  it('Continue at 11:22 prefills the start of the day\'s first entry with 11:20 (suggest-time on, #1077)', async () => {
-    vi.setSystemTime(new Date('2024-01-15T11:22:00'))
-    window.APP_CONFIG!.suggestTime = true
-    try {
-      mockApi()
-      const { getByRole, container, unmount } = renderTracking()
-      await waitFor(() => expect(getByRole('gridcell', { name: 'ABC-1' })).toBeInTheDocument())
+  // Neither the rounded nor the exact minute lies after the start: an end there
+  // would be refused by the server (start after end) or would shorten the entry.
+  it.each(['11:19', '11:20'])('Prolong at %s on an entry starting at 11:20 saves nothing and says why (#1077)', async (clock) => {
+    const view = await prolongAt(clock, '11:20', '11:25')
 
-      fireEvent.click(getByRole('button', { name: 'Continue' }))
-      await waitFor(() => expect(container.querySelector('tr.tracking-row.is-new td[data-col-key="start"]')?.textContent).toBe('11:20'))
+    expect(await view.findByRole('alert')).toHaveTextContent('Cannot prolong: the current time is not after the entry\'s start time.')
+    expect(saveCalls()).toHaveLength(0)
 
-      unmount()
-    } finally {
-      window.APP_CONFIG!.suggestTime = false
-    }
-  })
-
-  it('Prolong at 11:22 sets the end to 11:20 (#1077)', async () => {
-    vi.setSystemTime(new Date('2024-01-15T11:22:00'))
-    mockApi()
-    postJson.mockResolvedValue({})
-    const { getByRole, unmount } = renderTracking()
-    await waitFor(() => expect(getByRole('gridcell', { name: 'ABC-1' })).toBeInTheDocument())
-
-    fireEvent.click(getByRole('button', { name: 'Prolong' }))
-
-    await waitFor(() => expect(saveCalls()[0]?.[1]).toMatchObject({ id: 1, start: '09:00', end: '11:20' }))
-
-    unmount()
+    view.unmount()
   })
 
   it('Add continues from today\'s last end even when a future-dated entry sorts above it (suggest-time on)', async () => {

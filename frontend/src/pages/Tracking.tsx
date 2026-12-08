@@ -167,13 +167,19 @@ function todayDmy(): string {
 // Prolong's end) — as v4 did (#1077): roundTime/round5 in the ExtJS Tracking.js
 // (v4.5.0 lines 1159–1169) dropped the seconds and moved a remainder of 3 or 4
 // minutes up, 0 to 2 down, so 11:19 and 11:22 both read 11:20 and 11:23 reads
-// 11:25. Where v4 rolled 23:58 over to 00:00, this stops at the day's last minute.
-function nowHi(): string {
-  const now = new Date()
-  const minutes = now.getMinutes()
-  const total = Math.min(now.getHours() * 60 + minutes - (minutes % 5) + (minutes % 5 >= 3 ? 5 : 0), 23 * 60 + 59)
+// 11:25. Where v4 rolled 23:58 over to 00:00, this rounds down to 23:55: the
+// day's last minute would leave a new row no room for an end after its start.
+function nowHi(now = new Date()): string {
+  const exact = now.getHours() * 60 + now.getMinutes()
+  const down = exact - (exact % 5)
+  const total = exact % 5 >= 3 && down + 5 < 24 * 60 ? down + 5 : down
 
   return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`
+}
+
+// Current wall-clock minute as H:i, not rounded (seconds dropped).
+function exactNowHi(now = new Date()): string {
+  return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`
 }
 
 // End prefill for a fresh row (#588, v4 parity): when the target day is today
@@ -1432,13 +1438,20 @@ export default function Tracking() {
     const merged = editor.overlayRow(base)
     const date = str(merged.date).includes('-') ? str(merged.date) : toIsoDate(str(merged.date))
     const start = parseTime(str(merged.start)) ?? str(merged.start)
-    // Prolong sets the end to "now", which only makes sense once now is at/after the
-    // entry's start. On a not-yet-started (e.g. future-dated) entry that would write a
-    // backward span — abort rather than save a meaningless edit with the old end.
-    if (nowHi() < start) {
+    // Prolong sets the end to "now", rounded like every clock prefill (#1077). When
+    // the rounded time is not after the start (Add at 11:19 starts 11:20, Prolong
+    // at 11:21 rounds back to 11:20), the exact minute is. When that is not after
+    // the start either, the end would equal or precede it, which the server
+    // refuses (start after end) — say so instead of saving. Only the time of day
+    // is compared, as before.
+    const now = new Date()
+    const rounded = nowHi(now)
+    const end = rounded > start ? rounded : exactNowHi(now)
+    if (end <= start) {
+      setPageError(m.tracking_prolong_not_started())
+
       return
     }
-    const end = nowHi()
     try {
       const saved = await postJson<SavedEntryResult>('/tracking/save', savePayload({
         id: num(base.id),

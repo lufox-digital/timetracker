@@ -139,7 +139,7 @@ browser.
   starts at the current time), and its end pre-fills to the current time — but
   no earlier than start + your *minimum entry duration*. A time taken from the
   clock is rounded to the nearest 5 minutes: 11:19 and 11:22 become 11:20,
-  11:23 becomes 11:25.
+  11:23 becomes 11:25. 23:58 and 23:59 round down to 23:55.
 - Inactive customers/projects are hidden from the pickers; existing entries
   keep their values.
 
@@ -150,7 +150,7 @@ Each row has action icons (also reachable with <kbd>Tab</kbd> inside the row):
 | Action | Shortcut | Effect |
 |---|---|---|
 | **Continue** | <kbd>Alt</kbd>+<kbd>C</kbd> | Start a new entry with the same customer, project, activity and ticket |
-| **Prolong** | <kbd>Alt</kbd>+<kbd>P</kbd> | Set the **latest** entry's end time to now, rounded to the nearest 5 minutes |
+| **Prolong** | <kbd>Alt</kbd>+<kbd>P</kbd> | Set the **latest** entry's end time to now, rounded to the nearest 5 minutes (the exact minute when the rounded time is not after the entry's start) |
 | **Info** | <kbd>Alt</kbd>+<kbd>I</kbd> | Show booked-time totals for this entry's customer, project, activity and ticket (own vs. total, plus the project estimate) |
 | **Delete** | — | Remove the entry (with confirmation) |
 
