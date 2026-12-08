@@ -131,7 +131,10 @@ token while you save an entry, the Worklog shows the same link in a notice.
 - The ticket system may not have *time booking* enabled, or the project isn't
   linked to it — an administrator can check that under Administration →
   Ticket systems / Projects.
-- Administrators can re-push pending worklogs via `GET /syncentries/jira`.
+- `tt:sync-worklogs <ticket-system-id>` syncs the worklogs of every user who
+  opted in under Settings → Jira worklog sync. `POST /api/v2/worklog-sync/runs`
+  with type `sync` syncs one user under the caller's own token — see
+  [worklog-sync.md](worklog-sync.md).
 
 ### Can I see TimeTracker times inside Jira?
 

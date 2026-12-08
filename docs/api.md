@@ -543,20 +543,6 @@ A static OpenAPI 3.0 specification ships at `public/api.yml` (title "Time Tracke
 
 ### Synchronization Operations
 
-#### GET /syncentries/jira
-**Purpose**: Synchronize time entries with Jira
-
-**Authentication**: Required (`ROLE_ADMIN`)
-
-**Response (200 OK)**:
-```json
-{
-  "synchronized": 15,
-  "errors": 2,
-  "message": "Synchronization completed"
-}
-```
-
 #### GET /projects/syncsubtickets
 **Purpose**: Sync subttickets for all projects
 

@@ -17,14 +17,11 @@ use App\Entity\TicketSystem;
 use App\Entity\User;
 use App\Exception\Integration\Jira\JiraApiException;
 use App\Exception\Integration\Jira\JiraApiInvalidResourceException;
-use App\Repository\EntryRepository;
 use App\Service\Integration\Jira\JiraAuthenticationService;
 use App\Service\Integration\Jira\JiraHttpClientService;
 use App\Service\Integration\Jira\JiraTicketService;
 use App\Service\Integration\Jira\JiraWorkLogService;
 use DateTime;
-use Doctrine\Persistence\ManagerRegistry;
-use Doctrine\Persistence\ObjectManager;
 use Exception;
 use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
 use PHPUnit\Framework\Attributes\CoversClass;
@@ -41,7 +38,6 @@ use function is_string;
 #[AllowMockObjectsWithoutExpectations]
 final class JiraWorkLogServiceTest extends TestCase
 {
-    private ManagerRegistry&MockObject $managerRegistry;
     private JiraHttpClientService&MockObject $jiraHttpClientService;
     private JiraTicketService&MockObject $jiraTicketService;
     private JiraAuthenticationService&MockObject $jiraAuthenticationService;
@@ -49,13 +45,11 @@ final class JiraWorkLogServiceTest extends TestCase
 
     protected function setUp(): void
     {
-        $this->managerRegistry = $this->createMock(ManagerRegistry::class);
         $this->jiraHttpClientService = $this->createMock(JiraHttpClientService::class);
         $this->jiraTicketService = $this->createMock(JiraTicketService::class);
         $this->jiraAuthenticationService = $this->createMock(JiraAuthenticationService::class);
 
         $this->service = new JiraWorkLogService(
-            $this->managerRegistry,
             $this->jiraHttpClientService,
             $this->jiraTicketService,
             $this->jiraAuthenticationService,
@@ -571,148 +565,6 @@ final class JiraWorkLogServiceTest extends TestCase
         $entry->expects(self::once())->method('setSyncedToTicketsystem')->with(false);
 
         $this->service->deleteEntryWorkLog($entry);
-    }
-
-    // ========== updateEntriesWorkLogsLimited tests ==========
-
-    public function testUpdateEntriesWorkLogsLimitedSkipsWhenUserNotAuthenticated(): void
-    {
-        $user = self::createStub(User::class);
-        $ticketSystem = self::createStub(TicketSystem::class);
-
-        $this->jiraAuthenticationService->expects(self::once())
-            ->method('checkUserTicketSystem')
-            ->with($user, $ticketSystem)
-            ->willReturn(false);
-
-        $this->managerRegistry->expects(self::never())
-            ->method('getRepository');
-
-        $this->service->updateEntriesWorkLogsLimited($user, $ticketSystem);
-    }
-
-    public function testUpdateEntriesWorkLogsLimitedProcessesEntries(): void
-    {
-        $user = self::createStub(User::class);
-        $user->method('getId')->willReturn(1);
-
-        $ticketSystem = self::createStub(TicketSystem::class);
-        $ticketSystem->method('getId')->willReturn(2);
-
-        $project = self::createStub(Project::class);
-        $project->method('getTicketSystem')->willReturn($ticketSystem);
-        $project->method('getName')->willReturn('Project');
-
-        $day = new DateTime('2024-01-15');
-        $start = new DateTime('2024-01-15 10:00:00');
-
-        $entry = self::createStub(Entry::class);
-        $entry->method('getId')->willReturn(100);
-        $entry->method('getTicket')->willReturn('ABC-123');
-        $entry->method('getUser')->willReturn($user);
-        $entry->method('getProject')->willReturn($project);
-        $entry->method('getCustomer')->willReturn(null);
-        $entry->method('getActivity')->willReturn(null);
-        $entry->method('getDuration')->willReturn(60);
-        $entry->method('getWorklogId')->willReturn(null);
-        $entry->method('getDay')->willReturn($day);
-        $entry->method('getStart')->willReturn($start);
-        $entry->method('getDescription')->willReturn('Test');
-
-        $entryRepo = $this->createMock(EntryRepository::class);
-        $entryRepo->expects(self::once())
-            ->method('findByUserAndTicketSystemToSync')
-            ->with(1, 2, 50)
-            ->willReturn([$entry]);
-
-        $objectManager = $this->createMock(ObjectManager::class);
-        $objectManager->expects(self::once())->method('persist')->with($entry);
-        $objectManager->expects(self::once())->method('flush');
-
-        $this->managerRegistry->method('getRepository')->willReturn($entryRepo);
-        $this->managerRegistry->method('getManager')->willReturn($objectManager);
-
-        $this->jiraAuthenticationService->method('checkUserTicketSystem')->willReturn(true);
-        $this->jiraTicketService->method('doesTicketExist')->willReturn(true);
-
-        $response = new stdClass();
-        $response->id = '99999';
-        $this->jiraHttpClientService->method('post')->willReturn($response);
-
-        $this->service->updateEntriesWorkLogsLimited($user, $ticketSystem);
-    }
-
-    public function testUpdateEntriesWorkLogsLimitedContinuesOnError(): void
-    {
-        $user = self::createStub(User::class);
-        $user->method('getId')->willReturn(1);
-
-        $ticketSystem = self::createStub(TicketSystem::class);
-        $ticketSystem->method('getId')->willReturn(2);
-
-        $project = self::createStub(Project::class);
-        $project->method('getTicketSystem')->willReturn($ticketSystem);
-        $project->method('getName')->willReturn('Project');
-
-        $day = new DateTime('2024-01-15');
-        $start = new DateTime('2024-01-15 10:00:00');
-
-        $entry1 = self::createStub(Entry::class);
-        $entry1->method('getId')->willReturn(100);
-        $entry1->method('getTicket')->willReturn('ABC-123');
-        $entry1->method('getUser')->willReturn($user);
-        $entry1->method('getProject')->willReturn($project);
-        $entry1->method('getCustomer')->willReturn(null);
-        $entry1->method('getActivity')->willReturn(null);
-        $entry1->method('getDuration')->willReturn(60);
-        $entry1->method('getWorklogId')->willReturn(null);
-        $entry1->method('getDay')->willReturn($day);
-        $entry1->method('getStart')->willReturn($start);
-        $entry1->method('getDescription')->willReturn('Test 1');
-
-        $entry2 = self::createStub(Entry::class);
-        $entry2->method('getId')->willReturn(101);
-        $entry2->method('getTicket')->willReturn('ABC-124');
-        $entry2->method('getUser')->willReturn($user);
-        $entry2->method('getProject')->willReturn($project);
-        $entry2->method('getCustomer')->willReturn(null);
-        $entry2->method('getActivity')->willReturn(null);
-        $entry2->method('getDuration')->willReturn(60);
-        $entry2->method('getWorklogId')->willReturn(null);
-        $entry2->method('getDay')->willReturn($day);
-        $entry2->method('getStart')->willReturn($start);
-        $entry2->method('getDescription')->willReturn('Test 2');
-
-        $entryRepo = self::createStub(EntryRepository::class);
-        $entryRepo->method('findByUserAndTicketSystemToSync')
-            ->willReturn([$entry1, $entry2]);
-
-        $objectManager = $this->createMock(ObjectManager::class);
-        // persist called for entry2 only (entry1 throws)
-        $objectManager->expects(self::once())->method('persist')->with($entry2);
-        // flush called twice (once per entry in finally block)
-        $objectManager->expects(self::exactly(2))->method('flush');
-
-        $this->managerRegistry->method('getRepository')->willReturn($entryRepo);
-        $this->managerRegistry->method('getManager')->willReturn($objectManager);
-
-        $this->jiraAuthenticationService->method('checkUserTicketSystem')->willReturn(true);
-        $this->jiraTicketService->method('doesTicketExist')->willReturn(true);
-
-        $response = new stdClass();
-        $response->id = '99999';
-
-        // First call throws, second succeeds
-        $this->jiraHttpClientService->method('post')
-            ->willReturnCallback(static function (string $url) use ($response): stdClass {
-                if (str_contains($url, 'ABC-123')) {
-                    throw new JiraApiException('API Error');
-                }
-
-                return $response;
-            });
-
-        $this->service->updateEntriesWorkLogsLimited($user, $ticketSystem);
     }
 
     // ========== validateConnection tests ==========

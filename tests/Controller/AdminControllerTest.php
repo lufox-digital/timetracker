@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace Tests\Controller;
 
 use Symfony\Component\HttpKernel\Exception\MethodNotAllowedHttpException;
+use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 use Tests\AbstractWebTestCase;
 
 class AdminControllerTest extends AbstractWebTestCase
@@ -537,5 +538,16 @@ class AdminControllerTest extends AbstractWebTestCase
         $this->client->catchExceptions(false);
         $this->expectException(MethodNotAllowedHttpException::class);
         $this->client->request('GET', '/projects/1/syncsubtickets');
+    }
+
+    /**
+     * /syncentries/jira reached only the caller's 50 newest ticket entries (#1072);
+     * tt:sync-worklogs and POST /api/v2/worklog-sync/runs replace it.
+     */
+    public function testSyncEntriesJiraRouteIsRemoved(): void
+    {
+        $this->client->catchExceptions(false);
+        $this->expectException(NotFoundHttpException::class);
+        $this->client->request('GET', '/syncentries/jira');
     }
 }

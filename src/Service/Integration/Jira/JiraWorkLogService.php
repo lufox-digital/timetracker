@@ -21,7 +21,6 @@ use App\Entity\User;
 use App\Exception\Integration\Jira\JiraApiException;
 use App\Exception\Integration\Jira\JiraApiInvalidResourceException;
 use DateTime;
-use Doctrine\Persistence\ManagerRegistry;
 use Exception;
 
 use function is_object;
@@ -39,59 +38,10 @@ class JiraWorkLogService
     public const string WORKLOG_ITEM_URL_TEMPLATE = 'issue/%s/worklog/%d';
 
     public function __construct(
-        private readonly ManagerRegistry $managerRegistry,
         private readonly JiraHttpClientService $jiraHttpClientService,
         private readonly JiraTicketService $jiraTicketService,
         private readonly JiraAuthenticationService $jiraAuthenticationService,
     ) {
-    }
-
-    /**
-     * Updates all Jira work log entries for user and ticket system.
-     */
-    public function updateAllEntriesWorkLogs(User $user, TicketSystem $ticketSystem): void
-    {
-        $this->updateEntriesWorkLogsLimited($user, $ticketSystem);
-    }
-
-    /**
-     * Updates limited number of Jira work log entries.
-     * Entries are ordered by date and time descending.
-     */
-    public function updateEntriesWorkLogsLimited(
-        User $user,
-        TicketSystem $ticketSystem,
-        ?int $entryLimit = null,
-    ): void {
-        if (!$this->jiraAuthenticationService->checkUserTicketSystem($user, $ticketSystem)) {
-            return;
-        }
-
-        $objectManager = $this->managerRegistry->getManager();
-        $objectRepository = $this->managerRegistry->getRepository(Entry::class);
-
-        $entries = $objectRepository->findByUserAndTicketSystemToSync(
-            (int) $user->getId(),
-            (int) $ticketSystem->getId(),
-            $entryLimit ?? 50,
-        );
-
-        foreach ($entries as $entry) {
-            try {
-                $this->updateEntryWorkLog($entry);
-                $objectManager->persist($entry);
-            } catch (Exception $e) {
-                // Log error but continue with other entries
-                // This prevents one failed entry from blocking all others
-                error_log(sprintf(
-                    'Failed to sync work log for entry %d: %s',
-                    $entry->getId() ?? 0,
-                    $e->getMessage(),
-                ));
-            } finally {
-                $objectManager->flush();
-            }
-        }
     }
 
     /**

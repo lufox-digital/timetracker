@@ -2356,29 +2356,6 @@ paths:
          '200':
           description: OK
 
-  /syncentries/jira:
-    get:
-      summary: Sync entries (Jira)
-      tags:
-        - Ticketsystem
-      responses:
-         '401':
-          description: Error Unauthorized
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/UnauthorizedResponse'
-         '200':
-          description: OK
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  value:
-                    type: string
-                example: "Name of the Ticketsystem | Username: error (JiraApi: Could not parse RSA certificate)"
-
   /team/save:
     post:
       summary: Create a team (id=empty value) or update a existing team by id
