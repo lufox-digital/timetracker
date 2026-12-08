@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  */
 
-import { createSignal, For, Show } from 'solid-js'
+import { createSignal, createUniqueId, For, Show } from 'solid-js'
 
 import { dateFormat, setDateFormat, formatWith, validatePattern, type DateFormatMode } from '../../lib/dateFormat'
 import { isoDate } from '../../lib/format'
@@ -46,6 +46,10 @@ const NAV_LAYOUTS: { value: NavLayout; label: () => string }[] = [
 /** Device-local UI preferences — localStorage only, apply instantly.
  *  Nothing here is submitted; there is deliberately no Save button. */
 export function AppearanceSection() {
+  // <label for> instead of a wrapping <label>: inside one, a field's hint would
+  // join the control's accessible name; aria-describedby makes it the
+  // description instead (#1091).
+  const id = createUniqueId()
   const [enterPref, setEnterPref] = createSignal<EnterBehavior>(getEnterBehavior())
   // Typography preferences (client-side; apply instantly to <html>).
   const [fontFamily, setFontFamilySig] = createSignal<FontFamily>(getFontFamily())
@@ -81,9 +85,13 @@ export function AppearanceSection() {
         <legend><h2>{m.settings_nav_appearance()}</h2></legend>
         <p class="settings-section-hint settings-instant-badge">{m.settings_section_device_hint()}</p>
 
-        <label class="field">
-          <span>{m.settings_grid_enter()}</span>
+        <div class="field">
+          <span>
+            <label for={`${id}-enter`}>{m.settings_grid_enter()}</label>
+          </span>
           <select
+            id={`${id}-enter`}
+            aria-describedby={`${id}-enter-hint`}
             value={enterPref()}
             onChange={(event) => {
               const next = event.currentTarget.value as EnterBehavior
@@ -95,13 +103,17 @@ export function AppearanceSection() {
               {(option) => <option value={option.value}>{option.label()}</option>}
             </For>
           </select>
-          <small class="field-hint">{m.settings_grid_enter_hint()}</small>
-        </label>
+          <small id={`${id}-enter-hint`} class="field-hint">{m.settings_grid_enter_hint()}</small>
+        </div>
 
         {/* Display-only: the wire format and the inline date editor stay ISO. */}
-        <label class="field">
-          <span>{m.settings_dateformat()}</span>
+        <div class="field">
+          <span>
+            <label for={`${id}-dateformat`}>{m.settings_dateformat()}</label>
+          </span>
           <select
+            id={`${id}-dateformat`}
+            aria-describedby={`${id}-dateformat-preview`}
             value={dfMode()}
             onChange={(event) => { setDfMode(event.currentTarget.value as DateFormatMode); commitDateFormat() }}
           >
@@ -116,23 +128,28 @@ export function AppearanceSection() {
               maxLength={32}
               value={dfPattern()}
               aria-label={m.settings_dateformat_pattern()}
+              aria-describedby={`${id}-dateformat-pattern-hint ${id}-dateformat-preview`}
               aria-invalid={dfInvalid() ? 'true' : undefined}
               onInput={(event) => { setDfPattern(event.currentTarget.value); commitDateFormat() }}
             />
-            <small class="field-hint">{m.settings_dateformat_pattern_hint()}</small>
+            <small id={`${id}-dateformat-pattern-hint`} class="field-hint">{m.settings_dateformat_pattern_hint()}</small>
           </Show>
-          <small class="field-hint" aria-live="polite">
+          <small id={`${id}-dateformat-preview`} class="field-hint" aria-live="polite">
             <Show when={!dfInvalid()} fallback={m.settings_dateformat_invalid()}>
               {m.settings_dateformat_preview()}: {dfPreview()}
             </Show>
           </small>
-        </label>
+        </div>
 
         {/* Typography preferences apply instantly to <html> (ADR-014).
             Headings keep the brand display face. */}
-        <label class="field">
-          <span>{m.settings_font()}</span>
+        <div class="field">
+          <span>
+            <label for={`${id}-font`}>{m.settings_font()}</label>
+          </span>
           <select
+            id={`${id}-font`}
+            aria-describedby={`${id}-font-hint`}
             value={fontFamily()}
             onChange={(event) => {
               const next = event.currentTarget.value as FontFamily
@@ -144,8 +161,8 @@ export function AppearanceSection() {
               {(option) => <option value={option.value}>{option.label()}</option>}
             </For>
           </select>
-          <small class="field-hint">{m.settings_font_hint()}</small>
-        </label>
+          <small id={`${id}-font-hint`} class="field-hint">{m.settings_font_hint()}</small>
+        </div>
 
         <label class="field">
           <span>{m.settings_fontsize()}</span>
@@ -165,9 +182,13 @@ export function AppearanceSection() {
 
         {/* Switches the header between the top bar and a left/right sidebar
             without a reload. */}
-        <label class="field">
-          <span>{m.settings_layout()}</span>
+        <div class="field">
+          <span>
+            <label for={`${id}-layout`}>{m.settings_layout()}</label>
+          </span>
           <select
+            id={`${id}-layout`}
+            aria-describedby={`${id}-layout-hint`}
             value={navLayout()}
             onChange={(event) => {
               const next = event.currentTarget.value as NavLayout
@@ -179,8 +200,8 @@ export function AppearanceSection() {
               {(option) => <option value={option.value}>{option.label()}</option>}
             </For>
           </select>
-          <small class="field-hint">{m.settings_layout_hint()}</small>
-        </label>
+          <small id={`${id}-layout-hint`} class="field-hint">{m.settings_layout_hint()}</small>
+        </div>
       </fieldset>
     </div>
   )

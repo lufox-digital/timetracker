@@ -91,4 +91,23 @@ describe('PersonioOptIn', () => {
       window.APP_CONFIG!.personioConfigured = previous
     }
   })
+
+  // A hint inside the wrapping <label> would join the checkbox's name; the box is
+  // named by its label alone and described by whichever hint shows (#1091).
+  it.each([
+    [true, 'Exports your recorded working hours to Personio as daily attendances.'],
+    [false, 'Available once an administrator has configured the Personio connection.'],
+  ])('names the checkbox by its label alone and describes it with its hint (configured: %s)', (configured, hint) => {
+    const previous = window.APP_CONFIG!.personioConfigured
+    window.APP_CONFIG!.personioConfigured = configured
+    try {
+      render(() => <PersonioOptIn />)
+
+      const checkbox = screen.getByRole('checkbox')
+      expect(checkbox).toHaveAccessibleName('Send my working hours to Personio')
+      expect(checkbox).toHaveAccessibleDescription(hint)
+    } finally {
+      window.APP_CONFIG!.personioConfigured = previous
+    }
+  })
 })
