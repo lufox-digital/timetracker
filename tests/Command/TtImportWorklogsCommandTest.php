@@ -95,6 +95,19 @@ final class TtImportWorklogsCommandTest extends TestCase
         self::assertStringContainsString('5', $tester->getDisplay());
     }
 
+    public function testPartialRunExitsZeroLikeTheOtherSyncCommands(): void
+    {
+        // Item errors are reported per item; only a FAILED run fails the command,
+        // as in tt:sync-worklogs and the Personio commands (#1095).
+        $partialRun = $this->completedRun()->setStatus(SyncRunStatus::PARTIAL)->setCounters(['errors' => 1]);
+        $tester = $this->commandTester(self::createStub(User::class), self::createStub(TicketSystem::class), $this->importService($partialRun));
+
+        $exitCode = $tester->execute(['username' => 'po', 'ticket-system' => '1', '--default-activity' => '1']);
+
+        self::assertSame(0, $exitCode);
+        self::assertStringContainsString('partial', $tester->getDisplay());
+    }
+
     public function testMissingDefaultActivityFails(): void
     {
         $tester = $this->commandTester(

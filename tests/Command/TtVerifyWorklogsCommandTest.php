@@ -93,6 +93,19 @@ final class TtVerifyWorklogsCommandTest extends TestCase
         self::assertStringContainsString('Ticket system not found', $tester->getDisplay());
     }
 
+    public function testPartialRunExitsZeroLikeTheOtherSyncCommands(): void
+    {
+        // Item errors are reported per item; only a FAILED run fails the command,
+        // as in tt:sync-worklogs and the Personio commands (#1095).
+        $partialRun = $this->completedRun()->setStatus(SyncRunStatus::PARTIAL)->setCounters(['errors' => 1]);
+        $tester = $this->commandTester(self::createStub(User::class), self::createStub(TicketSystem::class), $partialRun);
+
+        $exitCode = $tester->execute(['username' => 'jdoe', 'ticket-system' => '1']);
+
+        self::assertSame(0, $exitCode);
+        self::assertStringContainsString('partial', $tester->getDisplay());
+    }
+
     public function testFailedRunExitsNonZero(): void
     {
         $failedRun = $this->completedRun()->setStatus(SyncRunStatus::FAILED);

@@ -92,6 +92,8 @@ The incremental cursor (see §5) re-reads a small overlap window (~5 min) to avo
 
 Implementation note (Phase 4a): HTTP-triggered runs execute inline and are bounded by date range / cursor delta; `SyncRun.continuation` remains reserved for future chunked execution.
 
+Amendment (#1095): with no chunked execution, `status: partial` was never set, and a run that finished with item errors reported `completed`. `partial` now means "the run went to its end, but `counters.errors` > 0": some items failed and are listed as `error` items. It does not ask the caller to re-invoke; a re-run simply re-reads the window. Chunked execution, if it lands, needs its own status for "continue me".
+
 ### 5. Jira I/O: refactored read stack, one lease-checked write path
 
 Reads go through the refactored stack (`JiraHttpClientService` / `JiraWorkLogService`), which gets container-wired (the ADR-003 token-encryption blocker is stale; confirm during implementation). Three read methods:

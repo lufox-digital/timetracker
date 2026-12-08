@@ -15,6 +15,7 @@ namespace App\Enum;
 enum SyncRunStatus: string
 {
     case RUNNING = 'running';
+    /** The run went to its end with item errors (counters.errors > 0, #1095). */
     case PARTIAL = 'partial';
     case COMPLETED = 'completed';
     case FAILED = 'failed';

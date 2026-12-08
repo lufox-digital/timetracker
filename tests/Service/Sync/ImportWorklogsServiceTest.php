@@ -518,7 +518,7 @@ final class ImportWorklogsServiceTest extends TestCase
 
         $syncRun = $this->import();
 
-        self::assertSame(SyncRunStatus::COMPLETED, $syncRun->getStatus());
+        self::assertSame(SyncRunStatus::PARTIAL, $syncRun->getStatus());
         self::assertSame(1, $syncRun->getCounters()['errors'] ?? 0);
         self::assertSame(1, $syncRun->getCounters()['created'] ?? 0);
     }

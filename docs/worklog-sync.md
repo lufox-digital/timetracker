@@ -77,7 +77,7 @@ Without `--from`/`--to` the window is a **rolling 30 days** (`--from` = 30 days 
 docker compose exec app php bin/console tt:sync-worklogs 1
 ```
 
-Options: `--from=Y-m-d`, `--to=Y-m-d`, `--dry-run`. There is no `--since` and no `--user` — the cron always runs the opt-in users plus PO coverage. The command exits non-zero when any run FAILED, and prints a note (and exits 0) when nobody opted in and no PO opted into sync-all for this ticket system.
+Options: `--from=Y-m-d`, `--to=Y-m-d`, `--dry-run`. There is no `--since` and no `--user` — the cron always runs the opt-in users plus PO coverage. The command exits non-zero when any run FAILED (a `partial` run, one with item errors, does not fail it), and prints a note (and exits 0) when nobody opted in and no PO opted into sync-all for this ticket system.
 
 ## Keep it fresh with cron
 
@@ -95,7 +95,11 @@ Each target's issue-key search reads pages of up to 500 issues and stops after 1
 
 ## What gets parked, and where to see it
 
-True conflicts are never auto-resolved — they are parked for a human. Every run is persisted as a `sync_run` row with counters, and noteworthy outcomes become `sync_run_item` rows; the command prints both at the end of each run. Parked kinds:
+True conflicts are never auto-resolved — they are parked for a human. Every run is persisted as a `sync_run` row with counters, and noteworthy outcomes become `sync_run_item` rows; the command prints both at the end of each run.
+
+Each run ends in one status: `completed` (every item went through), `partial` (the run went to its end, but `counters.errors` > 0: some items failed and are listed as `error` items), or `failed` (the run itself aborted, e.g. on a token error; nothing after the abort was processed). `running` is only seen while a run is in progress. The UI shows a `partial` run as a warning with its error count, never as a success.
+
+Parked kinds:
 
 | Item kind | Meaning |
 |---|---|
@@ -115,7 +119,7 @@ Inspect parked items via the command output, the [UI](#ui), the [API & MCP surfa
 The same engine is driven from the SolidJS UI:
 
 - **Settings → Jira worklog sync** (self-service): the opt-in toggles above — *Sync my Jira worklogs* per connected ticket system, plus *Sync all worklogs I can access* for project owners.
-- **Settings → Jira-Zeiten importieren** (self-service): any user imports their own Jira worklogs for a date range with an optional default activity — a dry-run **Preview** first, then **Execute**. Scoped to the signed-in user.
+- **Settings → Jira-Zeiten importieren** (self-service): any user imports their own Jira worklogs for a date range with an optional default activity — a dry-run **Preview** first, then **Execute**. Scoped to the signed-in user. A preview or import that finished with item errors shows a warning naming their count; the preview still offers **Execute**, so one unreadable issue does not block the rest.
 - **Administration → Worklog sync** (`/ui/admin/worklog-sync`, ROLE_ADMIN): trigger `verify` / `import` / `sync` runs (for a single named target on `sync`), browse the run history with per-run counters and items, and resolve parked conflicts side by side (keep local or keep remote).
 - **Administration → Ticket systems**: set the per-ticket-system **default import activity** that auto-import uses.
 

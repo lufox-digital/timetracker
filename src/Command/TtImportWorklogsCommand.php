@@ -94,6 +94,8 @@ class TtImportWorklogsCommand extends Command
 
         $this->syncRunConsoleRenderer->render($symfonyStyle, $syncRun, 'Import');
 
-        return SyncRunStatus::COMPLETED === $syncRun->getStatus() ? Command::SUCCESS : 1;
+        // Only a FAILED run fails the command; a PARTIAL run reports its item errors
+        // above, as tt:sync-worklogs does.
+        return SyncRunStatus::FAILED === $syncRun->getStatus() ? 1 : Command::SUCCESS;
     }
 }

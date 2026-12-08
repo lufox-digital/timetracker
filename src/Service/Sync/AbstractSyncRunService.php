@@ -37,6 +37,10 @@ abstract class AbstractSyncRunService
     /**
      * Persists the run, executes $body, finalizes status and timestamps, flushes.
      *
+     * A body that returns ends the run COMPLETED, or PARTIAL when it counted item
+     * errors (`counters.errors` > 0): the run finished, but not every item made it
+     * (#1095). A body that throws ends it FAILED.
+     *
      * @param callable(): void $body
      */
     protected function executeRun(SyncRun $syncRun, callable $body): SyncRun
@@ -47,7 +51,7 @@ abstract class AbstractSyncRunService
 
         try {
             $body();
-            $syncRun->setStatus(SyncRunStatus::COMPLETED);
+            $syncRun->setStatus(($syncRun->getCounters()['errors'] ?? 0) > 0 ? SyncRunStatus::PARTIAL : SyncRunStatus::COMPLETED);
         } catch (Throwable $throwable) {
             $failure = $throwable;
             $syncRun->setStatus(SyncRunStatus::FAILED);

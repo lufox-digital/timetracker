@@ -48,6 +48,35 @@ final class AbstractSyncRunServiceTest extends TestCase
         self::assertNotNull($syncRun->getFinishedAt());
     }
 
+    public function testBodyThatCountedItemErrorsEndsPartial(): void
+    {
+        $this->entityManager->method('isOpen')->willReturn(true);
+        $this->entityManager->expects(self::once())->method('flush');
+
+        $syncRun = new SyncRun();
+        $this->service->run($syncRun, static function () use ($syncRun): void {
+            $syncRun->incrementCounter('created');
+            $syncRun->incrementCounter('errors');
+        });
+
+        // The run finished, but not every item made it: it is no success (#1095).
+        self::assertSame(SyncRunStatus::PARTIAL, $syncRun->getStatus());
+        self::assertNotNull($syncRun->getFinishedAt());
+    }
+
+    public function testBodyWithoutItemErrorsCompletesWhateverElseItCounted(): void
+    {
+        $this->entityManager->method('isOpen')->willReturn(true);
+        $this->entityManager->expects(self::once())->method('flush');
+
+        $syncRun = new SyncRun()->setCounters(['created' => 3, 'conflicts' => 1, 'errors' => 0]);
+        $this->service->run($syncRun, static function (): void {
+            // a body that counts nothing: only the counters set before the run decide
+        });
+
+        self::assertSame(SyncRunStatus::COMPLETED, $syncRun->getStatus());
+    }
+
     public function testFailingBodyIsRecordedAsErrorItemAndTheRunStillFlushes(): void
     {
         $this->entityManager->method('isOpen')->willReturn(true);
