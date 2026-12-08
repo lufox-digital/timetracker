@@ -164,7 +164,7 @@ describe('Auswertung', () => {
     const { getByRole, unmount } = renderPage()
     await waitFor(() => expect(getByRole('rowheader', { name: 'ACME' })).toBeInTheDocument())
 
-    // The format hint inside the <label> stays out of the name (#1091).
+    // The format hint is the description, not part of the name (#1091).
     expect(getByRole('textbox', { name: label })).toHaveAccessibleDescription(dateFormatPlaceholder())
     // jsdom leaves a button inside the <label> out of the name; Chromium adds its
     // aria-label ("From Open calendar"), so the calendar trigger must sit outside.

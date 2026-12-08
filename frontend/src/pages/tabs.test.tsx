@@ -120,7 +120,7 @@ describe('Bulk entry form', () => {
     getJson.mockResolvedValue([])
     const { getByRole, unmount } = renderPage('/bulk', () => <BulkEntryForm />)
 
-    // The format hint inside the <label> stays out of the name (#1091).
+    // The format hint is the description, not part of the name (#1091).
     expect(getByRole('textbox', { name: label })).toHaveAccessibleDescription(dateFormatPlaceholder())
     // jsdom leaves a button inside the <label> out of the name; Chromium adds its
     // aria-label ("Start date Open calendar"), so the calendar trigger must sit outside.

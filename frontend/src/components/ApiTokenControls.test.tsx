@@ -66,7 +66,7 @@ describe('ApiTokenControls', () => {
     render(() => <ApiTokenControls />)
     await waitFor(() => screen.getByLabelText('entries:read'))
 
-    // The format hint inside the <label> stays out of the name (#1091).
+    // The format hint is the description, not part of the name (#1091).
     expect(screen.getByRole('textbox', { name: 'Expires (optional)' })).toHaveAccessibleDescription(dateFormatPlaceholder())
     // jsdom leaves a button inside the <label> out of the name; Chromium adds its
     // aria-label ("Expires (optional) Open calendar"), so the trigger must sit outside.
