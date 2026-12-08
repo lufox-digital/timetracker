@@ -257,6 +257,10 @@ class JiraCloudApiService extends JiraOAuthApiService
      * `nextPageToken` cursor of `search/jql` (#1083). A page may hold fewer
      * issues than `maxResults`; only `isLast` or a missing token ends it.
      *
+     * $validateQuery is accepted for the signature only: Cloud `search/jql`
+     * has no such field and rejects fields outside its schema, so the body
+     * never carries it.
+     *
      * @param array<int, string> $fields
      *
      * @throws JiraApiException when the search repeats a cursor or does not end within MAX_SEARCH_PAGES pages
@@ -264,7 +268,7 @@ class JiraCloudApiService extends JiraOAuthApiService
      * @return list<object>
      */
     #[Override]
-    public function searchAllIssues(string $jql, array $fields, int $pageSize = 100): array
+    public function searchAllIssues(string $jql, array $fields, int $pageSize = 100, bool $validateQuery = true): array
     {
         $body = [
             'jql' => $jql,
@@ -281,6 +285,9 @@ class JiraCloudApiService extends JiraOAuthApiService
                 throw new JiraApiException('Jira Cloud returned a search page without issues.');
             }
 
+            // `warnings` is not read on purpose: the export takes the issues
+            // Jira returned. The epic child search (epicChildPages()) treats
+            // warnings as an incomplete answer.
             foreach ($response->issues as $issue) {
                 if (is_object($issue)) {
                     $issues[] = $issue;
@@ -330,6 +337,8 @@ class JiraCloudApiService extends JiraOAuthApiService
 
             $response = $this->post(self::SEARCH_ENDPOINT, $body);
 
+            // A page without `issues` must not read as "no issue has a worklog" (see the base class).
+            $this->requirePageIssues($response);
             foreach ($this->extractIssueKeys($response) as $key) {
                 $keys[] = $key;
             }

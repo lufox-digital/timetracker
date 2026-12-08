@@ -40,11 +40,10 @@ class ExportService
 {
     /**
      * Ticket keys per `key in (...)` search, and the page size of that search.
-     * No limit on the length of a JQL list sent to the REST search is
-     * documented. Jira Cloud rejects more than 1000 values in a JQL fragment a
-     * Forge JQL function returns (developer.atlassian.com/platform/forge/working-around-jql-1000-limit),
-     * and Jira Server/DC stops a query above `jira.search.maxclauses`, 65000
-     * clauses by default (JRASERVER-69930); 500 keys stay below both.
+     * Jira Server 9.12.3 answered `maxResults` 5000 with 1000 issues (its
+     * `jira.search.views.default.max`), so a 500-key chunk fits one Server
+     * page; Jira Cloud rejects `maxResults` above 5000 (#1083). The chunk size
+     * is a precaution: no limit on the length of a JQL key list was measured.
      */
     private const int TICKET_SEARCH_CHUNK_SIZE = 500;
 
@@ -283,16 +282,8 @@ class ExportService
             $jiraApi = $this->jiraOAuthApiFactory->create($user, $ticketSystemData['ticketSystem']);
             $tickets = array_unique($ticketSystemData['tickets']);
 
-            try {
-                $ticketData = $this->fetchTicketData($jiraApi, $tickets, $fields);
-                $this->applyTicketData($ticketSystemData['entries'], $ticketData, $includeBillable, $includeTicketTitle);
-            } catch (Exception $exception) {
-                $this->logger->warning('Export: could not enrich entries with Jira ticket data', [
-                    'exception' => $exception,
-                ]);
-
-                continue;
-            }
+            $ticketData = $this->fetchTicketData($jiraApi, $ticketSystemData['ticketSystem'], $tickets, $fields);
+            $this->applyTicketData($ticketSystemData['entries'], $ticketData, $includeBillable, $includeTicketTitle);
         }
 
         return $entries;
@@ -347,24 +338,41 @@ class ExportService
 
     /**
      * Searches Jira for the given tickets and maps ticket key to its fields object.
+     * A chunk whose search fails is logged and skipped; its tickets keep no
+     * Jira data, the other chunks keep theirs.
      *
      * @param array<int, string> $tickets
      * @param array<int, string> $fields
      *
-     * @throws Exception
-     *
      * @return array<int|string, mixed>
      */
-    private function fetchTicketData(JiraOAuthApiService $jiraOAuthApiService, array $tickets, array $fields): array
+    private function fetchTicketData(JiraOAuthApiService $jiraOAuthApiService, TicketSystem $ticketSystem, array $tickets, array $fields): array
     {
         $ticketData = [];
 
         // One search per chunk of keys, each read page by page: Jira Cloud
         // answers maxResults above 5000 with 400 and Jira Server caps a page (#1083).
-        foreach (array_chunk($tickets, self::TICKET_SEARCH_CHUNK_SIZE) as $chunk) {
+        $chunks = array_chunk($tickets, self::TICKET_SEARCH_CHUNK_SIZE);
+        foreach ($chunks as $index => $chunk) {
             $jql = sprintf('key in (%s)', implode(',', $chunk));
 
-            foreach ($jiraOAuthApiService->searchAllIssues($jql, $fields, self::TICKET_SEARCH_CHUNK_SIZE) as $issue) {
+            try {
+                // validateQuery false: Jira Server answers a key list naming a
+                // missing issue with 400 unless told to ignore unknown keys.
+                $issues = $jiraOAuthApiService->searchAllIssues($jql, $fields, self::TICKET_SEARCH_CHUNK_SIZE, false);
+            } catch (Exception $exception) {
+                $this->logger->warning('Export: could not read the Jira data of one ticket chunk', [
+                    'ticketSystemId' => $ticketSystem->getId(),
+                    'chunk' => $index + 1,
+                    'chunks' => count($chunks),
+                    'firstTicket' => $chunk[0],
+                    'exception' => $exception,
+                ]);
+
+                continue;
+            }
+
+            foreach ($issues as $issue) {
                 if (property_exists($issue, 'key') && property_exists($issue, 'fields')) {
                     $key = $issue->key;
                     if (is_string($key) || is_int($key)) {

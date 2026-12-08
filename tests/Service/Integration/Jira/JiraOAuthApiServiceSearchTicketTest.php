@@ -54,6 +54,46 @@ final class JiraOAuthApiServiceSearchTicketTest extends TestCase
         );
     }
 
+    /**
+     * Only a caller that asks for it (the export) sends `"validateQuery": false`,
+     * so Jira Server ignores unknown keys instead of answering 400; every other
+     * search keeps Jira's strict validation.
+     */
+    public function testSearchAllIssuesSendsValidateQueryFalseOnlyWhenAsked(): void
+    {
+        $service = $this->recordingService((object) ['startAt' => 0, 'total' => 0, 'issues' => []]);
+
+        $service->searchAllIssues('key in (ABC-1)', ['summary'], 500, false);
+        self::assertSame(
+            '{"jql":"key in (ABC-1)","fields":["summary"],"maxResults":500,"startAt":0,"validateQuery":false}',
+            json_encode($service->lastPostData, JSON_THROW_ON_ERROR),
+        );
+
+        $service->searchAllIssues('key in (ABC-1)', ['summary'], 500);
+        self::assertSame(
+            '{"jql":"key in (ABC-1)","fields":["summary"],"maxResults":500,"startAt":0}',
+            json_encode($service->lastPostData, JSON_THROW_ON_ERROR),
+        );
+    }
+
+    public function testSearchAllIssuesRejectsAPageWithoutIssues(): void
+    {
+        $service = $this->recordingService((object) ['startAt' => 0, 'total' => 0]);
+
+        $this->expectException(JiraApiException::class);
+        $this->expectExceptionMessageIsOrContains('search page without issues');
+        $service->searchAllIssues('key in (ABC-1)', ['summary']);
+    }
+
+    public function testWorklogIssueKeySearchRejectsAPageWithoutIssues(): void
+    {
+        $service = $this->recordingService((object) ['startAt' => 0, 'total' => 0]);
+
+        $this->expectException(JiraApiException::class);
+        $this->expectExceptionMessageIsOrContains('search page without issues');
+        $service->searchIssueKeysWithWorklogs('worklogAuthor = currentUser()');
+    }
+
     public function testWorklogIssueKeySearchReadsPastAPageTheServerCapped(): void
     {
         // Asks for 500 per page; the server answers 100 at a time with total 250.
@@ -141,9 +181,14 @@ final class JiraOAuthApiServiceSearchTicketTest extends TestCase
     /**
      * @return JiraOAuthApiService&object{lastPostUrl: string, lastPostData: array<string, mixed>}
      */
-    private function recordingService(): JiraOAuthApiService
+    private function recordingService(object $response = new stdClass()): JiraOAuthApiService
     {
-        return new class(self::createStub(User::class), self::createStub(TicketSystem::class), self::createStub(ManagerRegistry::class), self::createStub(RouterInterface::class), $this->createTokenEncryptionService()) extends JiraOAuthApiService {
+        return new class(self::createStub(User::class), self::createStub(TicketSystem::class), self::createStub(ManagerRegistry::class), self::createStub(RouterInterface::class), $this->createTokenEncryptionService(), $response) extends JiraOAuthApiService {
+            public function __construct(User $user, TicketSystem $ticketSystem, ManagerRegistry $managerRegistry, RouterInterface $router, TokenEncryptionService $tokenEncryptionService, private readonly object $response)
+            {
+                parent::__construct($user, $ticketSystem, $managerRegistry, $router, $tokenEncryptionService);
+            }
+
             public string $lastPostUrl = '';
 
             /** @var array<string, mixed> */
@@ -157,7 +202,7 @@ final class JiraOAuthApiServiceSearchTicketTest extends TestCase
                 $this->lastPostUrl = $url;
                 $this->lastPostData = $data;
 
-                return new stdClass();
+                return $this->response;
             }
         };
     }

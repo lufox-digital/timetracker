@@ -625,16 +625,36 @@ class JiraOAuthApiService
      */
     public function searchTicket(string $jql, array $fields, int $limit = 1, int $startAt = 0): mixed
     {
-        return $this->post(
-            'search/',
-            [
-                'jql' => $jql,
-                // A list, or json_encode() writes an object and Jira answers 400 (#1048).
-                'fields' => array_values($fields),
-                'maxResults' => $limit,
-                'startAt' => $startAt,
-            ],
-        );
+        return $this->searchPage($jql, $fields, $limit, $startAt, true);
+    }
+
+    /**
+     * One page of `POST search/`. With $validateQuery false the body carries
+     * `"validateQuery": false` (a JSON boolean; the string "warn" is rejected by
+     * the request schema): Jira Server then answers a `key in (...)` list that
+     * names a missing issue with the issues that exist instead of 400
+     * "An issue with key ... does not exist" (measured on Jira Server 9.12.3).
+     *
+     * @param array<int, string> $fields
+     *
+     * @throws JiraApiException
+     * @throws JiraApiInvalidResourceException
+     * @throws JsonException                   when a response body is not JSON
+     */
+    protected function searchPage(string $jql, array $fields, int $limit, int $startAt, bool $validateQuery): mixed
+    {
+        $body = [
+            'jql' => $jql,
+            // A list, or json_encode() writes an object and Jira answers 400 (#1048).
+            'fields' => array_values($fields),
+            'maxResults' => $limit,
+            'startAt' => $startAt,
+        ];
+        if (!$validateQuery) {
+            $body['validateQuery'] = false;
+        }
+
+        return $this->post('search/', $body);
     }
 
     /**
@@ -644,31 +664,34 @@ class JiraOAuthApiService
      * `maxResults` asks for, so a page shorter than $pageSize is the
      * last one only when the response carries no `total` (#1083).
      *
+     * $validateQuery false lets Jira Server ignore keys of missing issues in
+     * the JQL (see searchPage()); only the export asks for it, every other
+     * search keeps Jira's strict validation.
+     *
      * @param array<int, string> $fields
      *
-     * @throws JiraApiException                when the search does not end within MAX_SEARCH_PAGES pages
+     * @throws JiraApiException                when a page carries no `issues` list, or the search does not end within MAX_SEARCH_PAGES pages
      * @throws JiraApiInvalidResourceException
      * @throws JsonException                   when a response body is not JSON
      *
      * @return list<object>
      */
-    public function searchAllIssues(string $jql, array $fields, int $pageSize = 100): array
+    public function searchAllIssues(string $jql, array $fields, int $pageSize = 100, bool $validateQuery = true): array
     {
         $issues = [];
         $startAt = 0;
 
         for ($page = 0; $page < self::MAX_SEARCH_PAGES; ++$page) {
-            $response = $this->searchTicket($jql, $fields, $pageSize, $startAt);
+            $response = $this->searchPage($jql, $fields, $pageSize, $startAt, $validateQuery);
 
-            $pageCount = $this->issueCount($response);
-            if (is_object($response) && isset($response->issues) && is_array($response->issues)) {
-                foreach ($response->issues as $issue) {
-                    if (is_object($issue)) {
-                        $issues[] = $issue;
-                    }
+            $pageIssues = $this->requirePageIssues($response);
+            foreach ($pageIssues as $issue) {
+                if (is_object($issue)) {
+                    $issues[] = $issue;
                 }
             }
 
+            $pageCount = count($pageIssues);
             $startAt += $pageCount;
             if ($this->isLastOffsetPage($pageCount, $pageSize, $startAt, $this->extractTotal($response))) {
                 return $issues;
@@ -789,7 +812,10 @@ class JiraOAuthApiService
         for ($page = 0;; ++$page) {
             $response = $this->searchTicket($jql, ['key'], $limit, $startAt);
 
-            $pageCount = $this->issueCount($response);
+            // A page without `issues` must not read as "no issue has a worklog":
+            // RemoteWorklogReader reads a worklog missing from the result as
+            // deleted in Jira.
+            $pageCount = count($this->requirePageIssues($response));
             foreach ($this->extractIssueKeys($response) as $key) {
                 $keys[] = $key;
             }
@@ -830,13 +856,20 @@ class JiraOAuthApiService
     }
 
     /**
-     * Number of issues on a search page (independent of key validity) — drives short-page detection.
+     * The `issues` list of a search page. A response without one is no
+     * search result, and reading it as an empty last page would hide that.
+     *
+     * @throws JiraApiException when the page carries no `issues` list
+     *
+     * @return array<mixed>
      */
-    protected function issueCount(mixed $response): int
+    protected function requirePageIssues(mixed $response): array
     {
-        return is_object($response) && isset($response->issues) && is_array($response->issues)
-            ? count($response->issues)
-            : 0;
+        if (!is_object($response) || !isset($response->issues) || !is_array($response->issues)) {
+            throw new JiraApiException('Jira returned a search page without issues.');
+        }
+
+        return $response->issues;
     }
 
     /**

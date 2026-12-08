@@ -1048,7 +1048,7 @@ Date,Start,End,Duration,Customer,Project,Activity,Description,Ticket
 - `project`: Project ID filter
 - `customer`: Customer ID filter
 - `billable`: Billable filter (0/1)
-- `tickettitles`: Include ticket titles (0/1). The titles, and with `billable` the billable label, are read from Jira for every ticket of the export: one search per 500 tickets, each read page by page
+- `tickettitles`: Include ticket titles (0/1). The titles, and with `billable` the billable label, are read from Jira in one search per 500 tickets, each read page by page. A search that fails leaves only its own tickets without title and label; on Jira Server, ticket keys that do not exist in Jira are ignored
 
 **Response (200 OK)**: Excel/CSV file with administrative data
 

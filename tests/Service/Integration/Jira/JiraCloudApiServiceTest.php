@@ -600,6 +600,17 @@ final class JiraCloudApiServiceTest extends TestCase
         $this->createService()->searchAllIssues('key in (ABC-1,ABC-2)', ['summary']);
     }
 
+    public function testSearchIssueKeysWithWorklogsRejectsAPageWithoutIssues(): void
+    {
+        $this->givenStoredTokens('access-1', 'refresh-1', '+1 hour');
+        $this->ticketSystem->setCloudId('cloud-id-9');
+        $this->restResponsePages = ['{"isLast":true}'];
+
+        $this->expectException(JiraApiException::class);
+        $this->expectExceptionMessageIsOrContains('search page without issues');
+        $this->createService()->searchIssueKeysWithWorklogs('worklogDate >= "2026-06-01"');
+    }
+
     public function testSearchTicketUsesCloudJqlEndpoint(): void
     {
         $this->givenStoredTokens('access-1', 'refresh-1', '+1 hour');
@@ -697,6 +708,14 @@ final class JiraCloudApiServiceTest extends TestCase
                 ];
                 $service->searchAllIssues('key in (ABC-1,ABC-2)', ['labels', 'summary'], 1);
                 break;
+            case 'paged ticket search without query validation':
+                // The export's call: Jira Cloud has no validateQuery field.
+                $this->restResponsePages = [
+                    '{"issues":[{"key":"ABC-1","fields":{"summary":"One"}}],"isLast":false,"nextPageToken":"p2"}',
+                    '{"issues":[{"key":"ABC-2","fields":{"summary":"Two"}}],"isLast":true}',
+                ];
+                $service->searchAllIssues('key in (ABC-1,ABC-2)', ['labels', 'summary'], 1, false);
+                break;
             case 'worklog issue keys':
                 $this->restResponsePages = [
                     '{"issues":[{"key":"K1"}],"isLast":false,"nextPageToken":"p2"}',
@@ -722,7 +741,8 @@ final class JiraCloudApiServiceTest extends TestCase
         yield 'epic children, both pages' => ['epic children', 2];
         yield 'ticket search (export, mirror lookup)' => ['ticket search', 1];
         yield 'ticket search with a non-list field array' => ['ticket search with a non-list field array', 1];
-        yield 'paged ticket search (export), both pages' => ['paged ticket search', 2];
+        yield 'paged ticket search (epic children), both pages' => ['paged ticket search', 2];
+        yield 'paged ticket search without query validation (export), both pages' => ['paged ticket search without query validation', 2];
         yield 'worklog issue keys, both pages' => ['worklog issue keys', 2];
     }
 
