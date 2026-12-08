@@ -122,7 +122,8 @@ Under *Settings → Synchronization → Jira connection*, click **Connect Jira**
 (or **Reconnect Jira**) for the ticket system. TimeTracker uses a per-user
 OAuth token per ticket system; the link takes you to Jira's *authorize* page.
 Approve there and Jira returns you to TimeTracker — the token is stored
-(encrypted) and your most recent entries are synced. When Jira refuses your
+(encrypted) and your oldest entry with a ticket that is not yet in Jira is
+transferred; the others follow when you next save them. When Jira refuses your
 token while you save an entry, the Worklog shows the same link in a notice.
 
 ### Why isn't my time showing up in Jira?

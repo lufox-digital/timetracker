@@ -1255,7 +1255,10 @@ class EntryRepository extends ServiceEntityRepository
     }
 
     /**
-     * Finds entries by user and ticket system for synchronization.
+     * Finds the user's entries on the ticket system that still need a worklog
+     * push, oldest first (#1097). Pending means the sync flag is false or NULL:
+     * an entry edited after its push keeps its worklog id while the flag is
+     * reset, so the worklog id alone does not mark an entry as synced.
      *
      * @return list<Entry>
      */
@@ -1274,12 +1277,14 @@ class EntryRepository extends ServiceEntityRepository
             ->andWhere('e.internalJiraTicketOriginalKey IS NULL OR e.internalJiraTicketOriginalKey = :emptyString')
             // ADR-025 §7: agent walltime is never booked as a worklog.
             ->andWhere('e.source = :humanSource')
+            ->andWhere('e.syncedToTicketsystem = false OR e.syncedToTicketsystem IS NULL')
             ->setParameter('userId', $userId)
             ->setParameter('ticketSystemId', $ticketSystemId)
             ->setParameter('emptyString', '')
             ->setParameter('humanSource', EntrySource::HUMAN->value)
-            ->orderBy('e.day', 'DESC')
-            ->addOrderBy('e.start', 'DESC')
+            ->orderBy('e.day', 'ASC')
+            ->addOrderBy('e.start', 'ASC')
+            ->addOrderBy('e.id', 'ASC')
             ->setMaxResults($limit);
         $this->excludeSeparateInternalJiraTickets($queryBuilder, $ticketSystemId);
         $result = $queryBuilder->getQuery()->getResult();

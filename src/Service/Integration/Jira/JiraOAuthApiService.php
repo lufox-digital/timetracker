@@ -350,8 +350,9 @@ class JiraOAuthApiService
     }
 
     /**
-     * Updates Jira work log entries to a set number of user entries and the set ticket system
-     * (entries ordered by date, time desc).
+     * Pushes up to $entryLimit of the user's pending entries on the set ticket system
+     * as Jira work logs, oldest first. Pending: not yet synced, or edited since
+     * the last push (EntryRepository::findByUserAndTicketSystemToSync()).
      */
     public function updateEntriesJiraWorkLogsLimited(?int $entryLimit = null): void
     {
