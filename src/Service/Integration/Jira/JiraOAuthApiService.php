@@ -638,6 +638,60 @@ class JiraOAuthApiService
     }
 
     /**
+     * Every issue a JQL search matches, read page by page over `startAt`.
+     *
+     * Jira Server/DC caps a page at its `jira.search.views.default.max`
+     * whatever `maxResults` asks for, so a page shorter than $pageSize is the
+     * last one only when the response carries no `total` (#1083).
+     *
+     * @param array<int, string> $fields
+     *
+     * @throws JiraApiException                when the search does not end within MAX_SEARCH_PAGES pages
+     * @throws JiraApiInvalidResourceException
+     * @throws JsonException                   when a response body is not JSON
+     *
+     * @return list<object>
+     */
+    public function searchAllIssues(string $jql, array $fields, int $pageSize = 100): array
+    {
+        $issues = [];
+        $startAt = 0;
+
+        for ($page = 0; $page < self::MAX_SEARCH_PAGES; ++$page) {
+            $response = $this->searchTicket($jql, $fields, $pageSize, $startAt);
+
+            $pageCount = $this->issueCount($response);
+            if (is_object($response) && isset($response->issues) && is_array($response->issues)) {
+                foreach ($response->issues as $issue) {
+                    if (is_object($issue)) {
+                        $issues[] = $issue;
+                    }
+                }
+            }
+
+            $startAt += $pageCount;
+            if ($this->isLastOffsetPage($pageCount, $pageSize, $startAt, $this->extractTotal($response))) {
+                return $issues;
+            }
+        }
+
+        throw new JiraApiException(sprintf('Jira search exceeded the page limit of %d pages: %s', self::MAX_SEARCH_PAGES, $jql));
+    }
+
+    /**
+     * Whether an offset search has read its last page: the known `total` is
+     * reached, or, without a `total`, the page came back short or empty.
+     */
+    private function isLastOffsetPage(int $pageCount, int $pageSize, int $startAt, ?int $total): bool
+    {
+        if (0 === $pageCount) {
+            return true;
+        }
+
+        return null === $total ? $pageCount < $pageSize : $startAt >= $total;
+    }
+
+    /**
      * Checks existence of a ticket in Jira.
      *
      * @throws JiraApiException

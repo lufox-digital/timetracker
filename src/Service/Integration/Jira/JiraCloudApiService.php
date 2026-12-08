@@ -253,6 +253,56 @@ class JiraCloudApiService extends JiraOAuthApiService
     }
 
     /**
+     * Every issue a JQL search matches, read page by page over the
+     * `nextPageToken` cursor of `search/jql` (#1083). A page may hold fewer
+     * issues than `maxResults`; only `isLast` or a missing token ends it.
+     *
+     * @param array<int, string> $fields
+     *
+     * @throws JiraApiException when the search repeats a cursor or does not end within MAX_SEARCH_PAGES pages
+     *
+     * @return list<object>
+     */
+    #[Override]
+    public function searchAllIssues(string $jql, array $fields, int $pageSize = 100): array
+    {
+        $body = [
+            'jql' => $jql,
+            // A list, or json_encode() writes an object and Jira answers 400 (#1048).
+            'fields' => array_values($fields),
+            'maxResults' => $pageSize,
+        ];
+        $issues = [];
+        $seen = [];
+
+        for ($page = 0; $page < self::MAX_SEARCH_PAGES; ++$page) {
+            $response = $this->post(self::SEARCH_ENDPOINT, $body);
+            if (!is_array($response->issues ?? null)) {
+                throw new JiraApiException('Jira Cloud returned a search page without issues.');
+            }
+
+            foreach ($response->issues as $issue) {
+                if (is_object($issue)) {
+                    $issues[] = $issue;
+                }
+            }
+
+            $cursor = $this->nextCursor($response);
+            if (null === $cursor) {
+                return $issues;
+            }
+            if (isset($seen[$cursor])) {
+                throw new JiraApiException('Jira Cloud repeated a search cursor.');
+            }
+
+            $seen[$cursor] = true;
+            $body['nextPageToken'] = $cursor;
+        }
+
+        throw new JiraApiException(sprintf('Jira Cloud search exceeded the page limit of %d pages.', self::MAX_SEARCH_PAGES));
+    }
+
+    /**
      * Cloud `search/jql` is cursor-based, not offset-based: it rejects
      * `startAt`, never returns `total`, and paginates via
      * `nextPageToken`/`isLast`. The `startAt` loop of the base class would

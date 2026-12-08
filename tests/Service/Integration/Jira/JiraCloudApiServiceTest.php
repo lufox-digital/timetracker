@@ -573,6 +573,33 @@ final class JiraCloudApiServiceTest extends TestCase
         $this->createService()->getSubtickets('ABC-1');
     }
 
+    public function testSearchAllIssuesAbortsAtPageLimit(): void
+    {
+        $this->givenStoredTokens('access-1', 'refresh-1', '+1 hour');
+        $this->ticketSystem->setCloudId('cloud-id-9');
+        foreach (range(1, 100) as $page) {
+            $this->restResponsePages[] = sprintf('{"issues":[],"nextPageToken":"p%d"}', $page);
+        }
+
+        $this->expectException(JiraApiException::class);
+        $this->expectExceptionMessageIsOrContains('page limit');
+        $this->createService()->searchAllIssues('key in (ABC-1)', ['summary']);
+    }
+
+    public function testSearchAllIssuesAbortsOnARepeatedCursor(): void
+    {
+        $this->givenStoredTokens('access-1', 'refresh-1', '+1 hour');
+        $this->ticketSystem->setCloudId('cloud-id-9');
+        $this->restResponsePages = [
+            '{"issues":[{"key":"ABC-1","fields":{}}],"isLast":false,"nextPageToken":"p2"}',
+            '{"issues":[{"key":"ABC-2","fields":{}}],"isLast":false,"nextPageToken":"p2"}',
+        ];
+
+        $this->expectException(JiraApiException::class);
+        $this->expectExceptionMessageIsOrContains('repeated a search cursor');
+        $this->createService()->searchAllIssues('key in (ABC-1,ABC-2)', ['summary']);
+    }
+
     public function testSearchTicketUsesCloudJqlEndpoint(): void
     {
         $this->givenStoredTokens('access-1', 'refresh-1', '+1 hour');
@@ -663,6 +690,13 @@ final class JiraCloudApiServiceTest extends TestCase
                 $this->restResponseBody = '{"issues":[]}';
                 $service->searchTicket('key in (ABC-1)', [1 => 'labels', 3 => 'summary'], 1);
                 break;
+            case 'paged ticket search':
+                $this->restResponsePages = [
+                    '{"issues":[{"key":"ABC-1","fields":{"summary":"One"}}],"isLast":false,"nextPageToken":"p2"}',
+                    '{"issues":[{"key":"ABC-2","fields":{"summary":"Two"}}],"isLast":true}',
+                ];
+                $service->searchAllIssues('key in (ABC-1,ABC-2)', ['labels', 'summary'], 1);
+                break;
             case 'worklog issue keys':
                 $this->restResponsePages = [
                     '{"issues":[{"key":"K1"}],"isLast":false,"nextPageToken":"p2"}',
@@ -688,6 +722,7 @@ final class JiraCloudApiServiceTest extends TestCase
         yield 'epic children, both pages' => ['epic children', 2];
         yield 'ticket search (export, mirror lookup)' => ['ticket search', 1];
         yield 'ticket search with a non-list field array' => ['ticket search with a non-list field array', 1];
+        yield 'paged ticket search (export), both pages' => ['paged ticket search', 2];
         yield 'worklog issue keys, both pages' => ['worklog issue keys', 2];
     }
 

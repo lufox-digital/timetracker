@@ -277,7 +277,9 @@ workbook for controlling/invoicing:
    month is preselected.
 3. Optionally **limit the export to billable entries** (only offered when the
    instance enables the billable field via `APP_SHOW_BILLABLE_FIELD_IN_EXPORT`)
-   and/or **insert ticket titles** fetched from the ticket system.
+   and/or **insert ticket titles** fetched from the ticket system. The titles
+   and billable labels are read for every ticket in the export, however many
+   there are. If Jira cannot be reached, the file is written without them.
 4. **Export** downloads the file.
 
 The workbook is based on a template and includes a per-user statistics sheet
