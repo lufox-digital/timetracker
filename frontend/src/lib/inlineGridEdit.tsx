@@ -10,7 +10,7 @@ import type { FieldDef, FormValues, OptionLookup } from '../admin/types'
 import { DatePopover } from '../components/DatePopover'
 import { isRealIsoDate, type DateFormatPref } from './dateFormat'
 import { dateGhost, parseDateInput } from './dateInput'
-import { parseDecimal } from './decimal'
+import { parseNumberField } from './decimal'
 import { isoDate } from './format'
 import { getEnterBehavior } from './gridEditPref'
 import type { ActivateKey, GridMoveHandle } from './gridNavigation'
@@ -130,7 +130,7 @@ export function InlineEditor(props: {
     if (props.field.type === 'number') {
       // A point or a German decimal comma (#1075); empty is 0. Not a number:
       // null, which finish() refuses to commit.
-      return raw.trim() === '' ? 0 : parseDecimal(raw)
+      return parseNumberField(raw)
     }
     if (props.field.type === 'select' && props.field.stringValue !== true) {
       return Number(raw)

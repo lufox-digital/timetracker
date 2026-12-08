@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from 'vitest'
 
-import { parseDecimal } from './decimal'
+import { parseDecimal, parseNumberField } from './decimal'
 
 describe('parseDecimal', () => {
   it.each([
@@ -25,5 +25,17 @@ describe('parseDecimal', () => {
 
   it.each(['', '  ', '7h', '7,5,1', '1.000,5', 'abc', '7 5', ',', '1e3'])('rejects %j', (raw) => {
     expect(parseDecimal(raw)).toBeNull()
+  })
+})
+
+describe('parseNumberField', () => {
+  // An emptied number field means 0; anything else reads as parseDecimal does.
+  it.each([
+    ['', 0],
+    ['  ', 0],
+    ['7,5', 7.5],
+    ['7h', null],
+  ])('reads %j as %s', (raw, expected) => {
+    expect(parseNumberField(raw)).toBe(expected)
   })
 })

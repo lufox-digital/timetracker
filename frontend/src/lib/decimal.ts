@@ -21,3 +21,11 @@ export function parseDecimal(raw: string): number | null {
 
   return Number(trimmed.replace(',', '.'))
 }
+
+/**
+ * Reads a number field: empty means 0, anything else as parseDecimal, so text
+ * that is not a number is null.
+ */
+export function parseNumberField(raw: string): number | null {
+  return raw.trim() === '' ? 0 : parseDecimal(raw)
+}
