@@ -68,7 +68,9 @@ class UniqueCustomerNameValidator extends ConstraintValidator
                 ->setParameter('id', $customerId);
         }
 
-        $existingCustomer = $queryBuilder->getQuery()->getOneOrNullResult();
+        // customers.name has no unique index: legacy duplicates can make several
+        // rows match, and getOneOrNullResult() would throw on them (a 500).
+        $existingCustomer = $queryBuilder->setMaxResults(1)->getQuery()->getOneOrNullResult();
 
         if (null !== $existingCustomer) {
             $this->context->buildViolation($constraint->message)

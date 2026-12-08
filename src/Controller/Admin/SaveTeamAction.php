@@ -60,7 +60,12 @@ final class SaveTeamAction extends BaseController
             $team = new Team();
         }
 
-        $sameNamedTeam = $objectRepository->findOneByName($name);
+        // teams.name has no unique index, so legacy duplicates exist. Like
+        // UniqueTeamNameValidator, check only a new or changed name: findOneByName()
+        // may return the OTHER record of a duplicate pair, and an unchanged name
+        // would then be rejected as a duplicate of itself (#1074).
+        $nameUnchanged = 0 !== $id && $team->getName() === $name;
+        $sameNamedTeam = $nameUnchanged ? null : $objectRepository->findOneByName($name);
         if ($sameNamedTeam instanceof Team && $team->getId() !== $sameNamedTeam->getId()) {
             $response = new Response($this->translate('The team name provided already exists.'));
             $response->setStatusCode(\Symfony\Component\HttpFoundation\Response::HTTP_NOT_ACCEPTABLE);

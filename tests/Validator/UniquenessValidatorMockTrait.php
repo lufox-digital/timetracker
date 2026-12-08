@@ -40,6 +40,7 @@ trait UniquenessValidatorMockTrait
         $queryBuilder->method('where')->willReturnSelf();
         $queryBuilder->method('setParameter')->willReturnSelf();
         $queryBuilder->method('andWhere')->willReturnSelf();
+        $queryBuilder->method('setMaxResults')->willReturnSelf();
         $queryBuilder->method('getQuery')->willReturn($query);
 
         $repository = self::createStub(EntityRepository::class);
