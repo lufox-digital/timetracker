@@ -18,7 +18,7 @@ import { gridNav, type GridMoveHandle } from '../lib/gridNavigation'
 import { chipValues, createInlineGridEdit, fieldSelectOptions, InlineEditor, INLINE_OVERLAY_TYPES, INLINE_TYPES } from '../lib/inlineGridEdit'
 import { ChipSelect } from '../lib/chipSelect'
 import { registerCommands } from '../lib/commandPalette'
-import { deriveProjectForTicket } from '../lib/projectDerivation'
+import { deriveProjectForTicket, linkCustomerAndProject } from '../lib/projectDerivation'
 import { getTrackingDays, setTrackingDays } from '../lib/trackingDaysPref'
 import { getWorklogView, setWorklogView, type WorklogView } from '../lib/worklogViewPref'
 import { getWorklogSort, setWorklogSort, WORKLOG_SORTS, type WorklogSort } from '../lib/worklogSortPref'
@@ -943,9 +943,10 @@ export default function Tracking() {
     return lastOfDay !== undefined ? (str(lastOfDay.end) || nowHi()) : nowHi()
   }
 
-  // On commit: ticket → derive project/customer; customer change → clear a now-
-  // mismatched project; start/end → normalize a terse time (1300 → 13:00) so the
-  // cell shows the fixed value immediately, not on the next refetch.
+  // On commit: ticket → derive project/customer; project → set its customer;
+  // customer change → clear a now-mismatched project (#1084); start/end →
+  // normalize a terse time (1300 → 13:00) so the cell shows the fixed value
+  // immediately, not on the next refetch.
   function handleCommit(id: number, colKey: string, value: unknown): void {
     if (colKey === 'ticket') {
       const project = deriveProjectForTicket(str(value), projects.data ?? [])
@@ -955,10 +956,14 @@ export default function Tracking() {
           editor.setDraftField(id, 'customer', project.customer)
         }
       }
-    } else if (colKey === 'customer') {
-      const current = (projects.data ?? []).find((project) => project.id === num(editor.draftValue(id, 'project')))
-      if (current !== undefined && current.customer !== num(value)) {
-        editor.setDraftField(id, 'project', 0)
+    } else if (colKey === 'customer' || colKey === 'project') {
+      const linked = linkCustomerAndProject(
+        colKey,
+        { customer: num(editor.draftValue(id, 'customer')), project: num(editor.draftValue(id, 'project')) },
+        projects.data ?? [],
+      )
+      for (const [field, linkedValue] of Object.entries(linked)) {
+        editor.setDraftField(id, field, linkedValue)
       }
     } else if (colKey === 'start' || colKey === 'end') {
       const parsed = parseTime(str(value))

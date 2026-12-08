@@ -6,6 +6,7 @@
 import { TicketSystemFormBody } from '../components/TicketSystemForm'
 import { num, str } from '../lib/coerce'
 import { formatUserDate } from '../lib/dateFormat'
+import { linkCustomerAndProject } from '../lib/projectDerivation'
 import { m } from '../paraglide/messages.js'
 import { ticketSystemPayload, validateTicketSystem } from './ticketSystemForm'
 import type { EntityDescriptor, OptionLookup, OptionSource } from './types'
@@ -325,6 +326,9 @@ export function adminEntities(): EntityDescriptor[] {
       toForm: (row) => row === null
         ? { id: 0, name: '', customer: 0, project: 0, activity: 0, description: '' }
         : { id: num(row.id), name: str(row.name), customer: num(row.customer), project: num(row.project), activity: num(row.activity), description: str(row.description) },
+      // A preset's project belongs to its customer, as an entry's does (#1084).
+      linkFields: (changed, value, options) =>
+        linkCustomerAndProject(changed, { customer: num(value('customer')), project: num(value('project')) }, options('projects')),
       toPayload: (v) => ({ ...v }),
     },
     {

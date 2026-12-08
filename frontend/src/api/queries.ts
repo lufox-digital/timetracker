@@ -80,6 +80,9 @@ export interface NamedOption {
   /** Bookable flag where the source carries one (e.g. customers); undefined means
    *  "always bookable" (sources with no active concept). Drives the active-only picker. */
   active?: boolean
+  /** The owning customer's id where the source carries one (projects), so a form
+   *  can keep a customer/project pair consistent (#1084). */
+  customer?: number
 }
 
 // Reference dropdown sources (customers/projects/users/teams/presets/ticket
@@ -99,7 +102,7 @@ export function optionSourceKey(entity: string): readonly [string] {
   return [`all-${entity}`] as const
 }
 
-type OptionRow = Record<string, { id: number; name?: string; username?: string; active?: boolean | number | string }>
+type OptionRow = Record<string, { id: number; name?: string; username?: string; active?: boolean | number | string; customer?: number | string | null }>
 
 // The backend serializes `active` via a PHP (bool) cast → JSON true/false, but be
 // defensive about drivers/serializers that emit 1/0 or "1"/"0": treat only the
@@ -124,7 +127,12 @@ function optionSourceQuery(
       records
         .map((record) => record?.[rowKey])
         .filter((inner): inner is NonNullable<typeof inner> => inner != null)
-        .map((inner) => ({ id: inner.id, label: String(inner[nameField] ?? ''), active: inner.active === undefined ? undefined : coerceActive(inner.active) })),
+        .map((inner) => ({
+          id: inner.id,
+          label: String(inner[nameField] ?? ''),
+          active: inner.active === undefined ? undefined : coerceActive(inner.active),
+          ...(inner.customer === undefined || inner.customer === null ? {} : { customer: Number(inner.customer) }),
+        })),
     staleTime: REFERENCE_STALE_TIME,
   })
 }

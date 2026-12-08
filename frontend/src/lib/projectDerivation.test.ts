@@ -4,7 +4,7 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import { deriveProjectForTicket, type DerivableProject } from './projectDerivation'
+import { deriveProjectForTicket, type DerivableProject, linkCustomerAndProject } from './projectDerivation'
 
 const project = (id: number, active: boolean, jiraId: string, extra: Partial<DerivableProject> = {}): DerivableProject => ({
   id,
@@ -96,5 +96,45 @@ describe('deriveProjectForTicket', () => {
   it('returns undefined for an empty ticket or no match', () => {
     expect(deriveProjectForTicket('   ', dhl())).toBeUndefined()
     expect(deriveProjectForTicket('NOPE-1', dhl())).toBeUndefined()
+  })
+})
+
+// #1084: the customer and project of an entry (or a preset) belong together.
+describe('linkCustomerAndProject', () => {
+  const owned = [{ id: 9, customer: 7 }, { id: 10, customer: 8 }, { id: 11, customer: 0 }, { id: 12 }]
+
+  it('picking a project sets its customer when none is chosen', () => {
+    expect(linkCustomerAndProject('project', { customer: 0, project: 9 }, owned)).toEqual({ customer: 7 })
+  })
+
+  it('picking a project replaces a customer it does not belong to', () => {
+    expect(linkCustomerAndProject('project', { customer: 8, project: 9 }, owned)).toEqual({ customer: 7 })
+  })
+
+  it('picking a project of the chosen customer changes nothing', () => {
+    expect(linkCustomerAndProject('project', { customer: 7, project: 9 }, owned)).toEqual({})
+  })
+
+  it('a project whose customer is unknown leaves the customer alone', () => {
+    expect(linkCustomerAndProject('project', { customer: 0, project: 99 }, owned)).toEqual({})
+    expect(linkCustomerAndProject('project', { customer: 8, project: 11 }, owned)).toEqual({})
+    expect(linkCustomerAndProject('project', { customer: 8, project: 12 }, owned)).toEqual({})
+  })
+
+  it('changing the customer clears a project of another customer', () => {
+    expect(linkCustomerAndProject('customer', { customer: 8, project: 9 }, owned)).toEqual({ project: 0 })
+  })
+
+  it('changing the customer keeps a project that belongs to it', () => {
+    expect(linkCustomerAndProject('customer', { customer: 7, project: 9 }, owned)).toEqual({})
+  })
+
+  it('changing the customer keeps a project whose customer is unknown', () => {
+    expect(linkCustomerAndProject('customer', { customer: 8, project: 12 }, owned)).toEqual({})
+    expect(linkCustomerAndProject('customer', { customer: 8, project: 0 }, owned)).toEqual({})
+  })
+
+  it('any other field changes nothing', () => {
+    expect(linkCustomerAndProject('activity', { customer: 0, project: 9 }, owned)).toEqual({})
   })
 })

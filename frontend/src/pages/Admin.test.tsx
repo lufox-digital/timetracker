@@ -103,6 +103,102 @@ describe('Admin', () => {
     unmount()
   })
 
+  // #1084: a preset's customer and project belong together, as an entry's do.
+  function mockPresets(preset: Record<string, unknown>) {
+    mockEndpoints()
+    const base = getJson.getMockImplementation()!
+    getJson.mockImplementation((path: string) =>
+      path === '/getAllPresets' ? Promise.resolve([{ preset }]) : base(path),
+    )
+  }
+
+  it('picking a preset\'s project in the grid sets its customer (#1084)', async () => {
+    mockPresets({ id: 3, name: 'Standup', customer: 0, project: 0, activity: 5, description: '' })
+    postJson.mockResolvedValue({})
+    const { container, getByRole, unmount } = renderAdmin('/admin/presets')
+    await waitFor(() => expect(getByRole('gridcell', { name: 'Standup' })).toBeInTheDocument())
+    await waitFor(() => expect(getByRole('gridcell', { name: 'Dev' })).toBeInTheDocument())
+
+    const projectCell = container.querySelector<HTMLElement>('td[data-col-key="project"]')!
+    projectCell.focus()
+    fireEvent.keyDown(projectCell, { key: 'Enter' })
+    fireEvent.click(await screen.findByRole('option', { name: 'Site' }))
+
+    await waitFor(() =>
+      expect(postJson).toHaveBeenCalledWith('/preset/save', expect.objectContaining({ id: 3, customer: 1, project: 4 })),
+    )
+
+    unmount()
+  })
+
+  it('changing a preset\'s customer in the grid clears a project of another customer (#1084)', async () => {
+    mockPresets({ id: 3, name: 'Standup', customer: 1, project: 4, activity: 5, description: '' })
+    getJson.mockImplementation(((base) => (path: string) =>
+      path === '/getAllCustomers'
+        ? Promise.resolve([
+          { customer: { id: 1, name: 'ACME', active: true, global: false, teams: [] } },
+          { customer: { id: 2, name: 'Globex', active: true, global: false, teams: [] } },
+        ])
+        : base(path))(getJson.getMockImplementation()!))
+    const { container, getByRole, unmount } = renderAdmin('/admin/presets')
+    await waitFor(() => expect(getByRole('gridcell', { name: 'Site' })).toBeInTheDocument())
+
+    const customerCell = container.querySelector<HTMLElement>('td[data-col-key="customer"]')!
+    customerCell.focus()
+    fireEvent.keyDown(customerCell, { key: 'Enter' })
+    fireEvent.click(await screen.findByRole('option', { name: 'Globex' }))
+
+    await waitFor(() => expect(container.querySelector('td[data-col-key="customer"]')?.textContent).toContain('Globex'))
+    expect(container.querySelector('td[data-col-key="project"]')?.textContent).toBe('')
+    expect(postJson).not.toHaveBeenCalledWith('/preset/save', expect.anything())
+
+    unmount()
+  })
+
+  it('picking a preset\'s project in the dialog sets its customer (#1084)', async () => {
+    mockPresets({ id: 3, name: 'Standup', customer: 0, project: 0, activity: 5, description: '' })
+    const { getByRole, unmount } = renderAdmin('/admin/presets')
+    await waitFor(() => expect(getByRole('gridcell', { name: 'Standup' })).toBeInTheDocument())
+
+    fireEvent.click(getByRole('button', { name: 'Add' }))
+    const dialog = await screen.findByRole('dialog')
+    const project = within(dialog).getByRole('combobox', { name: /Project/ }) as HTMLSelectElement
+    const customer = within(dialog).getByRole('combobox', { name: /Customer/ }) as HTMLSelectElement
+    await waitFor(() => expect(within(project).getByRole('option', { name: 'Site' })).toBeInTheDocument())
+
+    fireEvent.input(project, { target: { value: '4' } })
+
+    await waitFor(() => expect(customer.value).toBe('1'))
+
+    unmount()
+  })
+
+  it('changing a preset\'s customer in the dialog clears a project of another customer (#1084)', async () => {
+    mockPresets({ id: 3, name: 'Standup', customer: 1, project: 4, activity: 5, description: '' })
+    getJson.mockImplementation(((base) => (path: string) =>
+      path === '/getAllCustomers'
+        ? Promise.resolve([
+          { customer: { id: 1, name: 'ACME', active: true, global: false, teams: [] } },
+          { customer: { id: 2, name: 'Globex', active: true, global: false, teams: [] } },
+        ])
+        : base(path))(getJson.getMockImplementation()!))
+    const { getByRole, unmount } = renderAdmin('/admin/presets')
+    await waitFor(() => expect(getByRole('gridcell', { name: 'Standup' })).toBeInTheDocument())
+
+    fireEvent.click(getByRole('button', { name: 'Edit: Standup' }))
+    const dialog = await screen.findByRole('dialog')
+    const project = within(dialog).getByRole('combobox', { name: /Project/ }) as HTMLSelectElement
+    const customer = within(dialog).getByRole('combobox', { name: /Customer/ }) as HTMLSelectElement
+    await waitFor(() => expect(within(customer).getByRole('option', { name: 'Globex' })).toBeInTheDocument())
+    await waitFor(() => expect(project.value).toBe('4'))
+
+    fireEvent.input(customer, { target: { value: '2' } })
+
+    await waitFor(() => expect(project.value).toBe('0'))
+
+    unmount()
+  })
+
   it('deep-links to an entity via the URL segment (/admin/users)', async () => {
     mockEndpoints()
     const { getByRole, unmount } = renderAdmin('/admin/users')

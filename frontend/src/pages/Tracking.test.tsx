@@ -1060,6 +1060,72 @@ describe('Tracking (Worklog grid)', () => {
     unmount()
   })
 
+  it('picking a project sets its customer (#1084)', async () => {
+    mockTracking({
+      entries: [{ entry: { ...DEFAULT_ENTRY, customer: 0, project: 0, class: 0 } }],
+      customers: [{ customer: { id: 7, name: 'ACME' } }],
+      projects: [{ project: { id: 9, name: 'Apollo', customer: 7 } }],
+      activities: [{ activity: { id: 5, name: 'Dev' } }],
+    })
+    postJson.mockResolvedValue({})
+    const { getByRole, container, unmount } = renderTracking()
+    await waitFor(() => expect(getByRole('gridcell', { name: 'Work' })).toBeInTheDocument())
+
+    editCell(container, 'project')
+    fireEvent.click(await screen.findByRole('option', { name: 'Apollo' }))
+
+    await waitFor(() => expect(container.querySelector('td[data-col-key="customer"]')?.textContent).toBe('ACME'))
+    await waitFor(() =>
+      expect(postJson).toHaveBeenCalledWith('/tracking/save', expect.objectContaining({ project: 9, customer: 7 })),
+    )
+
+    unmount()
+  })
+
+  it('changing the customer clears a project of another customer (#1084)', async () => {
+    mockTracking({
+      entries: [{ entry: { ...DEFAULT_ENTRY, customer: 1, project: 4, class: 0 } }],
+      customers: [{ customer: { id: 1, name: 'ACME' } }, { customer: { id: 2, name: 'Globex' } }],
+      projects: [{ project: { id: 4, name: 'Site', customer: 1 } }],
+      activities: [{ activity: { id: 5, name: 'Dev' } }],
+    })
+    const { getByRole, container, unmount } = renderTracking()
+    await waitFor(() => expect(getByRole('gridcell', { name: 'Site' })).toBeInTheDocument())
+
+    editCell(container, 'customer')
+    fireEvent.click(await screen.findByRole('option', { name: 'Globex' }))
+
+    await waitFor(() => expect(container.querySelector('td[data-col-key="customer"]')?.textContent).toBe('Globex'))
+    expect(container.querySelector('td[data-col-key="project"]')?.textContent).toBe('')
+
+    unmount()
+  })
+
+  it('picking a project in the grouped view sets its customer (#1084)', async () => {
+    localStorage.setItem('tt-worklog-view', 'grouped')
+    mockTracking({
+      entries: [{ entry: { ...DEFAULT_ENTRY, customer: 0, project: 0, class: 0 } }],
+      customers: [{ customer: { id: 7, name: 'ACME' } }],
+      projects: [{ project: { id: 9, name: 'Apollo', customer: 7 } }],
+      activities: [{ activity: { id: 5, name: 'Dev' } }],
+    })
+    postJson.mockResolvedValue({})
+    const { container, unmount } = renderTracking()
+    await waitFor(() => expect(container.querySelector('tbody.worklog-day')).not.toBeNull())
+
+    const parts = (): HTMLElement[] => [...container.querySelectorAll<HTMLElement>('td[data-col-key="context"] .worklog-part')]
+    const projectPart = parts().find((part) => part.textContent === 'Project')
+    fireEvent.dblClick(projectPart!)
+    fireEvent.click(await screen.findByRole('option', { name: 'Apollo' }))
+
+    await waitFor(() => expect(parts().map((part) => part.textContent)).toContain('ACME'))
+    await waitFor(() =>
+      expect(postJson).toHaveBeenCalledWith('/tracking/save', expect.objectContaining({ project: 9, customer: 7 })),
+    )
+
+    unmount()
+  })
+
   it('derives the project from a ticket whose prefix is one of several in jiraId (#453)', async () => {
     // jiraId is a comma-separated prefix list; an external ticket like DHLSUP-…
     // must still resolve the project (an exact jiraId === prefix match missed it,

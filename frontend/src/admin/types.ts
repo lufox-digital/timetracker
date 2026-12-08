@@ -103,6 +103,13 @@ export interface EntityDescriptor {
    * `fields` still drive the inline grid editing.
    */
   formBody?: (props: EntityFormBodyProps) => JSX.Element
+  /**
+   * Optional link between fields that belong together: called after a field
+   * changes, in the dialog and in an inline grid cell alike, with a reader for
+   * the record's current values. Returns the other fields to set (Presets: a
+   * picked project sets its customer, #1084).
+   */
+  linkFields?: (changed: string, value: (name: string) => FormValues[string] | undefined, options: OptionLookup) => Partial<FormValues>
   /** Optional client-side checks run before the dialog saves; field name → message. */
   validate?: (values: FormValues, initial: FormValues) => Record<string, string>
   /** Wider dialog, for a form laid out as label | control | help rows. */
