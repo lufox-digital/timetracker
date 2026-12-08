@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace App\Dto;
 
 use App\Entity\User;
+use App\Validator\Constraints\MinLengthUnlessUnchanged;
 use App\Validator\Constraints\UniqueUserAbbr;
 use App\Validator\Constraints\UniqueUsername;
 use App\Validator\Constraints\ValidUserAbbr;
@@ -32,7 +33,7 @@ final readonly class UserSaveDto
     public function __construct(
         public int $id = 0,
         #[Assert\NotBlank(message: 'Please provide a valid user name with at least 3 letters.')]
-        #[Assert\Length(min: 3, minMessage: 'Please provide a valid user name with at least 3 letters.')]
+        #[MinLengthUnlessUnchanged(entity: User::class, message: 'Please provide a valid user name with at least 3 letters.', field: 'username')]
         #[UniqueUsername]
         public string $username = '',
         #[ValidUserAbbr]
