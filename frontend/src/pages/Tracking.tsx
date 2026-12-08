@@ -9,7 +9,7 @@ import { Portal } from 'solid-js/web'
 
 import { apiErrorMessage, getJson, postForm, postJson, ValidationError } from '../api/client'
 import { activitiesQuery, ENTRIES_KEY, trackingCustomersQuery, trackingEntriesQuery, trackingProjectsQuery, trackingTicketSystemsQuery, upsertSavedEntry, type EntrySummaryResponse, type NamedOption, type JiraAuthorizationNotice as JiraNotice, type SavedEntryResult, type SummaryScope, type TrackingEntry } from '../api/queries'
-import { appConfig, canBulkEnter } from '../config'
+import { appConfig, canBulkEnter, hasRole } from '../config'
 import type { FieldDef, OptionLookup, OptionSource } from '../admin/types'
 import { num, str } from '../lib/coerce'
 import { dateFormat, formatUserDate } from '../lib/dateFormat'
@@ -584,7 +584,9 @@ export default function Tracking() {
   const customers = useQuery(trackingCustomersQuery)
   const projects = useQuery(trackingProjectsQuery)
   const activities = useQuery(activitiesQuery)
-  const ticketSystems = useQuery(trackingTicketSystemsQuery)
+  // /getTicketSystems is ROLE_ADMIN and no open endpoint carries the ticket URL
+  // pattern, so a non-admin's tickets stay plain text (#1073).
+  const ticketSystems = useQuery(() => ({ ...trackingTicketSystemsQuery(), enabled: hasRole('ROLE_ADMIN') }))
   const [summary, setSummary] = createSignal<SummaryScope[] | null>(null)
   const [bulkOpen, setBulkOpen] = createSignal(false)
   // Confirmation dialog for a destructive delete (replaces window.confirm).

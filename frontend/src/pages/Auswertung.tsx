@@ -19,14 +19,16 @@ import {
   projectsQuery,
   teamsQuery,
   timeSeriesQuery,
+  trackingCustomersQuery,
   usersQuery,
+  visibleUsersQuery,
 } from '../api/queries'
 import { DateField } from '../components/DateField'
 import { EffortChart, type EffortRow } from '../components/EffortChart'
 import { EntrySourceBadge } from '../components/EntrySourceBadge'
 import { OptionSelect } from '../components/OptionSelect'
 import { QueryBoundary } from '../components/QueryBoundary'
-import { appConfig } from '../config'
+import { appConfig, hasRole } from '../config'
 import { formatUserDate } from '../lib/dateFormat'
 import { isoDate } from '../lib/format'
 import { dmyToIso } from '../lib/timeParse'
@@ -141,10 +143,15 @@ export default function Auswertung() {
   const [filters, setFilters] = createSignal(defaultFilters(config.userId))
   const [applied, setApplied] = createSignal(defaultFilters(config.userId))
 
-  const customers = useQuery(customersQuery)
+  // The customer, team and user catalogues are ROLE_ADMIN endpoints. A non-admin
+  // takes customers and users from the endpoints open to every user, which are
+  // already scoped to what they may see, and gets no team filter: no team list
+  // is open to them (#1073).
+  const isAdmin = hasRole('ROLE_ADMIN')
+  const customers = useQuery(isAdmin ? customersQuery : trackingCustomersQuery)
   const projects = useQuery(projectsQuery)
-  const teams = useQuery(teamsQuery)
-  const users = useQuery(usersQuery)
+  const teams = useQuery(() => ({ ...teamsQuery(), enabled: isAdmin }))
+  const users = useQuery(isAdmin ? usersQuery : visibleUsersQuery)
   const activities = useQuery(activitiesQuery)
 
   const timeSeries = useQuery(() => timeSeriesQuery(applied()))
@@ -251,7 +258,9 @@ export default function Auswertung() {
         <div class="filter-grid">
           <OptionSelect label={m.auswertung_customer()} value={filters().customer} onInput={(v) => set('customer', v)} options={customers.data} allLabel={m.auswertung_all()} />
           <OptionSelect label={m.auswertung_project()} value={filters().project} onInput={(v) => set('project', v)} options={projects.data} allLabel={m.auswertung_all()} />
-          <OptionSelect label={m.auswertung_team()} value={filters().team} onInput={(v) => set('team', v)} options={teams.data} allLabel={m.auswertung_all()} />
+          <Show when={isAdmin}>
+            <OptionSelect label={m.auswertung_team()} value={filters().team} onInput={(v) => set('team', v)} options={teams.data} allLabel={m.auswertung_all()} />
+          </Show>
           <OptionSelect label={m.auswertung_user()} value={filters().user} onInput={(v) => set('user', v)} options={users.data} allLabel={m.auswertung_all()} />
           <OptionSelect label={m.auswertung_activity()} value={filters().activity} onInput={(v) => set('activity', v)} options={activities.data} allLabel={m.auswertung_all()} />
           <label class="field">

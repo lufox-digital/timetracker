@@ -168,3 +168,54 @@ describe('Auswertung', () => {
     unmount()
   })
 })
+
+// #1073: a developer (ROLE_USER only) may not read the admin catalogues. The
+// page must take its filter options from the endpoints open to every user and
+// never request an admin-only one; a 403 there, or the 302 a remembered session
+// gets, used to break the page.
+describe('Auswertung for a non-admin (#1073)', () => {
+  const ADMIN_ONLY = ['/getAllCustomers', '/getAllTeams', '/getAllUsers']
+  const adminRoles = window.APP_CONFIG!.roles
+
+  afterEach(() => {
+    window.APP_CONFIG!.roles = adminRoles
+  })
+
+  it('loads the evaluation from user-scoped endpoints and never calls an admin-only one', async () => {
+    window.APP_CONFIG!.roles = ['ROLE_USER']
+    mockEndpoints()
+    const base = getJson.getMockImplementation()!
+    getJson.mockImplementation((path: string, ...rest: unknown[]) => {
+      if (ADMIN_ONLY.includes(path)) return Promise.reject(new Error('403 Forbidden'))
+      if (path === '/getCustomers') return Promise.resolve([{ customer: { id: 1, name: 'ACME', active: true } }])
+      if (path === '/getUsers') return Promise.resolve([{ user: { id: 1, username: 'unittest' } }])
+
+      return base(path, ...rest)
+    })
+    const { getByRole, queryByRole, unmount } = renderPage()
+
+    await waitFor(() => expect(getByRole('rowheader', { name: 'ACME' })).toBeInTheDocument())
+    expect(getJson).toHaveBeenCalledWith('/getCustomers')
+    expect(getJson).toHaveBeenCalledWith('/getUsers')
+    const requested = getJson.mock.calls.map((call) => call[0])
+    for (const path of ADMIN_ONLY) {
+      expect(requested).not.toContain(path)
+    }
+    // No team catalogue is open to a non-admin, so the team filter is not offered.
+    expect(queryByRole('combobox', { name: 'Team' })).toBeNull()
+
+    unmount()
+  })
+
+  it('keeps the admin catalogues and the team filter for an admin', async () => {
+    mockEndpoints()
+    const { getByRole, unmount } = renderPage()
+
+    await waitFor(() => expect(getByRole('rowheader', { name: 'ACME' })).toBeInTheDocument())
+    expect(getByRole('combobox', { name: 'Team' })).toBeInTheDocument()
+    const requested = getJson.mock.calls.map((call) => call[0])
+    expect(requested).toEqual(expect.arrayContaining(ADMIN_ONLY))
+
+    unmount()
+  })
+})
