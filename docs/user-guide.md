@@ -137,7 +137,10 @@ browser.
   that doesn't belong to it; picking a project sets its customer. A global
   project is listed under every customer and keeps the customer you chose; it
   stays when you change or clear the customer, and it sets its own customer
-  only when you pick it while none is chosen.
+  only when you pick it while none is chosen. The server refuses an entry or a
+  preset whose project belongs to another customer; a global project fits
+  every customer. An existing entry that keeps its customer and project still
+  saves.
 - **Suggested times:** with *Suggest time* enabled (Settings), a new entry's
   start continues from your last end time of the day (the first entry of a day
   starts at the current time), and its end pre-fills to the current time — but

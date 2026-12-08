@@ -82,6 +82,7 @@
 "Validation failed": "Проверка не пройдена"
 "Entry is already owned by a different user.": "Запись уже принадлежит другому пользователю."
 "Project is no longer active.": "Проект больше не активен."
+"Project \"%project%\" does not belong to customer \"%customer%\".": "Проект \"%project%\" не относится к клиенту \"%customer%\"."
 "Could not save the entry. Please try again.": "Не удалось сохранить запись. Попробуйте ещё раз."
 "Given customer does not exist.": "Указанный клиент не существует."
 "Given project does not exist.": "Указанный проект не существует."

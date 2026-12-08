@@ -103,6 +103,7 @@ A static OpenAPI 3.0 specification ships at `public/api.yml` (title "Time Tracke
 - Start time must be before end time
 - Ticket format: alphanumeric with hyphens/underscores
 - All referenced entities must exist and be active
+- The project must be global or belong to the given customer, otherwise `422` with a message naming both. An existing entry that keeps its stored customer and project is not checked, so it stays editable
 
 **Response (200 OK)**:
 ```json
@@ -127,6 +128,7 @@ A static OpenAPI 3.0 specification ships at `public/api.yml` (title "Time Tracke
 **Errors**:
 - `400 Bad Request`: Invalid data, missing required fields, time validation errors
 - `401 Unauthorized`: Not authenticated
+- `422 Unprocessable Entity`: The project belongs to another customer and is not global
 - `500 Internal Server Error`: Database operation failed
 
 ---
@@ -427,6 +429,8 @@ A static OpenAPI 3.0 specification ships at `public/api.yml` (title "Time Tracke
   "description": "Template for meetings"
 }
 ```
+
+The project must be global or belong to the customer, otherwise `422` with a message naming both. A stored preset that keeps its customer and project is not checked.
 
 #### POST /preset/delete
 **Purpose**: Delete preset

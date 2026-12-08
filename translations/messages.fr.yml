@@ -82,6 +82,7 @@
 "Validation failed": "Échec de la validation"
 "Entry is already owned by a different user.": "L'entrée appartient déjà à un autre utilisateur."
 "Project is no longer active.": "Le projet n'est plus actif."
+"Project \"%project%\" does not belong to customer \"%customer%\".": "Le projet \"%project%\" n'appartient pas au client \"%customer%\"."
 "Could not save the entry. Please try again.": "Impossible d'enregistrer l'entrée. Veuillez réessayer."
 "Given customer does not exist.": "Le client indiqué n'existe pas."
 "Given project does not exist.": "Le projet indiqué n'existe pas."

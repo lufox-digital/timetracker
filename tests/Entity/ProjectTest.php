@@ -701,6 +701,39 @@ final class ProjectTest extends TestCase
         self::assertFalse($project->matchesInternalJiraProject('INTX'));
     }
 
+    // ==================== Customer pairing tests (#1103) ====================
+
+    public function testIsValidForItsOwnCustomer(): void
+    {
+        $project = new Project()->setCustomer($this->customerWithId(1));
+
+        self::assertTrue($project->isValidForCustomer($this->customerWithId(1)));
+    }
+
+    public function testIsNotValidForAnotherCustomer(): void
+    {
+        $project = new Project()->setCustomer($this->customerWithId(1));
+
+        self::assertFalse($project->isValidForCustomer($this->customerWithId(2)));
+    }
+
+    public function testGlobalProjectIsValidForAnyCustomer(): void
+    {
+        $project = new Project()->setCustomer($this->customerWithId(1))->setGlobal(true);
+
+        self::assertTrue($project->isValidForCustomer($this->customerWithId(2)));
+    }
+
+    public function testNonGlobalProjectWithoutCustomerIsNotValid(): void
+    {
+        self::assertFalse(new Project()->isValidForCustomer($this->customerWithId(1)));
+    }
+
+    private function customerWithId(int $id): Customer
+    {
+        return new Customer()->setId($id);
+    }
+
     // ==================== toArray tests ====================
 
     public function testToArrayIncludesEstimationText(): void

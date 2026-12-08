@@ -147,6 +147,20 @@ final class SaveEntryAction extends BaseTrackingController
         // ticket changes) and the day-class recalculation of a moved entry
         $previousEntry = $isNewEntry ? null : clone $entry;
 
+        // The project must be global or belong to the customer (#1103). Only a new
+        // entry or a changed pair is checked, so an existing entry that KEEPS a
+        // stored pair (legacy data, or a project moved to another customer later)
+        // can still be edited, like the inactive-project rule below.
+        $pairChanged = !$previousEntry instanceof Entry
+            || $previousEntry->getCustomerId() !== $customer->getId()
+            || $previousEntry->getProjectId() !== $project->getId();
+        if ($pairChanged) {
+            $mismatchError = $this->projectCustomerMismatch($customer, $project);
+            if ($mismatchError instanceof Error) {
+                return $mismatchError;
+            }
+        }
+
         $populateError = $this->populateEntry($entry, $entrySaveDto, $user, $customer, $project, $activity, $ticket);
         if ($populateError instanceof Error) {
             return $populateError;
