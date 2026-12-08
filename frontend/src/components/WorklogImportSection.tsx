@@ -66,6 +66,14 @@ export function WorklogImportSection(): JSX.Element {
   async function runImport(dryRun: boolean): Promise<void> {
     setBusy(true)
     setError('')
+    // Unmount the previous outcome before the request: a role="alert" node that
+    // stays in the DOM with the same text is not announced a second time. Execute
+    // keeps the preview it was started from (its button holds focus, and a thrown
+    // request leaves it there to retry); a failed preview offers no Execute anyway.
+    setResult(null)
+    if (dryRun) {
+      setPreview(null)
+    }
     try {
       const run = await createSyncRun(payload(dryRun))
       if (dryRun) {
@@ -81,7 +89,7 @@ export function WorklogImportSection(): JSX.Element {
         void refreshEntriesAndWorktime(queryClient)
       }
     } catch (caught) {
-      setError(apiErrorMessage(caught, m.worklogsync_import_error()))
+      setError(apiErrorMessage(caught, dryRun ? m.worklogsync_preview_error() : m.worklogsync_import_error()))
     } finally {
       setBusy(false)
     }
@@ -137,7 +145,7 @@ export function WorklogImportSection(): JSX.Element {
               <div class="sync-preview">
                 <Show
                   when={run().status === 'completed'}
-                  fallback={<p role="alert" class="form-status is-error">{m.worklogsync_import_error()}</p>}
+                  fallback={<p role="alert" class="form-status is-error">{m.worklogsync_preview_error()}</p>}
                 >
                   <p role="status" class="form-status is-ok">{m.worklogsync_dryrun_note()}</p>
                 </Show>

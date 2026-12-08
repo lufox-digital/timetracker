@@ -715,6 +715,7 @@
   "worklogsync_import_intro": "Importieren Sie Ihre in Jira erfassten Zeiten in die Zeiterfassung.",
   "worklogsync_import_done": "Import abgeschlossen.",
   "worklogsync_import_error": "Import fehlgeschlagen.",
+  "worklogsync_preview_error": "Vorschau fehlgeschlagen — es wurde nichts importiert.",
   "worklogsync_run_error": "Sync-Lauf fehlgeschlagen.",
   "worklogsync_from": "Von",
   "worklogsync_to": "Bis",

@@ -272,6 +272,30 @@ describe('WorklogSync', () => {
     expect(container.querySelector('.form-status.is-ok')).not.toBeInTheDocument()
   })
 
+  it('re-mounts the failed-run alert on a retry so a second identical failure is announced again', async () => {
+    mockRefs()
+    let resolveRetry: (run: SyncRun) => void = () => {}
+    createSyncRun
+      .mockResolvedValueOnce(makeRun({ status: 'failed', counters: { errors: 1 } }))
+      .mockImplementationOnce(() => new Promise<SyncRun>((resolve) => (resolveRetry = resolve)))
+    const { container } = renderWithProviders(() => <WorklogSync />)
+
+    await pickTriggerTicketSystem()
+    fireEvent.click(screen.getByRole('button', { name: 'Trigger a run' }))
+    await waitFor(() => expect(container.querySelector('.sync-result [role="alert"]')).toBeInTheDocument())
+    const firstAlert = container.querySelector('.sync-result [role="alert"]')
+
+    // While the retry is pending, the old alert is gone: a live region that only
+    // stays in the DOM with the same text is not announced a second time.
+    fireEvent.click(screen.getByRole('button', { name: 'Trigger a run' }))
+    await waitFor(() => expect(createSyncRun).toHaveBeenCalledTimes(2))
+    expect(container.querySelector('.sync-result [role="alert"]')).not.toBeInTheDocument()
+
+    resolveRetry(makeRun({ status: 'failed', counters: { errors: 1 } }))
+    await waitFor(() => expect(container.querySelector('.sync-result [role="alert"]')).toBeInTheDocument())
+    expect(container.querySelector('.sync-result [role="alert"]')).not.toBe(firstAlert)
+  })
+
   it('does not expose the sync area to a non-admin', () => {
     mockRefs()
     window.APP_CONFIG!.roles = ['ROLE_USER']

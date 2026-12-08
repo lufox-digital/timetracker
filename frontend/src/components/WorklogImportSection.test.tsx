@@ -196,7 +196,9 @@ describe('WorklogImportSection', () => {
 
     await waitFor(() => expect(container.querySelector('.sync-preview .form-status')).toBeInTheDocument())
     const status = container.querySelector('.sync-preview .form-status')
-    expect(status).toHaveTextContent('Import failed.')
+    // A preview imports nothing, so its failure must not read as a failed import.
+    expect(status).toHaveTextContent('Preview failed — nothing was imported.')
+    expect(status).not.toHaveTextContent('Import failed.')
     expect(status).toHaveClass('is-error')
     expect(status).toHaveAttribute('role', 'alert')
     expect(screen.queryByText('Preview only — nothing has been imported yet.')).not.toBeInTheDocument()
@@ -204,6 +206,80 @@ describe('WorklogImportSection', () => {
     expect(createSyncRun).toHaveBeenCalledTimes(1)
 
     expect(await axe(container)).toHaveNoViolations()
+  })
+
+  it('falls back to the preview error, not the import error, when a preview request fails without a message', async () => {
+    mockRefs()
+    createSyncRun.mockRejectedValue(new Error(''))
+    renderWithProviders(() => <WorklogImportSection />)
+
+    await pickOption('Ticket system', 'Jira Cloud')
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Preview failed — nothing was imported.'))
+  })
+
+  it('re-mounts the failed-preview alert on a retry so a second identical failure is announced again', async () => {
+    mockRefs()
+    let resolveRetry: (run: SyncRun) => void = () => {}
+    createSyncRun
+      .mockResolvedValueOnce(makeRun({ status: 'failed', counters: { errors: 1 } }))
+      .mockImplementationOnce(() => new Promise<SyncRun>((resolve) => (resolveRetry = resolve)))
+    const { container } = renderWithProviders(() => <WorklogImportSection />)
+
+    await pickOption('Ticket system', 'Jira Cloud')
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    await waitFor(() => expect(container.querySelector('.sync-preview [role="alert"]')).toBeInTheDocument())
+    const firstAlert = container.querySelector('.sync-preview [role="alert"]')
+
+    // While the retry is pending, the old alert is gone: a live region that only
+    // stays in the DOM with the same text is not announced a second time.
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    await waitFor(() => expect(createSyncRun).toHaveBeenCalledTimes(2))
+    expect(container.querySelector('.sync-preview [role="alert"]')).not.toBeInTheDocument()
+
+    resolveRetry(makeRun({ status: 'failed', counters: { errors: 1 } }))
+    await waitFor(() => expect(container.querySelector('.sync-preview [role="alert"]')).toBeInTheDocument())
+    expect(container.querySelector('.sync-preview [role="alert"]')).not.toBe(firstAlert)
+  })
+
+  it('removes a failed import result while the next preview is pending', async () => {
+    mockRefs()
+    let resolveRetry: (run: SyncRun) => void = () => {}
+    createSyncRun
+      .mockResolvedValueOnce(makeRun({ counters: { would_create: 1 } }))
+      .mockResolvedValueOnce(makeRun({ status: 'failed', counters: { errors: 1 } }))
+      .mockImplementationOnce(() => new Promise<SyncRun>((resolve) => (resolveRetry = resolve)))
+    const { container } = renderWithProviders(() => <WorklogImportSection />)
+
+    await pickOption('Ticket system', 'Jira Cloud')
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Execute import' }))
+    await waitFor(() => expect(container.querySelector('.sync-result [role="alert"]')).toBeInTheDocument())
+
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    await waitFor(() => expect(createSyncRun).toHaveBeenCalledTimes(3))
+    expect(container.querySelector('.sync-result [role="alert"]')).not.toBeInTheDocument()
+
+    resolveRetry(makeRun({ counters: { would_create: 1 } }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Execute import' })).toBeInTheDocument())
+  })
+
+  it('keeps the preview and its execute button when the execute request throws', async () => {
+    mockRefs()
+    createSyncRun
+      .mockResolvedValueOnce(makeRun({ counters: { would_create: 1 } }))
+      .mockRejectedValueOnce(new Error('Jira unreachable'))
+    renderWithProviders(() => <WorklogImportSection />)
+
+    await pickOption('Ticket system', 'Jira Cloud')
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Execute import' }))
+
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Jira unreachable'))
+    // The user can retry the import from the same preview without previewing again.
+    expect(screen.getByRole('button', { name: 'Execute import' })).toBeEnabled()
+    expect(screen.getByText('Preview only — nothing has been imported yet.')).toBeInTheDocument()
   })
 
   it('disables the preview until a ticket system is chosen', async () => {

@@ -149,6 +149,9 @@ function WorklogSyncArea(): JSX.Element {
   async function trigger(): Promise<void> {
     setBusy(true)
     setError('')
+    // Unmount the previous run's outcome first: a role="alert" node that stays in
+    // the DOM with the same text is not announced again on a repeated failure.
+    setResult(null)
     try {
       const run = await createSyncRun(buildPayload())
       setResult(run)
