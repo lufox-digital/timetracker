@@ -4,11 +4,11 @@
  */
 
 import { useQuery } from '@tanstack/solid-query'
-import { createSignal, createUniqueId, For, Show } from 'solid-js'
+import { createSignal, For, Show } from 'solid-js'
 
 import { apiErrorMessage, postForm } from '../api/client'
 import { presetsQuery } from '../api/queries'
-import { DateField } from './DateField'
+import { LabeledDateField } from './DateField'
 import { m } from '../paraglide/messages.js'
 
 type Status =
@@ -22,9 +22,6 @@ type Status =
  * form lives in one place. `onSaved` lets a host refetch/close after a success.
  */
 export function BulkEntryForm(props: { onSaved?: () => void }) {
-  // <label for> instead of a wrapping <label>: inside one, the calendar trigger's
-  // aria-label would join the date input's accessible name (#1091).
-  const dateId = createUniqueId()
   const presets = useQuery(presetsQuery)
 
   const [preset, setPreset] = createSignal(0)
@@ -110,18 +107,8 @@ export function BulkEntryForm(props: { onSaved?: () => void }) {
         </label>
 
         <div class="field-row">
-          <div class="field">
-            <span>
-              <label for={`${dateId}-start`}>{m.extras_start_date()}</label>
-            </span>
-            <DateField id={`${dateId}-start`} value={startDate()} onChange={setStartDate} calendar autocomplete />
-          </div>
-          <div class="field">
-            <span>
-              <label for={`${dateId}-end`}>{m.extras_end_date()}</label>
-            </span>
-            <DateField id={`${dateId}-end`} value={endDate()} onChange={setEndDate} calendar autocomplete />
-          </div>
+          <LabeledDateField label={m.extras_start_date()} value={startDate()} onChange={setStartDate} calendar autocomplete />
+          <LabeledDateField label={m.extras_end_date()} value={endDate()} onChange={setEndDate} calendar autocomplete />
         </div>
 
         <label class="field-check">

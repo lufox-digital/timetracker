@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { AppConfig } from '../config'
 import { setDateFormat } from '../lib/dateFormat'
-import { DateField } from './DateField'
+import { DateField, LabeledDateField } from './DateField'
 
 const appConfigStub: AppConfig = {
   locale: 'de', userId: 1, userName: 'x', appTitle: '', roles: [],
@@ -109,8 +109,8 @@ describe('DateField', () => {
     expect(container.querySelector('.field-hint')?.textContent).toBe('DD.MM.YYYY')
   })
 
-  // Callers wrap the field in a <label>: the format hint must not join the
-  // label text in the input's name, but stay reachable as its description (#1091).
+  // Should a caller wrap the field in a <label>, the format hint must still not
+  // join the label text in the input's name, but stay its description (#1091).
   it.each([
     ['calendar', { calendar: true }],
     ['autocomplete', { autocomplete: true }],
@@ -122,6 +122,20 @@ describe('DateField', () => {
       </label>
     ))
     expect(screen.getByRole('textbox', { name: 'From' })).toHaveAccessibleDescription('DD.MM.YYYY')
+  })
+
+  // LabeledDateField ties a <label for> to the field instead of wrapping it, so
+  // neither the calendar trigger nor the format hint joins the name (#1091).
+  it.each([
+    ['calendar', { calendar: true }],
+    ['autocomplete', { autocomplete: true }],
+  ])('LabeledDateField names a field with %s by its label alone and describes it with the format hint', (_mode, flags) => {
+    const { container } = render(() => <LabeledDateField label="From" value="" onChange={vi.fn()} {...flags} />)
+
+    const input = screen.getByRole('textbox', { name: 'From' })
+    expect(input).toHaveAccessibleDescription('DD.MM.YYYY')
+    expect((input as HTMLInputElement).labels?.[0]?.querySelector('button')).toBeNull()
+    expect(container.querySelector('div.field > span:first-child > label')?.getAttribute('for')).toBe(input.id)
   })
 
   it('calendar trigger opens the picker and choosing a day commits its ISO', async () => {

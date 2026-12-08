@@ -4,14 +4,14 @@
  */
 
 import { useQuery, useQueryClient } from '@tanstack/solid-query'
-import { createSignal, createUniqueId, Show, type JSX } from 'solid-js'
+import { createSignal, Show, type JSX } from 'solid-js'
 
 import { apiErrorMessage } from '../api/client'
 import { activitiesQuery, refreshEntriesAndWorktime, ticketSystemsQuery } from '../api/queries'
 import { createSyncRun, worklogSyncKeys, type CreateRunPayload, type SyncRun } from '../api/worklogSync'
 import { appConfig } from '../config'
 import { isoDate } from '../lib/format'
-import { DateField } from './DateField'
+import { LabeledDateField } from './DateField'
 import { HelpPopover } from './HelpPopover'
 import { SearchableSelect } from './SearchableSelect'
 import { SyncRunSummary } from './SyncRunSummary'
@@ -34,9 +34,6 @@ function firstOfMonth(): string {
  * so no user picker is offered here.
  */
 export function WorklogImportSection(): JSX.Element {
-  // <label for> instead of a wrapping <label>: inside one, the calendar trigger's
-  // aria-label would join the date input's accessible name (#1091).
-  const dateId = createUniqueId()
   const queryClient = useQueryClient()
   const ticketSystems = useQuery(ticketSystemsQuery)
   const activities = useQuery(activitiesQuery)
@@ -112,19 +109,9 @@ export function WorklogImportSection(): JSX.Element {
             disabled={busy()}
           />
 
-          <div class="field">
-            <span>
-              <label for={`${dateId}-from`}>{m.worklogsync_from()}</label>
-            </span>
-            <DateField id={`${dateId}-from`} value={from()} onChange={setFrom} disabled={busy()} calendar />
-          </div>
+          <LabeledDateField label={m.worklogsync_from()} value={from()} onChange={setFrom} disabled={busy()} calendar />
 
-          <div class="field">
-            <span>
-              <label for={`${dateId}-to`}>{m.worklogsync_to()}</label>
-            </span>
-            <DateField id={`${dateId}-to`} value={to()} onChange={setTo} disabled={busy()} calendar />
-          </div>
+          <LabeledDateField label={m.worklogsync_to()} value={to()} onChange={setTo} disabled={busy()} calendar />
 
           <SearchableSelect
             label={m.worklogsync_default_activity()}

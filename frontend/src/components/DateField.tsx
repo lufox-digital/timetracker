@@ -3,14 +3,14 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  */
 
-import { createEffect, createMemo, createSignal, createUniqueId, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, createUniqueId, Show, splitProps } from 'solid-js'
 
 import { dateFormatPlaceholder, formatUserDate, parseUserDate } from '../lib/dateFormat'
 import { dateGhost, parseDateInput } from '../lib/dateInput'
 import { isoDate } from '../lib/format'
 import { DatePopover } from './DatePopover'
 
-interface DateFieldProps {
+export interface DateFieldProps {
   /** ISO yyyy-mm-dd, or '' for no date. */
   value: string
   /** Called with a validated ISO yyyy-mm-dd (or '' when cleared). */
@@ -153,5 +153,25 @@ export function DateField(props: DateFieldProps) {
         {dateFormatPlaceholder()}
       </span>
     </Show>
+  )
+}
+
+/**
+ * A {@link DateField} with its visible label, as the first-child span of a
+ * `<div class="field">`. The label is a `<label for>` beside the field, not a
+ * wrapping `<label>`: inside one, the calendar trigger's aria-label would join
+ * the input's accessible name (#1091). The id is generated here.
+ */
+export function LabeledDateField(props: Omit<DateFieldProps, 'id'> & { label: string }) {
+  const id = createUniqueId()
+  const [local, field] = splitProps(props, ['label'])
+
+  return (
+    <div class="field">
+      <span>
+        <label for={id}>{local.label}</label>
+      </span>
+      <DateField id={id} {...field} />
+    </div>
   )
 }

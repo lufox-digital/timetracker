@@ -4,7 +4,7 @@
  */
 
 import { useQuery, useQueryClient } from '@tanstack/solid-query'
-import { createSignal, createUniqueId, For, Show, type JSX } from 'solid-js'
+import { createSignal, For, Show, type JSX } from 'solid-js'
 
 import { apiErrorMessage } from '../api/client'
 import { refreshEntriesAndWorktime, ticketSystemsQuery, usersQuery } from '../api/queries'
@@ -17,7 +17,7 @@ import {
   type SyncRun,
 } from '../api/worklogSync'
 import { ConflictList } from '../components/ConflictList'
-import { DateField } from '../components/DateField'
+import { LabeledDateField } from '../components/DateField'
 import { SearchableSelect } from '../components/SearchableSelect'
 import { SyncRunSummary } from '../components/SyncRunSummary'
 import { hasRole } from '../config'
@@ -96,9 +96,6 @@ export default function WorklogSync(): JSX.Element {
 }
 
 function WorklogSyncArea(): JSX.Element {
-  // <label for> instead of a wrapping <label>: inside one, the calendar trigger's
-  // aria-label would join the date input's accessible name (#1091).
-  const dateId = createUniqueId()
   const queryClient = useQueryClient()
   const ticketSystems = useQuery(ticketSystemsQuery)
 
@@ -197,19 +194,9 @@ function WorklogSyncArea(): JSX.Element {
               disabled={busy()}
             />
 
-            <div class="field">
-              <span>
-                <label for={`${dateId}-from`}>{m.worklogsync_from()}</label>
-              </span>
-              <DateField id={`${dateId}-from`} value={from()} onChange={setFrom} disabled={busy()} calendar />
-            </div>
+            <LabeledDateField label={m.worklogsync_from()} value={from()} onChange={setFrom} disabled={busy()} calendar />
 
-            <div class="field">
-              <span>
-                <label for={`${dateId}-to`}>{m.worklogsync_to()}</label>
-              </span>
-              <DateField id={`${dateId}-to`} value={to()} onChange={setTo} disabled={busy()} calendar />
-            </div>
+            <LabeledDateField label={m.worklogsync_to()} value={to()} onChange={setTo} disabled={busy()} calendar />
 
             {/* A sync run targets a single user (the backend rejects >1 with 422);
                 verify/import accept several. Remount across the mode switch so
