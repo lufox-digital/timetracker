@@ -36,13 +36,26 @@ final class SaveHolidayAction extends BaseController
         /** @var Connection $connection */
         $connection = $this->doctrineRegistry->getConnection();
 
-        // A holiday is keyed by day and immutable; a duplicate day is a conflict, not an update.
-        if (false !== $connection->fetchOne('SELECT day FROM holidays WHERE day = ?', [$day])) {
+        // A holiday is keyed by day. An update names the holiday it edits by its
+        // stored day (originalDay), so the duplicate check below skips that holiday
+        // itself and only a move onto ANOTHER holiday's day is a conflict (#1074).
+        $originalDay = $holidaySaveDto->originalDay;
+        $isUpdate = '' !== $originalDay;
+
+        if ($isUpdate && false === $connection->fetchOne('SELECT day FROM holidays WHERE day = ?', [$originalDay])) {
+            return new Error($this->translate('No entry for id.'), \Symfony\Component\HttpFoundation\Response::HTTP_NOT_FOUND);
+        }
+
+        if ($day !== $originalDay && false !== $connection->fetchOne('SELECT day FROM holidays WHERE day = ?', [$day])) {
             return new Error($this->translate('A holiday already exists for this date.'), \Symfony\Component\HttpFoundation\Response::HTTP_CONFLICT);
         }
 
         try {
-            $connection->insert('holidays', ['day' => $day, 'name' => $holidaySaveDto->name]);
+            if ($isUpdate) {
+                $connection->update('holidays', ['day' => $day, 'name' => $holidaySaveDto->name], ['day' => $originalDay]);
+            } else {
+                $connection->insert('holidays', ['day' => $day, 'name' => $holidaySaveDto->name]);
+            }
         } catch (Exception $exception) {
             $response = new Response($this->translate('Error on save') . ': ' . $exception->getMessage());
             $response->setStatusCode(\Symfony\Component\HttpFoundation\Response::HTTP_INTERNAL_SERVER_ERROR);

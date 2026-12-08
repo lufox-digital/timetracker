@@ -1116,6 +1116,7 @@ function FieldControl(props: {
           <DateField
             value={text()}
             onChange={(iso) => props.setField(props.field.name, iso)}
+            calendar
             required={props.field.required}
             disabled={disabled()}
           />

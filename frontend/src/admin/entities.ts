@@ -271,9 +271,9 @@ export function adminEntities(): EntityDescriptor[] {
       rowKey: 'holiday',
       saveEndpoint: '/holiday/save',
       deleteEndpoint: '/holiday/delete',
-      // Holidays are immutable and keyed by day → add + delete only, no editing.
-      // The backend exposes a synthetic numeric id (Ymd) for row tracking; delete keys on day.
-      editable: false,
+      // Holidays are keyed by day and have no numeric id: the backend exposes a
+      // synthetic Ymd id for row tracking, delete keys on day, and an edit names
+      // the holiday it changes by its stored day (originalDay, '' = new).
       deletePayload: (row) => ({ day: str(row.day) }),
       importAction: {
         endpoint: '/holiday/import-ical',
@@ -296,8 +296,8 @@ export function adminEntities(): EntityDescriptor[] {
         { name: 'name', label: () => m.admin_f_name(), type: 'text', required: true },
       ],
       rowLabel: (row) => `${str(row.day)} ${str(row.name)}`,
-      toForm: (row) => row === null ? { id: 0, day: '', name: '' } : { id: num(row.id), day: str(row.day), name: str(row.name) },
-      toPayload: (v) => ({ day: v.day, name: v.name }),
+      toForm: (row) => row === null ? { id: 0, day: '', name: '', originalDay: '' } : { id: num(row.id), day: str(row.day), name: str(row.name), originalDay: str(row.day) },
+      toPayload: (v) => ({ day: v.day, name: v.name, originalDay: v.originalDay }),
     },
     {
       key: 'presets',

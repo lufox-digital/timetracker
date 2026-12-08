@@ -352,15 +352,31 @@ describe('Admin', () => {
     unmount()
   })
 
-  it('holidays are immutable: no Edit button, and delete posts the day (not id)', async () => {
+  it('holidays: the Edit dialog saves a renamed holiday as an update of its stored day (#1074)', async () => {
+    mockEndpoints()
+    postJson.mockResolvedValue({ id: 20260101, day: '2026-01-01', name: 'New Year!' })
+    const { getByRole, unmount } = renderAdmin('/admin/holidays')
+    await waitFor(() => expect(getByRole('gridcell', { name: 'New Year' })).toBeInTheDocument())
+
+    fireEvent.click(getByRole('button', { name: /^Edit: / }))
+    const dialog = await screen.findByRole('dialog')
+    // The day field offers the calendar picker (#572's DateField), not only typing.
+    expect(within(dialog).getByRole('button', { name: 'Open calendar' })).toBeInTheDocument()
+
+    fireEvent.input(within(dialog).getByRole('textbox', { name: /Name/ }), { target: { value: 'New Year!' } })
+    fireEvent.submit(dialog.querySelector('form') as HTMLFormElement)
+
+    await waitFor(() => expect(postJson).toHaveBeenCalledWith('/holiday/save', { day: '2026-01-01', name: 'New Year!', originalDay: '2026-01-01' }))
+
+    unmount()
+  })
+
+  it('holidays delete posts the day (not id)', async () => {
     mockEndpoints()
     postJson.mockResolvedValue({ success: true })
     vi.spyOn(window, 'confirm').mockReturnValue(true)
-    const { getByRole, queryByRole, unmount } = renderAdmin('/admin/holidays')
+    const { getByRole, unmount } = renderAdmin('/admin/holidays')
     await waitFor(() => expect(getByRole('gridcell', { name: 'New Year' })).toBeInTheDocument())
-
-    // editable:false → the per-row Edit button is hidden (delete still applies).
-    expect(queryByRole('button', { name: /^Edit\b/ })).not.toBeInTheDocument()
 
     // Delete keys on the day, not the synthetic numeric id.
     fireEvent.click(getByRole('button', { name: /^Delete: / }))

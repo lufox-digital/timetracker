@@ -15,7 +15,8 @@ use PHPUnit\Framework\TestCase;
 use Symfony\Component\HttpFoundation\Request;
 
 /**
- * Unit tests for the holiday save/delete payloads (day-keyed, immutable).
+ * Unit tests for the holiday save/delete payloads (day-keyed; an update names
+ * the edited holiday by its stored day).
  *
  * @internal
  *
@@ -29,6 +30,7 @@ final class HolidayDtoTest extends TestCase
 
         self::assertSame('', $dto->day);
         self::assertSame('', $dto->name);
+        self::assertSame('', $dto->originalDay);
     }
 
     public function testSaveDtoFromRequestReadsDayAndName(): void
@@ -36,11 +38,13 @@ final class HolidayDtoTest extends TestCase
         $request = new Request();
         $request->request->set('day', '2026-12-24');
         $request->request->set('name', 'Christmas Eve');
+        $request->request->set('originalDay', '2026-12-23');
 
         $dto = HolidaySaveDto::fromRequest($request);
 
         self::assertSame('2026-12-24', $dto->day);
         self::assertSame('Christmas Eve', $dto->name);
+        self::assertSame('2026-12-23', $dto->originalDay);
     }
 
     public function testDeleteDtoFromRequestReadsDay(): void
