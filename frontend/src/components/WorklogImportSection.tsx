@@ -129,17 +129,26 @@ export function WorklogImportSection(): JSX.Element {
           </div>
 
           {/* Preview result: a dry-run summary with an explicit "nothing yet" note
-              and the button that commits the import. */}
+              and the button that commits the import. A preview run that did not
+              complete (201 with a failed run, e.g. no Jira token) is an error and
+              offers nothing to execute (#1049). */}
           <Show when={preview()}>
             {(run) => (
               <div class="sync-preview">
-                <p role="status" class="form-status is-ok">{m.worklogsync_dryrun_note()}</p>
+                <Show
+                  when={run().status === 'completed'}
+                  fallback={<p role="alert" class="form-status is-error">{m.worklogsync_import_error()}</p>}
+                >
+                  <p role="status" class="form-status is-ok">{m.worklogsync_dryrun_note()}</p>
+                </Show>
                 <SyncRunSummary run={run()} />
-                <div class="form-actions">
-                  <button type="button" class="primary-button" disabled={!canRun()} onClick={() => void runImport(false)}>
-                    {busy() ? m.app_saving() : m.worklogsync_execute()}
-                  </button>
-                </div>
+                <Show when={run().status === 'completed'}>
+                  <div class="form-actions">
+                    <button type="button" class="primary-button" disabled={!canRun()} onClick={() => void runImport(false)}>
+                      {busy() ? m.app_saving() : m.worklogsync_execute()}
+                    </button>
+                  </div>
+                </Show>
               </div>
             )}
           </Show>

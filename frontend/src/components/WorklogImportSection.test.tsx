@@ -165,7 +165,10 @@ describe('WorklogImportSection', () => {
 
   it('reports an import run that ended failed as an alert, not as complete (#1049)', async () => {
     mockRefs()
-    createSyncRun.mockResolvedValue(makeRun({ status: 'failed', counters: { errors: 1 } }))
+    // The preview completes; the real import comes back as a failed run.
+    createSyncRun
+      .mockResolvedValueOnce(makeRun({ counters: { would_create: 1 } }))
+      .mockResolvedValueOnce(makeRun({ status: 'failed', counters: { errors: 1 } }))
     const { container } = renderWithProviders(() => <WorklogImportSection />)
 
     await pickOption('Ticket system', 'Jira Cloud')
@@ -180,6 +183,27 @@ describe('WorklogImportSection', () => {
     expect(status).toHaveClass('is-error')
     expect(status).toHaveAttribute('role', 'alert')
     expect(screen.queryByText('Import complete.')).not.toBeInTheDocument()
+  })
+
+  it('reports a preview run that ended failed as an alert and offers no execute (#1049)', async () => {
+    mockRefs()
+    // The backend answers 201 with a failed run, e.g. when the Jira OAuth token is missing.
+    createSyncRun.mockResolvedValue(makeRun({ status: 'failed', counters: { errors: 1 } }))
+    const { container } = renderWithProviders(() => <WorklogImportSection />)
+
+    await pickOption('Ticket system', 'Jira Cloud')
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+
+    await waitFor(() => expect(container.querySelector('.sync-preview .form-status')).toBeInTheDocument())
+    const status = container.querySelector('.sync-preview .form-status')
+    expect(status).toHaveTextContent('Import failed.')
+    expect(status).toHaveClass('is-error')
+    expect(status).toHaveAttribute('role', 'alert')
+    expect(screen.queryByText('Preview only — nothing has been imported yet.')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Execute import' })).not.toBeInTheDocument()
+    expect(createSyncRun).toHaveBeenCalledTimes(1)
+
+    expect(await axe(container)).toHaveNoViolations()
   })
 
   it('disables the preview until a ticket system is chosen', async () => {
