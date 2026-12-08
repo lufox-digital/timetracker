@@ -148,7 +148,14 @@ export function WorklogImportSection(): JSX.Element {
           <Show when={result()}>
             {(run) => (
               <div class="sync-result">
-                <p role="status" class="form-status is-ok">{m.worklogsync_import_done()}</p>
+                {/* The run is created with 201 even when it ended failed: only a
+                    completed run is "Import complete", anything else is an error (#1049). */}
+                <Show
+                  when={run().status === 'completed'}
+                  fallback={<p role="alert" class="form-status is-error">{m.worklogsync_import_error()}</p>}
+                >
+                  <p role="status" class="form-status is-ok">{m.worklogsync_import_done()}</p>
+                </Show>
                 <SyncRunSummary run={run()} />
               </div>
             )}

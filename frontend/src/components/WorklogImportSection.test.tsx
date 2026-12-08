@@ -163,6 +163,25 @@ describe('WorklogImportSection', () => {
     expect((screen.getByRole('textbox', { name: label }) as HTMLInputElement).labels?.[0]?.querySelector('button')).toBeNull()
   })
 
+  it('reports an import run that ended failed as an alert, not as complete (#1049)', async () => {
+    mockRefs()
+    createSyncRun.mockResolvedValue(makeRun({ status: 'failed', counters: { errors: 1 } }))
+    const { container } = renderWithProviders(() => <WorklogImportSection />)
+
+    await pickOption('Ticket system', 'Jira Cloud')
+    await pickOption('Default activity', 'Development')
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Execute import' })).toBeInTheDocument())
+    fireEvent.click(screen.getByRole('button', { name: 'Execute import' }))
+
+    await waitFor(() => expect(container.querySelector('.sync-result .form-status')).toBeInTheDocument())
+    const status = container.querySelector('.sync-result .form-status')
+    expect(status).toHaveTextContent('Import failed.')
+    expect(status).toHaveClass('is-error')
+    expect(status).toHaveAttribute('role', 'alert')
+    expect(screen.queryByText('Import complete.')).not.toBeInTheDocument()
+  })
+
   it('disables the preview until a ticket system is chosen', async () => {
     mockRefs()
     renderWithProviders(() => <WorklogImportSection />)

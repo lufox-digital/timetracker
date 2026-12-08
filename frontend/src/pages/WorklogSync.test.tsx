@@ -256,6 +256,22 @@ describe('WorklogSync', () => {
     expect((screen.getByRole('textbox', { name: label }) as HTMLInputElement).labels?.[0]?.querySelector('button')).toBeNull()
   })
 
+  it('shows a run that ended failed as an alert, not as a success status (#1049)', async () => {
+    mockRefs()
+    createSyncRun.mockResolvedValue(makeRun({ status: 'failed', counters: { errors: 1 } }))
+    const { container } = renderWithProviders(() => <WorklogSync />)
+
+    await pickTriggerTicketSystem()
+    fireEvent.click(screen.getByRole('button', { name: 'Trigger a run' }))
+
+    await waitFor(() => expect(container.querySelector('.sync-result .form-status')).toBeInTheDocument())
+    const status = container.querySelector('.sync-result .form-status')
+    expect(status).toHaveTextContent('Failed')
+    expect(status).toHaveClass('is-error')
+    expect(status).toHaveAttribute('role', 'alert')
+    expect(container.querySelector('.form-status.is-ok')).not.toBeInTheDocument()
+  })
+
   it('does not expose the sync area to a non-admin', () => {
     mockRefs()
     window.APP_CONFIG!.roles = ['ROLE_USER']
