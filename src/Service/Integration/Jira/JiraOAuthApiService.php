@@ -629,7 +629,8 @@ class JiraOAuthApiService
     }
 
     /**
-     * One page of `POST search/`. With $validateQuery false the body carries
+     * One page of `POST search/`, the Jira Server/Data Center search; Jira Cloud
+     * removed that endpoint, so Cloud code must not call this method. With $validateQuery false the body carries
      * `"validateQuery": false` (a JSON boolean; the string "warn" is rejected by
      * the request schema): Jira Server then answers a `key in (...)` list that
      * names a missing issue with the issues that exist instead of 400

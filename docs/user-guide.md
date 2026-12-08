@@ -282,7 +282,7 @@ workbook for controlling/invoicing:
    each. If one of these searches fails, only its tickets are written without
    title and label; the other tickets keep theirs. On Jira Server, a ticket
    that does not exist in Jira does not make its search fail; it only gets no
-   title.
+   title. How Jira Cloud answers a search with such a ticket is not measured.
 4. **Export** downloads the file.
 
 The workbook is based on a template and includes a per-user statistics sheet
