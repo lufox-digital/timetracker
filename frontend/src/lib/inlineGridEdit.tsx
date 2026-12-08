@@ -655,11 +655,16 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
     }
     // A Tab move (left/right) stays in the same row and opens the next cell's
     // editor; auto-saving now would refetch and remount that editor away (#481),
-    // so defer the save to row-leave. Every other commit auto-saves as before.
-    // An Enter commit ('next') keeps the user in the row, so a save it triggers
-    // may resume the edit session after a new row is re-keyed (#588).
+    // so defer the save to row-leave. ENTER on a pick in a select's list does the
+    // same (#1078): it takes the pick and moves on, and the row saves when it is
+    // left. Every other commit auto-saves as before. An Enter commit ('next') of a
+    // text field keeps the user in the row, so a save it triggers may resume the
+    // edit session after a new row is re-keyed (#588).
+    const fromType = config.fieldFor(cell.colKey)?.type
+    const fromSelect = fromType === 'select' || fromType === 'multiselect'
+    const enterInSelect = direction === 'next' && fromSelect
     const staysInRowViaTab = direction === 'left' || direction === 'right'
-    refreshHints(cell.rowId, !staysInRowViaTab, direction === 'next')
+    refreshHints(cell.rowId, !staysInRowViaTab && !enterInSelect, direction === 'next')
 
     // The post-commit move (all through the grid's setActive — the single
     // roving-tabindex writer). Enter (stay/down) on an incomplete row is guided to
@@ -679,6 +684,15 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
       if (enter && moveToNextRequired(rowId, colKey)) {
         return
       }
+      // A complete NEW row continued in the next field after the save Enter used
+      // to trigger here (resumeColAfterCreate); without that save, ENTER in a
+      // select walks on like Tab to get there (#1078).
+      const row = rowById(rowId)
+      if (enterInSelect && row !== undefined && config.isNewRow?.(row) === true) {
+        moveAndEdit('right', { rowId, colKey })
+
+        return
+      }
       const effective = enter ? getEnterBehavior() : direction
       if (effective === 'down') {
         moveHandle?.move('down')
@@ -689,8 +703,7 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
     // A select/multiselect editor lives in a body-portal; Ark restores focus to its
     // (now-unmounting) trigger as it closes, which would steal focus to <body> and
     // lose the cell. Run the move AFTER that teardown so focus lands where we put it.
-    const fromType = config.fieldFor(colKey)?.type
-    if (fromType === 'select' || fromType === 'multiselect') {
+    if (fromSelect) {
       // Until the move has run, focus sits on <body> — the popup has closed and
       // nothing has taken its place. That is a hand-over, not the user leaving the
       // table, and reading it as one saves the row mid-walk (#771).

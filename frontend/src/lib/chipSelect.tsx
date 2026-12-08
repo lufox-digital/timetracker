@@ -271,8 +271,9 @@ export function ChipSelect(props: {
             return
           }
           setSelected(details.itemValue === CLEAR_VALUE ? [] : [details.itemValue])
-          // Enter-driven pick guides to the next required field; a click pick follows
-          // the user's Enter (stay/down) preference.
+          // Enter-driven pick guides to the next required field and leaves the save
+          // to row-leave, like Tab (#1078); a click pick follows the user's Enter
+          // (stay/down) preference.
           const direction = committedByEnter ? 'next' : getEnterBehavior()
           committedByEnter = false
           finish(direction)
