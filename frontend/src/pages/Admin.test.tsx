@@ -787,6 +787,9 @@ describe('Admin number fields read by the browser locale', () => {
     expect(monday.validity.valid).toBe(false)
     expect(monday.validationMessage).toBe('Enter a duration, for example 7:30, 7h 30m or 7,5.')
     expect(echoOf(monday)?.textContent).toBe(monday.validationMessage)
+    expect(echoOf(monday)?.className).toBe('field-hint field-echo is-invalid')
+    fireEvent.input(monday, { target: { value: '7:30' } })
+    expect(echoOf(monday)?.className).toBe('field-hint field-echo')
 
     fireEvent.input(monday, { target: { value: '' } })
     expect(echoOf(monday)).toBeNull()
@@ -860,8 +863,10 @@ describe('Admin number fields read by the browser locale', () => {
     expect(cell).toHaveAccessibleName('Factor')
     fireEvent.input(editor, { target: { value: '0,75' } })
     expect(echoOf(editor)?.textContent).toBe('= 0,75')
+    expect(echoOf(editor)?.className).toBe('inline-number-echo')
     fireEvent.input(editor, { target: { value: '0,75x' } })
     expect(echoOf(editor)?.textContent).toBe('Enter a number, for example 1,5.')
+    expect(echoOf(editor)?.className).toBe('inline-number-echo is-invalid')
     fireEvent.input(editor, { target: { value: '' } })
     expect(echoOf(editor)).toBeNull()
 

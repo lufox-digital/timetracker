@@ -1242,7 +1242,7 @@ function FieldControl(props: {
               text; aria-describedby still reads it as the input's
               description. */}
           <Show when={shownNumberEcho()}>
-            {(echo) => <span id={numberEchoId} class="field-hint field-echo" classList={{ 'is-invalid': echo().invalid }} aria-hidden="true">{echo().text}</span>}
+            {(echo) => <span id={numberEchoId} class={echo().invalid ? 'field-hint field-echo is-invalid' : 'field-hint field-echo'} aria-hidden="true">{echo().text}</span>}
           </Show>
         </div>
       </Match>
