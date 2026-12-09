@@ -72,6 +72,26 @@ function mockRefs(): void {
   })
 }
 
+// The run a failing sync answers with (#1049).
+function failedRun(): SyncRun {
+  return makeRun({ status: 'failed', counters: { errors: 1 } })
+}
+
+// A run request that stays pending until the test settles it, so the state
+// between a retry click and its answer can be observed.
+function pendingRun(): { request: () => Promise<SyncRun>; settle: (run: SyncRun) => void } {
+  let settle: (run: SyncRun) => void = () => {}
+  return { request: () => new Promise<SyncRun>((resolve) => (settle = resolve)), settle: (run) => settle(run) }
+}
+
+function previewAlert(container: HTMLElement): Element | null {
+  return container.querySelector('.sync-preview [role="alert"]')
+}
+
+function resultAlert(container: HTMLElement): Element | null {
+  return container.querySelector('.sync-result [role="alert"]')
+}
+
 afterEach(() => {
   cleanup()
   createSyncRun.mockReset()
@@ -168,7 +188,7 @@ describe('WorklogImportSection', () => {
     // The preview completes; the real import comes back as a failed run.
     createSyncRun
       .mockResolvedValueOnce(makeRun({ counters: { would_create: 1 } }))
-      .mockResolvedValueOnce(makeRun({ status: 'failed', counters: { errors: 1 } }))
+      .mockResolvedValueOnce(failedRun())
     const { container } = renderWithProviders(() => <WorklogImportSection />)
 
     await pickOption('Ticket system', 'Jira Cloud')
@@ -188,7 +208,7 @@ describe('WorklogImportSection', () => {
   it('reports a preview run that ended failed as an alert and offers no execute (#1049)', async () => {
     mockRefs()
     // The backend answers 201 with a failed run, e.g. when the Jira OAuth token is missing.
-    createSyncRun.mockResolvedValue(makeRun({ status: 'failed', counters: { errors: 1 } }))
+    createSyncRun.mockResolvedValue(failedRun())
     const { container } = renderWithProviders(() => <WorklogImportSection />)
 
     await pickOption('Ticket system', 'Jira Cloud')
@@ -221,47 +241,45 @@ describe('WorklogImportSection', () => {
 
   it('re-mounts the failed-preview alert on a retry so a second identical failure is announced again', async () => {
     mockRefs()
-    let resolveRetry: (run: SyncRun) => void = () => {}
-    createSyncRun
-      .mockResolvedValueOnce(makeRun({ status: 'failed', counters: { errors: 1 } }))
-      .mockImplementationOnce(() => new Promise<SyncRun>((resolve) => (resolveRetry = resolve)))
+    const retry = pendingRun()
+    createSyncRun.mockResolvedValueOnce(failedRun()).mockImplementationOnce(retry.request)
     const { container } = renderWithProviders(() => <WorklogImportSection />)
 
     await pickOption('Ticket system', 'Jira Cloud')
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
-    await waitFor(() => expect(container.querySelector('.sync-preview [role="alert"]')).toBeInTheDocument())
-    const firstAlert = container.querySelector('.sync-preview [role="alert"]')
+    await waitFor(() => expect(previewAlert(container)).toBeInTheDocument())
+    const firstAlert = previewAlert(container)
 
     // While the retry is pending, the old alert is gone: a live region that only
     // stays in the DOM with the same text is not announced a second time.
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
     await waitFor(() => expect(createSyncRun).toHaveBeenCalledTimes(2))
-    expect(container.querySelector('.sync-preview [role="alert"]')).not.toBeInTheDocument()
+    expect(previewAlert(container)).not.toBeInTheDocument()
 
-    resolveRetry(makeRun({ status: 'failed', counters: { errors: 1 } }))
-    await waitFor(() => expect(container.querySelector('.sync-preview [role="alert"]')).toBeInTheDocument())
-    expect(container.querySelector('.sync-preview [role="alert"]')).not.toBe(firstAlert)
+    retry.settle(failedRun())
+    await waitFor(() => expect(previewAlert(container)).toBeInTheDocument())
+    expect(previewAlert(container)).not.toBe(firstAlert)
   })
 
   it('removes a failed import result while the next preview is pending', async () => {
     mockRefs()
-    let resolveRetry: (run: SyncRun) => void = () => {}
+    const retry = pendingRun()
     createSyncRun
       .mockResolvedValueOnce(makeRun({ counters: { would_create: 1 } }))
-      .mockResolvedValueOnce(makeRun({ status: 'failed', counters: { errors: 1 } }))
-      .mockImplementationOnce(() => new Promise<SyncRun>((resolve) => (resolveRetry = resolve)))
+      .mockResolvedValueOnce(failedRun())
+      .mockImplementationOnce(retry.request)
     const { container } = renderWithProviders(() => <WorklogImportSection />)
 
     await pickOption('Ticket system', 'Jira Cloud')
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Execute import' }))
-    await waitFor(() => expect(container.querySelector('.sync-result [role="alert"]')).toBeInTheDocument())
+    await waitFor(() => expect(resultAlert(container)).toBeInTheDocument())
 
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
     await waitFor(() => expect(createSyncRun).toHaveBeenCalledTimes(3))
-    expect(container.querySelector('.sync-result [role="alert"]')).not.toBeInTheDocument()
+    expect(resultAlert(container)).not.toBeInTheDocument()
 
-    resolveRetry(makeRun({ counters: { would_create: 1 } }))
+    retry.settle(makeRun({ counters: { would_create: 1 } }))
     await waitFor(() => expect(screen.getByRole('button', { name: 'Execute import' })).toBeInTheDocument())
   })
 

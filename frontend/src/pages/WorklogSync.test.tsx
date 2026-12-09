@@ -126,6 +126,22 @@ async function pickTriggerTicketSystem(): Promise<void> {
   fireEvent.click(await screen.findByRole('option', { name: 'Jira Cloud' }))
 }
 
+// The run a failing sync answers with (#1049).
+function failedRun(): SyncRun {
+  return makeRun({ status: 'failed', counters: { errors: 1 } })
+}
+
+function resultAlert(container: HTMLElement): Element | null {
+  return container.querySelector('.sync-result [role="alert"]')
+}
+
+// A run request that stays pending until the test settles it, so the state
+// between a retry click and its answer can be observed.
+function pendingRun(): { request: () => Promise<SyncRun>; settle: (run: SyncRun) => void } {
+  let settle: (run: SyncRun) => void = () => {}
+  return { request: () => new Promise<SyncRun>((resolve) => (settle = resolve)), settle: (run) => settle(run) }
+}
+
 const FULL_ROLES = ['ROLE_USER', 'ROLE_PL', 'ROLE_ADMIN']
 
 afterEach(() => {
@@ -258,7 +274,7 @@ describe('WorklogSync', () => {
 
   it('shows a run that ended failed as an alert, not as a success status (#1049)', async () => {
     mockRefs()
-    createSyncRun.mockResolvedValue(makeRun({ status: 'failed', counters: { errors: 1 } }))
+    createSyncRun.mockResolvedValue(failedRun())
     const { container } = renderWithProviders(() => <WorklogSync />)
 
     await pickTriggerTicketSystem()
@@ -274,26 +290,24 @@ describe('WorklogSync', () => {
 
   it('re-mounts the failed-run alert on a retry so a second identical failure is announced again', async () => {
     mockRefs()
-    let resolveRetry: (run: SyncRun) => void = () => {}
-    createSyncRun
-      .mockResolvedValueOnce(makeRun({ status: 'failed', counters: { errors: 1 } }))
-      .mockImplementationOnce(() => new Promise<SyncRun>((resolve) => (resolveRetry = resolve)))
+    const retry = pendingRun()
+    createSyncRun.mockResolvedValueOnce(failedRun()).mockImplementationOnce(retry.request)
     const { container } = renderWithProviders(() => <WorklogSync />)
 
     await pickTriggerTicketSystem()
     fireEvent.click(screen.getByRole('button', { name: 'Trigger a run' }))
-    await waitFor(() => expect(container.querySelector('.sync-result [role="alert"]')).toBeInTheDocument())
-    const firstAlert = container.querySelector('.sync-result [role="alert"]')
+    await waitFor(() => expect(resultAlert(container)).toBeInTheDocument())
+    const firstAlert = resultAlert(container)
 
     // While the retry is pending, the old alert is gone: a live region that only
     // stays in the DOM with the same text is not announced a second time.
     fireEvent.click(screen.getByRole('button', { name: 'Trigger a run' }))
     await waitFor(() => expect(createSyncRun).toHaveBeenCalledTimes(2))
-    expect(container.querySelector('.sync-result [role="alert"]')).not.toBeInTheDocument()
+    expect(resultAlert(container)).not.toBeInTheDocument()
 
-    resolveRetry(makeRun({ status: 'failed', counters: { errors: 1 } }))
-    await waitFor(() => expect(container.querySelector('.sync-result [role="alert"]')).toBeInTheDocument())
-    expect(container.querySelector('.sync-result [role="alert"]')).not.toBe(firstAlert)
+    retry.settle(failedRun())
+    await waitFor(() => expect(resultAlert(container)).toBeInTheDocument())
+    expect(resultAlert(container)).not.toBe(firstAlert)
   })
 
   it('does not expose the sync area to a non-admin', () => {
