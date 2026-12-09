@@ -3,9 +3,10 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  */
 
-import { For, Show } from 'solid-js'
+import { For, Match, Show, Switch } from 'solid-js'
 
 import type { SyncRun, SyncRunItem } from '../api/worklogSync'
+import { appConfig } from '../config'
 import { m } from '../paraglide/messages.js'
 
 // Status value → localized badge label. Unknown statuses fall back to the raw
@@ -39,16 +40,48 @@ const counterLabels: Record<string, () => string> = {
 // The app's own reasons, stored in English by the backend, in the user's language.
 // A prefix reason keeps the remote system's text after it; anything else (Jira's
 // or Personio's own message) is shown as it came (#1095).
+// Reasons built with run-specific values (unlinked entry ids, auto-created
+// projects, reconciliation decisions) are not mapped and stay as stored.
 const exactReasons: Record<string, () => string> = {
   'worklog crosses midnight; import manually': m.worklogsync_reason_crosses_midnight,
+  'worklog crosses midnight': m.worklogsync_reason_crosses_midnight,
   'worklog has no author identity': m.worklogsync_reason_no_author,
   'push skipped: entry has no pushable ticket or is agent walltime': m.worklogsync_reason_push_skipped,
+  'agent walltime is booked as a Jira worklog (ADR-025 §7); remove the worklog in Jira': m.worklogsync_reason_agent_walltime,
+  'push lease lost: remote changed since base; parked as conflict': m.worklogsync_reason_lease_lost,
+  'remote worklog missing during push; parked as orphaned': m.worklogsync_reason_remote_missing,
+  'both sides changed the same field(s); parked': m.worklogsync_reason_both_changed,
+  'remote worklog absent; local entry modified — parked': m.worklogsync_reason_remote_absent_modified,
+  'remote worklog absent; local entry removed': m.worklogsync_reason_remote_absent_removed,
+  'held back from import: may be the move of an entry whose own worklog could not be verified in this run':
+    m.worklogsync_reason_held_back,
+  'issue search hit its result cap; remaining changes are picked up by the next run': m.worklogsync_reason_search_cap_sync,
+  'issue search hit its result cap; report may be incomplete': m.worklogsync_reason_search_cap_verify,
+  'issue search hit the pagination safety cap; import may be incomplete — narrow the date range and re-run':
+    m.worklogsync_reason_search_cap_import,
+  'entry has no linked Jira worklog': m.worklogsync_reason_never_synced,
+  'attendance approved in Personio; not modified': m.worklogsync_reason_personio_approved,
+  'absence entries modified locally; not rebuilt': m.worklogsync_reason_absence_modified,
+  'cancelled absence has locally-modified entries; not removed': m.worklogsync_reason_absence_cancelled,
+  'Jira worklog has no matching entry (import candidate)': m.worklogsync_reason_import_candidate,
+  'Jira worklog has no matching entry; this run could not tell an import candidate from the move of an entry it failed to verify':
+    m.worklogsync_reason_import_candidate_unclear,
+  'Jira worklog has no matching entry; no default import activity configured': m.worklogsync_reason_no_import_activity,
+  // Reconciliation decisions, stored as the reason of verify and sync report items.
+  'local changed since base': m.worklogsync_reason_local_changed,
+  'remote changed since base': m.worklogsync_reason_remote_changed,
+  'both dirty on disjoint fields': m.worklogsync_reason_changed_different_fields,
+  'both sides changed the same field(s)': m.worklogsync_reason_changed_same_field,
+  'differs but no base to attribute the change': m.worklogsync_reason_no_base,
+  'linked remote worklog not found': m.worklogsync_reason_linked_worklog_not_found,
 }
 const prefixReasons: [string, (detail: string) => string][] = [
   ['worklog fetch failed: ', (detail) => m.worklogsync_reason_fetch_failed({ detail })],
   ['merge pull failed: ', (detail) => m.worklogsync_reason_pull_failed({ detail })],
   ['pull failed: ', (detail) => m.worklogsync_reason_pull_failed({ detail })],
   ['relink issue move failed: ', (detail) => m.worklogsync_reason_move_failed({ detail })],
+  ['auto-import proposal derivation failed: ', (detail) => m.worklogsync_reason_derivation_failed({ detail })],
+  ['no TT activity for Personio absence type: ', (detail) => m.worklogsync_reason_no_absence_activity({ detail })],
 ]
 
 export function reasonText(reason: string): string {
@@ -60,24 +93,34 @@ export function reasonText(reason: string): string {
   }
   for (const [prefix, render] of prefixReasons) {
     if (reason.startsWith(prefix)) {
-      return render(reason.slice(prefix.length))
+      // The detail is the remote system's text or another of the app's reasons.
+      return render(reasonText(reason.slice(prefix.length)))
     }
   }
 
   return reason
 }
 
-/** The connect URL a run that stopped on a missing Jira authorization carries; only http(s). */
-function authorizeUrl(item: SyncRunItem): string | null {
-  const url = item.payload?.authorize_url
-
-  return typeof url === 'string' && /^https?:\/\//i.test(url) ? url : null
+/**
+ * Whether a run stopped on a missing Jira authorization. The run records only that
+ * fact, not the authorize URL: for Jira Cloud that is Atlassian's page with an OAuth
+ * state signed for the user. The user connects through TimeTracker's connect page.
+ */
+function needsJiraAuthorization(item: SyncRunItem): boolean {
+  return item.payload?.jira_authorization_required === true
 }
 
-// An error about the whole run (no ticket, entry or worklog), as the run's own catch
-// records it when the run stops. It is a sentence, not a row of the failed items.
-const isRunLevel = (item: SyncRunItem): boolean =>
-  item.kind === 'error' && item.issue_key === null && item.entry_id === null && item.remote_worklog_id === null
+// The cause of a stopped run: its last error, when that names no ticket, entry or
+// worklog, as the run's own catch records it. It is a sentence, not a row of the
+// failed items; earlier errors of the run stay rows.
+function runError(run: SyncRun): SyncRunItem | null {
+  if (run.status !== 'failed') {
+    return null
+  }
+  const last = (run.items ?? []).findLast((item) => item.kind === 'error')
+
+  return last?.issue_key === null && last.entry_id === null && last.remote_worklog_id === null ? last : null
+}
 
 // What the user can do after a run that did not fully go through (#1095). A
 // re-run does not create again what a run already transferred or imported: a
@@ -113,10 +156,19 @@ export const counterLabel = (key: string): string => labelFor(counterLabels, key
 export function SyncRunSummary(props: { run: SyncRun; showStatus?: boolean }) {
   const counters = (): [string, number][] => Object.entries(props.run.counters)
   const items = (): SyncRunItem[] => props.run.items ?? []
-  const runErrors = (): SyncRunItem[] => (props.run.status === 'failed' ? items().filter(isRunLevel) : [])
-  const failedItems = (): SyncRunItem[] => items().filter((item) => item.kind === 'error' && !runErrors().includes(item))
+  const stopped = (): SyncRunItem | null => runError(props.run)
+  const failedItems = (): SyncRunItem[] => items().filter((item) => item.kind === 'error' && item !== stopped())
   const otherItems = (): SyncRunItem[] => items().filter((item) => item.kind !== 'error')
-  const connectUrl = (): string | null => runErrors().map(authorizeUrl).find((url) => url !== null) ?? null
+  const unauthorized = (): boolean => {
+    const item = stopped()
+
+    return item !== null && needsJiraAuthorization(item)
+  }
+  // The run used the token of the user who triggered it: only that user can connect it.
+  const connectPath = (): string | null =>
+    unauthorized() && props.run.ticket_system_id !== null && props.run.triggered_by === appConfig().userName
+      ? `/jira/connect/${props.run.ticket_system_id}`
+      : null
 
   return (
     <div class="sync-run-summary">
@@ -149,15 +201,17 @@ export function SyncRunSummary(props: { run: SyncRun; showStatus?: boolean }) {
         </table>
       </Show>
 
-      <For each={runErrors()}>
+      <Show when={stopped()}>
         {(item) => (
           <p class="sync-run-error">
             {m.worklogsync_run_aborted({
-              reason: authorizeUrl(item) !== null ? m.worklogsync_reason_unauthorized() : reasonText(item.reason),
+              reason: unauthorized()
+                ? m.worklogsync_reason_unauthorized({ user: props.run.triggered_by ?? '—' })
+                : reasonText(item().reason),
             })}
           </p>
         )}
-      </For>
+      </Show>
 
       <Show when={failedItems().length > 0}>
         <table class="data-table sync-failed">
@@ -183,16 +237,18 @@ export function SyncRunSummary(props: { run: SyncRun; showStatus?: boolean }) {
         </table>
       </Show>
 
-      <Show
-        when={connectUrl()}
-        fallback={<Show when={nextStep(props.run)}>{(text) => <p class="sync-next-step">{text()}</p>}</Show>}
-      >
-        {(url) => (
-          <p class="sync-next-step">
-            {m.worklogsync_next_step_connect()} <a href={url()}>{m.worklogsync_connect_jira()}</a>
-          </p>
-        )}
-      </Show>
+      <Switch fallback={<Show when={nextStep(props.run)}>{(text) => <p class="sync-next-step">{text()}</p>}</Show>}>
+        <Match when={connectPath()}>
+          {(path) => (
+            <p class="sync-next-step">
+              {m.worklogsync_next_step_connect()} <a href={path()}>{m.worklogsync_connect_jira()}</a>
+            </p>
+          )}
+        </Match>
+        <Match when={unauthorized()}>
+          <p class="sync-next-step">{m.worklogsync_next_step_connect_other({ user: props.run.triggered_by ?? '—' })}</p>
+        </Match>
+      </Switch>
 
       <Show when={otherItems().length > 0}>
         <ul class="sync-items">
@@ -203,7 +259,7 @@ export function SyncRunSummary(props: { run: SyncRun; showStatus?: boolean }) {
                 <Show when={item.issue_key}>
                   <span class="sync-item-issue">{item.issue_key}</span>
                 </Show>
-                <span class="sync-item-reason">{item.reason}</span>
+                <span class="sync-item-reason">{reasonText(item.reason)}</span>
               </li>
             )}
           </For>

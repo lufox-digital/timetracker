@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest'
 import { axe } from 'vitest-axe'
 
 import type { SyncRun } from '../api/worklogSync'
-import { SyncRunSummary } from './SyncRunSummary'
+import { reasonText, SyncRunSummary } from './SyncRunSummary'
 
 function makeRun(overrides: Partial<SyncRun> = {}): SyncRun {
   return {
@@ -183,6 +183,9 @@ describe('SyncRunSummary', () => {
   it('offers a link to connect Jira when a run stopped on a missing authorization (#1095)', async () => {
     const run = makeRun({
       status: 'failed',
+      ticket_system_id: 7,
+      // The run used the viewer's own token (the test config's userName).
+      triggered_by: 'unittest',
       counters: {},
       items: [{
           kind: 'error',
@@ -191,27 +194,29 @@ describe('SyncRunSummary', () => {
           entry_id: null,
           day: null,
           author: null,
-          reason: 'Jira: 401 - Unauthorized. Please authorize: http://localhost/jira/connect/1',
-          payload: { authorize_url: 'http://localhost/jira/connect/1' },
+          reason: 'Jira: 401 - Unauthorized.',
+          payload: { jira_authorization_required: true },
           created_at: '2026-07-10T08:00:30+00:00',
         }],
     })
     const { container, getByRole, unmount } = render(() => <SyncRunSummary run={run} />)
 
     expect(container.querySelector('.sync-run-error')?.textContent).toBe(
-      'The run stopped: Jira refused access because there is no valid Jira connection.',
+      'The run stopped: Jira refused access because unittest has no valid Jira connection.',
     )
     expect(container.querySelector('.sync-next-step')?.textContent).toContain('What now: connect to Jira, then start the run again.')
+    // TimeTracker's connect page of the run's ticket system, for Jira Server and Cloud alike.
     const link = getByRole('link', { name: 'Connect Jira' })
-    expect(link).toHaveAttribute('href', 'http://localhost/jira/connect/1')
+    expect(link).toHaveAttribute('href', '/jira/connect/7')
 
     expect(await axe(container)).toHaveNoViolations()
     unmount()
   })
 
-  it('never turns a non-http authorize value into a link', () => {
+  it('names whose Jira connection is missing and offers no link to anyone else (#1095)', () => {
     const run = makeRun({
       status: 'failed',
+      triggered_by: 'developer',
       items: [{
           kind: 'error',
           issue_key: null,
@@ -220,7 +225,55 @@ describe('SyncRunSummary', () => {
           day: null,
           author: null,
           reason: 'Jira: 401 - Unauthorized.',
-          payload: { authorize_url: 'javascript:alert(1)' },
+          payload: { jira_authorization_required: true },
+          created_at: '2026-07-10T08:00:30+00:00',
+        },
+      ],
+    })
+    const { container, queryByRole, unmount } = render(() => <SyncRunSummary run={run} />)
+
+    expect(container.querySelector('.sync-run-error')?.textContent).toBe(
+      'The run stopped: Jira refused access because developer has no valid Jira connection.',
+    )
+    expect(container.querySelector('.sync-next-step')?.textContent).toBe('What now: developer has to connect to Jira; then start the run again.')
+    expect(queryByRole('link')).toBeNull()
+    unmount()
+  })
+
+  it('takes only the last error of a stopped run as its cause; earlier ones stay item rows (#1095)', () => {
+    const error = (reason: string) => ({
+      kind: 'error',
+      issue_key: null,
+      remote_worklog_id: null,
+      entry_id: null,
+      day: null,
+      author: null,
+      reason,
+      payload: null,
+      created_at: '2026-07-10T08:00:30+00:00',
+    })
+    const run = makeRun({ status: 'failed', items: [error('Jira: search notice'), error('Jira: some database went away')] })
+    const { container, getByRole, unmount } = render(() => <SyncRunSummary run={run} />)
+
+    expect(container.querySelector('.sync-run-error')?.textContent).toBe('The run stopped: Jira: some database went away')
+    const reasons = [...getByRole('table', { name: 'Failed items' }).querySelectorAll('tbody tr td:last-child')].map((cell) => cell.textContent)
+    expect(reasons).toEqual(['Jira: search notice'])
+    unmount()
+  })
+
+  it('never links to an authorize URL stored in the payload, such as Atlassian\u2019s for Jira Cloud', () => {
+    const run = makeRun({
+      status: 'failed',
+      triggered_by: 'unittest',
+      items: [{
+          kind: 'error',
+          issue_key: null,
+          remote_worklog_id: null,
+          entry_id: null,
+          day: null,
+          author: null,
+          reason: 'Jira: 401 - Unauthorized.',
+          payload: { authorize_url: 'https://auth.atlassian.com/authorize?client_id=abc&state=c2lnbmVkLXN0YXRl&response_type=code' },
           created_at: '2026-07-10T08:00:30+00:00',
         }],
     })
@@ -249,17 +302,51 @@ describe('SyncRunSummary', () => {
         item('worklog fetch failed: Issue does not exist or you do not have permission to see it.'),
         item('worklog crosses midnight; import manually'),
         item('Jira: Unknown Guzzle exception: 400 Bad Request'),
+        item('pull failed: worklog crosses midnight'),
+        { ...item('remote worklog absent; local entry removed'), kind: 'local_only' },
       ],
     })
-    const { getByRole, unmount } = render(() => <SyncRunSummary run={run} />)
+    const { container, getByRole, unmount } = render(() => <SyncRunSummary run={run} />)
 
     const reasons = [...getByRole('table', { name: 'Failed items' }).querySelectorAll('tbody tr td:last-child')].map((cell) => cell.textContent)
     expect(reasons).toEqual([
       "Could not read the ticket's worklogs: Issue does not exist or you do not have permission to see it.",
       'The worklog crosses midnight; please enter it by hand.',
       'Jira: Unknown Guzzle exception: 400 Bad Request',
+      'Could not take over the change from Jira: The worklog crosses midnight; please enter it by hand.',
     ])
+    // Items that are not errors (here: local only) are listed below with the same translation.
+    expect(container.querySelector('.sync-item-reason')?.textContent).toBe('The worklog is gone from Jira; the entry was removed here.')
     unmount()
+  })
+
+  // Every fixed reason the backend stores on an item, outside the ones above: the
+  // verify and sync reports and the reconciliation decisions they record (#1095).
+  it.each([
+    ['Jira worklog has no matching entry (import candidate)', 'The Jira worklog has no matching entry here; it can be imported.'],
+    [
+      'Jira worklog has no matching entry; this run could not tell an import candidate from the move of an entry it failed to verify',
+      'The Jira worklog has no matching entry here; this run could not tell whether it is new or belongs to an entry it failed to check.',
+    ],
+    [
+      'Jira worklog has no matching entry; no default import activity configured',
+      'The Jira worklog has no matching entry here and was not imported: no default activity for imports is set.',
+    ],
+    ['local changed since base', 'Changed here since the last sync.'],
+    ['remote changed since base', 'Changed in Jira since the last sync.'],
+    ['both dirty on disjoint fields', 'Changed here and in Jira since the last sync, in different fields.'],
+    ['both sides changed the same field(s)', 'Changed here and in Jira since the last sync, in the same field.'],
+    ['differs but no base to attribute the change', 'Differs from Jira, and no earlier sync shows which side changed.'],
+    ['linked remote worklog not found', 'The linked Jira worklog was not found.'],
+  ])('translates the stored reason %j', (stored, shown) => {
+    expect(reasonText(stored)).toBe(shown)
+  })
+
+  // A reason carries remote text, such as a Personio absence type name: a name that is
+  // also an Object.prototype property must stay text, not be looked up as a reason.
+  it.each(['__proto__', 'constructor', 'toString', 'hasOwnProperty'])('keeps the remote text %j as it came', (name) => {
+    expect(reasonText(name)).toBe(name)
+    expect(reasonText(`no TT activity for Personio absence type: ${name}`)).toBe(`No activity for the Personio absence type: ${name}`)
   })
 
   it('leaves the status to the caller when it shows its own headline', () => {
