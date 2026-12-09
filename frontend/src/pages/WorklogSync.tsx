@@ -50,6 +50,7 @@ const statusLabels: Record<string, () => string> = {
   running: m.worklogsync_status_running,
   partial: m.worklogsync_status_partial,
   completed: m.worklogsync_status_completed,
+  completed_with_errors: m.worklogsync_status_completed_with_errors,
   failed: m.worklogsync_status_failed,
 }
 const statusLabel = (status: string): string => (statusLabels[status] ?? (() => status))()
@@ -251,16 +252,16 @@ function WorklogSyncArea(): JSX.Element {
               {(run) => (
                 <div class="sync-result">
                   {/* The run is created with 201 even when it ended failed: only a
-                      completed run is a success status (#1049); a partial run finished
-                      with item errors and is a warning naming their count (#1095);
+                      completed run is a success status (#1049); a run that completed
+                      with item errors is a warning naming their count (#1095);
                       anything else is an error. */}
                   <Switch fallback={<p role="alert" class="form-status is-error">{statusLabel(run().status)}</p>}>
                     <Match when={run().status === 'completed'}>
                       <p role="status" class="form-status is-ok">{statusLabel(run().status)}</p>
                     </Match>
-                    <Match when={run().status === 'partial'}>
+                    <Match when={run().status === 'completed_with_errors'}>
                       <p role="alert" class="form-status is-warning">
-                        {m.worklogsync_run_partial({ count: run().counters.errors ?? 0 })}
+                        {m.worklogsync_run_with_errors({ count: run().counters.errors ?? 0 })}
                       </p>
                     </Match>
                   </Switch>
@@ -318,7 +319,13 @@ function WorklogSyncArea(): JSX.Element {
                       </button>
                     </td>
                     <td>
-                      <span class={`sync-status is-${run.status}`}>{statusLabel(run.status)}</span>
+                      {/* A run that completed with item errors names their count in the
+                          list, so it never reads like a plain success (#1095). */}
+                      <span class={`sync-status is-${run.status}`}>
+                        {run.status === 'completed_with_errors'
+                          ? m.worklogsync_run_with_errors({ count: run.counters.errors ?? 0 })
+                          : statusLabel(run.status)}
+                      </span>
                     </td>
                     <td>{run.triggered_by ?? '—'}</td>
                     <td>{formatDate(run.started_at)}</td>

@@ -15,17 +15,25 @@ export interface SyncRunItem {
   issue_key: string | null
   remote_worklog_id: number | null
   entry_id: number | null
+  /** Y-m-d: the linked entry's day, or the worklog day an import error names; null for a whole issue or run. */
+  day: string | null
   author: string | null
   reason: string
   payload: Record<string, unknown> | null
   created_at: string
 }
 
-/** A sync run (SyncRunDto). `items` is populated only on the single-run detail. */
+/** The end state of a run (SyncRunStatus). `completed_with_errors`: it went to its
+ *  end, but the `error` items failed (#1095). `partial` is reserved by ADR-023 §4
+ *  for chunked execution and not set yet. */
+export type SyncRunStatus = 'running' | 'partial' | 'completed' | 'completed_with_errors' | 'failed'
+
+/** A sync run (SyncRunDto). `items` is populated on the single-run detail and on
+ *  the run a trigger returns; the history list omits them. */
 export interface SyncRun {
   id: number
   type: string
-  status: string
+  status: SyncRunStatus
   ticket_system_id: number | null
   triggered_by: string | null
   scope: Record<string, unknown>

@@ -209,7 +209,7 @@ describe('WorklogImportSection', () => {
     mockRefs()
     createSyncRun
       .mockResolvedValueOnce(makeRun({ counters: { would_create: 2 } }))
-      .mockResolvedValueOnce(makeRun({ status: 'partial', counters: { created: 1, errors: 2 } }))
+      .mockResolvedValueOnce(makeRun({ status: 'completed_with_errors', counters: { created: 1, errors: 2 } }))
     const { container } = renderWithProviders(() => <WorklogImportSection />)
 
     await pickOption('Ticket system', 'Jira Cloud')
@@ -219,7 +219,7 @@ describe('WorklogImportSection', () => {
 
     await waitFor(() => expect(container.querySelector('.sync-result .form-status')).toBeInTheDocument())
     const status = container.querySelector('.sync-result .form-status')
-    expect(status).toHaveTextContent('Import finished with errors: 2.')
+    expect(status).toHaveTextContent('Import completed with errors — failed: 2.')
     expect(status).toHaveClass('is-warning')
     expect(status).toHaveAttribute('role', 'alert')
     expect(screen.queryByText('Import complete.')).not.toBeInTheDocument()
@@ -231,7 +231,9 @@ describe('WorklogImportSection', () => {
   it('warns about the errors of a preview that completed with item errors and still offers the execute (#1095)', async () => {
     mockRefs()
     // One unreadable issue must not block importing the rest of the window.
-    createSyncRun.mockResolvedValue(makeRun({ status: 'partial', counters: { would_create: 4, errors: 1 } }))
+    createSyncRun.mockResolvedValue(
+      makeRun({ status: 'completed_with_errors', scope: { dry_run: true }, counters: { would_create: 4, errors: 1 } }),
+    )
     const { container } = renderWithProviders(() => <WorklogImportSection />)
 
     await pickOption('Ticket system', 'Jira Cloud')
@@ -239,7 +241,7 @@ describe('WorklogImportSection', () => {
 
     await waitFor(() => expect(container.querySelector('.sync-preview .form-status')).toBeInTheDocument())
     const status = container.querySelector('.sync-preview .form-status')
-    expect(status).toHaveTextContent('Preview only — nothing has been imported yet. Errors: 1.')
+    expect(status).toHaveTextContent('Preview only — nothing has been imported yet. Failed: 1.')
     expect(status).toHaveClass('is-warning')
     expect(status).toHaveAttribute('role', 'alert')
     expect(container.querySelector('.form-status.is-ok')).not.toBeInTheDocument()

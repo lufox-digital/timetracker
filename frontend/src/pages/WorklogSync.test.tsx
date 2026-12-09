@@ -46,6 +46,17 @@ const RUNS: SyncRun[] = [
     started_at: '2026-07-09T08:00:00+00:00',
     finished_at: null,
   },
+  {
+    id: 12,
+    type: 'sync',
+    status: 'completed_with_errors',
+    ticket_system_id: 1,
+    triggered_by: 'admin',
+    scope: {},
+    counters: { pushed: 5, errors: 2 },
+    started_at: '2026-07-08T08:00:00+00:00',
+    finished_at: '2026-07-08T08:02:00+00:00',
+  },
 ]
 
 vi.mock('../api/worklogSync', () => ({
@@ -66,6 +77,7 @@ vi.mock('../api/worklogSync', () => ({
             issue_key: 'ABC-1',
             remote_worklog_id: 99,
             entry_id: 42,
+            day: '2026-07-10',
             author: 'admin',
             reason: 'both changed',
             payload: null,
@@ -288,9 +300,17 @@ describe('WorklogSync', () => {
     expect(container.querySelector('.form-status.is-ok')).not.toBeInTheDocument()
   })
 
+  it('lists a run that completed with item errors with a warning badge naming the error count (#1095)', async () => {
+    mockRefs()
+    renderWithProviders(() => <WorklogSync />)
+
+    const badge = await screen.findByText('Completed with errors — failed: 2')
+    expect(badge).toHaveClass('sync-status', 'is-completed_with_errors')
+  })
+
   it('shows a run that completed with item errors as a warning naming the error count, not as a success (#1095)', async () => {
     mockRefs()
-    createSyncRun.mockResolvedValue(makeRun({ status: 'partial', counters: { created: 2, errors: 3 } }))
+    createSyncRun.mockResolvedValue(makeRun({ status: 'completed_with_errors', counters: { created: 2, errors: 3 } }))
     const { container } = renderWithProviders(() => <WorklogSync />)
 
     await pickTriggerTicketSystem()
@@ -298,7 +318,7 @@ describe('WorklogSync', () => {
 
     await waitFor(() => expect(container.querySelector('.sync-result .form-status')).toBeInTheDocument())
     const status = container.querySelector('.sync-result .form-status')
-    expect(status).toHaveTextContent('Finished with errors: 3')
+    expect(status).toHaveTextContent('Completed with errors — failed: 3')
     expect(status).toHaveClass('is-warning')
     expect(status).not.toHaveClass('is-error')
     expect(status).toHaveAttribute('role', 'alert')

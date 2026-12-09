@@ -18,8 +18,8 @@ import { SearchableSelect } from './SearchableSelect'
 import { SyncRunSummary } from './SyncRunSummary'
 import { m } from '../paraglide/messages.js'
 
-// A run that ran to its end: completed, or partial (finished with item errors, #1095).
-const finished = (run: SyncRun): boolean => run.status === 'completed' || run.status === 'partial'
+// A run that ran to its end: completed, or completed with item errors (#1095).
+const finished = (run: SyncRun): boolean => run.status === 'completed' || run.status === 'completed_with_errors'
 
 // The default import window is the current month up to today: the common case is
 // "pull in what I logged in Jira this month".
@@ -149,7 +149,7 @@ export function WorklogImportSection(): JSX.Element {
 
           {/* Preview result: a dry-run summary with an explicit "nothing yet" note
               and the button that commits the import. A preview that finished with
-              item errors (partial) warns with their count but still offers the
+              item errors (completed_with_errors) warns with their count but still offers the
               import, so one unreadable issue does not block the rest (#1095). A
               preview run that did not finish (201 with a failed run, e.g. no Jira
               token) is an error and offers nothing to execute (#1049). */}
@@ -160,9 +160,9 @@ export function WorklogImportSection(): JSX.Element {
                   <Match when={run().status === 'completed'}>
                     <p role="status" class="form-status is-ok">{m.worklogsync_dryrun_note()}</p>
                   </Match>
-                  <Match when={run().status === 'partial'}>
+                  <Match when={run().status === 'completed_with_errors'}>
                     <p role="alert" class="form-status is-warning">
-                      {m.worklogsync_preview_partial({ count: run().counters.errors ?? 0 })}
+                      {m.worklogsync_preview_with_errors({ count: run().counters.errors ?? 0 })}
                     </p>
                   </Match>
                 </Switch>
@@ -183,16 +183,16 @@ export function WorklogImportSection(): JSX.Element {
             {(run) => (
               <div class="sync-result">
                 {/* The run is created with 201 even when it ended failed: only a
-                    completed run is "Import complete" (#1049); a partial run finished
-                    with item errors and is a warning naming their count (#1095);
+                    completed run is "Import complete" (#1049); a run that completed
+                    with item errors is a warning naming their count (#1095);
                     anything else is an error. */}
                 <Switch fallback={<p role="alert" class="form-status is-error">{m.worklogsync_import_error()}</p>}>
                   <Match when={run().status === 'completed'}>
                     <p role="status" class="form-status is-ok">{m.worklogsync_import_done()}</p>
                   </Match>
-                  <Match when={run().status === 'partial'}>
+                  <Match when={run().status === 'completed_with_errors'}>
                     <p role="alert" class="form-status is-warning">
-                      {m.worklogsync_import_partial({ count: run().counters.errors ?? 0 })}
+                      {m.worklogsync_import_with_errors({ count: run().counters.errors ?? 0 })}
                     </p>
                   </Match>
                 </Switch>
