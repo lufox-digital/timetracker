@@ -324,7 +324,7 @@ export function InlineEditor(props: {
           // which changes the format on edit. Text keeps it yyyy-mm-dd throughout.
           // Numbers too: type="number" refuses 7.2 (step 1) and a decimal comma.
           type="text"
-          inputmode={isNumber() ? 'decimal' : undefined}
+          inputmode={isNumber() && props.field.unit !== 'hours' ? 'decimal' : undefined}
           aria-invalid={numberInvalid() ? 'true' : undefined}
           placeholder={props.field.type === 'date' ? 'YYYY-MM-DD' : isNumber() ? (props.placeholder ?? numberPlaceholder(props.field.unit)) : props.placeholder}
           aria-describedby={props.field.type === 'date' ? dateHintId : echo() !== null ? echoId : undefined}

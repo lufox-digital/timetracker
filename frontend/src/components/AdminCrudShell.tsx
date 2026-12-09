@@ -504,7 +504,7 @@ export function AdminCrudShell(props: {
     // A number field holding text that is not a number keeps the last valid
     // number in the form values. The browser stops that submit, except in a form
     // with its own validate (novalidate), so count such fields here too.
-    const invalidNumbers = [...(formEl?.querySelectorAll<HTMLInputElement>('input[inputmode="decimal"]') ?? [])].filter((input) => !input.validity.valid).length
+    const invalidNumbers = [...(formEl?.querySelectorAll<HTMLInputElement>('input[data-number-field]') ?? [])].filter((input) => !input.validity.valid).length
     const count = Object.keys(errors).length + invalidNumbers
     if (count > 0) {
       setError(count === 1 ? m.admin_form_errors_one() : m.admin_form_errors_many({ count: String(count) }))
@@ -1212,7 +1212,10 @@ function FieldControl(props: {
           <input
             id={fieldControlId(props.field)}
             type="text"
-            inputmode="decimal"
+            // Hours get the full keyboard, so a phone can type "7:30"; submit()
+            // finds number fields by data-number-field, not by the keypad.
+            inputmode={props.field.unit === 'hours' ? undefined : 'decimal'}
+            data-number-field=""
             autocomplete="off"
             required={props.field.required}
             disabled={disabled()}

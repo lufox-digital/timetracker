@@ -536,8 +536,9 @@ describe('Admin decimal number fields (#1075)', () => {
     postJson.mockResolvedValue([1])
     const { form, monday, unmount } = await openContractDialog()
 
-    // A decimal keypad on touch devices, and no browser step that refuses 7.5.
-    expect(monday.getAttribute('inputmode')).toBe('decimal')
+    // A full keyboard on touch devices, which can type "7:30" as well as 7.5,
+    // and no browser step that refuses 7.5.
+    expect(monday.getAttribute('inputmode')).toBeNull()
     fireEvent.input(monday, { target: { value: typed } })
     expect(monday.validity.valid).toBe(true)
     form.requestSubmit()
