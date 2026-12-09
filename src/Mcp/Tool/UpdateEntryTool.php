@@ -64,7 +64,7 @@ final readonly class UpdateEntryTool
     public function updateEntry(
         #[Schema(description: 'The id of the entry to edit.', minimum: 1)]
         int $entryId,
-        #[Schema(description: 'New project name or numeric id.')]
+        #[Schema(description: 'New project name or numeric id. The entry takes the project\'s customer; a global project keeps the entry\'s customer when one is set. An entry without a customer takes the customer of its current project when no project is given.')]
         ?string $project = null,
         #[Schema(description: 'New activity name or numeric id.')]
         ?string $activity = null,

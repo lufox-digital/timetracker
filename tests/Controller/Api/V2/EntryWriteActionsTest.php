@@ -9,6 +9,8 @@ declare(strict_types=1);
 
 namespace Tests\Controller\Api\V2;
 
+use App\Entity\Customer;
+use App\Entity\Project;
 use Symfony\Component\HttpFoundation\Request;
 use Tests\AbstractWebTestCase;
 use Tests\Traits\CreatesTestEntries;
@@ -44,6 +46,91 @@ final class EntryWriteActionsTest extends AbstractWebTestCase
         self::assertIsArray($data['result']);
         self::assertSame('after', $data['result']['description']);
         self::assertSame('SA-30', $data['result']['ticket']); // kept
+    }
+
+    /**
+     * #1084: a changed project brings its own customer. The merged DTO used to
+     * send no customer at all once a project was given, and SaveEntryAction
+     * answered 400 "Customer ID is required".
+     */
+    public function testPatchProjectTakesItsCustomer(): void
+    {
+        $entry = $this->createEntryFor('unittest', ticket: 'SA-34', description: 'project change');
+        $entityManager = $this->testEntityManager();
+        $otherCustomer = $entityManager->getRepository(Customer::class)->find(3);
+        self::assertInstanceOf(Customer::class, $otherCustomer);
+        $entry->setCustomer($otherCustomer);
+        $entityManager->flush();
+
+        $this->patchJson(sprintf('/api/v2/entries/%d', (int) $entry->getId()), ['project_id' => 1]);
+        $this->assertStatusCode(200);
+
+        $data = json_decode((string) $this->client->getResponse()->getContent(), true);
+        self::assertIsArray($data);
+        self::assertIsArray($data['result']);
+        self::assertSame(1, $data['result']['project']);
+        self::assertSame(1, $data['result']['customer']);
+    }
+
+    /**
+     * #1084, v4 parity: a global project is offered under every customer, so
+     * moving an entry onto one keeps the entry's customer instead of taking
+     * the project's own.
+     */
+    public function testPatchToAGlobalProjectKeepsTheCustomer(): void
+    {
+        $entry = $this->createEntryFor('unittest', ticket: 'SA-35', description: 'global project');
+        $entityManager = $this->testEntityManager();
+        $globalProject = $entityManager->getRepository(Project::class)->find(3);
+        self::assertInstanceOf(Project::class, $globalProject);
+        self::assertSame(3, $globalProject->getCustomer()?->getId());
+        $globalProject->setGlobal(true)->setActive(true)->setJiraId('');
+        $entityManager->flush();
+
+        $this->patchJson(sprintf('/api/v2/entries/%d', (int) $entry->getId()), ['project_id' => 3]);
+        $this->assertStatusCode(200);
+
+        $data = json_decode((string) $this->client->getResponse()->getContent(), true);
+        self::assertIsArray($data);
+        self::assertIsArray($data['result']);
+        self::assertSame(3, $data['result']['project']);
+        self::assertSame(1, $data['result']['customer']);
+    }
+
+    /**
+     * #1084: an entry without a customer (an imported worklog on a project
+     * without one) moved onto a global project takes the project's customer.
+     * Entry::getCustomerId() reports such an entry as 0, which used to be kept
+     * and sent, and the request answered 422 "Customer ID must be positive".
+     */
+    public function testPatchACustomerlessEntryToAGlobalProjectTakesItsCustomer(): void
+    {
+        $entityManager = $this->testEntityManager();
+        $globalProject = $entityManager->getRepository(Project::class)->find(3);
+        self::assertInstanceOf(Project::class, $globalProject);
+        self::assertSame(3, $globalProject->getCustomer()?->getId());
+        $globalProject->setGlobal(true)->setActive(true)->setJiraId('');
+        $entityManager->flush();
+        $entry = $this->createCustomerlessEntryFor('unittest', 'SA-36', 'customerless, global project');
+
+        $this->patchJson(sprintf('/api/v2/entries/%d', (int) $entry->getId()), ['project_id' => 3]);
+        $this->assertStatusCode(200);
+
+        self::assertSame(3, $this->storedCustomerIdOf((int) $entry->getId()));
+    }
+
+    /**
+     * #1084: an edit that keeps the project fills an empty customer from the
+     * entry's project instead of sending 0, which SaveEntryAction refused.
+     */
+    public function testPatchACustomerlessEntryTakesTheCustomerOfItsProject(): void
+    {
+        $entry = $this->createCustomerlessEntryFor('unittest', 'SA-37', 'customerless');
+
+        $this->patchJson(sprintf('/api/v2/entries/%d', (int) $entry->getId()), ['description' => 'after']);
+        $this->assertStatusCode(200);
+
+        self::assertSame(1, $this->storedCustomerIdOf((int) $entry->getId()));
     }
 
     public function testPatchForeignEntryIsNotFound(): void

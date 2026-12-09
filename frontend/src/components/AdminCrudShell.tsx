@@ -377,6 +377,15 @@ export function AdminCrudShell(props: {
       await refreshAfterMutation()
     },
     onModalActivate: (row) => { openForm(row); return true },
+    // Fields that belong together follow a committed cell, as in the dialog.
+    onCommit: (id, colKey, value) => {
+      const linked = props.descriptor.linkFields?.(colKey, (field) => (field === colKey ? value : editor.draftValue(id, field)), props.options) ?? {}
+      for (const [field, linkedValue] of Object.entries(linked)) {
+        if (linkedValue !== undefined) {
+          editor.setDraftField(id, field, linkedValue)
+        }
+      }
+    },
     onSaved: () => flashNotice(m.admin_saved()),
     saveErrorMessage: (caught) => apiErrorMessage(caught, m.app_load_error()),
     // Required fields must be filled for the row to auto-save; an empty one is
@@ -478,6 +487,13 @@ export function AdminCrudShell(props: {
 
   function setField(name: string, value: FormValues[string]) {
     setValues(name, value)
+    const current: FormValues = { ...values }
+    const linked = props.descriptor.linkFields?.(name, (field) => current[field], props.options) ?? {}
+    for (const [field, linkedValue] of Object.entries(linked)) {
+      if (linkedValue !== undefined) {
+        setValues(field, linkedValue)
+      }
+    }
   }
 
   async function submit(event: SubmitEvent) {

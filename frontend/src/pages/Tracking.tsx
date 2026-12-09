@@ -18,7 +18,7 @@ import { gridNav, type GridMoveHandle } from '../lib/gridNavigation'
 import { chipValues, createInlineGridEdit, fieldSelectOptions, InlineEditor, INLINE_OVERLAY_TYPES, INLINE_TYPES } from '../lib/inlineGridEdit'
 import { ChipSelect } from '../lib/chipSelect'
 import { registerCommands } from '../lib/commandPalette'
-import { deriveProjectForTicket } from '../lib/projectDerivation'
+import { deriveProjectForTicket, linkCustomerAndProject } from '../lib/projectDerivation'
 import { getTrackingDays, setTrackingDays } from '../lib/trackingDaysPref'
 import { getWorklogView, setWorklogView, type WorklogView } from '../lib/worklogViewPref'
 import { getWorklogSort, setWorklogSort, WORKLOG_SORTS, type WorklogSort } from '../lib/worklogSortPref'
@@ -909,10 +909,11 @@ export default function Tracking() {
         return activities.data ?? []
       case 'projects': {
         // Cascade: while editing, show only the projects for the row's customer
-        // (prod has ~1000 projects, so an unfiltered list is unusable).
+        // (prod has ~1000 projects, so an unfiltered list is unusable), plus the
+        // global ones, which the backend offers under every customer (#1084).
         const customerId = currentOf('customer')
         const list = projects.data ?? []
-        const scoped = customerId > 0 ? list.filter((project) => project.customer === customerId) : list
+        const scoped = customerId > 0 ? list.filter((project) => project.customer === customerId || project.global) : list
 
         return bookable(scoped, currentOf('project')).map((project) => ({ id: project.id, label: project.name }))
       }
@@ -956,22 +957,33 @@ export default function Tracking() {
     return lastOfDay !== undefined ? (str(lastOfDay.end) || nowHi()) : nowHi()
   }
 
-  // On commit: ticket → derive project/customer; customer change → clear a now-
-  // mismatched project; start/end → normalize a terse time (1300 → 13:00) so the
-  // cell shows the fixed value immediately, not on the next refetch.
+  // On commit: ticket → derive the project and link its customer as a picked
+  // project does (a global one keeps the chosen customer); project → set its
+  // customer; customer change → clear a now-mismatched project (#1084); start/end →
+  // normalize a terse time (1300 → 13:00) so the cell shows the fixed value
+  // immediately, not on the next refetch.
   function handleCommit(id: number, colKey: string, value: unknown): void {
     if (colKey === 'ticket') {
       const project = deriveProjectForTicket(str(value), projects.data ?? [])
       if (project !== undefined) {
         editor.setDraftField(id, 'project', project.id)
-        if (project.customer > 0) {
-          editor.setDraftField(id, 'customer', project.customer)
+        const linked = linkCustomerAndProject(
+          'project',
+          { customer: num(editor.draftValue(id, 'customer')), project: project.id },
+          projects.data ?? [],
+        )
+        for (const [field, linkedValue] of Object.entries(linked)) {
+          editor.setDraftField(id, field, linkedValue)
         }
       }
-    } else if (colKey === 'customer') {
-      const current = (projects.data ?? []).find((project) => project.id === num(editor.draftValue(id, 'project')))
-      if (current !== undefined && current.customer !== num(value)) {
-        editor.setDraftField(id, 'project', 0)
+    } else if (colKey === 'customer' || colKey === 'project') {
+      const linked = linkCustomerAndProject(
+        colKey,
+        { customer: num(editor.draftValue(id, 'customer')), project: num(editor.draftValue(id, 'project')) },
+        projects.data ?? [],
+      )
+      for (const [field, linkedValue] of Object.entries(linked)) {
+        editor.setDraftField(id, field, linkedValue)
       }
     } else if (colKey === 'start' || colKey === 'end') {
       const parsed = parseTime(str(value))

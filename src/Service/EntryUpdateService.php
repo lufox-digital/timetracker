@@ -10,8 +10,11 @@ declare(strict_types=1);
 namespace App\Service;
 
 use App\Dto\EntrySaveDto;
+use App\Entity\Customer;
 use App\Entity\Entry;
+use App\Entity\Project;
 use App\Repository\EntryRepository;
+use App\Repository\ProjectRepository;
 use InvalidArgumentException;
 
 use function intdiv;
@@ -39,8 +42,10 @@ final readonly class EntryUpdateService
 {
     private const int MINUTES_PER_DAY = 24 * 60;
 
-    public function __construct(private EntryRepository $entryRepository)
-    {
+    public function __construct(
+        private EntryRepository $entryRepository,
+        private ProjectRepository $projectRepository,
+    ) {
     }
 
     /**
@@ -74,9 +79,7 @@ final readonly class EntryUpdateService
 
         [$startTime, $endTime] = $this->resolveTimes($entry, $start, $end, $durationMinutes);
 
-        $customerId = null !== $projectId
-            ? null // let SaveEntryAction derive the customer from the new project
-            : $entry->getCustomerId();
+        $customerId = $this->customerIdFor($projectId, $entry);
 
         $newTicket = null !== $ticket ? strtoupper(trim($ticket)) : $entry->getTicket();
 
@@ -96,6 +99,38 @@ final readonly class EntryUpdateService
             // repeats the current ticket has not changed it.
             extTicket: $newTicket === $entry->getTicket() ? (string) $entry->getInternalJiraTicketOriginalKey() : '',
         );
+    }
+
+    /**
+     * The customer the saved entry gets: a new project brings its own (#1084),
+     * otherwise the entry keeps its current one. A global project is offered
+     * under every customer (ProjectRepository), so it keeps the entry's
+     * customer when one is set, as v4 did. SaveEntryAction derives nothing — a
+     * missing customer is a 400 there — so this must be sent.
+     *
+     * An entry without a customer (an imported worklog on a project without
+     * one) reports 0 from Entry::getCustomerId(), which SaveEntryAction
+     * refuses; such an entry takes the customer of its new or current project.
+     * Where no customer can be found (an unknown project id, or a project
+     * without a customer) the current value is sent and SaveEntryAction
+     * reports the problem.
+     */
+    private function customerIdFor(?int $projectId, Entry $entry): ?int
+    {
+        $current = $entry->getCustomerId();
+        $hasCustomer = null !== $current && $current > 0;
+        if (null === $projectId && $hasCustomer) {
+            return $current;
+        }
+
+        $project = null === $projectId ? $entry->getProject() : $this->projectRepository->find($projectId);
+        if ($project instanceof Project && $project->getGlobal() && $hasCustomer) {
+            return $current;
+        }
+
+        $customer = $project instanceof Project ? $project->getCustomer() : null;
+
+        return $customer instanceof Customer ? $customer->getId() : $current;
     }
 
     /**

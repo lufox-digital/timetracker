@@ -56,6 +56,38 @@ trait CreatesTestEntries
         return $entry;
     }
 
+    /**
+     * An entry stored without a customer, as ImportWorklogsService writes one
+     * for a project without a customer (#1084). Entry::setCustomer() takes no
+     * null, so the column is cleared directly and the entity manager forgets
+     * the loaded copy.
+     */
+    protected function createCustomerlessEntryFor(string $username, string $ticket, string $description): Entry
+    {
+        $entry = $this->createEntryFor($username, $ticket, $description);
+        $entryId = (int) $entry->getId();
+        $entityManager = $this->testEntityManager();
+        $entityManager->getConnection()->executeStatement('UPDATE entries SET customer_id = NULL WHERE id = ?', [$entryId]);
+        $entityManager->clear();
+
+        $stored = $entityManager->getRepository(Entry::class)->find($entryId);
+        self::assertInstanceOf(Entry::class, $stored);
+        self::assertNotInstanceOf(Customer::class, $stored->getCustomer());
+
+        return $stored;
+    }
+
+    /** The customer id the database holds for an entry, read past the entity manager's cache. */
+    protected function storedCustomerIdOf(int $entryId): ?int
+    {
+        $entityManager = $this->testEntityManager();
+        $entityManager->clear();
+        $entry = $entityManager->getRepository(Entry::class)->find($entryId);
+        self::assertInstanceOf(Entry::class, $entry);
+
+        return $entry->getCustomer()?->getId();
+    }
+
     protected function testEntityManager(): EntityManagerInterface
     {
         /** @var Registry $doctrine */

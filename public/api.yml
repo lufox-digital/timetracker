@@ -970,6 +970,7 @@ paths:
               properties:
                 project_id:
                   type: integer
+                  description: "Moves the entry to this project. The entry takes the project's customer, except for a global project, which keeps the entry's customer when one is set. An entry without a customer takes the customer of its current project when no project is given."
                 activity_id:
                   type: integer
                 ticket:

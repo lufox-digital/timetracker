@@ -80,3 +80,48 @@ export function deriveProjectForTicket<T extends DerivableProject>(ticket: strin
   // missed multi-prefix projects (#453).
   return preferred(bookable.filter((project) => keys(project.jiraId).includes(prefix)))
 }
+
+/** A project as far as the customer/project link reads it. `customer` is
+ *  undefined (or 0) where the source does not say which customer owns it;
+ *  `global` marks a project offered under every customer. */
+export interface CustomerOwnedProject {
+  id: number
+  customer?: number
+  global?: boolean
+}
+
+/**
+ * Keeps a customer/project pair consistent after one of the two was changed
+ * (#1084): picking a project sets its customer, and changing the customer clears
+ * a project that belongs to another one. Returns the fields to set on top of the
+ * change; an empty object means nothing to do.
+ *
+ * A project whose customer is unknown changes nothing in either direction, so a
+ * gap in the option data never blanks a value the person chose. A global project
+ * is offered under every customer, so it keeps a chosen customer and survives
+ * every customer change, clearing the customer included (taking its own customer
+ * back would undo the clear); only picking it while no customer is chosen fills
+ * in its own, as in v4.
+ */
+export function linkCustomerAndProject(
+  changed: string,
+  values: { customer: number; project: number },
+  projects: readonly CustomerOwnedProject[],
+): { customer?: number; project?: number } {
+  const project = projects.find((candidate) => candidate.id === values.project)
+  const owner = project?.customer ?? 0
+  if (owner <= 0) {
+    return {}
+  }
+  if (project?.global === true) {
+    return changed === 'project' && values.customer <= 0 ? { customer: owner } : {}
+  }
+  if (changed === 'project' && owner !== values.customer) {
+    return { customer: owner }
+  }
+  if (changed === 'customer' && owner !== values.customer) {
+    return { project: 0 }
+  }
+
+  return {}
+}
