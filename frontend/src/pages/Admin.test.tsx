@@ -513,13 +513,14 @@ describe('Admin decimal number fields (#1075)', () => {
     }
   }
 
-  // Opens the inline editor on the factor cell ("1") of the activity "Dev".
+  // Opens the inline editor on the factor cell ("1.0") of the activity "Dev".
   async function openInlineFactorEditor() {
     mockEndpoints()
     const utils = renderAdmin('/admin/activities')
     await waitFor(() => expect(utils.getByRole('gridcell', { name: 'Dev' })).toBeInTheDocument())
 
-    const cell = utils.getByRole('gridcell', { name: '1' })
+    // The list shows the factor in the browser notation (jsdom: en-US).
+    const cell = utils.getByRole('gridcell', { name: '1.0' })
     cell.focus()
     fireEvent.keyDown(cell, { key: 'Enter' })
     const editor = await waitFor(() => {
@@ -638,6 +639,18 @@ describe('Admin number fields read by the browser locale', () => {
 
   const contract = { contract: { id: 9, user_id: 3, start: '2026-01-01', end: '', hours_1: 8, hours_2: 8, hours_3: 8, hours_4: 8, hours_5: 8, hours_6: 0, hours_0: 0 } }
 
+  it('lists contract hours as durations, like the echo', async () => {
+    browserLanguage('de-DE')
+    mockEndpoints()
+    const endpoints = getJson.getMockImplementation() as (path: string) => Promise<unknown>
+    getJson.mockImplementation((p: string) => (p === '/getContracts' ? Promise.resolve([{ contract: { ...contract.contract, hours_1: 7.33333 } }]) : endpoints(p)))
+    const { getByRole, unmount } = renderAdmin('/admin/contracts')
+
+    await waitFor(() => expect(getByRole('gridcell', { name: '07:20 / 08:00 / 08:00 / 08:00 / 08:00 / 00:00 / 00:00' })).toBeInTheDocument())
+
+    unmount()
+  })
+
   it('starts an hours value that is no short decimal as its duration', async () => {
     browserLanguage('de-DE')
     postJson.mockResolvedValue([1])
@@ -744,7 +757,7 @@ describe('Admin number fields read by the browser locale', () => {
     getJson.mockImplementation((p: string) => (p === '/getActivities' ? Promise.resolve([{ activity: { id: 5, name: 'Dev', needsTicket: false, factor: 1.125 } }]) : endpoints(p)))
     const { getByRole, unmount } = renderAdmin('/admin/activities')
     await waitFor(() => expect(getByRole('gridcell', { name: 'Dev' })).toBeInTheDocument())
-    const cell = getByRole('gridcell', { name: '1.125' })
+    const cell = getByRole('gridcell', { name: '1,125' })
     cell.focus()
     fireEvent.keyDown(cell, { key: 'Enter' })
     const editor = await waitFor(() => {
@@ -774,7 +787,7 @@ describe('Admin number fields read by the browser locale', () => {
     getJson.mockImplementation((p: string) => (p === '/getActivities' ? Promise.resolve([{ activity: { id: 5, name: 'Dev', needsTicket: false, factor: 1.125 } }]) : endpoints(p)))
     const { getByRole, unmount } = renderAdmin('/admin/activities')
     await waitFor(() => expect(getByRole('gridcell', { name: 'Dev' })).toBeInTheDocument())
-    const cell = getByRole('gridcell', { name: '1.125' })
+    const cell = getByRole('gridcell', { name: '1,125' })
     cell.focus()
     fireEvent.keyDown(cell, { key: 'Enter' })
     const editor = await waitFor(() => {

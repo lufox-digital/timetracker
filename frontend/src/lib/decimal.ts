@@ -136,6 +136,18 @@ export function numberExample(unit?: NumberUnit, locale: string = inputLocale())
   return unit === 'hours' ? '7:30' : formatNumberInput(1.5, locale)
 }
 
+/** A number in the browser notation with at least one fraction digit, so
+ *  "1.000" shows as "1.000,0" under de rather than repeating the ambiguity. */
+export function formatNumberDisplay(value: number, locale: string = inputLocale()): string {
+  return new Intl.NumberFormat(locale, { minimumFractionDigits: 1, maximumFractionDigits: 6 }).format(value)
+}
+
+/** Decimal hours as HH:MM like the worklog's duration column, to the nearest
+ *  minute: 7.33333 (7:20 as the database returns it) is "07:20". */
+export function formatHoursDisplay(hours: number): string {
+  return formatMinutes(Math.round(hours * 60))
+}
+
 export type NumberDescription = { state: 'empty' } | { state: 'invalid' } | { state: 'ok'; text: string }
 
 /**
@@ -152,9 +164,7 @@ export function describeNumber(raw: string, unit?: NumberUnit, locale: string = 
   if (value === null) {
     return { state: 'invalid' }
   }
-  const text = unit === 'hours'
-    ? formatMinutes(Math.round(value * 60))
-    : new Intl.NumberFormat(locale, { minimumFractionDigits: 1, maximumFractionDigits: 6 }).format(value)
+  const text = unit === 'hours' ? formatHoursDisplay(value) : formatNumberDisplay(value, locale)
 
   return { state: 'ok', text }
 }

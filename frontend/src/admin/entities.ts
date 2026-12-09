@@ -6,6 +6,7 @@
 import { TicketSystemFormBody } from '../components/TicketSystemForm'
 import { num, str } from '../lib/coerce'
 import { formatUserDate } from '../lib/dateFormat'
+import { formatHoursDisplay, formatNumberDisplay } from '../lib/decimal'
 import { linkCustomerAndProject } from '../lib/projectDerivation'
 import { m } from '../paraglide/messages.js'
 import { ticketSystemPayload, validateTicketSystem } from './ticketSystemForm'
@@ -57,10 +58,11 @@ function localeLabel(value: unknown): string {
   return LOCALE_NAMES[code] ?? code
 }
 
-/** Per-day working hours in week order (Mon→Sun), compact, for the contract list.
- *  Contract keys are JS getDay()-indexed, so hours_0 is Sunday. */
+/** Per-day working hours in week order (Mon→Sun) as HH:MM, like the echo under
+ *  the hours fields, for the contract list. Contract keys are JS
+ *  getDay()-indexed, so hours_0 is Sunday. */
 function hoursSummary(row: Row): string {
-  return [1, 2, 3, 4, 5, 6, 0].map((day) => String(Number(row[`hours_${day}`] ?? 0))).join(' / ')
+  return [1, 2, 3, 4, 5, 6, 0].map((day) => formatHoursDisplay(Number(row[`hours_${day}`] ?? 0))).join(' / ')
 }
 
 /** Billing method (0/1/2) → its label, for the project list. */
@@ -467,7 +469,7 @@ export function adminEntities(): EntityDescriptor[] {
       columns: [
         { key: 'name', size: 'text', priority: 1, label: () => m.admin_f_name() },
         { key: 'needsTicket', size: 'flag', priority: 2, label: () => m.admin_f_needs_ticket(), render: (row) => mark(pick(row, 'needsTicket', 'needs_ticket')), align: 'center', boolean: true },
-        { key: 'factor', size: 'num', priority: 2, label: () => m.admin_f_factor(), align: 'right' },
+        { key: 'factor', size: 'num', priority: 2, label: () => m.admin_f_factor(), align: 'right', render: (row) => formatNumberDisplay(num(row.factor)) },
       ],
       fields: [
         { name: 'name', label: () => m.admin_f_name(), type: 'text', required: true },
