@@ -15,6 +15,7 @@ use App\Model\JsonResponse;
 use App\Model\Response;
 use App\Response\Error;
 use Doctrine\DBAL\Connection;
+use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use Exception;
 use Symfony\Component\HttpKernel\Attribute\MapRequestPayload;
 use Symfony\Component\Routing\Attribute\Route;
@@ -49,7 +50,7 @@ final class SaveHolidayAction extends BaseController
         }
 
         if ($day !== $originalDay && false !== $connection->fetchOne(self::SELECT_HOLIDAY_DAY, [$day])) {
-            return new Error($this->translate('A holiday already exists for this date.'), \Symfony\Component\HttpFoundation\Response::HTTP_CONFLICT);
+            return $this->dayTaken();
         }
 
         try {
@@ -65,6 +66,9 @@ final class SaveHolidayAction extends BaseController
             } else {
                 $connection->insert('holidays', ['day' => $day, 'name' => $holidaySaveDto->name]);
             }
+        } catch (UniqueConstraintViolationException) {
+            // Another admin stored a holiday on this day after the check above.
+            return $this->dayTaken();
         } catch (Exception $exception) {
             $response = new Response($this->translate('Error on save') . ': ' . $exception->getMessage());
             $response->setStatusCode(\Symfony\Component\HttpFoundation\Response::HTTP_INTERNAL_SERVER_ERROR);
@@ -77,5 +81,10 @@ final class SaveHolidayAction extends BaseController
             'day' => $day,
             'name' => $holidaySaveDto->name,
         ]);
+    }
+
+    private function dayTaken(): Error
+    {
+        return new Error($this->translate('A holiday already exists for this date.'), \Symfony\Component\HttpFoundation\Response::HTTP_CONFLICT);
     }
 }
