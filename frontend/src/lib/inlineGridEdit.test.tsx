@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  */
 
-import { createRoot } from 'solid-js'
+import { createRoot, createSignal } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
 
 import type { FormValues } from '../admin/types'
@@ -129,6 +129,45 @@ describe('createInlineGridEdit flushRow', () => {
       edit.beginEdit(1, 'name') // untouched draft == seed, but a complete NEW row still saves (#495)
       await edit.flushRow(1)
       expect(saveNew).toHaveBeenCalledTimes(1)
+    })
+  })
+
+  it('moves a draft edited during a re-keying save to the persisted row and rebases it there', async () => {
+    // A new row (temp id -1) whose create persists it as id 7: the refetch lists
+    // id 7 instead. A field edited while the create was out must re-save as an
+    // update of row 7, with the fields it did not touch taken from row 7.
+    interface KeyedRow { id: number; name: string; note: string }
+    const [rows, setRows] = createSignal<KeyedRow[]>([{ id: -1, name: 'a', note: '' }])
+    let release: () => void = () => undefined
+    const saveRow = vi.fn()
+      .mockImplementationOnce(() => new Promise<number>((resolve) => {
+        release = () => { setRows([{ id: 7, name: 'a', note: 'server' }]); resolve(7) }
+      }))
+      .mockResolvedValue(7)
+    await createRoot(async (dispose) => {
+      try {
+        const edit = createInlineGridEdit<KeyedRow>({
+          rows,
+          fieldFor: () => ({ key: 'name', type: 'text' }) as never,
+          isInlineEditable: () => true,
+          seedDraft: (row) => ({ name: row.name, note: row.note }),
+          saveRow,
+          isNewRow: (row) => row.id < 0,
+          invalidFields: () => [],
+        })
+        edit.beginEdit(-1, 'name')
+        const flushing = edit.flushRow(-1)
+        edit.setDraftField(-1, 'name', 'b') // edited while the create is out
+        release()
+        await flushing
+        await Promise.resolve()
+
+        expect(saveRow).toHaveBeenCalledTimes(2)
+        expect(saveRow).toHaveBeenLastCalledWith({ name: 'b', note: 'server' }, { id: 7, name: 'a', note: 'server' })
+        expect(edit.drafts[-1]).toBeUndefined()
+      } finally {
+        dispose()
+      }
     })
   })
 

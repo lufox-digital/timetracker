@@ -372,8 +372,14 @@ export function AdminCrudShell(props: {
     isInlineEditable: isColInlineEditable,
     seedDraft: (row) => props.descriptor.toForm(row),
     saveRow: async (draft) => {
-      await postJson(props.descriptor.saveEndpoint, props.descriptor.toPayload({ ...draft }))
+      const saved = await postJson<unknown>(props.descriptor.saveEndpoint, props.descriptor.toPayload({ ...draft }))
       await refreshAfterMutation()
+
+      // Hand the controller the persisted id, so a row whose save re-keys it (a
+      // holiday moved to another day, #1074) is followed by edits made meanwhile.
+      const persistedId = (saved as { id?: unknown } | null | undefined)?.id
+
+      return typeof persistedId === 'number' ? persistedId : undefined
     },
     onModalActivate: (row) => { openForm(row); return true },
     onSaved: () => flashNotice(m.admin_saved()),

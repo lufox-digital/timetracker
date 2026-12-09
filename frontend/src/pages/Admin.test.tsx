@@ -646,6 +646,54 @@ describe('Admin inline cell editing', () => {
 
     unmount()
   })
+
+  it('holidays: a name committed while a day move is saving follows the moved row (#1074)', async () => {
+    let holidays = [{ holiday: { id: 20260101, day: '2026-01-01', name: 'New Year' } }]
+    mockEndpoints()
+    const listed = getJson.getMockImplementation() as (path: string) => Promise<unknown>
+    getJson.mockImplementation((path: string) => (path === '/getAllHolidays' ? Promise.resolve(holidays) : listed(path)))
+    let resolveMove!: () => void
+    postJson
+      .mockImplementationOnce(() => new Promise((resolve) => {
+        resolveMove = () => {
+          // The server moved the holiday: the refetch lists it under its new day.
+          holidays = [{ holiday: { id: 20260102, day: '2026-01-02', name: 'New Year' } }]
+          resolve({ id: 20260102, day: '2026-01-02', name: 'New Year' })
+        }
+      }))
+      .mockResolvedValue({ id: 20260102, day: '2026-01-02', name: 'NY2' })
+    const { getByRole, unmount } = renderAdmin('/admin/holidays')
+    await waitFor(() => expect(getByRole('gridcell', { name: 'New Year' })).toBeInTheDocument())
+
+    // Move the holiday to the next day → commit → the complete row auto-saves; the POST hangs.
+    const row = getByRole('gridcell', { name: 'New Year' }).closest('tr') as HTMLTableRowElement
+    const dayCell = row.querySelector('td[data-col-key="day"]') as HTMLElement
+    dayCell.focus()
+    fireEvent.keyDown(dayCell, { key: 'Enter' })
+    let editor = (await screen.findByRole('textbox')) as HTMLInputElement
+    fireEvent.input(editor, { target: { value: '2026-01-02' } })
+    fireEvent.keyDown(editor, { key: 'Enter' })
+    await waitFor(() => expect(postJson).toHaveBeenCalledTimes(1))
+    expect(postJson).toHaveBeenLastCalledWith('/holiday/save', { day: '2026-01-02', name: 'New Year', originalDay: '2026-01-01' })
+
+    // Rename the same row WHILE the move is still in flight.
+    const nameCell = getByRole('gridcell', { name: 'New Year' })
+    nameCell.focus()
+    fireEvent.keyDown(nameCell, { key: 'Enter' })
+    editor = (await screen.findByRole('textbox')) as HTMLInputElement
+    fireEvent.input(editor, { target: { value: 'NY2' } })
+    fireEvent.keyDown(editor, { key: 'Enter' })
+
+    // The move lands: the rename re-saves as an update of the holiday's NEW day,
+    // not of the day it has just left (which would 404 and drop the rename).
+    resolveMove()
+    await waitFor(() => expect(postJson).toHaveBeenCalledTimes(2))
+    expect(postJson).toHaveBeenLastCalledWith('/holiday/save', { day: '2026-01-02', name: 'NY2', originalDay: '2026-01-02' })
+    await waitFor(() => expect(getByRole('gridcell', { name: 'NY2' })).toBeInTheDocument())
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+
+    unmount()
+  })
 })
 
 describe('Admin list — inactive filter, paging, CSV export', () => {
