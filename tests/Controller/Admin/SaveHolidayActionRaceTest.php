@@ -60,6 +60,17 @@ final class SaveHolidayActionRaceTest extends TestCase
         self::assertSame([], $this->holidays);
     }
 
+    public function testMoveOfAHolidayReplacedAfterTheExistenceCheckIsNotFound(): void
+    {
+        $this->holidays = [self::DAY => 'Old'];
+
+        // Another admin deletes the holiday and creates a different one on its day.
+        $status = $this->save(new HolidaySaveDto(day: '2099-01-10', name: 'Old', originalDay: self::DAY), deleteBeforeUpdate: true, replaceOriginal: true);
+
+        self::assertSame(404, $status);
+        self::assertSame([self::DAY => 'Other'], $this->holidays);
+    }
+
     public function testUnchangedReSaveStaysASuccess(): void
     {
         $this->holidays = [self::DAY => 'Same'];
@@ -70,18 +81,23 @@ final class SaveHolidayActionRaceTest extends TestCase
         self::assertSame([self::DAY => 'Same'], $this->holidays);
     }
 
-    private function save(HolidaySaveDto $dto, bool $deleteBeforeUpdate): int
+    private function save(HolidaySaveDto $dto, bool $deleteBeforeUpdate, bool $replaceOriginal = false): int
     {
         $connection = $this->createMock(Connection::class);
         $connection->method('fetchOne')->willReturnCallback(
             fn (string $sql, array $params): false|string => is_string($params[0] ?? null) && array_key_exists($params[0], $this->holidays) ? $params[0] : false,
         );
         $connection->method('update')->willReturnCallback(
-            function (string $table, array $data, array $criteria) use ($deleteBeforeUpdate): int {
+            function (string $table, array $data, array $criteria) use ($deleteBeforeUpdate, $replaceOriginal): int {
                 $from = $criteria['day'];
                 self::assertIsString($from);
                 if ($deleteBeforeUpdate) {
                     unset($this->holidays[$from]); // another admin, between the check and the update
+                    if ($replaceOriginal) {
+                        $this->holidays[$from] = 'Other';
+
+                        return 0; // the update ran before the replacement was stored
+                    }
                 }
                 if (!array_key_exists($from, $this->holidays)) {
                     return 0;

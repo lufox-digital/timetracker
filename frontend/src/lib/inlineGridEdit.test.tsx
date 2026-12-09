@@ -165,6 +165,8 @@ describe('createInlineGridEdit flushRow', () => {
         expect(saveRow).toHaveBeenCalledTimes(2)
         expect(saveRow).toHaveBeenLastCalledWith({ name: 'b', note: 'server' }, { id: 7, name: 'a', note: 'server' })
         expect(edit.drafts[-1]).toBeUndefined()
+        // The editor still open on the temp row follows it to the persisted row.
+        expect(edit.isEditing(7, 'name')).toBe(true)
       } finally {
         dispose()
       }
