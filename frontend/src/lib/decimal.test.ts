@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from 'vitest'
 
-import { describeNumber, formatHoursDisplay, formatNumberInput, parseDecimal, parseDuration, parseNumberField } from './decimal'
+import { describeNumber, formatHoursDisplay, formatNumberDisplay, formatNumberInput, parseDecimal, parseDuration, parseNumberField } from './decimal'
 
 describe('parseDecimal under the locale de-DE (decimal comma, group point)', () => {
   it.each([
@@ -201,6 +201,21 @@ describe('parseNumberField', () => {
     // jsdom's navigator.language is en-US: the comma is the group separator.
     expect(navigator.language).toBe('en-US')
     expect(parseNumberField('1,000')).toBe(1000)
+  })
+})
+
+describe('formatNumberDisplay', () => {
+  it.each([
+    [1.125, 'de-DE', '1,125'],
+    [1, 'de-DE', '1,0'],
+    [1000, 'de-DE', '1.000,0'],
+    [0, 'de-DE', '0,0'],
+    // A nonzero value never shows as zero: it keeps enough significant digits.
+    [0.0000001, 'de-DE', '0,0000001'],
+    [-0.0000001, 'de-DE', '-0,0000001'],
+    [0.00000012345, 'en-US', '0.00000012345'],
+  ])('shows %d under %s as %j', (value, locale, expected) => {
+    expect(formatNumberDisplay(value, locale)).toBe(expected)
   })
 })
 

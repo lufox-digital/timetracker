@@ -152,9 +152,14 @@ export function numberExample(unit?: NumberUnit, locale: string = inputLocale())
 }
 
 /** A number in the browser notation with at least one fraction digit, so
- *  "1.000" shows as "1.000,0" under de rather than repeating the ambiguity. */
+ *  "1.000" shows as "1.000,0" under de rather than repeating the ambiguity. A
+ *  nonzero value too small for six fraction digits keeps its significant
+ *  digits ("0,0000001") instead of showing as zero. */
 export function formatNumberDisplay(value: number, locale: string = inputLocale()): string {
-  return new Intl.NumberFormat(locale, { minimumFractionDigits: 1, maximumFractionDigits: 6 }).format(value)
+  // Six fraction digits round anything below half a millionth to zero.
+  const options = value !== 0 && Math.abs(value) < 0.0000005 ? { maximumSignificantDigits: 6 } : { minimumFractionDigits: 1, maximumFractionDigits: 6 }
+
+  return new Intl.NumberFormat(locale, options).format(value)
 }
 
 /** The decimal hours in the browser notation when they are no whole minute,
