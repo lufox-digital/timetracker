@@ -147,7 +147,9 @@ Jira gave, such as a ticket you may not see or a worklog that crosses
 midnight. Fix that cause — in Jira, or by entering the time by hand — and
 start the run again: what the first run already imported or transferred is
 not created a second time. "Failed" instead means the run stopped as a
-whole, for example because your Jira connection is missing.
+whole, for example because your Jira connection is missing; the message
+then names the cause and, when the missing connection is yours, links to
+the page that connects Jira.
 
 ### Can I see TimeTracker times inside Jira?
 

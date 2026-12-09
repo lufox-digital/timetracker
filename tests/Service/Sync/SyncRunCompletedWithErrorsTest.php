@@ -28,6 +28,10 @@ use App\Service\Sync\ImportWorklogsService;
 use App\Service\Sync\SyncWorklogsService;
 use DateTime;
 use DateTimeImmutable;
+use GuzzleHttp\Exception\RequestException;
+use GuzzleHttp\Psr7\Request;
+use GuzzleHttp\Psr7\Response;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\AbstractWebTestCase;
 use Tests\Traits\CreatesWorklogSyncFixtures;
 
@@ -38,6 +42,7 @@ use function count;
 use function date;
 use function implode;
 use function json_encode;
+use function str_repeat;
 
 use const JSON_THROW_ON_ERROR;
 
@@ -73,6 +78,8 @@ final class SyncRunCompletedWithErrorsTest extends AbstractWebTestCase
     /** Thrown by every write, as when the token is gone or Jira is unreachable. */
     private ?JiraApiException $everyWriteFails = null;
 
+    private ?JiraApiException $rejection = null;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -96,7 +103,7 @@ final class SyncRunCompletedWithErrorsTest extends AbstractWebTestCase
                 throw $this->everyWriteFails;
             }
             if ($entry->getTicket() === $this->rejectedIssue) {
-                throw new JiraApiException('Unknown Guzzle exception: Client error: 400 Bad Request: {"errorMessages":["You cannot log work on a closed issue."]}', 400);
+                throw $this->rejection ?? self::wrapped(400, '{"errorMessages":["You cannot log work on a closed issue."],"errors":{}}');
             }
 
             $worklogId = $entry->getWorklogId();
@@ -155,7 +162,36 @@ final class SyncRunCompletedWithErrorsTest extends AbstractWebTestCase
         self::assertCount(1, $errors);
         self::assertSame('TIM-2', $errors[0]->getIssueKey());
         self::assertSame(self::DAY, $errors[0]->getDay());
-        self::assertStringContainsString('You cannot log work on a closed issue.', $errors[0]->getReason());
+        // Jira's own words, not Guzzle's shortened summary of the request and body.
+        self::assertSame('Jira: You cannot log work on a closed issue.', $errors[0]->getReason());
+    }
+
+    /**
+     * The reason column holds 255 characters: a longer refusal is cut there, never
+     * inside a multibyte character, whether it is Jira's answer or the exception text.
+     */
+    #[DataProvider('longRefusalProvider')]
+    public function testALongRefusalIsCutAtACharacterBoundary(JiraApiException $rejection): void
+    {
+        $this->createSyncEntry($this->developer, self::DAY)->setTicket('TIM-2');
+        $this->entityManager->flush();
+        $this->rejectedIssue = 'TIM-2';
+        $this->rejection = $rejection;
+
+        $run = $this->sync();
+
+        $errors = array_values(array_filter($run->getItems()->toArray(), static fn (SyncRunItem $item): bool => SyncItemKind::ERROR === $item->getKind()));
+        self::assertCount(1, $errors, self::describe($run));
+        self::assertSame('Jira: ' . str_repeat('ä', 249), $errors[0]->getReason());
+    }
+
+    /**
+     * @return iterable<string, array{JiraApiException}>
+     */
+    public static function longRefusalProvider(): iterable
+    {
+        yield "Jira's answer" => [self::wrapped(400, json_encode(['errorMessages' => [str_repeat('ä', 300)]], JSON_THROW_ON_ERROR))];
+        yield 'the exception text' => [new JiraApiException(str_repeat('ä', 300), 403)];
     }
 
     public function testAMissingAuthorizationStillFailsTheRunAndNamesWhereToConnect(): void
@@ -171,6 +207,55 @@ final class SyncRunCompletedWithErrorsTest extends AbstractWebTestCase
         self::assertInstanceOf(SyncRunItem::class, $item);
         self::assertNull($item->getIssueKey());
         self::assertSame(['authorize_url' => 'https://tt.example/jira/connect/1'], $item->getPayload());
+    }
+
+    /**
+     * The reason of a refused push is the text Jira's answer holds in errorMessages
+     * and in the field errors; an answer without such text leaves the exception's
+     * own message.
+     */
+    #[DataProvider('refusalAnswerProvider')]
+    public function testTheReasonOfARefusalIsJirasTextOrTheExceptionMessage(string $body, string $reason): void
+    {
+        $this->createSyncEntry($this->developer, self::DAY)->setTicket('TIM-2');
+        $this->entityManager->flush();
+        $this->rejectedIssue = 'TIM-2';
+        $guzzleException = RequestException::create(new Request('POST', 'https://jira.example.invalid/rest/api/2/issue/TIM-2/worklog'), new Response(400, [], $body));
+        $this->rejection = new JiraApiException('the summary', 400, null, $guzzleException);
+
+        $run = $this->sync();
+
+        $errors = array_values(array_filter($run->getItems()->toArray(), static fn (SyncRunItem $item): bool => SyncItemKind::ERROR === $item->getKind()));
+        self::assertCount(1, $errors, self::describe($run));
+        self::assertSame($reason, $errors[0]->getReason());
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     */
+    public static function refusalAnswerProvider(): iterable
+    {
+        yield 'field errors' => ['{"errorMessages":[],"errors":{"timeSpent":"Worklog must not be null."}}', 'Jira: Worklog must not be null.'];
+        yield 'messages, then field errors' => ['{"errorMessages":["Closed."],"errors":{"comment":"Too long."}}', 'Jira: Closed. Too long.'];
+        yield 'empty and non-text entries left out' => ['{"errorMessages":["",7,null,["nested"]],"errors":{"a":"","b":"Kept."}}', 'Jira: Kept.'];
+        yield 'an answer without text' => ['{"errorMessages":[],"errors":{}}', 'Jira: the summary'];
+        yield 'lists that are no lists' => ['{"errorMessages":"Closed.","errors":"Too long."}', 'Jira: the summary'];
+        yield 'an answer that is no JSON object' => ['"Closed."', 'Jira: the summary'];
+        yield 'an answer that is no JSON' => ['<html>Bad request</html>', 'Jira: the summary'];
+    }
+
+    public function testJiraFailingOnItsSideStillFailsTheRun(): void
+    {
+        $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->flush();
+        // A 5xx or 429 is about Jira, not about this entry: every further write would get it too.
+        foreach ([503, 429] as $status) {
+            $this->everyWriteFails = self::wrapped($status, '{"errorMessages":["try later"]}');
+
+            $run = $this->sync();
+
+            self::assertSame(SyncRunStatus::FAILED, $run->getStatus(), $status . ': ' . self::describe($run));
+        }
     }
 
     public function testALostConnectionStillFailsTheRun(): void
@@ -217,6 +302,17 @@ final class SyncRunCompletedWithErrorsTest extends AbstractWebTestCase
         $reloaded = $this->entityManager->find(SyncRun::class, $runId);
         self::assertInstanceOf(SyncRun::class, $reloaded);
         self::assertSame(SyncRunStatus::COMPLETED_WITH_ERRORS, $reloaded->getStatus());
+    }
+
+    /**
+     * A Jira HTTP error as JiraOAuthApiService::getResponse() hands it on: Guzzle's
+     * exception, with the response, wrapped in a JiraApiException with the status code.
+     */
+    private static function wrapped(int $status, string $body): JiraApiException
+    {
+        $guzzleException = RequestException::create(new Request('POST', 'https://jira.example.invalid/rest/api/2/issue/TIM-2/worklog'), new Response($status, [], $body));
+
+        return new JiraApiException('Unknown Guzzle exception: ' . $guzzleException->getMessage(), $guzzleException->getCode(), null, $guzzleException);
     }
 
     private static function describe(SyncRun $syncRun): string
