@@ -3,10 +3,28 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  */
 
-import { test, expect } from '@playwright/test';
-import { login } from './helpers/auth';
+import { test, expect, type Locator, type Page } from '@playwright/test';
+import { login, loginAs } from './helpers/auth';
 import { waitForGrid } from './helpers/grid';
 import { goToAuswertungPage } from './helpers/navigation';
+
+/** A relation filter of the evaluation filter bar, by its (German) accessible name. */
+function relationFilter(page: Page, name: string): Locator {
+  return page.locator('form.filter-bar').getByRole('combobox', { name, exact: true });
+}
+
+/** Asserts which relation filters the filter bar offers, and which it leaves out. */
+async function expectRelationFilters(page: Page, present: string[], absent: string[]): Promise<void> {
+  for (const name of present) {
+    await expect(relationFilter(page, name)).toBeVisible();
+  }
+  // The present filters render in the same pass as an absent one would, so the
+  // absence checks below run against a rendered filter bar, not an empty one.
+  for (const name of absent) {
+    await expect(relationFilter(page, name)).toHaveCount(0);
+  }
+  await expect(page.locator('form.filter-bar .searchable-select')).toHaveCount(present.length);
+}
 
 /**
  * E2E tests for the Evaluation (Auswertung) feature.
@@ -27,8 +45,9 @@ test.describe('Evaluation (Auswertung) page', () => {
 
   test('should display the evaluation page with a filter bar', async ({ page }) => {
     await expect(page.locator('form.filter-bar')).toBeVisible();
-    // customer/project/team/user/activity are searchable comboboxes now
-    // (SearchableSelect), plus the ticket/description text inputs.
+    // The relation filters are searchable comboboxes (SearchableSelect), plus the
+    // ticket/description text inputs; which relation filters show depends on the
+    // role (see "Entry Filtering" below).
     expect(await page.locator('form.filter-bar .searchable-select').count()).toBeGreaterThan(0);
   });
 
@@ -113,13 +132,15 @@ test.describe('Entry Filtering', () => {
     await goToAuswertungPage(page);
   });
 
-  test('should expose customer/project/user filters defaulting to "all"', async ({ page }) => {
-    // The five relation filters (customer, project, team, user, activity) are
-    // searchable comboboxes. Each defaults to its "Alle" (value 0) entry, which in
-    // the unified control shows as no value chip — an empty search field.
-    const filters = page.locator('form.filter-bar .searchable-select');
-    expect(await filters.count()).toBeGreaterThanOrEqual(5);
-    await expect(filters.first().locator('.tag-list .tag')).toHaveCount(0);
+  test('should expose customer/project/user/activity filters but no team filter to a developer', async ({ page }) => {
+    // The default login is a DEV. The team catalogue is ROLE_ADMIN, so a developer
+    // gets no team filter (#1073); the other four relation filters stay.
+    await expectRelationFilters(page, ['Kunde', 'Projekt', 'Mitarbeiter', 'Tätigkeit'], ['Team']);
+    // Customer defaults to its "Alle" (value 0) entry, which the unified control
+    // shows as no value chip — an empty search field.
+    const customer = relationFilter(page, 'Kunde');
+    await expect(customer).toHaveValue('');
+    await expect(page.locator('form.filter-bar .searchable-select').first().locator('.tag-list .tag')).toHaveCount(0);
   });
 
   test('should keep the page functional after changing a filter', async ({ page }) => {
@@ -136,6 +157,19 @@ test.describe('Entry Filtering', () => {
     }
     await page.locator('form.filter-bar button[type="submit"]').click();
     await expect(page.locator('section.auswertung')).toBeVisible();
+  });
+});
+
+test.describe('Entry Filtering as an administrator', () => {
+  test.beforeEach(async ({ page }) => {
+    // i.myself is a PL, which carries ROLE_ADMIN (UserType::getRoles()).
+    await loginAs(page, 'myself');
+    await waitForGrid(page);
+    await goToAuswertungPage(page);
+  });
+
+  test('should expose all five relation filters including team', async ({ page }) => {
+    await expectRelationFilters(page, ['Kunde', 'Projekt', 'Team', 'Mitarbeiter', 'Tätigkeit'], []);
   });
 });
 
