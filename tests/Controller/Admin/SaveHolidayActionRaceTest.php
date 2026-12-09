@@ -124,26 +124,8 @@ final class SaveHolidayActionRaceTest extends TestCase
                 if ($createTargetBeforeWrite) {
                     throw $violation;
                 }
-                $from = $criteria['day'];
-                self::assertIsString($from);
-                if ($deleteBeforeUpdate) {
-                    unset($this->holidays[$from]); // another admin, between the check and the update
-                    if ($replaceOriginal) {
-                        $this->holidays[$from] = 'Other';
 
-                        return 0; // the update ran before the replacement was stored
-                    }
-                }
-                if (!array_key_exists($from, $this->holidays)) {
-                    return 0;
-                }
-                $changed = [$data['day'], $data['name']] !== [$from, $this->holidays[$from]];
-                unset($this->holidays[$from]);
-                self::assertIsString($data['day']);
-                self::assertIsString($data['name']);
-                $this->holidays[$data['day']] = $data['name'];
-
-                return $changed ? 1 : 0; // MariaDB reports changed rows, not matched rows
+                return $this->update($data, $criteria, $deleteBeforeUpdate, $replaceOriginal);
             },
         );
 
@@ -169,5 +151,35 @@ final class SaveHolidayActionRaceTest extends TestCase
         $this->body = (string) $response->getContent();
 
         return $response->getStatusCode();
+    }
+
+    /**
+     * The fake connection's update of the holidays table.
+     *
+     * @param array<mixed> $data
+     * @param array<mixed> $criteria
+     */
+    private function update(array $data, array $criteria, bool $deleteBeforeUpdate, bool $replaceOriginal): int
+    {
+        $from = $criteria['day'];
+        self::assertIsString($from);
+        if ($deleteBeforeUpdate) {
+            unset($this->holidays[$from]); // another admin, between the check and the update
+            if ($replaceOriginal) {
+                $this->holidays[$from] = 'Other';
+
+                return 0; // the update ran before the replacement was stored
+            }
+        }
+        if (!array_key_exists($from, $this->holidays)) {
+            return 0;
+        }
+        $changed = [$data['day'], $data['name']] !== [$from, $this->holidays[$from]];
+        unset($this->holidays[$from]);
+        self::assertIsString($data['day']);
+        self::assertIsString($data['name']);
+        $this->holidays[$data['day']] = $data['name'];
+
+        return $changed ? 1 : 0; // MariaDB reports changed rows, not matched rows
     }
 }
