@@ -245,7 +245,8 @@ class JiraCloudApiService extends JiraOAuthApiService
             self::SEARCH_ENDPOINT,
             [
                 'jql' => $jql,
-                'fields' => $fields,
+                // A list, or json_encode() writes an object and Jira answers 400 (#1048).
+                'fields' => array_values($fields),
                 'maxResults' => $limit,
             ],
         );
