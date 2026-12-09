@@ -731,6 +731,10 @@ describe('Admin number fields read by the browser locale', () => {
     expect(echoOf(monday)?.textContent).toBe('= 07:15 h')
     expect(monday.value).toBe('7,25')
 
+    // No whole minute: the echo keeps the decimal that is saved.
+    fireEvent.input(monday, { target: { value: '7,999' } })
+    expect(echoOf(monday)?.textContent).toBe('= 08:00 h (7,999)')
+
     fireEvent.input(monday, { target: { value: '7h 30m' } })
     form.requestSubmit()
     await waitFor(() => expect(postJson).toHaveBeenCalledWith('/contract/save', expect.objectContaining({ id: 9, hours_1: 7.5 })))

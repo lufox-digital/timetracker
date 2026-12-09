@@ -157,13 +157,26 @@ export function formatNumberDisplay(value: number, locale: string = inputLocale(
   return new Intl.NumberFormat(locale, { minimumFractionDigits: 1, maximumFractionDigits: 6 }).format(value)
 }
 
-/** Decimal hours as HH:MM like the worklog's duration column, to the nearest
- *  minute: 7.33333 (7:20 as the database returns it) is "07:20". */
-export function formatHoursDisplay(hours: number): string {
-  return formatMinutes(Math.round(hours * 60))
+/** The decimal hours in the browser notation when they are no whole minute,
+ *  else null. A thousandth of a minute counts as whole, so 7.33333 (7:20 as the
+ *  database's single-precision float returns it) is 7:20, but 7.999 is not 8:00. */
+export function subMinuteHours(hours: number, locale: string = inputLocale()): string | null {
+  const minutes = hours * 60
+
+  return Math.abs(minutes - Math.round(minutes)) < 0.001 ? null : formatNumberDisplay(hours, locale)
 }
 
-export type NumberDescription = { state: 'empty' } | { state: 'invalid' } | { state: 'ok'; text: string }
+/** Decimal hours as HH:MM like the worklog's duration column, to the nearest
+ *  minute: 7.33333 is "07:20". Hours that are no whole minute keep their
+ *  decimal beside it, "08:00 (7,999)", so the list does not hide what is stored. */
+export function formatHoursDisplay(hours: number, locale: string = inputLocale()): string {
+  const exact = subMinuteHours(hours, locale)
+
+  return formatMinutes(Math.round(hours * 60)) + (exact === null ? '' : ' (' + exact + ')')
+}
+
+/** `exact`: for hours that are no whole minute, the decimal the HH:MM `text` rounds. */
+export type NumberDescription = { state: 'empty' } | { state: 'invalid' } | { state: 'ok'; text: string; exact?: string }
 
 /**
  * What a number field recognizes in its text, for the echo beside it: hours as
@@ -179,7 +192,11 @@ export function describeNumber(raw: string, unit?: NumberUnit, locale: string = 
   if (value === null) {
     return { state: 'invalid' }
   }
-  const text = unit === 'hours' ? formatHoursDisplay(value) : formatNumberDisplay(value, locale)
+  if (unit !== 'hours') {
+    return { state: 'ok', text: formatNumberDisplay(value, locale) }
+  }
+  const text = formatMinutes(Math.round(value * 60))
+  const exact = subMinuteHours(value, locale)
 
-  return { state: 'ok', text }
+  return exact === null ? { state: 'ok', text } : { state: 'ok', text, exact }
 }

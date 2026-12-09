@@ -128,6 +128,8 @@ describe('admin entity descriptors', () => {
     expect(hours.display?.({ hours_1: 8.5 }, noOptions)).toBe('08:30 / 00:00 / 00:00 / 00:00 / 00:00 / 00:00 / 00:00')
     // 7:20 as the database returns it (a single-precision float).
     expect(hours.display?.({ hours_1: 7.33333 }, noOptions)).toBe('07:20 / 00:00 / 00:00 / 00:00 / 00:00 / 00:00 / 00:00')
+    // No whole minute: the decimal stays visible (jsdom's en-US notation).
+    expect(hours.display?.({ hours_1: 7.999 }, noOptions)).toBe('08:00 (7.999) / 00:00 / 00:00 / 00:00 / 00:00 / 00:00 / 00:00')
   })
 
   it('activity factor column shows the factor in the browser notation, raw value otherwise', () => {

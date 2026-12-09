@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from 'vitest'
 
-import { describeNumber, formatNumberInput, parseDecimal, parseDuration, parseNumberField } from './decimal'
+import { describeNumber, formatHoursDisplay, formatNumberInput, parseDecimal, parseDuration, parseNumberField } from './decimal'
 
 describe('parseDecimal under the locale de-DE (decimal comma, group point)', () => {
   it.each([
@@ -204,6 +204,18 @@ describe('parseNumberField', () => {
   })
 })
 
+describe('formatHoursDisplay', () => {
+  it.each([
+    [8, '08:00'],
+    [7.5, '07:30'],
+    [7.33333, '07:20'],
+    [7.999, '08:00 (7,999)'],
+    [0.001, '00:00 (0,001)'],
+  ])('shows %d hours as %j under de-DE', (hours, expected) => {
+    expect(formatHoursDisplay(hours, 'de-DE')).toBe(expected)
+  })
+})
+
 describe('describeNumber', () => {
   it.each([
     ['7:30', 'de-DE', '07:30'],
@@ -212,9 +224,21 @@ describe('describeNumber', () => {
     ['7:20', 'de-DE', '07:20'],
     ['30m', 'de-DE', '00:30'],
     ['8', 'de-DE', '08:00'],
-    ['7,3333', 'de-DE', '07:20'],
+    // 7:20 as the database returns it: within a thousandth of a minute.
+    ['7,33333', 'de-DE', '07:20'],
   ])('describes the hours %j under %s as %j', (raw, locale, expected) => {
     expect(describeNumber(raw, 'hours', locale)).toEqual({ state: 'ok', text: expected })
+  })
+
+  // Hours that are no whole minute keep their decimal beside the rounded
+  // duration, so the echo does not hide what is saved.
+  it.each([
+    ['7,999', 'de-DE', '08:00', '7,999'],
+    ['7.999', 'en-US', '08:00', '7.999'],
+    ['7,3333', 'de-DE', '07:20', '7,3333'],
+    ['0,001', 'de-DE', '00:00', '0,001'],
+  ])('describes the hours %j under %s as %j with the decimal %j', (raw, locale, text, exact) => {
+    expect(describeNumber(raw, 'hours', locale)).toEqual({ state: 'ok', text, exact })
   })
 
   it.each([

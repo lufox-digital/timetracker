@@ -318,7 +318,9 @@ decimal hours (7.5). While you type, the line under the field shows what was
 recognized
 (`= 07:30 h`, `= 1,5`) or why the input is refused. The lists show the
 values the same way: the factor in your browser's notation, contract hours as
-`07:30`. The CSV export keeps the stored values (`1.125`, `7.5`).
+`07:30`. Hours that are no whole minute keep their decimal beside the
+duration (`= 08:00 h (7,999)`, `08:00 (7,999)`). The CSV export keeps the
+stored values (`1.125`, `7.5`).
 
 ![Administration → Projects with ticket system, leads and billing columns](images/admin-projects.png)
 

@@ -60,7 +60,13 @@ export function numberEcho(raw: string, unit?: NumberUnit): { text: string; inva
     return { text: numberInvalidMessage(unit), invalid: true }
   }
 
-  return { text: unit === 'hours' ? m.admin_hours_echo({ duration: description.text }) : m.admin_number_echo({ value: description.text }), invalid: false }
+  if (unit !== 'hours') {
+    return { text: m.admin_number_echo({ value: description.text }), invalid: false }
+  }
+  const echo = m.admin_hours_echo({ duration: description.text })
+
+  // Hours that are no whole minute show the decimal that is saved: "= 08:00 h (7,999)".
+  return { text: description.exact === undefined ? echo : echo + ' (' + description.exact + ')', invalid: false }
 }
 
 /** Shared option resolution for both the modal FieldControl and the inline
