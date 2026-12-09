@@ -52,7 +52,14 @@ final class SaveHolidayAction extends BaseController
 
         try {
             if ($isUpdate) {
-                $connection->update('holidays', ['day' => $day, 'name' => $holidaySaveDto->name], ['day' => $originalDay]);
+                $updated = (int) $connection->update('holidays', ['day' => $day, 'name' => $holidaySaveDto->name], ['day' => $originalDay]);
+                // Another admin can delete or move the holiday between the existence
+                // check above and this update, which then matches no row. MariaDB
+                // reports changed rows, so an unchanged re-save reports 0 as well:
+                // only a holiday no longer stored on its original day is gone.
+                if (0 === $updated && ($day !== $originalDay || false === $connection->fetchOne('SELECT day FROM holidays WHERE day = ?', [$originalDay]))) {
+                    return new Error($this->translate('No entry for id.'), \Symfony\Component\HttpFoundation\Response::HTTP_NOT_FOUND);
+                }
             } else {
                 $connection->insert('holidays', ['day' => $day, 'name' => $holidaySaveDto->name]);
             }

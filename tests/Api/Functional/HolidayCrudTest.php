@@ -105,6 +105,25 @@ final class HolidayCrudTest extends AbstractWebTestCase
         $this->createJsonRequest(Request::METHOD_POST, '/holiday/delete', ['day' => $day]);
     }
 
+    /**
+     * MariaDB reports changed rows, so a re-save that changes nothing updates
+     * zero rows. That must stay a success, not read as a vanished holiday.
+     */
+    public function testUnchangedReSaveSucceeds(): void
+    {
+        $this->logInSession('unittest');
+        $day = '2099-01-12';
+        $this->createJsonRequest(Request::METHOD_POST, '/holiday/delete', ['day' => $day]);
+        $this->createJsonRequest(Request::METHOD_POST, '/holiday/save', ['day' => $day, 'name' => 'Same']);
+        $this->assertStatusCode(200);
+
+        $this->createJsonRequest(Request::METHOD_POST, '/holiday/save', ['originalDay' => $day, 'day' => $day, 'name' => 'Same']);
+        $this->assertStatusCode(200);
+        self::assertSame(['Same'], $this->holidayNamesOn($day));
+
+        $this->createJsonRequest(Request::METHOD_POST, '/holiday/delete', ['day' => $day]);
+    }
+
     public function testUpdateMovesTheHolidayToAnotherDay(): void
     {
         $this->logInSession('unittest');
