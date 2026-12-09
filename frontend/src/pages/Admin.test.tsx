@@ -64,8 +64,9 @@ function renderAdmin(path = '/admin') {
 
 // Lists one holiday (New Year, 2026-01-01). The first save — the day move — hangs
 // until the returned resolveMove() runs; the server has then moved the holiday,
-// so the refetch lists it under 2026-01-02. Later saves resolve as the renamed row.
-function mockHolidayMoveInFlight(): () => void {
+// so the refetch lists it under 2026-01-02 (or, with refetchFails, the list
+// request fails from then on). Later saves resolve as the renamed row.
+function mockHolidayMoveInFlight(refetchFails = false): () => void {
   let holidays = [{ holiday: { id: 20260101, day: '2026-01-01', name: 'New Year' } }]
   mockEndpoints()
   const listed = getJson.getMockImplementation() as (path: string) => Promise<unknown>
@@ -76,10 +77,18 @@ function mockHolidayMoveInFlight(): () => void {
       resolveMove = () => {
         // The server moved the holiday: the refetch lists it under its new day.
         holidays = [{ holiday: { id: 20260102, day: '2026-01-02', name: 'New Year' } }]
+        if (refetchFails) {
+          getJson.mockImplementation((path: string) =>
+            (path === '/getAllHolidays' ? Promise.reject(new Error('list down')) : listed(path)))
+        }
         resolve({ id: 20260102, day: '2026-01-02', name: 'New Year' })
       }
     }))
-    .mockResolvedValue({ id: 20260102, day: '2026-01-02', name: 'NY2' })
+    // Like SaveHolidayAction: an update naming a day no holiday is stored on any
+    // more answers 404, so only a save that follows the move succeeds.
+    .mockImplementation((_path: string, payload: { originalDay?: string }) => (payload.originalDay === '2026-01-01'
+      ? Promise.reject(new Error('No entry for id.'))
+      : Promise.resolve({ id: 20260102, day: '2026-01-02', name: 'NY2' })))
 
   return () => resolveMove()
 }
@@ -721,6 +730,27 @@ describe('Admin inline cell editing', () => {
     resolveMove()
     await waitFor(() => expect(postJson).toHaveBeenCalledTimes(2))
     expect(postJson).toHaveBeenLastCalledWith('/holiday/save', { day: '2026-01-02', name: 'NY2', originalDay: '2026-01-02' })
+
+    unmount()
+  })
+
+  it('holidays: a name committed while a day move is saving follows the moved row when the refetch fails (#1074)', async () => {
+    const resolveMove = mockHolidayMoveInFlight(true)
+    const { getByRole, unmount } = renderAdmin('/admin/holidays')
+    await waitFor(() => expect(getByRole('gridcell', { name: 'New Year' })).toBeInTheDocument())
+
+    const row = getByRole('gridcell', { name: 'New Year' }).closest('tr') as HTMLTableRowElement
+    await commitCellEdit(row.querySelector('td[data-col-key="day"]') as HTMLElement, '2026-01-02')
+    await waitFor(() => expect(postJson).toHaveBeenCalledTimes(1))
+
+    await commitCellEdit(getByRole('gridcell', { name: 'New Year' }), 'NY2')
+
+    // The move lands but the list cannot be reloaded: the save's own answer names
+    // the holiday's new day, so the rename still updates it there.
+    resolveMove()
+    await waitFor(() => expect(postJson).toHaveBeenCalledTimes(2))
+    expect(postJson).toHaveBeenLastCalledWith('/holiday/save', { day: '2026-01-02', name: 'NY2', originalDay: '2026-01-02' })
+    await expect(postJson.mock.results[1]!.value).resolves.toEqual({ id: 20260102, day: '2026-01-02', name: 'NY2' })
 
     unmount()
   })

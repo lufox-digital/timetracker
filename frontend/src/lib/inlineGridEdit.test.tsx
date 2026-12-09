@@ -132,18 +132,28 @@ describe('createInlineGridEdit flushRow', () => {
     })
   })
 
-  it('moves a draft edited during a re-keying save to the persisted row and rebases it there', async () => {
-    // A new row (temp id -1) whose create persists it as id 7: the refetch lists
-    // id 7 instead. A field edited while the create was out must re-save as an
-    // update of row 7, with the fields it did not touch taken from row 7.
+  it.each([
+    ['the refetch lists the persisted row', true],
+    ['the refetch fails and the list still shows the temp row', false],
+  ])('moves a draft edited during a re-keying save to the persisted row and rebases it there when %s', async (_case, refetched) => {
+    // A new row (temp id -1) whose create persists it as id 7, and the save answers
+    // with row 7. A field edited while the create was out must re-save as an update
+    // of row 7, with the fields it did not touch taken from row 7 as the save
+    // answered it, whether or not the refetched list shows row 7.
     interface KeyedRow { id: number; name: string; note: string }
+    const persisted: KeyedRow = { id: 7, name: 'a', note: 'server' }
     const [rows, setRows] = createSignal<KeyedRow[]>([{ id: -1, name: 'a', note: '' }])
     let release: () => void = () => undefined
     const saveRow = vi.fn()
-      .mockImplementationOnce(() => new Promise<number>((resolve) => {
-        release = () => { setRows([{ id: 7, name: 'a', note: 'server' }]); resolve(7) }
+      .mockImplementationOnce(() => new Promise<KeyedRow>((resolve) => {
+        release = () => {
+          if (refetched) {
+            setRows([persisted])
+          }
+          resolve(persisted)
+        }
       }))
-      .mockResolvedValue(7)
+      .mockResolvedValue({ ...persisted, name: 'b' })
     await createRoot(async (dispose) => {
       try {
         const edit = createInlineGridEdit<KeyedRow>({
@@ -181,7 +191,7 @@ describe('createInlineGridEdit flushRow', () => {
     interface KeyedRow { id: number; name: string; note: string }
     const [rows, setRows] = createSignal<KeyedRow[]>([{ id: -1, name: 'a', note: '' }])
     let release: () => void = () => undefined
-    const saveRow = vi.fn(() => new Promise<number>((resolve) => { release = () => resolve(7) }))
+    const saveRow = vi.fn(() => new Promise<KeyedRow>((resolve) => { release = () => resolve({ id: 7, name: 'a', note: '' }) }))
     const focusCell = vi.fn()
     await createRoot(async (dispose) => {
       try {

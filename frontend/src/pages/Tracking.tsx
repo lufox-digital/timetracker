@@ -1060,7 +1060,7 @@ export default function Tracking() {
       // from newRows here; without the upsert, a refetch that errors (session expiry,
       // issue #408) would leave the entry in neither newRows nor entries.data and the
       // user's just-saved work would vanish.
-      upsertSavedEntry(queryClient, saved.result)
+      const persisted = upsertSavedEntry(queryClient, saved.result)
       setJiraNotices((shown) => mergeJiraNotices(shown, saved.jiraAuthorization))
       saveJiraAnnouncements.set(saved.result.id, jiraNoticeAnnouncement(saved.jiraAuthorization))
       if (isNew) {
@@ -1068,9 +1068,9 @@ export default function Tracking() {
       }
       await refreshWorklog()
 
-      // Hand the controller the persisted id: a created row is re-keyed from its
+      // Hand the controller the persisted row: a created row is re-keyed from its
       // temp id, and an Enter-triggered save then resumes editing on the new row.
-      return saved.result.id
+      return persisted
     },
     // An Enter-save that persists (re-keys) a new row continues the edit session
     // in the description column of the persisted row (#588).

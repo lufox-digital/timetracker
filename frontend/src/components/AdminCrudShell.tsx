@@ -368,7 +368,6 @@ export function AdminCrudShell(props: {
   // gridNav stays the roving-tabindex owner. A row saves the whole entity.
   const editor = createInlineGridEdit({
     rows: visibleRows,
-    allRows: rows,
     fieldFor,
     isInlineEditable: isColInlineEditable,
     seedDraft: (row) => props.descriptor.toForm(row),
@@ -376,11 +375,12 @@ export function AdminCrudShell(props: {
       const saved = await postJson<unknown>(props.descriptor.saveEndpoint, props.descriptor.toPayload({ ...draft }))
       await refreshAfterMutation()
 
-      // Hand the controller the persisted id, so a row whose save re-keys it (a
-      // holiday moved to another day, #1074) is followed by edits made meanwhile.
+      // Hand the controller the persisted row from the save's own answer, so a row
+      // whose save re-keys it (a holiday moved to another day, #1074) is followed
+      // by edits made meanwhile, even when the refetch above failed.
       const persistedId = (saved as { id?: unknown } | null | undefined)?.id
 
-      return typeof persistedId === 'number' ? persistedId : undefined
+      return typeof persistedId === 'number' ? saved as Row : undefined
     },
     onModalActivate: (row) => { openForm(row); return true },
     onSaved: () => flashNotice(m.admin_saved()),

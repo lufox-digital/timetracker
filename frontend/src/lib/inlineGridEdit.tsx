@@ -289,10 +289,6 @@ const idOf = (row: object): number => Number((row as { id?: unknown }).id)
 export interface InlineGridEditConfig<R extends object> {
   /** Reactive list of the rows currently shown (keyed by a numeric `id`). */
   rows: Accessor<readonly R[]>
-  /** Every loaded row, including those a filter hides. A save that re-keys its
-   *  row finds the persisted row here: a moved row can leave the filtered list.
-   *  Defaults to `rows`. */
-  allRows?: Accessor<readonly R[]>
   /** The field backing a column key (drives the editor type), or undefined. */
   fieldFor: (colKey: string) => FieldDef | undefined
   /** Whether a column can be edited in place (vs modal-only / read-only). */
@@ -314,9 +310,11 @@ export interface InlineGridEditConfig<R extends object> {
   /** Seed a fresh draft from a row (the editable form values). */
   seedDraft: (row: R) => FormValues
   /** Persist one row's draft (POST + refetch); rejects to surface a row error.
-   *  May resolve with the row's PERSISTED id when the save re-keys it (a new
-   *  row's temp id → its server id) so the controller can follow the row. */
-  saveRow: (draft: FormValues, row: R) => Promise<number | void>
+   *  May resolve with the row as the save's own response describes it. When its
+   *  id differs (a new row's temp id → its server id, a holiday moved to another
+   *  day) the controller follows the row there; taking it from the response, not
+   *  from the refetched list, keeps that working when the refetch fails. */
+  saveRow: (draft: FormValues, row: R) => Promise<R | void>
   /** Fallback for activating a non-inline column (e.g. open a modal); return
    *  true if it handled the activation. */
   onModalActivate?: (row: R) => boolean
@@ -324,7 +322,7 @@ export interface InlineGridEditConfig<R extends object> {
    *  fields (e.g. a ticket → project/customer mapping). */
   onCommit?: (id: number, colKey: string, value: FormValues[string]) => void
   /** Called after a successful row save (e.g. a toast), with the row's id as
-   *  `saveRow` resolved it (the persisted id), else the row's own id. Several
+   *  `saveRow` resolved it (the persisted row's id), else the row's own id. Several
    *  rows can save at once, so a host that keeps per-save state keys it by id. */
   onSaved?: (rowId: number) => void
   /** Map a save error to a per-row message. Defaults to the generic load error. */
@@ -339,7 +337,7 @@ export interface InlineGridEditConfig<R extends object> {
    *  never create in-place new rows (the default: no row is treated as new). */
   isNewRow?: (row: R) => boolean
   /** The column to continue editing in after an Enter-triggered save persists a
-   *  NEW row under a fresh id (saveRow resolved with a different id): the re-key
+   *  NEW row under a fresh id (saveRow resolved a row with a different id): the re-key
    *  unmounts the temp row, which would otherwise end the edit session and strand
    *  focus on <body> (#588). Omit to keep the edit session ending on save. */
   resumeColAfterCreate?: string
@@ -850,14 +848,16 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
 
   // A save that re-keyed its row (a new row's temp id, or a holiday moved to
   // another day) leaves a draft edited during the save keyed to an id the grid no
-  // longer shows. Move it to the persisted row, and rebase it there: a field still
-  // holding the value that was sent takes the persisted row's value (its identity,
-  // e.g. the holiday's originalDay), a field edited since keeps the edit. Returns
-  // the id the draft lives under afterwards.
-  function rekeyRetainedDraft(id: number, persistedId: number, sent: FormValues): number {
-    const persistedRow = (config.allRows ?? config.rows)().find((row) => idOf(row) === persistedId)
+  // longer shows. Move it to the persisted row the save answered with, and rebase
+  // it there: a field still holding the value that was sent takes the persisted
+  // row's value (its identity, e.g. the holiday's originalDay), a field edited
+  // since keeps the edit. The row comes from the save, never from the refetched
+  // list, which may have failed or filter the row out. Returns the id the draft
+  // lives under afterwards.
+  function rekeyRetainedDraft(id: number, persistedRow: R, sent: FormValues): number {
+    const persistedId = idOf(persistedRow)
     const draft = drafts[id]
-    if (persistedRow === undefined || draft === undefined || drafts[persistedId] !== undefined) {
+    if (draft === undefined || drafts[persistedId] !== undefined) {
       return id
     }
     const seed = config.seedDraft(persistedRow)
@@ -887,7 +887,8 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
   // draft unless it changed since it was sent (else follow a re-keyed row with
   // it), tell the owner, and — for a new row the server re-keyed — resume the
   // edit on the persisted id. Returns the id the row's draft lives under.
-  function settleSavedRow(id: number, persistedId: number | void, sent: FormValues, sentJson: string): number {
+  function settleSavedRow(id: number, persisted: R | void, sent: FormValues, sentJson: string): number {
+    const persistedId = persisted === undefined ? id : idOf(persisted)
     // Consume the resume intent before clearDraftState drops it with the
     // draft; it may come from THIS call or from an earlier flush this save
     // superseded (see resumePending) — a successful save always consumes it.
@@ -897,11 +898,11 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
     let draftId = id
     if (drafts[id] !== undefined && JSON.stringify({ ...drafts[id] }) === sentJson) {
       clearDraftState(id)
-    } else if (typeof persistedId === 'number' && persistedId !== id) {
-      draftId = rekeyRetainedDraft(id, persistedId, sent)
+    } else if (persisted !== undefined && persistedId !== id) {
+      draftId = rekeyRetainedDraft(id, persisted, sent)
     }
-    config.onSaved?.(typeof persistedId === 'number' ? persistedId : id)
-    if (resume && typeof persistedId === 'number' && persistedId !== id) {
+    config.onSaved?.(persistedId)
+    if (resume && persistedId !== id) {
       resumeEditAfterRekey(id, persistedId)
     }
 
