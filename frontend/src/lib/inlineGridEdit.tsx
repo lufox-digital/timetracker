@@ -813,9 +813,11 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
     // row, which is indistinguishable from a user move. So only a user who
     // meanwhile started EDITING another row, or took focus OUT of the grid to
     // another control (click-away mid-save), blocks the resume — focus on
-    // <body> (or still inside the table / an editor popup) is reclaimed.
+    // <body> (or still inside the table / an editor popup) is reclaimed. An
+    // editor open on the persisted row blocks it too: the user opened it there
+    // once the host showed the row, or on the temp row and the re-key moved it.
     const openCell = editCell()
-    if (openCell !== null && openCell.rowId !== oldId && openCell.rowId !== newId) {
+    if (openCell !== null && openCell.rowId !== oldId) {
       return
     }
     const active = document.activeElement

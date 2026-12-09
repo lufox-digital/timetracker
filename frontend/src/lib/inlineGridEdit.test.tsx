@@ -173,6 +173,44 @@ describe('createInlineGridEdit flushRow', () => {
     })
   })
 
+  it('keeps an editor the user opened on the persisted row before a resumed save settles', async () => {
+    // A new row (temp id -1) persists as id 7, and the host shows row 7 before
+    // the save resolves (the work log publishes it, then refreshes its totals).
+    // An editor the user opens on row 7 meanwhile must not be replaced by the
+    // resume column's editor.
+    interface KeyedRow { id: number; name: string; note: string }
+    const [rows, setRows] = createSignal<KeyedRow[]>([{ id: -1, name: 'a', note: '' }])
+    let release: () => void = () => undefined
+    const saveRow = vi.fn(() => new Promise<number>((resolve) => { release = () => resolve(7) }))
+    const focusCell = vi.fn()
+    await createRoot(async (dispose) => {
+      try {
+        const edit = createInlineGridEdit<KeyedRow>({
+          rows,
+          fieldFor: () => ({ key: 'name', type: 'text' }) as never,
+          isInlineEditable: () => true,
+          seedDraft: (row) => ({ name: row.name, note: row.note }),
+          saveRow,
+          isNewRow: (row) => row.id < 0,
+          invalidFields: () => [],
+          resumeColAfterCreate: 'name',
+        })
+        edit.setMoveHandle({ move: vi.fn(), focusActive: vi.fn(), focusCell })
+        edit.beginEdit(-1, 'name')
+        const flushing = edit.flushRow(-1, true) // an in-row Enter commit
+        setRows([{ id: 7, name: 'a', note: '' }]) // the host shows the persisted row
+        edit.beginEdit(7, 'note') // the user opens another editor on it
+        release()
+        await flushing
+
+        expect(edit.isEditing(7, 'note')).toBe(true)
+        expect(focusCell).not.toHaveBeenCalled()
+      } finally {
+        dispose()
+      }
+    })
+  })
+
   it('drops an untouched draft of an existing row without posting', async () => {
     const saveRow = vi.fn(() => Promise.resolve())
     await withController({ saveRow }, async (edit) => {
