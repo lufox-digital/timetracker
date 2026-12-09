@@ -30,7 +30,7 @@ use function array_values;
  * An entry with ticket "0" has no ticket as far as the app is concerned
  * (SaveEntryAction, WorklogWriteService::push). The sync candidates must agree,
  * or every run picks the entry up, push() skips it, and the skip is counted as
- * an item error that ends each run of that user partial.
+ * an item error that ends each run of that user completed_with_errors.
  *
  * Runs the real services against the test database; only the Jira API is stubbed.
  *
