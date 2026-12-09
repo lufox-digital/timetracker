@@ -1060,7 +1060,8 @@ describe('Tracking (Worklog grid)', () => {
     unmount()
   })
 
-  it('picking a project sets its customer (#1084)', async () => {
+  // #1084: an entry without customer and project, and the project Apollo of customer ACME.
+  function mockApolloPick(): void {
     mockTracking({
       entries: [{ entry: { ...DEFAULT_ENTRY, customer: 0, project: 0, class: 0 } }],
       customers: [{ customer: { id: 7, name: 'ACME' } }],
@@ -1068,6 +1069,16 @@ describe('Tracking (Worklog grid)', () => {
       activities: [{ activity: { id: 5, name: 'Dev' } }],
     })
     postJson.mockResolvedValue({})
+  }
+
+  // #1084: an entry on project Site of customer ACME, with Globex as a second customer.
+  const siteEntryOfAcme = {
+    entries: [{ entry: { ...DEFAULT_ENTRY, customer: 1, project: 4, class: 0 } }],
+    customers: [{ customer: { id: 1, name: 'ACME' } }, { customer: { id: 2, name: 'Globex' } }],
+  }
+
+  it('picking a project sets its customer (#1084)', async () => {
+    mockApolloPick()
     const { getByRole, container, unmount } = renderTracking()
     await waitFor(() => expect(getByRole('gridcell', { name: 'Work' })).toBeInTheDocument())
 
@@ -1084,8 +1095,7 @@ describe('Tracking (Worklog grid)', () => {
 
   it('picking a global project keeps the entry\'s customer (#1084)', async () => {
     mockTracking({
-      entries: [{ entry: { ...DEFAULT_ENTRY, customer: 1, project: 4, class: 0 } }],
-      customers: [{ customer: { id: 1, name: 'ACME' } }, { customer: { id: 2, name: 'Globex' } }],
+      ...siteEntryOfAcme,
       projects: [{ project: { id: 4, name: 'Site', customer: 1 } }, { project: { id: 9, name: 'Internal', customer: 2, global: true } }],
       activities: [{ activity: { id: 5, name: 'Dev' } }],
     })
@@ -1106,8 +1116,7 @@ describe('Tracking (Worklog grid)', () => {
 
   it('changing the customer clears a project of another customer (#1084)', async () => {
     mockTracking({
-      entries: [{ entry: { ...DEFAULT_ENTRY, customer: 1, project: 4, class: 0 } }],
-      customers: [{ customer: { id: 1, name: 'ACME' } }, { customer: { id: 2, name: 'Globex' } }],
+      ...siteEntryOfAcme,
       projects: [{ project: { id: 4, name: 'Site', customer: 1 } }],
       activities: [{ activity: { id: 5, name: 'Dev' } }],
     })
@@ -1125,13 +1134,7 @@ describe('Tracking (Worklog grid)', () => {
 
   it('picking a project in the grouped view sets its customer (#1084)', async () => {
     localStorage.setItem('tt-worklog-view', 'grouped')
-    mockTracking({
-      entries: [{ entry: { ...DEFAULT_ENTRY, customer: 0, project: 0, class: 0 } }],
-      customers: [{ customer: { id: 7, name: 'ACME' } }],
-      projects: [{ project: { id: 9, name: 'Apollo', customer: 7 } }],
-      activities: [{ activity: { id: 5, name: 'Dev' } }],
-    })
-    postJson.mockResolvedValue({})
+    mockApolloPick()
     const { container, unmount } = renderTracking()
     await waitFor(() => expect(container.querySelector('tbody.worklog-day')).not.toBeNull())
 

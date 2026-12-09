@@ -104,25 +104,52 @@ describe('Admin', () => {
   })
 
   // #1084: a preset's customer and project belong together, as an entry's do.
-  function mockPresets(preset: Record<string, unknown>) {
+  // Serves the preset, plus any catalogue the test overrides, on top of mockEndpoints().
+  function mockPresets(preset: Record<string, unknown>, overrides: Record<string, unknown[]> = {}) {
     mockEndpoints()
     const base = getJson.getMockImplementation()!
-    getJson.mockImplementation((path: string) =>
-      path === '/getAllPresets' ? Promise.resolve([{ preset }]) : base(path),
-    )
+    const responses: Record<string, unknown[]> = { '/getAllPresets': [{ preset }], ...overrides }
+    getJson.mockImplementation((path: string) => (path in responses ? Promise.resolve(responses[path]) : base(path)))
+  }
+
+  const twoCustomers = [
+    { customer: { id: 1, name: 'ACME', active: true, global: false, teams: [] } },
+    { customer: { id: 2, name: 'Globex', active: true, global: false, teams: [] } },
+  ]
+
+  // Renders the preset grid and waits until the named cells have resolved.
+  async function renderPresetGrid(...cells: string[]) {
+    const utils = renderAdmin('/admin/presets')
+    for (const name of cells) {
+      await waitFor(() => expect(utils.getByRole('gridcell', { name })).toBeInTheDocument())
+    }
+    return utils
+  }
+
+  // Opens the inline editor of the preset's cell in the given column and picks an option.
+  async function pickInGrid(container: HTMLElement, colKey: string, option: string) {
+    const cell = container.querySelector<HTMLElement>(`td[data-col-key="${colKey}"]`)!
+    cell.focus()
+    fireEvent.keyDown(cell, { key: 'Enter' })
+    fireEvent.click(await screen.findByRole('option', { name: option }))
+  }
+
+  // Opens the preset dialog with the given button and returns its project and customer selects.
+  async function openPresetDialog(button: string) {
+    const utils = await renderPresetGrid('Standup')
+    fireEvent.click(utils.getByRole('button', { name: button }))
+    const dialog = await screen.findByRole('dialog')
+    const project = within(dialog).getByRole('combobox', { name: /Project/ }) as HTMLSelectElement
+    const customer = within(dialog).getByRole('combobox', { name: /Customer/ }) as HTMLSelectElement
+    return { ...utils, project, customer }
   }
 
   it('picking a preset\'s project in the grid sets its customer (#1084)', async () => {
     mockPresets({ id: 3, name: 'Standup', customer: 0, project: 0, activity: 5, description: '' })
     postJson.mockResolvedValue({})
-    const { container, getByRole, unmount } = renderAdmin('/admin/presets')
-    await waitFor(() => expect(getByRole('gridcell', { name: 'Standup' })).toBeInTheDocument())
-    await waitFor(() => expect(getByRole('gridcell', { name: 'Dev' })).toBeInTheDocument())
+    const { container, unmount } = await renderPresetGrid('Standup', 'Dev')
 
-    const projectCell = container.querySelector<HTMLElement>('td[data-col-key="project"]')!
-    projectCell.focus()
-    fireEvent.keyDown(projectCell, { key: 'Enter' })
-    fireEvent.click(await screen.findByRole('option', { name: 'Site' }))
+    await pickInGrid(container, 'project', 'Site')
 
     await waitFor(() =>
       expect(postJson).toHaveBeenCalledWith('/preset/save', expect.objectContaining({ id: 3, customer: 1, project: 4 })),
@@ -132,23 +159,16 @@ describe('Admin', () => {
   })
 
   it('picking a global project for a preset in the grid keeps its customer (#1084)', async () => {
-    mockPresets({ id: 3, name: 'Standup', customer: 1, project: 0, activity: 5, description: '' })
-    getJson.mockImplementation(((base) => (path: string) =>
-      path === '/getAllProjects'
-        ? Promise.resolve([
-          { project: { id: 4, name: 'Site', customer: 1, jiraId: 'ABC', active: true, global: false } },
-          { project: { id: 6, name: 'Internal', customer: 2, jiraId: '', active: true, global: true } },
-        ])
-        : base(path))(getJson.getMockImplementation()!))
+    mockPresets({ id: 3, name: 'Standup', customer: 1, project: 0, activity: 5, description: '' }, {
+      '/getAllProjects': [
+        { project: { id: 4, name: 'Site', customer: 1, jiraId: 'ABC', active: true, global: false } },
+        { project: { id: 6, name: 'Internal', customer: 2, jiraId: '', active: true, global: true } },
+      ],
+    })
     postJson.mockResolvedValue({})
-    const { container, getByRole, unmount } = renderAdmin('/admin/presets')
-    await waitFor(() => expect(getByRole('gridcell', { name: 'Standup' })).toBeInTheDocument())
-    await waitFor(() => expect(getByRole('gridcell', { name: 'Dev' })).toBeInTheDocument())
+    const { container, unmount } = await renderPresetGrid('Standup', 'Dev')
 
-    const projectCell = container.querySelector<HTMLElement>('td[data-col-key="project"]')!
-    projectCell.focus()
-    fireEvent.keyDown(projectCell, { key: 'Enter' })
-    fireEvent.click(await screen.findByRole('option', { name: 'Internal' }))
+    await pickInGrid(container, 'project', 'Internal')
 
     await waitFor(() =>
       expect(postJson).toHaveBeenCalledWith('/preset/save', expect.objectContaining({ id: 3, customer: 1, project: 6 })),
@@ -158,21 +178,10 @@ describe('Admin', () => {
   })
 
   it('changing a preset\'s customer in the grid clears a project of another customer (#1084)', async () => {
-    mockPresets({ id: 3, name: 'Standup', customer: 1, project: 4, activity: 5, description: '' })
-    getJson.mockImplementation(((base) => (path: string) =>
-      path === '/getAllCustomers'
-        ? Promise.resolve([
-          { customer: { id: 1, name: 'ACME', active: true, global: false, teams: [] } },
-          { customer: { id: 2, name: 'Globex', active: true, global: false, teams: [] } },
-        ])
-        : base(path))(getJson.getMockImplementation()!))
-    const { container, getByRole, unmount } = renderAdmin('/admin/presets')
-    await waitFor(() => expect(getByRole('gridcell', { name: 'Site' })).toBeInTheDocument())
+    mockPresets({ id: 3, name: 'Standup', customer: 1, project: 4, activity: 5, description: '' }, { '/getAllCustomers': twoCustomers })
+    const { container, unmount } = await renderPresetGrid('Site')
 
-    const customerCell = container.querySelector<HTMLElement>('td[data-col-key="customer"]')!
-    customerCell.focus()
-    fireEvent.keyDown(customerCell, { key: 'Enter' })
-    fireEvent.click(await screen.findByRole('option', { name: 'Globex' }))
+    await pickInGrid(container, 'customer', 'Globex')
 
     await waitFor(() => expect(container.querySelector('td[data-col-key="customer"]')?.textContent).toContain('Globex'))
     expect(container.querySelector('td[data-col-key="project"]')?.textContent).toBe('')
@@ -183,13 +192,7 @@ describe('Admin', () => {
 
   it('picking a preset\'s project in the dialog sets its customer (#1084)', async () => {
     mockPresets({ id: 3, name: 'Standup', customer: 0, project: 0, activity: 5, description: '' })
-    const { getByRole, unmount } = renderAdmin('/admin/presets')
-    await waitFor(() => expect(getByRole('gridcell', { name: 'Standup' })).toBeInTheDocument())
-
-    fireEvent.click(getByRole('button', { name: 'Add' }))
-    const dialog = await screen.findByRole('dialog')
-    const project = within(dialog).getByRole('combobox', { name: /Project/ }) as HTMLSelectElement
-    const customer = within(dialog).getByRole('combobox', { name: /Customer/ }) as HTMLSelectElement
+    const { project, customer, unmount } = await openPresetDialog('Add')
     await waitFor(() => expect(within(project).getByRole('option', { name: 'Site' })).toBeInTheDocument())
 
     fireEvent.input(project, { target: { value: '4' } })
@@ -200,21 +203,8 @@ describe('Admin', () => {
   })
 
   it('changing a preset\'s customer in the dialog clears a project of another customer (#1084)', async () => {
-    mockPresets({ id: 3, name: 'Standup', customer: 1, project: 4, activity: 5, description: '' })
-    getJson.mockImplementation(((base) => (path: string) =>
-      path === '/getAllCustomers'
-        ? Promise.resolve([
-          { customer: { id: 1, name: 'ACME', active: true, global: false, teams: [] } },
-          { customer: { id: 2, name: 'Globex', active: true, global: false, teams: [] } },
-        ])
-        : base(path))(getJson.getMockImplementation()!))
-    const { getByRole, unmount } = renderAdmin('/admin/presets')
-    await waitFor(() => expect(getByRole('gridcell', { name: 'Standup' })).toBeInTheDocument())
-
-    fireEvent.click(getByRole('button', { name: 'Edit: Standup' }))
-    const dialog = await screen.findByRole('dialog')
-    const project = within(dialog).getByRole('combobox', { name: /Project/ }) as HTMLSelectElement
-    const customer = within(dialog).getByRole('combobox', { name: /Customer/ }) as HTMLSelectElement
+    mockPresets({ id: 3, name: 'Standup', customer: 1, project: 4, activity: 5, description: '' }, { '/getAllCustomers': twoCustomers })
+    const { project, customer, unmount } = await openPresetDialog('Edit: Standup')
     await waitFor(() => expect(within(customer).getByRole('option', { name: 'Globex' })).toBeInTheDocument())
     await waitFor(() => expect(project.value).toBe('4'))
 
