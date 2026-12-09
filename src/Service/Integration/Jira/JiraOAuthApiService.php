@@ -350,14 +350,6 @@ class JiraOAuthApiService
     }
 
     /**
-     *  Updates Jira work log entries to all user entries and the set ticket system.
-     */
-    public function updateAllEntriesJiraWorkLogs(): void
-    {
-        $this->updateEntriesJiraWorkLogsLimited();
-    }
-
-    /**
      * Updates Jira work log entries to a set number of user entries and the set ticket system
      * (entries ordered by date, time desc).
      */

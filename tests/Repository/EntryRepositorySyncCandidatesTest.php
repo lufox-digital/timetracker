@@ -108,7 +108,7 @@ final class EntryRepositorySyncCandidatesTest extends AbstractWebTestCase
 
     public function testFindByUserAndTicketSystemToSyncSkipsAgentWalltime(): void
     {
-        // The legacy bulk push (JiraOAuthApiService / JiraWorkLogService) books every
+        // The legacy bulk push (JiraOAuthApiService, after the OAuth callback) books every
         // entry this returns; agent walltime must not be among them (ADR-025 §7).
         // A far-future day puts both entries first in the newest-first result.
         $human = $this->persistEntry('ABC-10', '2030-01-02', self::NINE, self::TEN);

@@ -1,5 +1,20 @@
 # Breaking Changes
 
+## 2026-12-08 — next release: `GET /syncentries/jira` removed
+
+The admin endpoint `GET /syncentries/jira` and its `SyncJiraEntriesAction` are gone (#1072). The endpoint took the caller's 50 newest entries that carry a ticket, synced or not, and wrote their worklogs to whichever ticket system the database returned first; older pending entries were never reached. Its documented response shape never matched the `{"success": bool}` it returned.
+
+### Impact
+
+A script or bookmark calling `/syncentries/jira` now gets 404. The SPA does not call it. Entries still go to Jira when they are saved and after a user completes the Jira authorization.
+
+### Migration
+
+Use the worklog sync from [worklog-sync.md](worklog-sync.md). It works differently: it reconciles both directions over a date window.
+
+- `bin/console tt:sync-worklogs <ticket-system-id>` covers only users who opted in under *Settings → Jira worklog sync*, plus what a project owner's *sync all* opt-in reaches. A user who has not opted in is not synced.
+- `POST /api/v2/worklog-sync/runs` with `{"type": "sync", "ticket_system_id": N}`, or the MCP tool `sync_jira_worklogs`, syncs one user under the caller's own token: the caller, or for a PL or admin the user named in `users[0]`. It needs the `sync:write` scope.
+
 ## 2026-09-20 — v6.4.0: enforced Content Security Policy
 
 `ContentSecurityPolicySubscriber` sets an enforcing `Content-Security-Policy` on every main-request HTML response. `script-src` names a per-request nonce and nothing else, so **any inline `<script>` without `nonce="{{ csp_nonce() }}"` is refused by the browser**.
