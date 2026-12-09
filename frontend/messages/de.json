@@ -573,6 +573,7 @@
   "admin_day_5": "Freitag (h)",
   "admin_day_6": "Samstag (h)",
   "admin_day_0": "Sonntag (h)",
+  "admin_number_invalid": "Bitte eine Zahl eingeben, zum Beispiel 7,5 oder 7.5.",
   "app_cancel": "Abbrechen",
   "settings_section_security": "Sicherheit",
   "settings_section_security_hint": "Verwalte dein Passwort und die Zwei-Faktor-Authentifizierung.",

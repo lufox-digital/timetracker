@@ -16,6 +16,7 @@ import { gridNav } from '../lib/gridNavigation'
 import { DiskIcon, DownloadIcon, EditIcon, RefreshIcon, ResetIcon, TrashIcon } from '../lib/icons'
 import { getFitColumns, setFitColumns } from '../lib/adminColumnFit'
 import { createAdminTableLayout } from '../lib/adminTableLayout'
+import { parseNumberField } from '../lib/decimal'
 import { AdminFitControl } from './AdminFitControl'
 import { CellOverflowTip } from './CellOverflowTip'
 import { DateField } from './DateField'
@@ -484,7 +485,11 @@ export function AdminCrudShell(props: {
     setError('')
     const errors = props.descriptor.validate?.({ ...values }, editing() ?? {}) ?? {}
     setFieldErrors(errors)
-    const count = Object.keys(errors).length
+    // A number field holding text that is not a number keeps the last valid
+    // number in the form values. The browser stops that submit, except in a form
+    // with its own validate (novalidate), so count such fields here too.
+    const invalidNumbers = [...(formEl?.querySelectorAll<HTMLInputElement>('input[inputmode="decimal"]') ?? [])].filter((input) => !input.validity.valid).length
+    const count = Object.keys(errors).length + invalidNumbers
     if (count > 0) {
       setError(count === 1 ? m.admin_form_errors_one() : m.admin_form_errors_many({ count: String(count) }))
       formEl?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus()
@@ -1050,6 +1055,34 @@ function FieldControl(props: {
       .map((option) => ({ value: option.id, label: option.label }))
   })
 
+  // Number fields keep the text as typed ("7,5") while the form holds the parsed
+  // value (7.5). Text that is not a number is kept and flagged, and the form
+  // value stays at the last valid number; an empty field means 0.
+  const [numberDraft, setNumberDraft] = createSignal<string | null>(null)
+  const numberInvalid = () => {
+    const draft = numberDraft()
+
+    return draft !== null && parseNumberField(draft) === null
+  }
+  const numberText = () => {
+    const draft = numberDraft()
+    if (draft === null) {
+      return text()
+    }
+    const parsed = parseNumberField(draft)
+
+    return parsed === null || parsed === value() ? draft : text()
+  }
+  const onNumberInput = (input: HTMLInputElement) => {
+    const draft = input.value
+    setNumberDraft(draft)
+    const parsed = parseNumberField(draft)
+    input.setCustomValidity(parsed === null ? m.admin_number_invalid() : '')
+    if (parsed !== null) {
+      props.setField(props.field.name, parsed)
+    }
+  }
+
   const toggleMulti = (optionValue: number, checked: boolean) => {
     const current = new Set((props.values[props.field.name] as number[] | undefined) ?? [])
     if (checked) {
@@ -1134,15 +1167,33 @@ function FieldControl(props: {
           />
         </label>
       </Match>
+      <Match when={props.field.type === 'number'}>
+        {/* A text input, not type="number": the native control's default step of 1
+            refuses 7.2 hours, and it cannot take the German decimal comma (#1075).
+            The typed text stays as typed; the form value is the parsed number. */}
+        <label class="field">
+          <FieldLabel field={props.field} />
+          <input
+            type="text"
+            inputmode="decimal"
+            autocomplete="off"
+            required={props.field.required}
+            disabled={disabled()}
+            aria-invalid={numberInvalid() ? 'true' : undefined}
+            value={numberText()}
+            onInput={(e) => onNumberInput(e.currentTarget)}
+          />
+        </label>
+      </Match>
       <Match when={true}>
         <label class="field">
           <FieldLabel field={props.field} />
           <input
-            type={props.field.type === 'number' ? 'number' : 'text'}
+            type="text"
             required={props.field.required}
             disabled={disabled()}
             value={text()}
-            onInput={(e) => props.setField(props.field.name, props.field.type === 'number' ? Number(e.currentTarget.value) : e.currentTarget.value)}
+            onInput={(e) => props.setField(props.field.name, e.currentTarget.value)}
           />
         </label>
       </Match>
