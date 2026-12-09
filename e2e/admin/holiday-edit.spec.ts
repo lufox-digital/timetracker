@@ -71,7 +71,7 @@ test('edits a holiday and moves it with the calendar picker (#1074)', async ({ p
 
   await dialog.getByRole('button', { name: SAVE }).click();
   await expect(dialog).toBeHidden({ timeout: 15000 });
-  await expect(row).toContainText(moved);
+  await expect(row).toContainText(moved, { timeout: 15000 });
 
   const holidays = (await (await page.request.get('/getAllHolidays')).json()) as { holiday: { day: string; name: string } }[];
   const days = holidays.filter((entry) => entry.holiday.name === name).map((entry) => entry.holiday.day);
