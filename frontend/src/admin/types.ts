@@ -27,6 +27,10 @@ export interface ColumnDef {
   /** Render a cell from the raw row object (e.g. id→name). For a `boolean`
    *  column this is the (invisible) sort key only — the cell shows a dot. */
   render?: (row: Record<string, unknown>, options: OptionLookup) => string
+  /** The cell text on screen when it differs from the machine-readable value
+   *  (e.g. "1,125" or "07:20" for 1.125 and 7.33333). Sort and CSV export keep
+   *  `render` / the raw value; the free-text filter matches this text. */
+  display?: (row: Record<string, unknown>, options: OptionLookup) => string
   /** Cell/header alignment. Numbers → 'right', booleans → 'center'. */
   align?: 'left' | 'right' | 'center'
   /** Render the cell as an on/off indicator (green dot for true, empty for

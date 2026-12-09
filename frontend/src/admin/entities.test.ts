@@ -117,26 +117,30 @@ describe('admin entity descriptors', () => {
     expect(locale.render?.({ locale: 'xx' }, noOptions)).toBe('xx')
   })
 
-  it('contract hours column summarises working hours Mon→Sun as durations', () => {
+  it('contract hours column summarises working hours Mon→Sun: decimal for sort and CSV, durations on screen', () => {
     const hours = col(byKey('contracts'), 'hours_summary')
-    // entity keys are JS getDay()-indexed (hours_0 = Sunday); shown Mon→Sun,
-    // each as HH:MM like the echo under the hours fields.
-    expect(hours.render?.({ hours_1: 8, hours_2: 8, hours_3: 8, hours_4: 8, hours_5: 8, hours_6: 0, hours_0: 0 }, noOptions))
-      .toBe('08:00 / 08:00 / 08:00 / 08:00 / 08:00 / 00:00 / 00:00')
-    expect(hours.render?.({ hours_1: 8.5 }, noOptions)).toBe('08:30 / 00:00 / 00:00 / 00:00 / 00:00 / 00:00 / 00:00')
+    // entity keys are JS getDay()-indexed (hours_0 = Sunday); shown Mon→Sun.
+    const week = { hours_1: 8, hours_2: 8, hours_3: 8, hours_4: 8, hours_5: 8, hours_6: 0, hours_0: 0 }
+    expect(hours.render?.(week, noOptions)).toBe('8 / 8 / 8 / 8 / 8 / 0 / 0')
+    expect(hours.render?.({ hours_1: 8.5 }, noOptions)).toBe('8.5 / 0 / 0 / 0 / 0 / 0 / 0')
+    // On screen each day is HH:MM like the echo under the hours fields.
+    expect(hours.display?.(week, noOptions)).toBe('08:00 / 08:00 / 08:00 / 08:00 / 08:00 / 00:00 / 00:00')
+    expect(hours.display?.({ hours_1: 8.5 }, noOptions)).toBe('08:30 / 00:00 / 00:00 / 00:00 / 00:00 / 00:00 / 00:00')
     // 7:20 as the database returns it (a single-precision float).
-    expect(hours.render?.({ hours_1: 7.33333 }, noOptions)).toBe('07:20 / 00:00 / 00:00 / 00:00 / 00:00 / 00:00 / 00:00')
+    expect(hours.display?.({ hours_1: 7.33333 }, noOptions)).toBe('07:20 / 00:00 / 00:00 / 00:00 / 00:00 / 00:00 / 00:00')
   })
 
-  it('activity factor column shows the factor in the browser notation', () => {
+  it('activity factor column shows the factor in the browser notation, raw value otherwise', () => {
     const factor = col(byKey('activities'), 'factor')
+    // No render: sort and CSV use the raw value ("1.125").
+    expect(factor.render).toBeUndefined()
     const language = vi.spyOn(window.navigator, 'language', 'get').mockReturnValue('de-DE')
     try {
-      expect(factor.render?.({ factor: 1.125 }, noOptions)).toBe('1,125')
-      expect(factor.render?.({ factor: 1 }, noOptions)).toBe('1,0')
-      expect(factor.render?.({ factor: 1000 }, noOptions)).toBe('1.000,0')
+      expect(factor.display?.({ factor: 1.125 }, noOptions)).toBe('1,125')
+      expect(factor.display?.({ factor: 1 }, noOptions)).toBe('1,0')
+      expect(factor.display?.({ factor: 1000 }, noOptions)).toBe('1.000,0')
       language.mockReturnValue('en-US')
-      expect(factor.render?.({ factor: 1.125 }, noOptions)).toBe('1.125')
+      expect(factor.display?.({ factor: 1.125 }, noOptions)).toBe('1.125')
     } finally {
       language.mockRestore()
     }

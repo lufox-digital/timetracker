@@ -114,8 +114,9 @@ export function AdminCrudShell(props: {
       .filter((row): row is Row => row != null && typeof row === 'object'),
   )
 
-  // Column sorting. cellText() yields exactly what the grid shows (id→label,
-  // ✓/—, …) so the sort order matches the visible values. Clicking a header
+  // Column sorting. cellText() yields the grid's values (id→label, ✓/—, …;
+  // a column's `display` only changes how a number is written), so the sort
+  // order matches the visible values. Clicking a header
   // cycles none → ascending → descending → none.
   const [sort, setSort] = createSignal<{ key: string; dir: 'asc' | 'desc' } | null>(null)
   // Free-text filter: matches against the visible text of every column.
@@ -180,6 +181,9 @@ export function AdminCrudShell(props: {
 
   const cellText = (row: Row, col: ColumnDef): string =>
     col.render ? col.render(row, props.options) : String(row[col.key] ?? '')
+  // The text on screen; the CSV export keeps cellText() (dot decimals).
+  const shownText = (row: Row, col: ColumnDef): string =>
+    col.display ? col.display(row, props.options) : cellText(row, col)
 
   function toggleSort(key: string) {
     setSort((current) =>
@@ -209,7 +213,7 @@ export function AdminCrudShell(props: {
 
     return rows().map((row) => ({
       row,
-      haystack: columns.map((col) => cellText(row, col)).join(' ').toLowerCase(),
+      haystack: columns.map((col) => shownText(row, col)).join(' ').toLowerCase(),
     }))
   })
 
@@ -406,7 +410,7 @@ export function AdminCrudShell(props: {
 
   // A cell shows the committed draft value (through the column's own formatter)
   // while the row is dirty, else the persisted value.
-  const displayText = (row: Row, col: ColumnDef): string => cellText(editor.overlayRow(row), col)
+  const displayText = (row: Row, col: ColumnDef): string => shownText(editor.overlayRow(row), col)
 
   // ---- Column sizing + "fit columns to width" (#1027) ---------------------
   // Widths per column from min/max rules, low-priority columns hidden while the

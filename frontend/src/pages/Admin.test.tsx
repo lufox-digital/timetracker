@@ -652,6 +652,49 @@ describe('Admin number fields read by the browser locale', () => {
     unmount()
   })
 
+  // The CSV export keeps the raw values (dot decimal, decimal hours) that a
+  // spreadsheet or script reads back; only the list on screen is formatted.
+  async function exportedCsv(path: string, endpoint: string, rows: unknown[], shown: string): Promise<string> {
+    mockEndpoints()
+    const endpoints = getJson.getMockImplementation() as (path: string) => Promise<unknown>
+    getJson.mockImplementation((p: string) => (p === endpoint ? Promise.resolve(rows) : endpoints(p)))
+    let blob: Blob | undefined
+    const created = vi.spyOn(URL, 'createObjectURL').mockImplementation((b) => {
+      blob = b as Blob
+
+      return 'blob:x'
+    })
+    const revoked = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    const { getByRole, unmount } = renderAdmin(path)
+    try {
+      await waitFor(() => expect(getByRole('gridcell', { name: shown })).toBeInTheDocument())
+      fireEvent.click(getByRole('button', { name: 'Export CSV' }))
+
+      return await blob!.text()
+    } finally {
+      unmount()
+      created.mockRestore()
+      revoked.mockRestore()
+      click.mockRestore()
+    }
+  }
+
+  it('exports contract hours as decimal hours, not as the durations on screen', async () => {
+    browserLanguage('de-DE')
+    const text = await exportedCsv('/admin/contracts', '/getContracts', [{ contract: { ...contract.contract, hours_1: 7.33333 } }], '07:20 / 08:00 / 08:00 / 08:00 / 08:00 / 00:00 / 00:00')
+
+    expect(text).toContain('7.33333 / 8 / 8 / 8 / 8 / 0 / 0')
+    expect(text).not.toContain('07:20')
+  })
+
+  it('exports the activity factor with a dot decimal, not in the browser notation', async () => {
+    browserLanguage('de-DE')
+    const text = await exportedCsv('/admin/activities', '/getActivities', [{ activity: { id: 5, name: 'Dev', needsTicket: false, factor: 1.125 } }], '1,125')
+
+    expect(text.split('\r\n')[1]).toMatch(/,1\.125$/)
+  })
+
   it('starts an hours value that is no short decimal as its duration', async () => {
     browserLanguage('de-DE')
     postJson.mockResolvedValue([1])
