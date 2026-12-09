@@ -4,19 +4,19 @@
  */
 
 import { useQueryClient, useQuery } from '@tanstack/solid-query'
-import { createComputed, createMemo, createSignal, For, Match, onCleanup, Show, Switch } from 'solid-js'
+import { createComputed, createMemo, createSignal, createUniqueId, For, Match, onCleanup, Show, Switch } from 'solid-js'
 import { createStore, reconcile } from 'solid-js/store'
 import { Dynamic } from 'solid-js/web'
 
 import { apiErrorMessage, getJson, postJson, postMultipart } from '../api/client'
 import { coerceActive, optionSourceKey } from '../api/queries'
-import { chipValues, createInlineGridEdit, fieldSelectOptions, InlineEditor, INLINE_OVERLAY_TYPES, INLINE_TYPES, ReadonlyChips } from '../lib/inlineGridEdit'
+import { chipValues, createInlineGridEdit, fieldSelectOptions, InlineEditor, INLINE_OVERLAY_TYPES, INLINE_TYPES, numberEcho, numberInvalidMessage, numberPlaceholder, ReadonlyChips } from '../lib/inlineGridEdit'
 import { ChipSelect } from '../lib/chipSelect'
 import { gridNav } from '../lib/gridNavigation'
 import { DiskIcon, DownloadIcon, EditIcon, RefreshIcon, ResetIcon, TrashIcon } from '../lib/icons'
 import { getFitColumns, setFitColumns } from '../lib/adminColumnFit'
 import { createAdminTableLayout } from '../lib/adminTableLayout'
-import { parseNumberField } from '../lib/decimal'
+import { formatNumberInput, parseNumberField } from '../lib/decimal'
 import { AdminFitControl } from './AdminFitControl'
 import { CellOverflowTip } from './CellOverflowTip'
 import { DateField } from './DateField'
@@ -1076,29 +1076,34 @@ function FieldControl(props: {
       .map((option) => ({ value: option.id, label: option.label }))
   })
 
-  // Number fields keep the text as typed ("7,5") while the form holds the parsed
-  // value (7.5). Text that is not a number is kept and flagged, and the form
-  // value stays at the last valid number; an empty field means 0.
+  // Number fields keep the text as typed ("7,5", "7:30") while the form holds
+  // the parsed value (7.5), read by the browser's locale. Text that is not a
+  // number is kept and flagged, and the form value stays at the last valid
+  // number; an empty field means 0. A stored value starts in the browser's
+  // notation, so it reads back as itself.
   const [numberDraft, setNumberDraft] = createSignal<string | null>(null)
   const numberInvalid = () => {
     const draft = numberDraft()
 
-    return draft !== null && parseNumberField(draft) === null
+    return draft !== null && parseNumberField(draft, props.field.unit) === null
   }
   const numberText = () => {
     const draft = numberDraft()
     if (draft === null) {
-      return text()
+      return formatNumberInput(value(), undefined, props.field.unit)
     }
-    const parsed = parseNumberField(draft)
+    const parsed = parseNumberField(draft, props.field.unit)
 
-    return parsed === null || parsed === value() ? draft : text()
+    return parsed === null || parsed === value() ? draft : formatNumberInput(value(), undefined, props.field.unit)
   }
+  // The recognized value (or the error) under the field; nothing when empty.
+  const numberEchoId = createUniqueId()
+  const shownNumberEcho = () => numberEcho(numberText(), props.field.unit)
   const onNumberInput = (input: HTMLInputElement) => {
     const draft = input.value
     setNumberDraft(draft)
-    const parsed = parseNumberField(draft)
-    input.setCustomValidity(parsed === null ? m.admin_number_invalid() : '')
+    const parsed = parseNumberField(draft, props.field.unit)
+    input.setCustomValidity(parsed === null ? numberInvalidMessage(props.field.unit) : '')
     if (parsed !== null) {
       props.setField(props.field.name, parsed)
     }
@@ -1212,9 +1217,17 @@ function FieldControl(props: {
             required={props.field.required}
             disabled={disabled()}
             aria-invalid={numberInvalid() ? 'true' : undefined}
+            placeholder={numberPlaceholder(props.field.unit)}
+            aria-describedby={shownNumberEcho() !== null ? numberEchoId : undefined}
             value={numberText()}
             onInput={(e) => onNumberInput(e.currentTarget)}
           />
+          {/* aria-hidden keeps the echo from being read a second time as page
+              text; aria-describedby still reads it as the input's
+              description. */}
+          <Show when={shownNumberEcho()}>
+            {(echo) => <span id={numberEchoId} class="field-hint field-echo" classList={{ 'is-invalid': echo().invalid }} aria-hidden="true">{echo().text}</span>}
+          </Show>
         </div>
       </Match>
       <Match when={true}>

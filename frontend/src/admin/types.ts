@@ -6,6 +6,7 @@
 import type { JSX } from 'solid-js'
 
 import type { NamedOption } from '../api/queries'
+import type { NumberUnit } from '../lib/decimal'
 
 /** Named, shared dropdown sources an admin form field can reference. */
 export type OptionSource = 'customers' | 'projects' | 'users' | 'teams' | 'ticketSystems' | 'activities'
@@ -63,6 +64,9 @@ export interface FieldDef {
    * plain ISO text input; set true only for the worklog date column.
    */
   enhancedDate?: boolean
+  /** For a `number` field only: 'hours' also accepts a duration ("7:30",
+   *  "7h 30m") and echoes the value as HH:MM. The value stays decimal hours. */
+  unit?: NumberUnit
 }
 
 export type FormValues = Record<string, string | number | boolean | number[] | string[]>

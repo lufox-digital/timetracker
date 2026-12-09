@@ -49,7 +49,7 @@ async function openAddDialog() {
   const form = dialog.querySelector('form') as HTMLFormElement
   expect(form.noValidate).toBe(true)
 
-  return { ...utils, dialog, form, hours: within(dialog).getByLabelText('Hours') as HTMLInputElement }
+  return { ...utils, dialog, form, hours: within(dialog).getByRole('textbox', { name: 'Hours' }) as HTMLInputElement }
 }
 
 afterEach(() => {
