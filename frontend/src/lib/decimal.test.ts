@@ -143,12 +143,29 @@ describe('parseDuration', () => {
     ['7h', 7],
     [' 7h ', 7],
     ['7:20', 7 + 20 / 60],
-  ])('reads %j as %d hours', (raw, expected) => {
-    expect(parseDuration(raw)).toBe(expected)
+    // Minutes alone take any count.
+    ['60m', 1],
+    ['90m', 1.5],
+    ['120 min', 2],
+    // A decimal before h, in the locale's notation or the habit one.
+    ['7,5 h', 7.5],
+    ['7.5h', 7.5],
+    ['0,25h', 0.25],
+  ])('reads %j as %d hours under de-DE', (raw, expected) => {
+    expect(parseDuration(raw, 'de-DE')).toBe(expected)
   })
 
-  it.each(['7:60', '7:5', '7:300', '7h 60m', '60m', '7h75', ':30', 'h', 'm', '7 30', '-7:30', '7', '7,5', '7.5h', '7m 30h'])('rejects %j', (raw) => {
-    expect(parseDuration(raw)).toBeNull()
+  it.each([
+    ['7.5h', 7.5],
+    ['7,5h', 7.5],
+    ['90 min', 1.5],
+  ])('reads %j as %d hours under en-US', (raw, expected) => {
+    expect(parseDuration(raw, 'en-US')).toBe(expected)
+  })
+
+  // Minutes after hours stay 0-59, and a decimal hour takes no minutes.
+  it.each(['7:60', '7:5', '7:300', '7:75', '7h 60m', '7h 75m', '7h75', '7.5h 30m', '7,5h30', ':30', 'h', 'm', '7 30', '-7:30', '7', '7,5', '7m 30h', '7,5,1h', '1e3h'])('rejects %j', (raw) => {
+    expect(parseDuration(raw, 'de-DE')).toBeNull()
   })
 })
 
@@ -172,6 +189,8 @@ describe('parseNumberField', () => {
     ['7,5', 7.5],
     ['7.5', 7.5],
     ['7h', 7],
+    ['90m', 1.5],
+    ['7,5 h', 7.5],
     ['7:75', null],
     ['7x', null],
   ])('reads %j as %s in an hours field', (raw, expected) => {

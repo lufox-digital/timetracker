@@ -313,8 +313,9 @@ notation of your browser's language: under German `1.000` is a thousand and
 `7,5` is seven and a half, under English `1,000` is a thousand. A point or
 comma that cannot be a thousands separator counts as the decimal separator, so
 `7.5` and `7,5` mean the same in every language. Contract hours also take a
-duration such as `7:30`, `7h 30m` or `30m` and are stored as decimal hours
-(7.5). While you type, the line under the field shows what was recognized
+duration such as `7:30`, `7h 30m`, `7,5 h` or `90m` and are stored as
+decimal hours (7.5). While you type, the line under the field shows what was
+recognized
 (`= 07:30 h`, `= 1,5`) or why the input is refused. The lists show the
 values the same way: the factor in your browser's notation, contract hours as
 `07:30`. The CSV export keeps the stored values (`1.125`, `7.5`).

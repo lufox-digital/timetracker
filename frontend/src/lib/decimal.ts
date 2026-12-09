@@ -78,23 +78,38 @@ export function parseDecimal(raw: string, locale: string = inputLocale()): numbe
 }
 
 // "7:30" (two-digit minutes), or hours and minutes with units: "7h", "7h30",
-// "7h 30m", "7 h 30 min", "30m".
+// "7h 30m", "7 h 30 min", "7,5 h" (a decimal hour, without minutes), "90m".
 const COLON_DURATION = /^(\d+):(\d{2})$/
-const UNIT_DURATION = /^(?:(\d+)\s*h(?:\s*(\d+)\s*(?:m|min)?)?|(\d+)\s*(?:m|min))$/i
+const UNIT_DURATION = /^(?:(\d[\d.,]*|[.,]\d+)\s*h(?:\s*(\d+)\s*(?:m|min)?)?|(\d+)\s*(?:m|min))$/i
 
-/** Reads a duration as decimal hours ("7:30" is 7.5); null when the text is no
- *  duration or its minutes are not 0-59. */
-export function parseDuration(raw: string): number | null {
+/** Reads a duration as decimal hours ("7:30" is 7.5, "90m" is 1.5); null when
+ *  the text is no duration, minutes after hours are not 0-59, or a decimal hour
+ *  ("7,5 h", read like parseDecimal) is followed by minutes. */
+export function parseDuration(raw: string, locale: string = inputLocale()): number | null {
   const trimmed = raw.trim()
   const colon = trimmed.match(COLON_DURATION)
-  const units = colon === null ? trimmed.match(UNIT_DURATION) : null
-  if (colon === null && units === null) {
+  if (colon !== null) {
+    const minutes = Number(colon[2])
+
+    return minutes > 59 ? null : Number(colon[1]) + minutes / 60
+  }
+  const units = trimmed.match(UNIT_DURATION)
+  if (units === null) {
     return null
   }
-  const hours = Number(colon?.[1] ?? units?.[1] ?? 0)
-  const minutes = Number(colon?.[2] ?? units?.[2] ?? units?.[3] ?? 0)
+  if (units[3] !== undefined) {
+    return Number(units[3]) / 60
+  }
+  const hours = parseDecimal(units[1] ?? '', locale)
+  if (hours === null) {
+    return null
+  }
+  if (units[2] === undefined) {
+    return hours
+  }
+  const minutes = Number(units[2])
 
-  return minutes > 59 ? null : hours + minutes / 60
+  return minutes > 59 || !Number.isInteger(hours) ? null : hours + minutes / 60
 }
 
 /**
@@ -106,7 +121,7 @@ export function parseNumberField(raw: string, unit?: NumberUnit, locale: string 
     return 0
   }
 
-  return (unit === 'hours' ? parseDuration(raw) : null) ?? parseDecimal(raw, locale)
+  return (unit === 'hours' ? parseDuration(raw, locale) : null) ?? parseDecimal(raw, locale)
 }
 
 /**
