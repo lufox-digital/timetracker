@@ -694,6 +694,50 @@ describe('Admin inline cell editing', () => {
 
     unmount()
   })
+
+  it('holidays: a name committed while a day move is saving follows the moved row out of the filter (#1074)', async () => {
+    let holidays = [{ holiday: { id: 20260101, day: '2026-01-01', name: 'New Year' } }]
+    mockEndpoints()
+    const listed = getJson.getMockImplementation() as (path: string) => Promise<unknown>
+    getJson.mockImplementation((path: string) => (path === '/getAllHolidays' ? Promise.resolve(holidays) : listed(path)))
+    let resolveMove!: () => void
+    postJson
+      .mockImplementationOnce(() => new Promise((resolve) => {
+        resolveMove = () => {
+          holidays = [{ holiday: { id: 20260102, day: '2026-01-02', name: 'New Year' } }]
+          resolve({ id: 20260102, day: '2026-01-02', name: 'New Year' })
+        }
+      }))
+      .mockResolvedValue({ id: 20260102, day: '2026-01-02', name: 'NY2' })
+    const { getByRole, unmount } = renderAdmin('/admin/holidays')
+    await waitFor(() => expect(getByRole('gridcell', { name: 'New Year' })).toBeInTheDocument())
+
+    // The list is filtered by the holiday's day: once moved, the refetch no longer
+    // shows it, and the rename must still follow it to its new day.
+    fireEvent.input(getByRole('searchbox'), { target: { value: '2026-01-01' } })
+
+    const row = getByRole('gridcell', { name: 'New Year' }).closest('tr') as HTMLTableRowElement
+    const dayCell = row.querySelector('td[data-col-key="day"]') as HTMLElement
+    dayCell.focus()
+    fireEvent.keyDown(dayCell, { key: 'Enter' })
+    let editor = (await screen.findByRole('textbox')) as HTMLInputElement
+    fireEvent.input(editor, { target: { value: '2026-01-02' } })
+    fireEvent.keyDown(editor, { key: 'Enter' })
+    await waitFor(() => expect(postJson).toHaveBeenCalledTimes(1))
+
+    const nameCell = getByRole('gridcell', { name: 'New Year' })
+    nameCell.focus()
+    fireEvent.keyDown(nameCell, { key: 'Enter' })
+    editor = (await screen.findByRole('textbox')) as HTMLInputElement
+    fireEvent.input(editor, { target: { value: 'NY2' } })
+    fireEvent.keyDown(editor, { key: 'Enter' })
+
+    resolveMove()
+    await waitFor(() => expect(postJson).toHaveBeenCalledTimes(2))
+    expect(postJson).toHaveBeenLastCalledWith('/holiday/save', { day: '2026-01-02', name: 'NY2', originalDay: '2026-01-02' })
+
+    unmount()
+  })
 })
 
 describe('Admin list — inactive filter, paging, CSV export', () => {

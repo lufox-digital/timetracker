@@ -368,6 +368,7 @@ export function AdminCrudShell(props: {
   // gridNav stays the roving-tabindex owner. A row saves the whole entity.
   const editor = createInlineGridEdit({
     rows: visibleRows,
+    allRows: rows,
     fieldFor,
     isInlineEditable: isColInlineEditable,
     seedDraft: (row) => props.descriptor.toForm(row),

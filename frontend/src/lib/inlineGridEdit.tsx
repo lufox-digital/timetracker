@@ -289,6 +289,10 @@ const idOf = (row: object): number => Number((row as { id?: unknown }).id)
 export interface InlineGridEditConfig<R extends object> {
   /** Reactive list of the rows currently shown (keyed by a numeric `id`). */
   rows: Accessor<readonly R[]>
+  /** Every loaded row, including those a filter hides. A save that re-keys its
+   *  row finds the persisted row here: a moved row can leave the filtered list.
+   *  Defaults to `rows`. */
+  allRows?: Accessor<readonly R[]>
   /** The field backing a column key (drives the editor type), or undefined. */
   fieldFor: (colKey: string) => FieldDef | undefined
   /** Whether a column can be edited in place (vs modal-only / read-only). */
@@ -849,7 +853,7 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
   // e.g. the holiday's originalDay), a field edited since keeps the edit. Returns
   // the id the draft lives under afterwards.
   function rekeyRetainedDraft(id: number, persistedId: number, sent: FormValues): number {
-    const persistedRow = config.rows().find((row) => idOf(row) === persistedId)
+    const persistedRow = (config.allRows ?? config.rows)().find((row) => idOf(row) === persistedId)
     const draft = drafts[id]
     if (persistedRow === undefined || draft === undefined || drafts[persistedId] !== undefined) {
       return id
