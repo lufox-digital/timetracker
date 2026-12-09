@@ -72,6 +72,11 @@ test.describe('number fields under a German browser', () => {
     await editor.fill('0,75');
     await expect(editor).toHaveAccessibleDescription('= 0,75');
     await expect(page.locator('.inline-number-echo')).toBeVisible();
+    // Again once the network is idle: a refetch remount would drop the editor.
+    await page.waitForLoadState('networkidle');
+    await expect(editor).toBeFocused();
+    await expect(editor).toHaveValue('0,75');
+    await expect(editor).toHaveAccessibleDescription('= 0,75');
 
     await page.keyboard.press('Escape');
     await expect(editor).toHaveCount(0);
@@ -87,6 +92,10 @@ test.describe('number fields under a German browser', () => {
     const editor = cell.locator('input.inline-editor');
     await editor.fill('1,5');
     const echo = page.locator('.inline-number-echo');
+    await expect(echo).toBeVisible();
+    // Again once the network is idle: a refetch remount would drop the editor.
+    await page.waitForLoadState('networkidle');
+    await expect(editor).toBeFocused();
     await expect(echo).toBeVisible();
 
     // The table's scroll box clips what hangs below its last row.
