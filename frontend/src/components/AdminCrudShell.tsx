@@ -1186,9 +1186,10 @@ function FieldControl(props: {
         {/* A text input, not type="number": the native control's default step of 1
             refuses 7.2 hours, and it cannot take the German decimal comma (#1075).
             The typed text stays as typed; the form value is the parsed number. */}
-        <label class="field">
+        <div class="field">
           <FieldLabel field={props.field} />
           <input
+            id={fieldControlId(props.field)}
             type="text"
             inputmode="decimal"
             autocomplete="off"
@@ -1198,7 +1199,7 @@ function FieldControl(props: {
             value={numberText()}
             onInput={(e) => onNumberInput(e.currentTarget)}
           />
-        </label>
+        </div>
       </Match>
       <Match when={true}>
         <div class="field">

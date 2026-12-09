@@ -456,9 +456,7 @@ describe('Admin decimal number fields (#1075)', () => {
 
     fireEvent.click(getByRole('button', { name: /^Edit: / }))
     const dialog = await screen.findByRole('dialog')
-    // The last field of the activity form. Not found by its label: the help
-    // button inside the label is the label's first labelable element.
-    const factor = [...dialog.querySelectorAll<HTMLInputElement>('label.field input')].at(-1) as HTMLInputElement
+    const factor = within(dialog).getByRole('textbox', { name: 'Factor' })
     fireEvent.input(factor, { target: { value: '1,5' } })
     fireEvent.submit(dialog.querySelector('form') as HTMLFormElement)
 
@@ -1142,7 +1140,8 @@ describe('Admin dialog field names', () => {
       case 'checkbox': return within(dialog).getByRole('checkbox', { name })
       case 'multiselect': return within(dialog).getByRole('group', { name })
       case 'select': return within(dialog).getByRole('combobox', { name })
-      case 'number': return within(dialog).getByRole('spinbutton', { name })
+      // A text input with inputmode="decimal" (#1075), so its role is textbox.
+      case 'number': return within(dialog).getByRole('textbox', { name })
       case 'password': return dialog.querySelector('input[type="password"]') as HTMLElement
       default: return within(dialog).getByRole('textbox', { name })
     }
