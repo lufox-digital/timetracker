@@ -127,7 +127,8 @@ export function InlineEditor(props: {
   const isNumber = (): boolean => props.field.type === 'number'
   // A number starts in the browser's notation ("1,125" under de), so the text
   // reads back as the stored value; "1.125" would read as 1125 there.
-  const [value, setValue] = createSignal<string | boolean>(isCheckbox() ? Boolean(props.initial) : isNumber() ? formatNumberInput(props.initial, undefined, props.field.unit) : String(props.initial ?? ''))
+  const numberSeed = (): string => formatNumberInput(props.initial, undefined, props.field.unit)
+  const [value, setValue] = createSignal<string | boolean>(isCheckbox() ? Boolean(props.initial) : isNumber() ? numberSeed() : String(props.initial ?? ''))
   let control: HTMLInputElement | HTMLSelectElement | undefined
   // Stable id linking the date input to its visually-hidden format hint, so the
   // required YYYY-MM-DD format is announced (a placeholder alone is not reliable).
