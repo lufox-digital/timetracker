@@ -48,7 +48,7 @@ final class AbstractSyncRunServiceTest extends TestCase
         self::assertNotNull($syncRun->getFinishedAt());
     }
 
-    public function testBodyThatCountedItemErrorsEndsPartial(): void
+    public function testBodyThatCountedItemErrorsEndsCompletedWithErrors(): void
     {
         $this->entityManager->method('isOpen')->willReturn(true);
         $this->entityManager->expects(self::once())->method('flush');
@@ -60,7 +60,7 @@ final class AbstractSyncRunServiceTest extends TestCase
         });
 
         // The run finished, but not every item made it: it is no success (#1095).
-        self::assertSame(SyncRunStatus::PARTIAL, $syncRun->getStatus());
+        self::assertSame(SyncRunStatus::COMPLETED_WITH_ERRORS, $syncRun->getStatus());
         self::assertNotNull($syncRun->getFinishedAt());
     }
 

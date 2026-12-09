@@ -30,7 +30,7 @@ class SyncRun extends Base
     #[ORM\Column(type: 'string', length: 16, enumType: SyncRunType::class)]
     protected SyncRunType $type = SyncRunType::VERIFY;
 
-    #[ORM\Column(type: 'string', length: 16, enumType: SyncRunStatus::class)]
+    #[ORM\Column(type: 'string', length: 32, enumType: SyncRunStatus::class)]
     protected SyncRunStatus $status = SyncRunStatus::RUNNING;
 
     #[ORM\ManyToOne(targetEntity: TicketSystem::class)]

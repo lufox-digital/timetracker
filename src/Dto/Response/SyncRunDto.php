@@ -68,7 +68,7 @@ final readonly class SyncRunDto implements JsonSerializable
     }
 
     /**
-     * @return array{id: int, type: string, status: string, ticket_system_id: int, triggered_by: string|null, scope: array<string, mixed>, counters: array<string, int>, started_at: string|null, finished_at: string|null, items?: list<array{kind: string, issue_key: string|null, remote_worklog_id: int|null, entry_id: int|null, author: string|null, reason: string, payload: array<string, mixed>|null, created_at: string|null}>}
+     * @return array{id: int, type: string, status: string, ticket_system_id: int, triggered_by: string|null, scope: array<string, mixed>, counters: array<string, int>, started_at: string|null, finished_at: string|null, items?: list<array{kind: string, issue_key: string|null, remote_worklog_id: int|null, entry_id: int|null, day: string|null, author: string|null, reason: string, payload: array<string, mixed>|null, created_at: string|null}>}
      */
     public function jsonSerialize(): array
     {

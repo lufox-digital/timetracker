@@ -64,6 +64,27 @@ class SyncRunRepository extends ServiceEntityRepository
     }
 
     /**
+     * One run with its items and their entries, for the run detail (#1095). Each item
+     * reads its day from its entry, so they come in the same query instead of one
+     * query per item. Items are in the order they were recorded.
+     */
+    public function findWithItemsAndEntries(int $id): ?SyncRun
+    {
+        $syncRun = $this->createQueryBuilder('r')
+            ->leftJoin('r.items', 'i')
+            ->addSelect('i')
+            ->leftJoin('i.entry', 'e')
+            ->addSelect('e')
+            ->where('r.id = :id')
+            ->setParameter('id', $id)
+            ->orderBy('i.id', 'ASC')
+            ->getQuery()
+            ->getOneOrNullResult();
+
+        return $syncRun instanceof SyncRun ? $syncRun : null;
+    }
+
+    /**
      * Distinct Jira key PREFIXES (the part before the first '-') of the
      * UNRESOLVED_PROJECT items parked by the most recent $runLimit sync runs of
      * a ticket system (ADR-026 P1) — the raw input to the project-import review

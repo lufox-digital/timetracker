@@ -42,14 +42,14 @@ final readonly class GetSyncRunTool
      *
      * @return array<string, mixed>
      */
-    #[McpTool(name: 'get_sync_run', description: 'One worklog sync run with its counters and per-worklog findings. Non-admins see only their own runs.', annotations: new ToolAnnotations(title: 'Worklog sync run details', readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false))]
+    #[McpTool(name: 'get_sync_run', description: 'One worklog sync run with its counters and per-worklog findings. Non-admins see only their own runs. The run\'s status is "completed", "completed_with_errors" (it finished, but the items of kind "error" failed; each names its day, issue and reason: fix the cause and run again) or "failed" (it aborted; its "error" item names the cause).', annotations: new ToolAnnotations(title: 'Worklog sync run details', readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false))]
     public function getSyncRun(
         #[Schema(description: 'The run id, as returned by sync_jira_worklogs.', minimum: 1)]
         int $runId,
     ): array {
         $user = $this->scopeGuard->requireScope('sync:read');
 
-        $syncRun = $this->syncRunRepository->find($runId);
+        $syncRun = $this->syncRunRepository->findWithItemsAndEntries($runId);
         if (!$syncRun instanceof SyncRun) {
             throw new ToolCallException('Run not found.');
         }

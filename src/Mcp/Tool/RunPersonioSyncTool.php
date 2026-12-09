@@ -46,7 +46,7 @@ final readonly class RunPersonioSyncTool
      *
      * @return array{runs: list<array<string, mixed>>}
      */
-    #[McpTool(name: 'run_personio_sync', description: 'Run the Personio sync: direction "export" (TimeTracker → Personio attendances; dryRun previews) or "import" (Personio absences → TimeTracker). Runs for you by default; allUsers runs for everyone opted-in (admin only).', annotations: new ToolAnnotations(title: 'Run the Personio sync', readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true))]
+    #[McpTool(name: 'run_personio_sync', description: 'Run the Personio sync: direction "export" (TimeTracker → Personio attendances; dryRun previews) or "import" (Personio absences → TimeTracker). Runs for you by default; allUsers runs for everyone opted-in (admin only). Each run\'s status is "completed", "completed_with_errors" (it finished, but the items of kind "error" failed: fix the cause and run again) or "failed" (it aborted; its "error" item names the cause).', annotations: new ToolAnnotations(title: 'Run the Personio sync', readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true))]
     public function runPersonioSync(
         #[Schema(description: 'Run direction: "export" (attendances) or "import" (absences).')]
         string $direction,

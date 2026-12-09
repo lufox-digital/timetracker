@@ -1,0 +1,262 @@
+<?php
+
+/*
+ * Copyright (c) 2026 Lufox Digital GmbH
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+
+declare(strict_types=1);
+
+namespace Tests\Service\Sync;
+
+use App\Dto\Jira\JiraIssueKeySearchResult;
+use App\Dto\Jira\JiraUserIdentity;
+use App\Dto\Jira\JiraWorkLog;
+use App\Entity\Entry;
+use App\Entity\SyncRun;
+use App\Entity\TicketSystem;
+use App\Entity\User;
+use App\Enum\SyncRunStatus;
+use App\Exception\Integration\Jira\JiraApiException;
+use App\Service\Integration\Jira\JiraOAuthApiFactory;
+use App\Service\Integration\Jira\JiraOAuthApiService;
+use App\Service\Sync\EntryWorklogProjector;
+use App\Service\Sync\ImportWorklogsService;
+use App\Service\Sync\SyncWorklogsService;
+use DateTime;
+use DateTimeImmutable;
+use Tests\AbstractWebTestCase;
+use Tests\Traits\CreatesWorklogSyncFixtures;
+
+use function array_keys;
+use function count;
+use function date;
+use function implode;
+use function json_encode;
+
+use const JSON_THROW_ON_ERROR;
+
+/**
+ * A run in which single items fail ends completed_with_errors (#1095). The UI then
+ * tells the user to fix the named cause and start the run again, which is only
+ * safe when a second run does not duplicate what the first one already transferred
+ * or created. These tests run the real services against the test database, with
+ * a stateful in-memory Jira: what run 1 writes there, run 2 reads back.
+ *
+ * @internal
+ */
+final class SyncRunCompletedWithErrorsTest extends AbstractWebTestCase
+{
+    use CreatesWorklogSyncFixtures;
+
+    private const string DAY = '2030-05-14';
+
+    /** @var array<int, array{issueKey: string, worklog: JiraWorkLog}> the fake Jira's worklogs by id */
+    private array $jiraWorklogs = [];
+
+    private int $nextWorklogId = 9001;
+
+    /** An issue the search names but whose worklogs Jira refuses to return. */
+    private ?string $unreadableIssue = null;
+
+    /** Worklogs the app created in Jira (POST), across both runs. */
+    private int $createdInJira = 0;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->setUpWorklogSyncFixtures();
+        $this->project->setJiraId('TIM');
+        $this->entityManager->flush();
+
+        $api = self::createStub(JiraOAuthApiService::class);
+        $api->method('getMyself')->willReturn(new JiraUserIdentity(accountId: 'acc-developer', name: 'developer'));
+        $api->method('searchIssueKeysWithWorklogs')->willReturnCallback(
+            fn (): JiraIssueKeySearchResult => new JiraIssueKeySearchResult([...$this->issueKeys(), ...(null !== $this->unreadableIssue ? [$this->unreadableIssue] : [])], false),
+        );
+        $api->method('getIssueWorklogs')->willReturnCallback($this->issueWorklogs(...));
+        $api->method('getIssueWorklog')->willReturnCallback(
+            fn (string $issueKey, int $worklogId): ?JiraWorkLog => ($this->jiraWorklogs[$worklogId]['issueKey'] ?? null) === $issueKey
+                ? $this->jiraWorklogs[$worklogId]['worklog'] : null,
+        );
+        $api->method('updateEntryJiraWorkLog')->willReturnCallback(function (Entry $entry): void {
+            $worklogId = $entry->getWorklogId();
+            if (null === $worklogId) {
+                $worklogId = $this->nextWorklogId++;
+                ++$this->createdInJira;
+            }
+
+            $this->publish($entry->getTicket(), $worklogId, new EntryWorklogProjector()->project($entry)->startedTimestamp, $entry->getDuration(), $entry->getDescription());
+            $entry->setWorklogId($worklogId);
+            $entry->setSyncedToTicketsystem(true);
+        });
+        $factory = self::createStub(JiraOAuthApiFactory::class);
+        $factory->method('create')->willReturn($api);
+        self::getContainer()->set(JiraOAuthApiFactory::class, $factory);
+    }
+
+    public function testASecondSyncRunDoesNotPushAgainWhatTheFirstRunTransferred(): void
+    {
+        $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->flush();
+        // One item fails: Jira refuses the worklogs of TIM-3.
+        $this->unreadableIssue = 'TIM-3';
+
+        $first = $this->sync();
+
+        self::assertSame(SyncRunStatus::COMPLETED_WITH_ERRORS, $first->getStatus(), self::describe($first));
+        self::assertSame(1, $first->getCounters()['errors'] ?? 0);
+        self::assertSame(1, $this->createdInJira);
+        $entriesAfterFirst = $this->developerEntryCount();
+
+        $second = $this->sync();
+
+        self::assertSame(1, $this->createdInJira, 'the second run must not book the transferred entry again');
+        self::assertCount(1, $this->jiraWorklogs);
+        self::assertSame($entriesAfterFirst, $this->developerEntryCount());
+        self::assertSame(SyncRunStatus::COMPLETED_WITH_ERRORS, $second->getStatus());
+        self::assertSame(1, $second->getCounters()['errors'] ?? 0);
+    }
+
+    public function testASecondImportRunDoesNotCreateAgainWhatTheFirstRunImported(): void
+    {
+        $start = new DateTimeImmutable(self::DAY . ' 09:00:00')->getTimestamp();
+        $this->publish('TIM-1', 501, $start, 60, 'imported');
+        // Crosses midnight: the import refuses it as an item error.
+        $this->publish('TIM-1', 502, new DateTimeImmutable(self::DAY . ' 23:30:00')->getTimestamp(), 120, 'late');
+
+        $first = $this->import();
+
+        self::assertSame(SyncRunStatus::COMPLETED_WITH_ERRORS, $first->getStatus());
+        self::assertSame(1, $first->getCounters()['created'] ?? 0);
+        self::assertSame(1, $first->getCounters()['errors'] ?? 0);
+        self::assertSame(1, $this->entriesWithWorklog(501));
+
+        $second = $this->import();
+
+        self::assertSame(0, $second->getCounters()['created'] ?? 0, 'the second run must not import the worklog again');
+        self::assertSame(1, $second->getCounters()['already_linked'] ?? 0);
+        self::assertSame(1, $this->entriesWithWorklog(501));
+        self::assertSame(SyncRunStatus::COMPLETED_WITH_ERRORS, $second->getStatus());
+    }
+
+    public function testTheStatusIsStoredAndReadBack(): void
+    {
+        $this->publish('TIM-1', 502, new DateTimeImmutable(self::DAY . ' 23:30:00')->getTimestamp(), 120, 'late');
+
+        $runId = $this->import()->getId();
+        $this->entityManager->clear();
+
+        $reloaded = $this->entityManager->find(SyncRun::class, $runId);
+        self::assertInstanceOf(SyncRun::class, $reloaded);
+        self::assertSame(SyncRunStatus::COMPLETED_WITH_ERRORS, $reloaded->getStatus());
+    }
+
+    private static function describe(SyncRun $syncRun): string
+    {
+        $lines = [json_encode($syncRun->getCounters(), JSON_THROW_ON_ERROR)];
+        foreach ($syncRun->getItems() as $item) {
+            $lines[] = $item->getKind()->value . ' ' . $item->getIssueKey() . ': ' . $item->getReason();
+        }
+
+        return implode("\n", $lines);
+    }
+
+    private function sync(): SyncRun
+    {
+        $service = self::getContainer()->get(SyncWorklogsService::class);
+        self::assertInstanceOf(SyncWorklogsService::class, $service);
+        [$developer, $ticketSystem] = $this->freshRunArguments();
+
+        return $service->syncUser($developer, $developer, $ticketSystem, new DateTimeImmutable(self::DAY), new DateTimeImmutable(self::DAY));
+    }
+
+    private function import(): SyncRun
+    {
+        $service = self::getContainer()->get(ImportWorklogsService::class);
+        self::assertInstanceOf(ImportWorklogsService::class, $service);
+        // No clear() here: the import's link check is a database query, so an unsaved
+        // link cannot hide from it, and the project resolver keeps the managed project
+        // of the previous run for the length of the container, as within one request.
+        $developer = $this->developer;
+        $ticketSystem = $this->ticketSystem;
+
+        return $service->import($developer, $ticketSystem, new DateTimeImmutable(self::DAY), new DateTimeImmutable(self::DAY), 1, ['developer']);
+    }
+
+    /**
+     * Each run starts from what the database holds, as a new request would: nothing
+     * the previous run left in memory counts.
+     *
+     * @return array{User, TicketSystem}
+     */
+    private function freshRunArguments(): array
+    {
+        $this->entityManager->clear();
+        $developer = $this->entityManager->find(User::class, $this->developer->getId());
+        $ticketSystem = $this->entityManager->find(TicketSystem::class, $this->ticketSystem->getId());
+        self::assertInstanceOf(User::class, $developer);
+        self::assertInstanceOf(TicketSystem::class, $ticketSystem);
+
+        return [$developer, $ticketSystem];
+    }
+
+    private function publish(string $issueKey, int $worklogId, int $startedTimestamp, int $minutes, string $comment): void
+    {
+        $this->jiraWorklogs[$worklogId] = [
+            'issueKey' => $issueKey,
+            'worklog' => new JiraWorkLog(
+                id: $worklogId,
+                comment: $comment,
+                started: date('Y-m-d\TH:i:s.000O', $startedTimestamp),
+                timeSpentSeconds: $minutes * 60,
+                updated: '2030-05-14T18:00:00.000+0000',
+                authorAccountId: 'acc-developer',
+                authorName: 'developer',
+            ),
+        ];
+    }
+
+    /**
+     * @return list<JiraWorkLog>
+     */
+    private function issueWorklogs(string $issueKey): array
+    {
+        if ($issueKey === $this->unreadableIssue) {
+            throw new JiraApiException('Issue does not exist or you do not have permission to see it.', 404);
+        }
+
+        $worklogs = [];
+        foreach ($this->jiraWorklogs as $stored) {
+            if ($stored['issueKey'] === $issueKey) {
+                $worklogs[] = $stored['worklog'];
+            }
+        }
+
+        return $worklogs;
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function issueKeys(): array
+    {
+        $keys = [];
+        foreach ($this->jiraWorklogs as $stored) {
+            $keys[$stored['issueKey']] = true;
+        }
+
+        return array_keys($keys);
+    }
+
+    private function developerEntryCount(): int
+    {
+        return count($this->entityManager->getRepository(Entry::class)->findBy(['user' => $this->developer->getId(), 'day' => new DateTime(self::DAY)]));
+    }
+
+    private function entriesWithWorklog(int $worklogId): int
+    {
+        return count($this->entityManager->getRepository(Entry::class)->findBy(['worklogId' => $worklogId]));
+    }
+}

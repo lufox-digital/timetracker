@@ -29,7 +29,7 @@ final class SyncEnumsTest extends TestCase
 
     public function testSyncRunStatusValues(): void
     {
-        self::assertSame(['running', 'partial', 'completed', 'failed'], array_column(SyncRunStatus::cases(), 'value'));
+        self::assertSame(['running', 'partial', 'completed', 'completed_with_errors', 'failed'], array_column(SyncRunStatus::cases(), 'value'));
     }
 
     public function testWorklogSyncStatusValues(): void

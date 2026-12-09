@@ -60,6 +60,7 @@ final class SyncResponseDtosTest extends TestCase
                     'issue_key' => 'ABC-1',
                     'remote_worklog_id' => 4711,
                     'entry_id' => 5,
+                    'day' => '2026-07-01',
                     'author' => 'developer',
                     'reason' => 'remote changed since base',
                     'payload' => ['comment' => 'remote text'],
@@ -103,11 +104,20 @@ final class SyncResponseDtosTest extends TestCase
             'issue_key' => null,
             'remote_worklog_id' => null,
             'entry_id' => null,
+            'day' => null,
             'author' => null,
             'reason' => 'boom',
             'payload' => null,
             'created_at' => '2026-07-08T10:00:03+00:00',
         ], SyncRunItemDto::fromEntity($item)->jsonSerialize());
+    }
+
+    public function testRunItemDtoTakesTheDayFromThePayloadWhenNoEntryIsLinked(): void
+    {
+        // An import error names a Jira worklog that has no entry yet (#1095).
+        $item = new SyncRunItem()->setKind(SyncItemKind::ERROR)->setReason('worklog crosses midnight; import manually')->setPayload(['day' => '2026-07-03']);
+
+        self::assertSame('2026-07-03', SyncRunItemDto::fromEntity($item)->jsonSerialize()['day']);
     }
 
     public function testConflictDtoSerializesFullShape(): void
