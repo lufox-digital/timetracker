@@ -540,7 +540,8 @@ INSERT INTO `doctrine_migration_versions` (`version`, `executed_at`, `execution_
 ('DoctrineMigrations\\Version20260914_EntryPairLink',           '2026-09-14 00:00:00', 0),
 ('DoctrineMigrations\\Version20261119_AppCacheTable',           '2026-11-19 00:00:00', 0),
 ('DoctrineMigrations\\Version20261126_AddUserTwoFactorVersion', '2026-11-26 00:00:00', 0),
-('DoctrineMigrations\\Version20261201_NullableTicketUrl',       '2026-12-01 00:00:00', 0);
+('DoctrineMigrations\\Version20261201_NullableTicketUrl',       '2026-12-01 00:00:00', 0),
+('DoctrineMigrations\\Version20261203_AddWebauthnCredentialRpId', '2026-12-03 00:00:00', 0);
 
 
 -- EXPORT-VIEWS ---------------------------------------------------------------------------
