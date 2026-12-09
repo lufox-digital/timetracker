@@ -695,6 +695,42 @@ describe('Admin number fields read by the browser locale', () => {
     expect(text.split('\r\n')[1]).toMatch(/,1\.125$/)
   })
 
+  // Sorting by a number column follows the values, not their text: "1.125"
+  // sorts before "1.5", and 7:20 (7.33333) before 7:30.
+  const columnTexts = (key: string): string[] => [...document.querySelectorAll(`td[data-col-key="${key}"]`)].map((cell) => cell.textContent ?? '')
+
+  it('sorts the factor column by value', async () => {
+    browserLanguage('de-DE')
+    mockEndpoints()
+    const endpoints = getJson.getMockImplementation() as (path: string) => Promise<unknown>
+    const activity = (id: number, name: string, factor: number) => ({ activity: { id, name, needsTicket: false, factor } })
+    getJson.mockImplementation((p: string) => (p === '/getActivities' ? Promise.resolve([activity(1, 'A', 1.5), activity(2, 'B', 10), activity(3, 'C', 1.125), activity(4, 'D', 0.75)]) : endpoints(p)))
+    const { getByRole, unmount } = renderAdmin('/admin/activities')
+    await waitFor(() => expect(getByRole('gridcell', { name: '1,125' })).toBeInTheDocument())
+
+    fireEvent.click(getByRole('button', { name: /Factor/ }))
+    expect(columnTexts('factor')).toEqual(['0,75', '1,125', '1,5', '10,0'])
+    fireEvent.click(getByRole('button', { name: /Factor/ }))
+    expect(columnTexts('factor')).toEqual(['10,0', '1,5', '1,125', '0,75'])
+
+    unmount()
+  })
+
+  it('sorts the contract hours column by the durations shown', async () => {
+    browserLanguage('de-DE')
+    mockEndpoints()
+    const endpoints = getJson.getMockImplementation() as (path: string) => Promise<unknown>
+    const withMonday = (id: number, hours: number) => ({ contract: { ...contract.contract, id, hours_1: hours } })
+    getJson.mockImplementation((p: string) => (p === '/getContracts' ? Promise.resolve([withMonday(1, 7.5), withMonday(2, 7.33333), withMonday(3, 10)]) : endpoints(p)))
+    const { getByRole, unmount } = renderAdmin('/admin/contracts')
+    await waitFor(() => expect(columnTexts('hours_summary')).toHaveLength(3))
+
+    fireEvent.click(getByRole('button', { name: /Hours \(Mon/ }))
+    expect(columnTexts('hours_summary').map((text) => text.slice(0, 5))).toEqual(['07:20', '07:30', '10:00'])
+
+    unmount()
+  })
+
   it('starts an hours value that is no short decimal as its duration', async () => {
     browserLanguage('de-DE')
     postJson.mockResolvedValue([1])

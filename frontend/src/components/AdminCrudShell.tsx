@@ -33,6 +33,9 @@ type Row = Record<string, unknown>
 // the gridNav ARIA sync and per-row work bounded.
 const PAGE_SIZE = 50
 
+// A cell value that sorts as a number ("1.125", "-2", "10"), not as text.
+const PLAIN_NUMBER = /^-?\d+(?:\.\d+)?$/
+
 // One CSV field: guard against formula injection (a leading =,+,-,@ is neutered
 // with a leading apostrophe) and quote/escape per RFC 4180.
 function csvCell(value: string): string {
@@ -114,10 +117,11 @@ export function AdminCrudShell(props: {
       .filter((row): row is Row => row != null && typeof row === 'object'),
   )
 
-  // Column sorting. cellText() yields the grid's values (id→label, ✓/—, …;
-  // a column's `display` only changes how a number is written), so the sort
-  // order matches the visible values. Clicking a header
-  // cycles none → ascending → descending → none.
+  // Column sorting, in the order of the visible values: two cells whose value
+  // (cellText(): id→label, ✓/—, a raw number, …) is a plain number compare as
+  // numbers, so 1.125 sorts before 1.5; other cells compare their text on screen
+  // (shownText()) with numeric collation, so "07:20" sorts before "07:30".
+  // Clicking a header cycles none → ascending → descending → none.
   const [sort, setSort] = createSignal<{ key: string; dir: 'asc' | 'desc' } | null>(null)
   // Free-text filter: matches against the visible text of every column.
   const [filter, setFilter] = createSignal('')
@@ -231,8 +235,13 @@ export function AdminCrudShell(props: {
     const factor = current.dir === 'asc' ? 1 : -1
 
     return matched
-      .map((entry) => ({ row: entry.row, key: cellText(entry.row, sortCol) }))
-      .sort((a, b) => factor * a.key.localeCompare(b.key, undefined, { numeric: true }))
+      .map((entry) => ({ row: entry.row, value: cellText(entry.row, sortCol), shown: shownText(entry.row, sortCol) }))
+      .sort((a, b) =>
+        factor *
+        (PLAIN_NUMBER.test(a.value) && PLAIN_NUMBER.test(b.value)
+          ? Number(a.value) - Number(b.value)
+          : a.shown.localeCompare(b.shown, undefined, { numeric: true })),
+      )
       .map((entry) => entry.row)
   })
 
