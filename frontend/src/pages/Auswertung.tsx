@@ -21,7 +21,7 @@ import {
   timeSeriesQuery,
   usersQuery,
 } from '../api/queries'
-import { DateField } from '../components/DateField'
+import { LabeledDateField } from '../components/DateField'
 import { EffortChart, type EffortRow } from '../components/EffortChart'
 import { EntrySourceBadge } from '../components/EntrySourceBadge'
 import { OptionSelect } from '../components/OptionSelect'
@@ -238,14 +238,8 @@ export default function Auswertung() {
         </div>
 
         <div class="field-row">
-          <label class="field">
-            <span>{m.auswertung_date_start()}</span>
-            <DateField value={filters().datestart} onChange={(iso) => set('datestart', iso)} calendar />
-          </label>
-          <label class="field">
-            <span>{m.auswertung_date_end()}</span>
-            <DateField value={filters().dateend} onChange={(iso) => set('dateend', iso)} calendar />
-          </label>
+          <LabeledDateField label={m.auswertung_date_start()} value={filters().datestart} onChange={(iso) => set('datestart', iso)} calendar />
+          <LabeledDateField label={m.auswertung_date_end()} value={filters().dateend} onChange={(iso) => set('dateend', iso)} calendar />
         </div>
 
         <div class="filter-grid">

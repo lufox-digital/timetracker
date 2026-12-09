@@ -17,7 +17,7 @@ import {
   type SyncRun,
 } from '../api/worklogSync'
 import { ConflictList } from '../components/ConflictList'
-import { DateField } from '../components/DateField'
+import { LabeledDateField } from '../components/DateField'
 import { SearchableSelect } from '../components/SearchableSelect'
 import { SyncRunSummary } from '../components/SyncRunSummary'
 import { hasRole } from '../config'
@@ -194,15 +194,9 @@ function WorklogSyncArea(): JSX.Element {
               disabled={busy()}
             />
 
-            <label class="field">
-              <span>{m.worklogsync_from()}</span>
-              <DateField value={from()} onChange={setFrom} disabled={busy()} calendar />
-            </label>
+            <LabeledDateField label={m.worklogsync_from()} value={from()} onChange={setFrom} disabled={busy()} calendar />
 
-            <label class="field">
-              <span>{m.worklogsync_to()}</span>
-              <DateField value={to()} onChange={setTo} disabled={busy()} calendar />
-            </label>
+            <LabeledDateField label={m.worklogsync_to()} value={to()} onChange={setTo} disabled={busy()} calendar />
 
             {/* A sync run targets a single user (the backend rejects >1 with 422);
                 verify/import accept several. Remount across the mode switch so

@@ -6,7 +6,7 @@
 import { createEffect, createMemo, createResource, createSignal, For, Show, type JSX } from 'solid-js'
 
 import { apiErrorMessage } from '../api/client'
-import { DateField } from './DateField'
+import { LabeledDateField } from './DateField'
 import { formatUserDate } from '../lib/dateFormat'
 import {
   type ApiToken,
@@ -437,10 +437,7 @@ export function ApiTokenControls(): JSX.Element {
           </Show>
         </fieldset>
 
-        <label class="field">
-          <span>{m.settings_apitoken_expiry_label()}</span>
-          <DateField value={expiresAt()} onChange={setExpiresAt} calendar />
-        </label>
+        <LabeledDateField label={m.settings_apitoken_expiry_label()} value={expiresAt()} onChange={setExpiresAt} calendar />
 
         <div class="security-row">
           <button type="submit" class="primary-button" disabled={busy()}>

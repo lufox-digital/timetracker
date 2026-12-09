@@ -7,6 +7,7 @@ import { fireEvent, waitFor } from '@solidjs/testing-library'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { axe } from 'vitest-axe'
 
+import { dateFormatPlaceholder } from '../lib/dateFormat'
 import { renderWithProviders } from '../test/renderWithProviders'
 import Auswertung from './Auswertung'
 
@@ -154,6 +155,20 @@ describe('Auswertung', () => {
 
     // The by-customer chart surfaces the agent hours in their own column.
     expect(getByRole('columnheader', { name: 'Agent hours' })).toBeInTheDocument()
+
+    unmount()
+  })
+
+  it.each(['From', 'To'])('names the %s date field by its label alone, with the date format as its description', async (label) => {
+    mockEndpoints()
+    const { getByRole, unmount } = renderPage()
+    await waitFor(() => expect(getByRole('rowheader', { name: 'ACME' })).toBeInTheDocument())
+
+    // The format hint is the description, not part of the name (#1091).
+    expect(getByRole('textbox', { name: label })).toHaveAccessibleDescription(dateFormatPlaceholder())
+    // jsdom leaves a button inside the <label> out of the name; Chromium adds its
+    // aria-label ("From Open calendar"), so the calendar trigger must sit outside.
+    expect((getByRole('textbox', { name: label }) as HTMLInputElement).labels?.[0]?.querySelector('button')).toBeNull()
 
     unmount()
   })

@@ -8,7 +8,7 @@ import { createSignal, For, Show } from 'solid-js'
 
 import { apiErrorMessage, postForm } from '../api/client'
 import { presetsQuery } from '../api/queries'
-import { DateField } from './DateField'
+import { LabeledDateField } from './DateField'
 import { m } from '../paraglide/messages.js'
 
 type Status =
@@ -107,14 +107,8 @@ export function BulkEntryForm(props: { onSaved?: () => void }) {
         </label>
 
         <div class="field-row">
-          <label class="field">
-            <span>{m.extras_start_date()}</span>
-            <DateField value={startDate()} onChange={setStartDate} calendar autocomplete />
-          </label>
-          <label class="field">
-            <span>{m.extras_end_date()}</span>
-            <DateField value={endDate()} onChange={setEndDate} calendar autocomplete />
-          </label>
+          <LabeledDateField label={m.extras_start_date()} value={startDate()} onChange={setStartDate} calendar autocomplete />
+          <LabeledDateField label={m.extras_end_date()} value={endDate()} onChange={setEndDate} calendar autocomplete />
         </div>
 
         <label class="field-check">

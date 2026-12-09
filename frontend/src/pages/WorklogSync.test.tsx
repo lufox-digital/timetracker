@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { axe } from 'vitest-axe'
 
 import { renderWithProviders } from '../test/renderWithProviders'
+import { dateFormatPlaceholder } from '../lib/dateFormat'
 import type { SyncRun } from '../api/worklogSync'
 
 const createSyncRun = vi.fn()
@@ -242,6 +243,17 @@ describe('WorklogSync', () => {
     // No success status paragraph on failure (SearchableSelects keep their own
     // aria-live status regions, so target the trigger form's success class).
     expect(container.querySelector('.form-status.is-ok')).not.toBeInTheDocument()
+  })
+
+  it.each(['From', 'To'])('names the %s date field by its label alone, with the date format as its description', (label) => {
+    mockRefs()
+    renderWithProviders(() => <WorklogSync />)
+
+    // The format hint is the description, not part of the name (#1091).
+    expect(screen.getByRole('textbox', { name: label })).toHaveAccessibleDescription(dateFormatPlaceholder())
+    // jsdom leaves a button inside the <label> out of the name; Chromium adds its
+    // aria-label ("From Open calendar"), so the calendar trigger must sit outside.
+    expect((screen.getByRole('textbox', { name: label }) as HTMLInputElement).labels?.[0]?.querySelector('button')).toBeNull()
   })
 
   it('does not expose the sync area to a non-admin', () => {

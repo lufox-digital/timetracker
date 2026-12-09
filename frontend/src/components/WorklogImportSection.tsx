@@ -11,7 +11,7 @@ import { activitiesQuery, refreshEntriesAndWorktime, ticketSystemsQuery } from '
 import { createSyncRun, worklogSyncKeys, type CreateRunPayload, type SyncRun } from '../api/worklogSync'
 import { appConfig } from '../config'
 import { isoDate } from '../lib/format'
-import { DateField } from './DateField'
+import { LabeledDateField } from './DateField'
 import { HelpPopover } from './HelpPopover'
 import { SearchableSelect } from './SearchableSelect'
 import { SyncRunSummary } from './SyncRunSummary'
@@ -109,15 +109,9 @@ export function WorklogImportSection(): JSX.Element {
             disabled={busy()}
           />
 
-          <label class="field">
-            <span>{m.worklogsync_from()}</span>
-            <DateField value={from()} onChange={setFrom} disabled={busy()} calendar />
-          </label>
+          <LabeledDateField label={m.worklogsync_from()} value={from()} onChange={setFrom} disabled={busy()} calendar />
 
-          <label class="field">
-            <span>{m.worklogsync_to()}</span>
-            <DateField value={to()} onChange={setTo} disabled={busy()} calendar />
-          </label>
+          <LabeledDateField label={m.worklogsync_to()} value={to()} onChange={setTo} disabled={busy()} calendar />
 
           <SearchableSelect
             label={m.worklogsync_default_activity()}

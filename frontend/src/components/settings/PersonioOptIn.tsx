@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  */
 
-import { createEffect, createResource, createSignal, Show } from 'solid-js'
+import { createEffect, createResource, createSignal, createUniqueId, Show } from 'solid-js'
 
 import { apiErrorMessage } from '../../api/client'
 import { fetchSettings, patchSettings } from '../../api/settings'
@@ -17,6 +17,10 @@ type Status = { kind: 'idle' | 'saving' } | { kind: 'ok' } | { kind: 'error'; me
  *  (Personio unconfigured) can never flip the stored value. */
 export function PersonioOptIn() {
   const config = appConfig()
+  // <label for> instead of a wrapping <label>: inside one, the hint would join
+  // the checkbox's accessible name; aria-describedby makes it the description
+  // instead (#1091).
+  const id = createUniqueId()
   const [enabled, setEnabled] = createSignal(config.personioSyncEnabled)
   const [status, setStatus] = createSignal<Status>({ kind: 'idle' })
   const statusMessage = () => {
@@ -54,10 +58,12 @@ export function PersonioOptIn() {
     <div class="stack-form">
       <fieldset class="settings-group">
         <legend>{m.settings_personio_sync()}</legend>
-        <label class="field-check">
+        <div class="field-check">
           <input
+            id={id}
             type="checkbox"
             name="personio_sync_enabled"
+            aria-describedby={`${id}-hint`}
             checked={enabled()}
             disabled={!config.personioConfigured}
             onChange={(event) => {
@@ -73,14 +79,16 @@ export function PersonioOptIn() {
               void toggle(event.currentTarget.checked)
             }}
           />
-          <span>{m.settings_personio_sync()}</span>
+          <span>
+            <label for={id}>{m.settings_personio_sync()}</label>
+          </span>
           <Show
             when={config.personioConfigured}
-            fallback={<small class="field-hint">{m.settings_personio_sync_unavailable()}</small>}
+            fallback={<small id={`${id}-hint`} class="field-hint">{m.settings_personio_sync_unavailable()}</small>}
           >
-            <small class="field-hint">{m.settings_personio_sync_help()}</small>
+            <small id={`${id}-hint`} class="field-hint">{m.settings_personio_sync_help()}</small>
           </Show>
-        </label>
+        </div>
         <Show when={status().kind === 'ok'}>
           <output class="form-status is-ok">{m.settings_saved()}</output>
         </Show>

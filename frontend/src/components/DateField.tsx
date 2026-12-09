@@ -3,14 +3,14 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  */
 
-import { createEffect, createMemo, createSignal, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, createUniqueId, Show, splitProps } from 'solid-js'
 
 import { dateFormatPlaceholder, formatUserDate, parseUserDate } from '../lib/dateFormat'
 import { dateGhost, parseDateInput } from '../lib/dateInput'
 import { isoDate } from '../lib/format'
 import { DatePopover } from './DatePopover'
 
-interface DateFieldProps {
+export interface DateFieldProps {
   /** ISO yyyy-mm-dd, or '' for no date. */
   value: string
   /** Called with a validated ISO yyyy-mm-dd (or '' when cleared). */
@@ -50,6 +50,7 @@ export function DateField(props: DateFieldProps) {
   const [text, setText] = createSignal(formatted())
   const [invalid, setInvalid] = createSignal(false)
   const [open, setOpen] = createSignal(false)
+  const hintId = createUniqueId()
 
   const enhanced = (): boolean => props.calendar === true || props.autocomplete === true
   const today = (): string => isoDate(new Date())
@@ -111,6 +112,7 @@ export function DateField(props: DateFieldProps) {
       required={props.required}
       disabled={props.disabled}
       aria-invalid={invalid() ? 'true' : undefined}
+      aria-describedby={enhanced() ? hintId : undefined}
       placeholder={dateFormatPlaceholder()}
       // Width follows the content so custom date patterns (up to 32 chars) are
       // never clipped; the CSS min-width keeps ISO/DE compact.
@@ -143,7 +145,33 @@ export function DateField(props: DateFieldProps) {
           />
         </Show>
       </span>
-      <span class="field-hint">{dateFormatPlaceholder()}</span>
+      {/* Inside a wrapping <label> the hint would join the input's name; aria-hidden
+          keeps it out, aria-describedby (which reads hidden targets) makes it the
+          description. The calendar trigger cannot be hidden that way, so callers
+          use <label for> beside the field instead of wrapping it (#1091). */}
+      <span id={hintId} class="field-hint" aria-hidden="true">
+        {dateFormatPlaceholder()}
+      </span>
     </Show>
+  )
+}
+
+/**
+ * A {@link DateField} with its visible label, as the first-child span of a
+ * `<div class="field">`. The label is a `<label for>` beside the field, not a
+ * wrapping `<label>`: inside one, the calendar trigger's aria-label would join
+ * the input's accessible name (#1091). The id is generated here.
+ */
+export function LabeledDateField(props: Omit<DateFieldProps, 'id'> & { label: string }) {
+  const id = createUniqueId()
+  const [local, field] = splitProps(props, ['label'])
+
+  return (
+    <div class="field">
+      <span>
+        <label for={id}>{local.label}</label>
+      </span>
+      <DateField id={id} {...field} />
+    </div>
   )
 }
