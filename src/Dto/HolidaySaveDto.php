@@ -20,16 +20,18 @@ use Symfony\Component\Validator\Constraints as Assert;
  */
 final readonly class HolidaySaveDto
 {
+    private const string INVALID_DATE = 'Please provide a valid date.';
+
     public function __construct(
         // Assert\Date rejects impossible calendar dates (e.g. 2026-02-31) that
         // `new DateTime()` would silently roll over instead of throwing on.
-        #[Assert\NotBlank(message: 'Please provide a valid date.')]
-        #[Assert\Date(message: 'Please provide a valid date.')]
+        #[Assert\NotBlank(message: self::INVALID_DATE)]
+        #[Assert\Date(message: self::INVALID_DATE)]
         public string $day = '',
         #[Assert\NotBlank(message: 'Please provide a holiday name.')]
         public string $name = '',
         // The day of the holiday being edited; '' for a new holiday.
-        #[Assert\Date(message: 'Please provide a valid date.')]
+        #[Assert\Date(message: self::INVALID_DATE)]
         public string $originalDay = '',
     ) {
     }
