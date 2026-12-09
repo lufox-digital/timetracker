@@ -221,19 +221,22 @@ test.describe('Worklog grid — keyboard & clipboard editing', () => {
     await expect(row.locator('td[data-col-key="activity"][data-inline-editing]')).toBeVisible();
   });
 
-  // #588 (save must not end inline editing): Enter in the activity select of a
-  // COMPLETE new row saves it — intended — but used to end the edit session: the
-  // persisted row re-keyed (temp id → server id) and replaced the temp row, so
-  // the editor unmounted and focus was lost. The session must survive the save,
-  // continuing in the description column of the persisted row.
-  test('Enter-saving a new row via the activity select continues editing in description (#588)', async ({ page }) => {
+  // #1078 (reported on #771): ENTER on the activity pick of a new row used to save
+  // the row on the spot — the green message — and only the resume after the re-key
+  // brought the user back into the description. ENTER in a suggestion list now
+  // does what Tab does there: it takes the pick and opens the description, and the
+  // row saves when it is left. The editor is checked again once the network is
+  // idle (expectTypeableDescription), so a late save cannot hide behind it.
+  test('ENTER in the activity select of a new row opens the description without saving it (#1078)', async ({ page }) => {
     // Freeze the BROWSER clock too (the server is already frozen): the suggest-
     // time prefill runs on browser Date, and at a real 23:59 start==end would
-    // fail client-side validation before any POST — the awaited save response
-    // would then never arrive and the test would hang to timeout.
+    // fail client-side validation.
     await installFrozenClock(page);
+    const saves = trackSaves(page);
     const stamp = `e2e-${Date.now()}`;
     await page.getByRole('button', { name: /Add entry|Eintrag hinzufügen/i }).click();
+    const row = page.locator('tr.tracking-row.is-new').first();
+    await expect(row).toBeVisible();
 
     // Add opens the ticket editor; suggest-time has prefilled date/start/end, so
     // the three relation selects are all that's missing. Tab walks into customer.
@@ -257,38 +260,24 @@ test.describe('Worklog grid — keyboard & clipboard editing', () => {
       await page.keyboard.press('ArrowDown');
       await page.keyboard.press('Enter');
     };
-    await arrowEnter(SEEDED_BOOKABLE_CUSTOMER); // customer — guided on to project
+    await arrowEnter(SEEDED_BOOKABLE_CUSTOMER); // customer — on to project
     await expect(page.locator('td[data-col-key="project"][data-inline-editing]')).toBeVisible();
-    await arrowEnter(); // project — guided on to activity
+    await arrowEnter(); // project — on to activity
     await expect(page.locator('td[data-col-key="activity"][data-inline-editing]')).toBeVisible();
+    await arrowEnter(); // activity — completes the row, opens the description, saves nothing
 
-    // The final Enter completes the row, so it saves (intended, unchanged) …
+    // The description editor is open on the still-unsaved row, focused, typeable,
+    // and no save was attempted — checked again once the network is idle.
+    await expectTypeableDescription(page, row, saves);
+    await expect(page.locator('tr.tracking-row.is-new')).toHaveCount(1);
+
+    // Committing the description (a text field) completes the walk and saves.
     const saved = page.waitForResponse(isSaveResponse);
-    await arrowEnter(); // activity — the row is complete, Enter saves
-    const savedResponse = await saved;
-    // The first save persists the row STILL UNSTAMPED (description is typed only
-    // after the resume). If anything below fails, afterEach's stamp-based cleanup
-    // would never match it — delete by the id from the save response instead.
-    const savedId = ((await savedResponse.json().catch(() => null)) as { result?: { id?: number } } | null)?.result?.id;
-    try {
-      // … and the edit session survives the save: the description editor is open on
-      // the persisted row (no unsaved rows remain), focused, immediately typeable.
-      const descEditor = page.locator('td[data-col-key="description"][data-inline-editing] input.inline-editor');
-      await expect(descEditor).toBeVisible();
-      await expect(descEditor).toBeFocused();
-      await expect(page.locator('tr.tracking-row.is-new')).toHaveCount(0);
-
-      const savedAgain = page.waitForResponse(isSaveResponse);
-      await page.keyboard.type(stamp);
-      await page.keyboard.press('Enter');
-      await savedAgain;
-      await expect(rowByStamp(page, stamp)).toBeVisible();
-    } catch (caught) {
-      if (savedId !== undefined) {
-        await page.request.post('/tracking/delete', { form: { id: savedId } }).catch(() => undefined);
-      }
-      throw caught;
-    }
+    await page.keyboard.press('Control+a');
+    await page.keyboard.type(stamp);
+    await page.keyboard.press('Enter');
+    await saved;
+    await expect(rowByStamp(page, stamp)).toBeVisible({ timeout: 15000 });
   });
 
   test('Enter committing a select editor keeps focus on a grid cell (no focus loss)', async ({ page }) => {

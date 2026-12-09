@@ -1425,6 +1425,77 @@ describe('Tracking (Worklog grid)', () => {
     unmount()
   })
 
+  // #1078 (reported on #771): picking the activity with the arrow keys and ENTER
+  // completes a new row. ENTER in a suggestion list has to do what Tab does there —
+  // take the pick and open the next field — and leave the save to row-leave. It
+  // saved the row on the spot instead, and only the resume after the re-key
+  // brought the user back into the description.
+  it.each([
+    ['flat view', 'flat'],
+    ['grouped view', 'grouped'],
+  ])('ENTER on a picked activity opens the description without saving the new row (%s, #1078)', async (_layout, view) => {
+    localStorage.setItem('tt-worklog-view', view)
+    window.APP_CONFIG!.suggestTime = true
+    try {
+      mockTracking({
+        entries: [{ entry: DEFAULT_ENTRY }],
+        customers: [{ customer: { id: 1, name: 'ACME' } }, { customer: { id: 2, name: 'Other' } }],
+        projects: [{ project: { id: 4, name: 'Site', customer: 1 } }, { project: { id: 5, name: 'Elsewhere', customer: 1 } }],
+        activities: [{ activity: { id: 5, name: 'Dev' } }, { activity: { id: 6, name: 'QA' } }],
+      })
+      // Should the row save, it saves as entry 77 and the grid follows it there.
+      postJson.mockResolvedValue({ result: { ...DEFAULT_ENTRY, id: 77, date: todayDmy(), activity: 6, ticket: '', description: '' } })
+      const { getByTitle, container, unmount } = renderTracking()
+      await waitFor(() => expect(container.querySelector('tr.tracking-row')).not.toBeNull())
+
+      fireEvent.click(getByTitle(/Add entry/i))
+      const ticket = await waitFor(() => {
+        const el = container.querySelector<HTMLInputElement>('tr.tracking-row.is-new input.inline-editor')
+        if (el === null || el.getAttribute('aria-label') !== 'Ticket') throw new Error('ticket editor not open')
+
+        return el
+      })
+      // Ticket → customer → project → activity, each picked with ENTER.
+      fireEvent.keyDown(ticket, { key: 'Tab' })
+      for (const [field, pick] of [['Customer', 'AC'], ['Project', 'Si'], ['Activity', 'QA']] as const) {
+        await waitFor(() => expect(document.activeElement?.getAttribute('aria-label')).toBe(field))
+        const combo = await highlightActivity(pick)
+        fireEvent.keyDown(combo, { key: 'Enter' })
+      }
+
+      // The select's move runs a frame later; let it, and any save it starts, run.
+      await new Promise<void>((resolve) => { requestAnimationFrame(() => { setTimeout(resolve, 0) }) })
+      expect(saveCalls()).toHaveLength(0)
+      await waitFor(() => expect(document.activeElement?.getAttribute('aria-label')).toBe('Description'))
+      expect(container.querySelector('tr.tracking-row.is-new')?.textContent).toContain('QA')
+
+      unmount()
+    } finally {
+      window.APP_CONFIG!.suggestTime = false
+    }
+  })
+
+  // The same holds on a saved entry: ENTER takes the pick, and the change saves
+  // once the row is left, not on the keystroke.
+  it('ENTER on a picked activity of a saved entry saves it only when the row is left (#1078)', async () => {
+    mockTwoActivities()
+    const { getByRole, container, unmount } = renderTracking()
+    await waitFor(() => expect(getByRole('gridcell', { name: 'ABC-1' })).toBeInTheDocument())
+
+    editCell(container, 'activity')
+    fireEvent.keyDown(await highlightActivity('QA'), { key: 'Enter' })
+    await new Promise<void>((resolve) => { requestAnimationFrame(() => { setTimeout(resolve, 0) }) })
+    expect(container.querySelector('td[data-row-id="1"][data-col-key="activity"]')?.textContent).toContain('QA')
+    expect(saveCalls()).toHaveLength(0)
+
+    getByRole('button', { name: 'Add entry' }).focus()
+
+    await waitFor(() => expect(saveCalls()).toHaveLength(1))
+    expect(saveCalls()[0]?.[1]).toMatchObject({ id: 1, activity: 6 })
+
+    unmount()
+  })
+
   it('Prolong sets the latest entry end to now and saves it', async () => {
     mockApi()
     postJson.mockResolvedValue({})
