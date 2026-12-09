@@ -259,6 +259,26 @@ describe('WorklogSync', () => {
     expect(screen.getByText('ABC-1')).toBeInTheDocument()
   })
 
+  it('names the opened run in a heading above its detail (#1095)', async () => {
+    mockRefs()
+    renderWithProviders(() => <WorklogSync />)
+
+    await waitFor(() => expect(screen.getByRole('table')).toBeInTheDocument())
+    fireEvent.click(screen.getAllByRole('button', { name: /Show run details/ })[0]!)
+
+    const started = new Date('2026-07-10T08:00:00+00:00').toLocaleString()
+    expect(await screen.findByRole('heading', { level: 3, name: `“Import” run of ${started}` })).toBeInTheDocument()
+  })
+
+  it('labels the changes of a listed run like the detail does, not with raw keys (#1095)', async () => {
+    mockRefs()
+    renderWithProviders(() => <WorklogSync />)
+
+    expect(await screen.findByText('Transferred to Jira 5 · Failed 2')).toBeInTheDocument()
+    expect(screen.getByText('Created 3')).toBeInTheDocument()
+    expect(screen.queryByText(/pushed: 5/)).not.toBeInTheDocument()
+  })
+
   it('surfaces a trigger failure as an alert', async () => {
     mockRefs()
     createSyncRun.mockRejectedValue(new Error('Jira unreachable'))
@@ -298,6 +318,8 @@ describe('WorklogSync', () => {
     expect(status).toHaveClass('is-error')
     expect(status).toHaveAttribute('role', 'alert')
     expect(container.querySelector('.form-status.is-ok')).not.toBeInTheDocument()
+    // The status is said once: no second badge in the summary below it (#1095).
+    expect(container.querySelector('.sync-result .sync-status')).not.toBeInTheDocument()
   })
 
   it('lists a run that completed with item errors with a warning badge naming the error count (#1095)', async () => {

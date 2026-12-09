@@ -188,7 +188,25 @@ describe('WorklogImportSection', () => {
     // The preview completes; the real import comes back as a failed run.
     createSyncRun
       .mockResolvedValueOnce(makeRun({ counters: { would_create: 1 } }))
-      .mockResolvedValueOnce(failedRun())
+      .mockResolvedValueOnce(
+        makeRun({
+          status: 'failed',
+          counters: {},
+          items: [
+            {
+              kind: 'error',
+              issue_key: null,
+              remote_worklog_id: null,
+              entry_id: null,
+              day: null,
+              author: null,
+              reason: 'Jira: some database went away',
+              payload: null,
+              created_at: '2026-07-10T08:00:30+00:00',
+            },
+          ],
+        }),
+      )
     const { container } = renderWithProviders(() => <WorklogImportSection />)
 
     await pickOption('Ticket system', 'Jira Cloud')
@@ -203,6 +221,10 @@ describe('WorklogImportSection', () => {
     expect(status).toHaveClass('is-error')
     expect(status).toHaveAttribute('role', 'alert')
     expect(screen.queryByText('Import complete.')).not.toBeInTheDocument()
+    // Said once, with the cause as a sentence, not as a row of failed items (#1095).
+    expect(container.querySelector('.sync-result .sync-status')).not.toBeInTheDocument()
+    expect(container.querySelector('.sync-run-error')).toHaveTextContent('The run stopped: Jira: some database went away')
+    expect(container.querySelector('.sync-failed')).not.toBeInTheDocument()
   })
 
   it('reports an import run that completed with item errors as a warning naming the error count (#1095)', async () => {

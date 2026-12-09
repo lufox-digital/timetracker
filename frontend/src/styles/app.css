@@ -5956,9 +5956,17 @@ div.calendar {
   font-weight: 700;
   padding-block-end: 0.3rem;
 }
-.sync-next-step {
+.sync-next-step,
+.sync-run-error {
   margin: 0;
   max-width: 70ch;
+}
+
+/* Names the run the detail below the history belongs to (#1095). */
+.sync-run-detail-title {
+  font-size: 0.9rem;
+  font-weight: 700;
+  margin: 1rem 0 0.4rem;
 }
 
 /* ---- Worklog sync: conflict resolution (ADR-023 §2) ---- */

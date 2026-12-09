@@ -19,7 +19,7 @@ import {
 import { ConflictList } from '../components/ConflictList'
 import { LabeledDateField } from '../components/DateField'
 import { SearchableSelect } from '../components/SearchableSelect'
-import { SyncRunSummary } from '../components/SyncRunSummary'
+import { counterLabel, SyncRunSummary } from '../components/SyncRunSummary'
 import { hasRole } from '../config'
 import { isoDate } from '../lib/format'
 import { m } from '../paraglide/messages.js'
@@ -72,14 +72,14 @@ function formatDate(iso: string | null): string {
 }
 
 // A compact one-line counters summary for the history row (the full breakdown is
-// in the run detail's SyncRunSummary). Raw keys — the terse row favours density.
+// in the run detail's SyncRunSummary), with the detail's labels (#1095).
 function countersSummary(counters: Record<string, number>): string {
   const entries = Object.entries(counters)
   if (entries.length === 0) {
     return '—'
   }
 
-  return entries.map(([key, value]) => `${key}: ${value}`).join(', ')
+  return entries.map(([key, value]) => `${counterLabel(key)} ${value}`).join(' · ')
 }
 
 /**
@@ -265,7 +265,7 @@ function WorklogSyncArea(): JSX.Element {
                       </p>
                     </Match>
                   </Switch>
-                  <SyncRunSummary run={run()} />
+                  <SyncRunSummary run={run()} showStatus={false} />
                 </div>
               )}
             </Show>
@@ -340,6 +340,9 @@ function WorklogSyncArea(): JSX.Element {
         <Show when={selectedRunId() !== null && runDetail.data}>
           {(run) => (
             <div class="sync-run-detail">
+              <h3 class="sync-run-detail-title">
+                {m.worklogsync_run_detail_title({ type: typeLabel(run().type), started: formatDate(run().started_at) })}
+              </h3>
               <SyncRunSummary run={run()} />
             </div>
           )}

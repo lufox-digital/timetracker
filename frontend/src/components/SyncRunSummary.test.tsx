@@ -151,31 +151,121 @@ describe('SyncRunSummary', () => {
     preview.unmount()
   })
 
-  it('names the cause of a failed run and tells the user to start it again (#1095)', () => {
+  it('states a run-level failure once, as a sentence, not as a row of the failed items (#1095)', async () => {
     const run = makeRun({
       status: 'failed',
       counters: {},
-      items: [
-        {
+      items: [{
           kind: 'error',
           issue_key: null,
           remote_worklog_id: null,
           entry_id: null,
           day: null,
           author: null,
-          reason: 'No Jira token for user developer',
+          reason: 'Jira: some database went away',
           payload: null,
           created_at: '2026-07-10T08:00:30+00:00',
-        },
-      ],
+        }],
+    })
+    const { container, queryByRole, unmount } = render(() => <SyncRunSummary run={run} />)
+
+    expect(queryByRole('table', { name: 'Failed items' })).toBeNull()
+    expect(container.querySelector('.sync-run-error')?.textContent).toBe('The run stopped: Jira: some database went away')
+    expect(container.querySelector('.sync-next-step')?.textContent).toBe('What now: fix the cause named here, then start the run again.')
+    // No stray dash for the empty counters of a run that has something to say.
+    expect(container.querySelector('.sync-counters-empty')).toBeNull()
+    expect(queryByRole('link')).toBeNull()
+
+    expect(await axe(container)).toHaveNoViolations()
+    unmount()
+  })
+
+  it('offers a link to connect Jira when a run stopped on a missing authorization (#1095)', async () => {
+    const run = makeRun({
+      status: 'failed',
+      counters: {},
+      items: [{
+          kind: 'error',
+          issue_key: null,
+          remote_worklog_id: null,
+          entry_id: null,
+          day: null,
+          author: null,
+          reason: 'Jira: 401 - Unauthorized. Please authorize: http://localhost/jira/connect/1',
+          payload: { authorize_url: 'http://localhost/jira/connect/1' },
+          created_at: '2026-07-10T08:00:30+00:00',
+        }],
     })
     const { container, getByRole, unmount } = render(() => <SyncRunSummary run={run} />)
 
-    const cells = [...getByRole('table', { name: 'Failed items' }).querySelectorAll('tbody td')].map((cell) => cell.textContent)
-    expect(cells).toEqual(['—', '—', 'No Jira token for user developer'])
-    expect(container.querySelector('.sync-next-step')?.textContent).toBe(
-      'The run stopped. Fix the cause given in the Reason column, then start the run again.',
+    expect(container.querySelector('.sync-run-error')?.textContent).toBe(
+      'The run stopped: Jira refused access because there is no valid Jira connection.',
     )
+    expect(container.querySelector('.sync-next-step')?.textContent).toContain('What now: connect to Jira, then start the run again.')
+    const link = getByRole('link', { name: 'Connect Jira' })
+    expect(link).toHaveAttribute('href', 'http://localhost/jira/connect/1')
+
+    expect(await axe(container)).toHaveNoViolations()
+    unmount()
+  })
+
+  it('never turns a non-http authorize value into a link', () => {
+    const run = makeRun({
+      status: 'failed',
+      items: [{
+          kind: 'error',
+          issue_key: null,
+          remote_worklog_id: null,
+          entry_id: null,
+          day: null,
+          author: null,
+          reason: 'Jira: 401 - Unauthorized.',
+          payload: { authorize_url: 'javascript:alert(1)' },
+          created_at: '2026-07-10T08:00:30+00:00',
+        }],
+    })
+    const { queryByRole, unmount } = render(() => <SyncRunSummary run={run} />)
+
+    expect(queryByRole('link')).toBeNull()
+    unmount()
+  })
+
+  it('shows the app\u2019s own reasons translated and keeps the remote text (#1095)', () => {
+    const item = (reason: string) => ({
+      kind: 'error',
+      issue_key: 'TIM-3',
+      remote_worklog_id: null,
+      entry_id: null,
+      day: null,
+      author: null,
+      reason,
+      payload: null,
+      created_at: '2026-07-10T08:00:30+00:00',
+    })
+    const run = makeRun({
+      status: 'completed_with_errors',
+      counters: { errors: 3 },
+      items: [
+        item('worklog fetch failed: Issue does not exist or you do not have permission to see it.'),
+        item('worklog crosses midnight; import manually'),
+        item('Jira: Unknown Guzzle exception: 400 Bad Request'),
+      ],
+    })
+    const { getByRole, unmount } = render(() => <SyncRunSummary run={run} />)
+
+    const reasons = [...getByRole('table', { name: 'Failed items' }).querySelectorAll('tbody tr td:last-child')].map((cell) => cell.textContent)
+    expect(reasons).toEqual([
+      "Could not read the ticket's worklogs: Issue does not exist or you do not have permission to see it.",
+      'The worklog crosses midnight; please enter it by hand.',
+      'Jira: Unknown Guzzle exception: 400 Bad Request',
+    ])
+    unmount()
+  })
+
+  it('leaves the status to the caller when it shows its own headline', () => {
+    const { container, unmount } = render(() => <SyncRunSummary run={makeRun({ counters: { created: 1 } })} showStatus={false} />)
+
+    expect(container.querySelector('.sync-status')).toBeNull()
     unmount()
   })
 

@@ -166,7 +166,7 @@ export function WorklogImportSection(): JSX.Element {
                     </p>
                   </Match>
                 </Switch>
-                <SyncRunSummary run={run()} />
+                <SyncRunSummary run={run()} showStatus={false} />
                 <Show when={finished(run())}>
                   <div class="form-actions">
                     <button type="button" class="primary-button" disabled={!canRun()} onClick={() => void runImport(false)}>
@@ -196,7 +196,7 @@ export function WorklogImportSection(): JSX.Element {
                     </p>
                   </Match>
                 </Switch>
-                <SyncRunSummary run={run()} />
+                <SyncRunSummary run={run()} showStatus={false} />
               </div>
             )}
           </Show>
