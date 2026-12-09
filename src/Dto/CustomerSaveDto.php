@@ -11,6 +11,7 @@ namespace App\Dto;
 
 use App\Entity\Customer;
 use App\Validator\Constraints\CustomerTeamsRequired;
+use App\Validator\Constraints\MinLengthUnlessUnchanged;
 use App\Validator\Constraints\UniqueCustomerName;
 use InvalidArgumentException;
 use Symfony\Component\HttpFoundation\Exception\BadRequestException;
@@ -26,7 +27,7 @@ final readonly class CustomerSaveDto
     public function __construct(
         public int $id = 0,
         #[Assert\NotBlank(message: 'Please provide a valid customer name with at least 3 letters.')]
-        #[Assert\Length(min: 3, minMessage: 'Please provide a valid customer name with at least 3 letters.')]
+        #[MinLengthUnlessUnchanged(entity: Customer::class, message: 'Please provide a valid customer name with at least 3 letters.')]
         #[UniqueCustomerName]
         public string $name = '',
         public bool $active = false,

@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace App\Dto;
 
 use App\Entity\Activity;
+use App\Validator\Constraints\MinLengthUnlessUnchanged;
 use App\Validator\Constraints\UniqueActivityName;
 use Symfony\Component\ObjectMapper\Attribute\Map;
 use Symfony\Component\Validator\Constraints as Assert;
@@ -20,7 +21,7 @@ final readonly class ActivitySaveDto
     public function __construct(
         public int $id = 0,
         #[Assert\NotBlank(message: 'Please provide a valid activity name with at least 3 letters.')]
-        #[Assert\Length(min: 3, minMessage: 'Please provide a valid activity name with at least 3 letters.')]
+        #[MinLengthUnlessUnchanged(entity: Activity::class, message: 'Please provide a valid activity name with at least 3 letters.')]
         #[UniqueActivityName]
         public string $name = '',
         public bool $needsTicket = false,

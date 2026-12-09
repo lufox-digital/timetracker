@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace App\Dto;
 
 use App\Entity\Team;
+use App\Validator\Constraints\MinLengthUnlessUnchanged;
 use App\Validator\Constraints\UniqueTeamName;
 use Symfony\Component\HttpFoundation\Exception\BadRequestException;
 use Symfony\Component\HttpFoundation\Request;
@@ -22,7 +23,7 @@ final readonly class TeamSaveDto
     public function __construct(
         public int $id = 0,
         #[Assert\NotBlank(message: 'Please provide a valid team name with at least 3 letters.')]
-        #[Assert\Length(min: 3, minMessage: 'Please provide a valid team name with at least 3 letters.')]
+        #[MinLengthUnlessUnchanged(entity: Team::class, message: 'Please provide a valid team name with at least 3 letters.')]
         #[UniqueTeamName]
         public string $name = '',
         #[Assert\NotBlank(message: 'Please provide a lead user for the team.')]
