@@ -22,6 +22,8 @@ use Symfony\Component\Security\Http\Attribute\IsGranted;
 
 final class SaveHolidayAction extends BaseController
 {
+    private const string SELECT_HOLIDAY_DAY = 'SELECT day FROM holidays WHERE day = ?';
+
     #[Route(path: '/holiday/save', name: 'saveHoliday_attr', methods: ['POST'])]
     #[IsGranted('ROLE_ADMIN')]
     #[IsGranted('IS_AUTHENTICATED_FULLY')]
@@ -42,11 +44,11 @@ final class SaveHolidayAction extends BaseController
         $originalDay = $holidaySaveDto->originalDay;
         $isUpdate = '' !== $originalDay;
 
-        if ($isUpdate && false === $connection->fetchOne('SELECT day FROM holidays WHERE day = ?', [$originalDay])) {
+        if ($isUpdate && false === $connection->fetchOne(self::SELECT_HOLIDAY_DAY, [$originalDay])) {
             return new Error($this->translate('No entry for id.'), \Symfony\Component\HttpFoundation\Response::HTTP_NOT_FOUND);
         }
 
-        if ($day !== $originalDay && false !== $connection->fetchOne('SELECT day FROM holidays WHERE day = ?', [$day])) {
+        if ($day !== $originalDay && false !== $connection->fetchOne(self::SELECT_HOLIDAY_DAY, [$day])) {
             return new Error($this->translate('A holiday already exists for this date.'), \Symfony\Component\HttpFoundation\Response::HTTP_CONFLICT);
         }
 
@@ -57,7 +59,7 @@ final class SaveHolidayAction extends BaseController
                 // check above and this update, which then matches no row. MariaDB
                 // reports changed rows, so an unchanged re-save reports 0 as well:
                 // only a holiday no longer stored on its original day is gone.
-                if (0 === $updated && ($day !== $originalDay || false === $connection->fetchOne('SELECT day FROM holidays WHERE day = ?', [$originalDay]))) {
+                if (0 === $updated && ($day !== $originalDay || false === $connection->fetchOne(self::SELECT_HOLIDAY_DAY, [$originalDay]))) {
                     return new Error($this->translate('No entry for id.'), \Symfony\Component\HttpFoundation\Response::HTTP_NOT_FOUND);
                 }
             } else {
