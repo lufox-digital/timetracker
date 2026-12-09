@@ -62,6 +62,37 @@ function renderAdmin(path = '/admin') {
   })
 }
 
+// Lists one holiday (New Year, 2026-01-01). The first save — the day move — hangs
+// until the returned resolveMove() runs; the server has then moved the holiday,
+// so the refetch lists it under 2026-01-02. Later saves resolve as the renamed row.
+function mockHolidayMoveInFlight(): () => void {
+  let holidays = [{ holiday: { id: 20260101, day: '2026-01-01', name: 'New Year' } }]
+  mockEndpoints()
+  const listed = getJson.getMockImplementation() as (path: string) => Promise<unknown>
+  getJson.mockImplementation((path: string) => (path === '/getAllHolidays' ? Promise.resolve(holidays) : listed(path)))
+  let resolveMove!: () => void
+  postJson
+    .mockImplementationOnce(() => new Promise((resolve) => {
+      resolveMove = () => {
+        // The server moved the holiday: the refetch lists it under its new day.
+        holidays = [{ holiday: { id: 20260102, day: '2026-01-02', name: 'New Year' } }]
+        resolve({ id: 20260102, day: '2026-01-02', name: 'New Year' })
+      }
+    }))
+    .mockResolvedValue({ id: 20260102, day: '2026-01-02', name: 'NY2' })
+
+  return () => resolveMove()
+}
+
+// Opens the inline editor on a grid cell, types the value and commits it with Enter.
+async function commitCellEdit(cell: HTMLElement, value: string) {
+  cell.focus()
+  fireEvent.keyDown(cell, { key: 'Enter' })
+  const editor = (await screen.findByRole('textbox')) as HTMLInputElement
+  fireEvent.input(editor, { target: { value } })
+  fireEvent.keyDown(editor, { key: 'Enter' })
+}
+
 // Renders the customer grid (customer 1 has team 2) with the given team
 // catalogue, then opens the inline chip-combobox editor on the "Backend" teams cell.
 async function openTeamsCombobox(teams: { id: number; name: string }[]) {
@@ -648,41 +679,18 @@ describe('Admin inline cell editing', () => {
   })
 
   it('holidays: a name committed while a day move is saving follows the moved row (#1074)', async () => {
-    let holidays = [{ holiday: { id: 20260101, day: '2026-01-01', name: 'New Year' } }]
-    mockEndpoints()
-    const listed = getJson.getMockImplementation() as (path: string) => Promise<unknown>
-    getJson.mockImplementation((path: string) => (path === '/getAllHolidays' ? Promise.resolve(holidays) : listed(path)))
-    let resolveMove!: () => void
-    postJson
-      .mockImplementationOnce(() => new Promise((resolve) => {
-        resolveMove = () => {
-          // The server moved the holiday: the refetch lists it under its new day.
-          holidays = [{ holiday: { id: 20260102, day: '2026-01-02', name: 'New Year' } }]
-          resolve({ id: 20260102, day: '2026-01-02', name: 'New Year' })
-        }
-      }))
-      .mockResolvedValue({ id: 20260102, day: '2026-01-02', name: 'NY2' })
+    const resolveMove = mockHolidayMoveInFlight()
     const { getByRole, unmount } = renderAdmin('/admin/holidays')
     await waitFor(() => expect(getByRole('gridcell', { name: 'New Year' })).toBeInTheDocument())
 
     // Move the holiday to the next day → commit → the complete row auto-saves; the POST hangs.
     const row = getByRole('gridcell', { name: 'New Year' }).closest('tr') as HTMLTableRowElement
-    const dayCell = row.querySelector('td[data-col-key="day"]') as HTMLElement
-    dayCell.focus()
-    fireEvent.keyDown(dayCell, { key: 'Enter' })
-    let editor = (await screen.findByRole('textbox')) as HTMLInputElement
-    fireEvent.input(editor, { target: { value: '2026-01-02' } })
-    fireEvent.keyDown(editor, { key: 'Enter' })
+    await commitCellEdit(row.querySelector('td[data-col-key="day"]') as HTMLElement, '2026-01-02')
     await waitFor(() => expect(postJson).toHaveBeenCalledTimes(1))
     expect(postJson).toHaveBeenLastCalledWith('/holiday/save', { day: '2026-01-02', name: 'New Year', originalDay: '2026-01-01' })
 
     // Rename the same row WHILE the move is still in flight.
-    const nameCell = getByRole('gridcell', { name: 'New Year' })
-    nameCell.focus()
-    fireEvent.keyDown(nameCell, { key: 'Enter' })
-    editor = (await screen.findByRole('textbox')) as HTMLInputElement
-    fireEvent.input(editor, { target: { value: 'NY2' } })
-    fireEvent.keyDown(editor, { key: 'Enter' })
+    await commitCellEdit(getByRole('gridcell', { name: 'New Year' }), 'NY2')
 
     // The move lands: the rename re-saves as an update of the holiday's NEW day,
     // not of the day it has just left (which would 404 and drop the rename).
@@ -696,19 +704,7 @@ describe('Admin inline cell editing', () => {
   })
 
   it('holidays: a name committed while a day move is saving follows the moved row out of the filter (#1074)', async () => {
-    let holidays = [{ holiday: { id: 20260101, day: '2026-01-01', name: 'New Year' } }]
-    mockEndpoints()
-    const listed = getJson.getMockImplementation() as (path: string) => Promise<unknown>
-    getJson.mockImplementation((path: string) => (path === '/getAllHolidays' ? Promise.resolve(holidays) : listed(path)))
-    let resolveMove!: () => void
-    postJson
-      .mockImplementationOnce(() => new Promise((resolve) => {
-        resolveMove = () => {
-          holidays = [{ holiday: { id: 20260102, day: '2026-01-02', name: 'New Year' } }]
-          resolve({ id: 20260102, day: '2026-01-02', name: 'New Year' })
-        }
-      }))
-      .mockResolvedValue({ id: 20260102, day: '2026-01-02', name: 'NY2' })
+    const resolveMove = mockHolidayMoveInFlight()
     const { getByRole, unmount } = renderAdmin('/admin/holidays')
     await waitFor(() => expect(getByRole('gridcell', { name: 'New Year' })).toBeInTheDocument())
 
@@ -717,20 +713,10 @@ describe('Admin inline cell editing', () => {
     fireEvent.input(getByRole('searchbox'), { target: { value: '2026-01-01' } })
 
     const row = getByRole('gridcell', { name: 'New Year' }).closest('tr') as HTMLTableRowElement
-    const dayCell = row.querySelector('td[data-col-key="day"]') as HTMLElement
-    dayCell.focus()
-    fireEvent.keyDown(dayCell, { key: 'Enter' })
-    let editor = (await screen.findByRole('textbox')) as HTMLInputElement
-    fireEvent.input(editor, { target: { value: '2026-01-02' } })
-    fireEvent.keyDown(editor, { key: 'Enter' })
+    await commitCellEdit(row.querySelector('td[data-col-key="day"]') as HTMLElement, '2026-01-02')
     await waitFor(() => expect(postJson).toHaveBeenCalledTimes(1))
 
-    const nameCell = getByRole('gridcell', { name: 'New Year' })
-    nameCell.focus()
-    fireEvent.keyDown(nameCell, { key: 'Enter' })
-    editor = (await screen.findByRole('textbox')) as HTMLInputElement
-    fireEvent.input(editor, { target: { value: 'NY2' } })
-    fireEvent.keyDown(editor, { key: 'Enter' })
+    await commitCellEdit(getByRole('gridcell', { name: 'New Year' }), 'NY2')
 
     resolveMove()
     await waitFor(() => expect(postJson).toHaveBeenCalledTimes(2))
