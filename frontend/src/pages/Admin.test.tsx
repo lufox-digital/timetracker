@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  */
 
-import { cleanup, fireEvent, screen, waitFor, within } from '@solidjs/testing-library'
+import { cleanup, fireEvent, isInaccessible, screen, waitFor, within } from '@solidjs/testing-library'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { axe } from 'vitest-axe'
 
@@ -853,6 +853,11 @@ describe('Admin number fields read by the browser locale', () => {
     expect(editor.value).toBe('1,125')
     expect(editor.getAttribute('placeholder')).toBe('e.g. 1,5')
     expect(echoOf(editor)?.textContent).toBe('= 1,125')
+    // The echo describes the editor and, like the dialog's echo, is hidden as
+    // cell content, so a screen reader does not read it a second time.
+    expect(editor).toHaveAccessibleDescription('= 1,125')
+    expect(isInaccessible(echoOf(editor)!)).toBe(true)
+    expect(cell).toHaveAccessibleName('Factor')
     fireEvent.input(editor, { target: { value: '0,75' } })
     expect(echoOf(editor)?.textContent).toBe('= 0,75')
     fireEvent.input(editor, { target: { value: '0,75x' } })

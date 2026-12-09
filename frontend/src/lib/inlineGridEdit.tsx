@@ -346,7 +346,7 @@ export function InlineEditor(props: {
           <span id={dateHintId} class="visually-hidden">{m.tracking_date_format_hint()}</span>
         </Show>
         <Show when={echo()}>
-          {(shown) => <span id={echoId} class="inline-number-echo" classList={{ 'is-invalid': shown().invalid }}>{shown().text}</span>}
+          {(shown) => <span id={echoId} class="inline-number-echo" classList={{ 'is-invalid': shown().invalid }} aria-hidden="true">{shown().text}</span>}
         </Show>
       </Match>
     </Switch>
