@@ -54,8 +54,9 @@ test.describe('API Error Handling', () => {
     // access + active-project checks and the request actually reaches the time
     // validation. Otherwise a 400 from an inactive project (project 2 is inactive)
     // or a missing-access error would make this pass for the WRONG reason.
-    // customer 1 / project 1 is the seed's one active, bookable triple; the date
-    // sits inside the frozen-clock window.
+    // sql/testdata.sql (the e2e seed) puts project 1 "Server attack" under
+    // customer 3 "Dark Net Society", both active, so the pair passes the
+    // project/customer check (#1103); the date sits inside the frozen-clock window.
     // The block's beforeEach already authenticated as `developer`; drop that
     // session so the login form is shown again, then sign in as i.myself (ADMIN).
     await page.context().clearCookies();
@@ -66,7 +67,7 @@ test.describe('API Error Handling', () => {
         date: '2024-01-15',
         start: '18:00',
         end: '08:00', // End before start
-        customer: 1,
+        customer: 3,
         project: 1,
         activity: 1,
         description: 'Invalid entry test',
@@ -143,8 +144,8 @@ test.describe('Session Handling', () => {
         date: '2024-01-15', // ISO format, matches the frozen-clock seed window
         start: '09:00',
         end: '10:00',
-        customer: 1, // i.myself is type=ADMIN, so it may book any customer
-        project: 1, // "Das Kuchenbacken" — the seed's one active project (under customer 1)
+        customer: 3, // i.myself is type=ADMIN, so it may book any customer
+        project: 1, // "Server attack", which sql/testdata.sql puts under customer 3
         activity: 1,
         description: 'same-origin POST without CSRF token',
       },
