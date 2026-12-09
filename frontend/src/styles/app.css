@@ -5757,6 +5757,7 @@ div.calendar {
 }
 
 .sync-counters {
+  align-self: flex-start;
   border-collapse: collapse;
   font-size: 0.85rem;
 }

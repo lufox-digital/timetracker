@@ -113,7 +113,7 @@ describe('SyncRunSummary', () => {
 
     // What the user can do.
     expect(container.querySelector('.sync-next-step')?.textContent).toBe(
-      'What now: fix the cause named above, then start the run again. What this run already transferred or imported is not created twice.',
+      'What now: fix the cause given in the Reason column, then start the run again. What this run already transferred or imported is not created twice.',
     )
 
     expect(await axe(container)).toHaveNoViolations()
@@ -136,7 +136,7 @@ describe('SyncRunSummary', () => {
       <SyncRunSummary run={makeRun({ status: 'completed_with_errors', counters: { created: 1, errors: 1 }, items: [item] })} />
     ))
     expect(imported.container.querySelector('.sync-next-step')?.textContent).toBe(
-      'What now: fix the cause named above, then import again. Worklogs this import already created are not created twice.',
+      'What now: fix the cause given in the Reason column, then import again. What this import already created is not created twice.',
     )
     imported.unmount()
 
@@ -146,7 +146,7 @@ describe('SyncRunSummary', () => {
       />
     ))
     expect(preview.container.querySelector('.sync-next-step')?.textContent).toBe(
-      'You can import the rest now. Then fix the cause named above and import again to fetch these too; nothing is created twice.',
+      'You can import the rest now. Then fix the cause given in the Reason column and import again to fetch these too; nothing is created twice.',
     )
     preview.unmount()
   })
@@ -174,7 +174,7 @@ describe('SyncRunSummary', () => {
     const cells = [...getByRole('table', { name: 'Failed items' }).querySelectorAll('tbody td')].map((cell) => cell.textContent)
     expect(cells).toEqual(['—', '—', 'No Jira token for user developer'])
     expect(container.querySelector('.sync-next-step')?.textContent).toBe(
-      'The run stopped. Fix the cause named above, then start the run again.',
+      'The run stopped. Fix the cause given in the Reason column, then start the run again.',
     )
     unmount()
   })
