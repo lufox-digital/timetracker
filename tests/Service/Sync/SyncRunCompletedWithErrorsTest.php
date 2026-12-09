@@ -14,10 +14,13 @@ use App\Dto\Jira\JiraUserIdentity;
 use App\Dto\Jira\JiraWorkLog;
 use App\Entity\Entry;
 use App\Entity\SyncRun;
+use App\Entity\SyncRunItem;
 use App\Entity\TicketSystem;
 use App\Entity\User;
+use App\Enum\SyncItemKind;
 use App\Enum\SyncRunStatus;
 use App\Exception\Integration\Jira\JiraApiException;
+use App\Exception\Integration\Jira\JiraApiUnauthorizedException;
 use App\Service\Integration\Jira\JiraOAuthApiFactory;
 use App\Service\Integration\Jira\JiraOAuthApiService;
 use App\Service\Sync\EntryWorklogProjector;
@@ -28,7 +31,9 @@ use DateTimeImmutable;
 use Tests\AbstractWebTestCase;
 use Tests\Traits\CreatesWorklogSyncFixtures;
 
+use function array_filter;
 use function array_keys;
+use function array_values;
 use function count;
 use function date;
 use function implode;
@@ -62,6 +67,12 @@ final class SyncRunCompletedWithErrorsTest extends AbstractWebTestCase
     /** Worklogs the app created in Jira (POST), across both runs. */
     private int $createdInJira = 0;
 
+    /** A ticket Jira refuses to book on (e.g. a closed issue). */
+    private ?string $rejectedIssue = null;
+
+    /** Thrown by every write, as when the token is gone or Jira is unreachable. */
+    private ?JiraApiException $everyWriteFails = null;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -81,6 +92,13 @@ final class SyncRunCompletedWithErrorsTest extends AbstractWebTestCase
                 ? $this->jiraWorklogs[$worklogId]['worklog'] : null,
         );
         $api->method('updateEntryJiraWorkLog')->willReturnCallback(function (Entry $entry): void {
+            if ($this->everyWriteFails instanceof JiraApiException) {
+                throw $this->everyWriteFails;
+            }
+            if ($entry->getTicket() === $this->rejectedIssue) {
+                throw new JiraApiException('Unknown Guzzle exception: Client error: 400 Bad Request: {"errorMessages":["You cannot log work on a closed issue."]}', 400);
+            }
+
             $worklogId = $entry->getWorklogId();
             if (null === $worklogId) {
                 $worklogId = $this->nextWorklogId++;
@@ -117,6 +135,54 @@ final class SyncRunCompletedWithErrorsTest extends AbstractWebTestCase
         self::assertSame($entriesAfterFirst, $this->developerEntryCount());
         self::assertSame(SyncRunStatus::COMPLETED_WITH_ERRORS, $second->getStatus());
         self::assertSame(1, $second->getCounters()['errors'] ?? 0);
+    }
+
+    public function testJiraRefusingOneEntryDoesNotStopThePushOfTheNext(): void
+    {
+        // The first entry's ticket is closed in Jira; the second must still be pushed.
+        $this->createSyncEntry($this->developer, self::DAY)->setTicket('TIM-2');
+        $this->createSyncEntry($this->developer, self::DAY)->setStart('11:00:00')->setEnd('12:00:00');
+        $this->entityManager->flush();
+        $this->rejectedIssue = 'TIM-2';
+
+        $run = $this->sync();
+
+        self::assertSame(SyncRunStatus::COMPLETED_WITH_ERRORS, $run->getStatus(), self::describe($run));
+        self::assertSame(1, $run->getCounters()['errors'] ?? 0);
+        self::assertSame(1, $run->getCounters()['pushed'] ?? 0);
+        self::assertSame(1, $this->createdInJira, 'the entry after the refused one must still reach Jira');
+        $errors = array_values(array_filter($run->getItems()->toArray(), static fn (SyncRunItem $item): bool => SyncItemKind::ERROR === $item->getKind()));
+        self::assertCount(1, $errors);
+        self::assertSame('TIM-2', $errors[0]->getIssueKey());
+        self::assertSame(self::DAY, $errors[0]->getDay());
+        self::assertStringContainsString('You cannot log work on a closed issue.', $errors[0]->getReason());
+    }
+
+    public function testAMissingAuthorizationStillFailsTheRunAndNamesWhereToConnect(): void
+    {
+        $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->flush();
+        $this->everyWriteFails = new JiraApiUnauthorizedException('401 - Unauthorized. Please authorize: https://tt.example/jira/connect/1', 401, 'https://tt.example/jira/connect/1');
+
+        $run = $this->sync();
+
+        self::assertSame(SyncRunStatus::FAILED, $run->getStatus(), self::describe($run));
+        $item = $run->getItems()->last();
+        self::assertInstanceOf(SyncRunItem::class, $item);
+        self::assertNull($item->getIssueKey());
+        self::assertSame(['authorize_url' => 'https://tt.example/jira/connect/1'], $item->getPayload());
+    }
+
+    public function testALostConnectionStillFailsTheRun(): void
+    {
+        $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->flush();
+        // Guzzle reports a transport failure without an HTTP status.
+        $this->everyWriteFails = new JiraApiException('Unknown Guzzle exception: cURL error 7: Failed to connect to jira.example port 443', 0);
+
+        $run = $this->sync();
+
+        self::assertSame(SyncRunStatus::FAILED, $run->getStatus(), self::describe($run));
     }
 
     public function testASecondImportRunDoesNotCreateAgainWhatTheFirstRunImported(): void

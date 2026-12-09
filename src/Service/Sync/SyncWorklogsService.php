@@ -25,6 +25,8 @@ use App\Enum\SyncRunType;
 use App\Enum\WorklogField;
 use App\Enum\WorklogSyncStatus;
 use App\Enum\WriteOutcome;
+use App\Exception\Integration\Jira\JiraApiException;
+use App\Exception\Integration\Jira\JiraApiUnauthorizedException;
 use App\Repository\EntryRepository;
 use App\Repository\UserTicketsystemRepository;
 use App\Repository\WorklogSyncStateRepository;
@@ -544,8 +546,34 @@ class SyncWorklogsService extends AbstractSyncRunService
             return;
         }
 
-        $outcome = $this->worklogWriteService->push($context->api, $entry, $context->ticketSystem);
-        $this->handleWriteOutcome($context, $entry, $issueKey, $outcome, 'pushed');
+        $this->pushOne($context, $entry, $issueKey, 'pushed');
+    }
+
+    /**
+     * Pushes one entry. Jira refusing this one entry (an HTTP answer such as 400 for a
+     * closed issue, 403, 404) is an item error and the run goes on with the next entry
+     * (#1095). What would fail every call the same way still ends the run FAILED: a
+     * missing or rejected authorization, and a failure without any HTTP answer (code 0:
+     * connection refused, DNS, timeout).
+     */
+    private function pushOne(SyncRunContext $context, Entry $entry, string $issueKey, string $successCounter): void
+    {
+        try {
+            $outcome = $this->worklogWriteService->push($context->api, $entry, $context->ticketSystem);
+        } catch (JiraApiUnauthorizedException $jiraApiUnauthorizedException) {
+            throw $jiraApiUnauthorizedException;
+        } catch (JiraApiException $jiraApiException) {
+            if (0 === $jiraApiException->getCode()) {
+                throw $jiraApiException;
+            }
+
+            $context->syncRun->incrementCounter('errors');
+            $this->addItem($context->syncRun, SyncItemKind::ERROR, issueKey: $issueKey, remoteWorklogId: $entry->getWorklogId(), entry: $entry, reason: substr($jiraApiException->getMessage(), 0, 255));
+
+            return;
+        }
+
+        $this->handleWriteOutcome($context, $entry, $issueKey, $outcome, $successCounter);
     }
 
     /**
@@ -598,8 +626,7 @@ class SyncWorklogsService extends AbstractSyncRunService
         $this->queueAffectedDays($context, $entry, $pullResult->affectedDays);
 
         // The lease write re-GETs and refreshes the base itself on WRITTEN.
-        $outcome = $this->worklogWriteService->push($context->api, $entry, $context->ticketSystem);
-        $this->handleWriteOutcome($context, $entry, $issueKey, $outcome, 'merged');
+        $this->pushOne($context, $entry, $issueKey, 'merged');
     }
 
     private function handleWriteOutcome(SyncRunContext $context, Entry $entry, string $issueKey, WriteOutcome $outcome, string $successCounter): void

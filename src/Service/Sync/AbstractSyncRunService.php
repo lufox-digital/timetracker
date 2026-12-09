@@ -15,6 +15,7 @@ use App\Entity\SyncRunItem;
 use App\Enum\EntrySource;
 use App\Enum\SyncItemKind;
 use App\Enum\SyncRunStatus;
+use App\Exception\Integration\Jira\JiraApiUnauthorizedException;
 use App\Exception\SyncRunAbortedException;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -32,6 +33,23 @@ abstract class AbstractSyncRunService
         protected readonly EntityManagerInterface $entityManager,
         protected readonly ClockInterface $clock,
     ) {
+    }
+
+    /**
+     * What the user needs to act on a failed run beyond its message: where to connect
+     * Jira when the run stopped on a missing or rejected authorization (#1095).
+     *
+     * @return array{authorize_url: string}|null
+     */
+    private static function failurePayload(Throwable $throwable): ?array
+    {
+        for ($cause = $throwable; $cause instanceof Throwable; $cause = $cause->getPrevious()) {
+            if ($cause instanceof JiraApiUnauthorizedException && null !== $cause->getRedirectUrl() && '' !== $cause->getRedirectUrl()) {
+                return ['authorize_url' => $cause->getRedirectUrl()];
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -58,7 +76,7 @@ abstract class AbstractSyncRunService
             // Only touch the (unit-of-work) collection while the manager is still usable —
             // a persist that violated a DB constraint closes the EM mid-run.
             if ($this->entityManager->isOpen()) {
-                $this->addItem($syncRun, SyncItemKind::ERROR, reason: substr($throwable->getMessage(), 0, 255));
+                $this->addItem($syncRun, SyncItemKind::ERROR, reason: substr($throwable->getMessage(), 0, 255), payload: self::failurePayload($throwable));
             }
         }
 
