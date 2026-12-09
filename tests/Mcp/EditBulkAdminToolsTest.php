@@ -98,6 +98,44 @@ final class EditBulkAdminToolsTest extends AbstractWebTestCase
         self::assertSame(1, $result['result']['customer']);
     }
 
+    /**
+     * #1084: an entry without a customer moved onto a global project takes the
+     * project's customer; the 0 Entry::getCustomerId() reports for it used to
+     * be kept, and the update failed with "Customer ID must be positive".
+     */
+    public function testUpdateACustomerlessEntryToAGlobalProjectTakesItsCustomer(): void
+    {
+        $entityManager = $this->testEntityManager();
+        $globalProject = $entityManager->getRepository(Project::class)->find(3);
+        self::assertInstanceOf(Project::class, $globalProject);
+        self::assertSame(3, $globalProject->getCustomer()?->getId());
+        $globalProject->setGlobal(true)->setActive(true)->setJiraId('');
+        $entityManager->flush();
+        $entry = $this->createCustomerlessEntryFor('unittest', 'SA-4', 'customerless, global project');
+        // After the helper cleared the entity manager, so the token user is a managed entity.
+        $this->useToken(['entries:write']);
+
+        $result = self::getContainer()->get(UpdateEntryTool::class)->updateEntry(entryId: (int) $entry->getId(), project: '3');
+
+        self::assertIsArray($result['result']);
+        self::assertSame(3, $this->storedCustomerIdOf((int) $entry->getId()));
+    }
+
+    /**
+     * #1084: an update that keeps the project fills an empty customer from the
+     * entry's project instead of sending 0.
+     */
+    public function testUpdateACustomerlessEntryTakesTheCustomerOfItsProject(): void
+    {
+        $entry = $this->createCustomerlessEntryFor('unittest', 'SA-5', 'customerless');
+        $this->useToken(['entries:write']);
+
+        $result = self::getContainer()->get(UpdateEntryTool::class)->updateEntry(entryId: (int) $entry->getId(), description: 'after');
+
+        self::assertIsArray($result['result']);
+        self::assertSame(1, $this->storedCustomerIdOf((int) $entry->getId()));
+    }
+
     public function testUpdateEntryKeepsAgentAttributionOfADualWrittenPair(): void
     {
         // ADR-025: a partial update must not reset the attribution. Before the fix the

@@ -944,8 +944,9 @@ export default function Tracking() {
     return lastOfDay !== undefined ? (str(lastOfDay.end) || nowHi()) : nowHi()
   }
 
-  // On commit: ticket → derive project/customer; project → set its customer;
-  // customer change → clear a now-mismatched project (#1084); start/end →
+  // On commit: ticket → derive the project and link its customer as a picked
+  // project does (a global one keeps the chosen customer); project → set its
+  // customer; customer change → clear a now-mismatched project (#1084); start/end →
   // normalize a terse time (1300 → 13:00) so the cell shows the fixed value
   // immediately, not on the next refetch.
   function handleCommit(id: number, colKey: string, value: unknown): void {
@@ -953,8 +954,13 @@ export default function Tracking() {
       const project = deriveProjectForTicket(str(value), projects.data ?? [])
       if (project !== undefined) {
         editor.setDraftField(id, 'project', project.id)
-        if (project.customer > 0) {
-          editor.setDraftField(id, 'customer', project.customer)
+        const linked = linkCustomerAndProject(
+          'project',
+          { customer: num(editor.draftValue(id, 'customer')), project: project.id },
+          projects.data ?? [],
+        )
+        for (const [field, linkedValue] of Object.entries(linked)) {
+          editor.setDraftField(id, field, linkedValue)
         }
       }
     } else if (colKey === 'customer' || colKey === 'project') {

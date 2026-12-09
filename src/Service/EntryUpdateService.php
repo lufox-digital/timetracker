@@ -106,24 +106,31 @@ final readonly class EntryUpdateService
      * otherwise the entry keeps its current one. A global project is offered
      * under every customer (ProjectRepository), so it keeps the entry's
      * customer when one is set, as v4 did. SaveEntryAction derives nothing — a
-     * missing customer is a 400 there — so this must be sent. An unknown
-     * project id keeps the current customer, so SaveEntryAction reports the
-     * unknown project rather than a missing customer.
+     * missing customer is a 400 there — so this must be sent.
+     *
+     * An entry without a customer (an imported worklog on a project without
+     * one) reports 0 from Entry::getCustomerId(), which SaveEntryAction
+     * refuses; such an entry takes the customer of its new or current project.
+     * Where no customer can be found (an unknown project id, or a project
+     * without a customer) the current value is sent and SaveEntryAction
+     * reports the problem.
      */
     private function customerIdFor(?int $projectId, Entry $entry): ?int
     {
-        if (null === $projectId) {
-            return $entry->getCustomerId();
+        $current = $entry->getCustomerId();
+        $hasCustomer = null !== $current && $current > 0;
+        if (null === $projectId && $hasCustomer) {
+            return $current;
         }
 
-        $project = $this->projectRepository->find($projectId);
-        if ($project instanceof Project && $project->getGlobal() && null !== $entry->getCustomerId()) {
-            return $entry->getCustomerId();
+        $project = null === $projectId ? $entry->getProject() : $this->projectRepository->find($projectId);
+        if ($project instanceof Project && $project->getGlobal() && $hasCustomer) {
+            return $current;
         }
 
         $customer = $project instanceof Project ? $project->getCustomer() : null;
 
-        return $customer instanceof Customer ? $customer->getId() : $entry->getCustomerId();
+        return $customer instanceof Customer ? $customer->getId() : $current;
     }
 
     /**

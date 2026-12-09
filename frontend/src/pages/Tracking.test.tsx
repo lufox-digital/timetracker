@@ -1114,6 +1114,29 @@ describe('Tracking (Worklog grid)', () => {
     unmount()
   })
 
+  it('a ticket that maps to a global project keeps the entry\'s customer (#1084)', async () => {
+    mockTracking({
+      ...siteEntryOfAcme,
+      projects: [{ project: { id: 4, name: 'Site', customer: 1 } }, { project: { id: 9, name: 'Internal', customer: 2, global: true, jiraId: 'INT' } }],
+      activities: [{ activity: { id: 5, name: 'Dev' } }],
+    })
+    postJson.mockResolvedValue({})
+    const { getByRole, container, unmount } = renderTracking()
+    await waitFor(() => expect(getByRole('gridcell', { name: 'Site' })).toBeInTheDocument())
+
+    const editor = editCell(container, 'ticket')
+    fireEvent.input(editor, { target: { value: 'int-7' } })
+    fireEvent.keyDown(editor, { key: 'Enter' })
+    ;(getByRole('combobox') as HTMLElement).focus()
+
+    await waitFor(() =>
+      expect(postJson).toHaveBeenCalledWith('/tracking/save', expect.objectContaining({ ticket: 'INT-7', project: 9, customer: 1 })),
+    )
+    expect(container.querySelector('td[data-col-key="customer"]')?.textContent).toBe('ACME')
+
+    unmount()
+  })
+
   it('changing the customer clears a project of another customer (#1084)', async () => {
     mockTracking({
       ...siteEntryOfAcme,

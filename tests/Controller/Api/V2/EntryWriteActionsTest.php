@@ -97,6 +97,42 @@ final class EntryWriteActionsTest extends AbstractWebTestCase
         self::assertSame(1, $data['result']['customer']);
     }
 
+    /**
+     * #1084: an entry without a customer (an imported worklog on a project
+     * without one) moved onto a global project takes the project's customer.
+     * Entry::getCustomerId() reports such an entry as 0, which used to be kept
+     * and sent, and the request answered 422 "Customer ID must be positive".
+     */
+    public function testPatchACustomerlessEntryToAGlobalProjectTakesItsCustomer(): void
+    {
+        $entityManager = $this->testEntityManager();
+        $globalProject = $entityManager->getRepository(Project::class)->find(3);
+        self::assertInstanceOf(Project::class, $globalProject);
+        self::assertSame(3, $globalProject->getCustomer()?->getId());
+        $globalProject->setGlobal(true)->setActive(true)->setJiraId('');
+        $entityManager->flush();
+        $entry = $this->createCustomerlessEntryFor('unittest', 'SA-36', 'customerless, global project');
+
+        $this->patchJson(sprintf('/api/v2/entries/%d', (int) $entry->getId()), ['project_id' => 3]);
+        $this->assertStatusCode(200);
+
+        self::assertSame(3, $this->storedCustomerIdOf((int) $entry->getId()));
+    }
+
+    /**
+     * #1084: an edit that keeps the project fills an empty customer from the
+     * entry's project instead of sending 0, which SaveEntryAction refused.
+     */
+    public function testPatchACustomerlessEntryTakesTheCustomerOfItsProject(): void
+    {
+        $entry = $this->createCustomerlessEntryFor('unittest', 'SA-37', 'customerless');
+
+        $this->patchJson(sprintf('/api/v2/entries/%d', (int) $entry->getId()), ['description' => 'after']);
+        $this->assertStatusCode(200);
+
+        self::assertSame(1, $this->storedCustomerIdOf((int) $entry->getId()));
+    }
+
     public function testPatchForeignEntryIsNotFound(): void
     {
         $entry = $this->createEntryFor('developer', ticket: 'SA-31', description: 'foreign');

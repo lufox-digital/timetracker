@@ -148,6 +148,11 @@ describe('linkCustomerAndProject', () => {
     expect(linkCustomerAndProject('customer', { customer: 7, project: 13 }, owned)).toEqual({})
   })
 
+  // Re-deriving the customer from the project would undo the person's clear.
+  it('clearing the customer keeps a global project', () => {
+    expect(linkCustomerAndProject('customer', { customer: 0, project: 13 }, owned)).toEqual({})
+  })
+
   it('any other field changes nothing', () => {
     expect(linkCustomerAndProject('activity', { customer: 0, project: 9 }, owned)).toEqual({})
   })

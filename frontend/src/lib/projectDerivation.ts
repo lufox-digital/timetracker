@@ -98,8 +98,10 @@ export interface CustomerOwnedProject {
  *
  * A project whose customer is unknown changes nothing in either direction, so a
  * gap in the option data never blanks a value the person chose. A global project
- * is offered under every customer, so it keeps a chosen customer and survives a
- * customer change; only an empty customer takes the project's own, as in v4.
+ * is offered under every customer, so it keeps a chosen customer and survives
+ * every customer change, clearing the customer included (taking its own customer
+ * back would undo the clear); only picking it while no customer is chosen fills
+ * in its own, as in v4.
  */
 export function linkCustomerAndProject(
   changed: string,
@@ -108,8 +110,11 @@ export function linkCustomerAndProject(
 ): { customer?: number; project?: number } {
   const project = projects.find((candidate) => candidate.id === values.project)
   const owner = project?.customer ?? 0
-  if (owner <= 0 || (project?.global === true && values.customer > 0)) {
+  if (owner <= 0) {
     return {}
+  }
+  if (project?.global === true) {
+    return changed === 'project' && values.customer <= 0 ? { customer: owner } : {}
   }
   if (changed === 'project' && owner !== values.customer) {
     return { customer: owner }
