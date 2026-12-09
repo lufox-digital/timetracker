@@ -31,6 +31,9 @@ export interface ColumnDef {
    *  (e.g. "1,125" or "07:20" for 1.125 and 7.33333). Sort and CSV export keep
    *  `render` / the raw value; the free-text filter matches this text. */
   display?: (row: Record<string, unknown>, options: OptionLookup) => string
+  /** Sort the column by these numbers (several compare in turn) instead of by
+   *  its text, e.g. a factor or the hours per day of a contract. */
+  sortValue?: (row: Record<string, unknown>) => number | readonly number[]
   /** Cell/header alignment. Numbers → 'right', booleans → 'center'. */
   align?: 'left' | 'right' | 'center'
   /** Render the cell as an on/off indicator (green dot for true, empty for

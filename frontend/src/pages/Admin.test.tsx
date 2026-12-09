@@ -716,6 +716,45 @@ describe('Admin number fields read by the browser locale', () => {
     unmount()
   })
 
+  it('sorts a text column the same way whatever order the rows arrive in', async () => {
+    // Names that look partly like numbers: a comparator mixing numeric and
+    // text comparison has no total order here ("1.125" < "1.5" < "1.10a" < "1.125").
+    const orders = [['1.125', '1.5', '1.10a'], ['1.5', '1.10a', '1.125'], ['1.10a', '1.125', '1.5'], ['1.125', '1.10a', '1.5']]
+    for (const names of orders) {
+      getJson.mockImplementation((path: string) =>
+        path === '/getAllCustomers'
+          ? Promise.resolve(names.map((name, i) => ({ customer: { id: i + 1, name, active: true, global: false, teams: [] } })))
+          : Promise.resolve([]),
+      )
+      const { getByRole, unmount } = renderAdmin()
+      await waitFor(() => expect(getByRole('gridcell', { name: '1.10a' })).toBeInTheDocument())
+      fireEvent.click(getByRole('button', { name: /Name/ }))
+      expect(columnTexts('name')).toEqual(['1.5', '1.10a', '1.125'])
+      unmount()
+    }
+  })
+
+  it('sorts contract hours by the stored hours per day, sub-minute values included', async () => {
+    browserLanguage('de-DE')
+    mockEndpoints()
+    const endpoints = getJson.getMockImplementation() as (path: string) => Promise<unknown>
+    const week = (id: number, monday: number, tuesday: number) => ({ contract: { ...contract.contract, id, hours_1: monday, hours_2: tuesday } })
+    getJson.mockImplementation((p: string) => (p === '/getContracts' ? Promise.resolve([week(1, 8, 8), week(2, 7.999, 9), week(3, 8, 7.5), week(4, 7.5, 8), week(5, 7.25, 8)]) : endpoints(p)))
+    const { getByRole, unmount } = renderAdmin('/admin/contracts')
+    await waitFor(() => expect(columnTexts('hours_summary')).toHaveLength(5))
+
+    fireEvent.click(getByRole('button', { name: /Hours \(Mon/ }))
+    expect(columnTexts('hours_summary').map((text) => text.split(' / ').slice(0, 2).join(' / '))).toEqual([
+      '07:15 / 08:00',
+      '07:30 / 08:00',
+      '08:00 (7,999) / 09:00',
+      '08:00 / 07:30',
+      '08:00 / 08:00',
+    ])
+
+    unmount()
+  })
+
   it('sorts the contract hours column by the durations shown', async () => {
     browserLanguage('de-DE')
     mockEndpoints()

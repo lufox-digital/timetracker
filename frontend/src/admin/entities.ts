@@ -63,7 +63,12 @@ function localeLabel(value: unknown): string {
  *  hours fields) on screen. Contract keys are JS getDay()-indexed, so hours_0 is
  *  Sunday. */
 function hoursSummary(row: Row, format: (hours: number) => string = String): string {
-  return [1, 2, 3, 4, 5, 6, 0].map((day) => format(Number(row[`hours_${day}`] ?? 0))).join(' / ')
+  return weekHours(row).map((hours) => format(hours)).join(' / ')
+}
+
+/** The contract hours per day, Mon→Sun (hours_0 is Sunday). */
+function weekHours(row: Row): number[] {
+  return [1, 2, 3, 4, 5, 6, 0].map((day) => Number(row[`hours_${day}`] ?? 0))
 }
 
 /** Billing method (0/1/2) → its label, for the project list. */
@@ -470,7 +475,7 @@ export function adminEntities(): EntityDescriptor[] {
       columns: [
         { key: 'name', size: 'text', priority: 1, label: () => m.admin_f_name() },
         { key: 'needsTicket', size: 'flag', priority: 2, label: () => m.admin_f_needs_ticket(), render: (row) => mark(pick(row, 'needsTicket', 'needs_ticket')), align: 'center', boolean: true },
-        { key: 'factor', size: 'num', priority: 2, label: () => m.admin_f_factor(), align: 'right', display: (row) => formatNumberDisplay(num(row.factor)) },
+        { key: 'factor', size: 'num', priority: 2, label: () => m.admin_f_factor(), align: 'right', display: (row) => formatNumberDisplay(num(row.factor)), sortValue: (row) => num(row.factor) },
       ],
       fields: [
         { name: 'name', label: () => m.admin_f_name(), type: 'text', required: true },
@@ -495,7 +500,7 @@ export function adminEntities(): EntityDescriptor[] {
         { key: 'user_id', size: 'user', priority: 1, label: () => m.admin_f_username(), render: (row, o) => rel('users')(row, 'user_id', o) },
         { key: 'start', size: 'date', priority: 1, label: () => m.admin_f_start() },
         { key: 'end', size: 'date', priority: 2, label: () => m.admin_f_end() },
-        { key: 'hours_summary', size: 'code', priority: 3, label: () => m.admin_f_hours(), render: (row) => hoursSummary(row), display: (row) => hoursSummary(row, formatHoursDisplay) },
+        { key: 'hours_summary', size: 'code', priority: 3, label: () => m.admin_f_hours(), render: (row) => hoursSummary(row), display: (row) => hoursSummary(row, formatHoursDisplay), sortValue: weekHours },
       ],
       fields: [
         { name: 'user_id', label: () => m.admin_f_username(), type: 'select', source: 'users', required: true },
