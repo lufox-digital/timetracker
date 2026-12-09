@@ -754,6 +754,30 @@ describe('Admin inline cell editing', () => {
 
     unmount()
   })
+
+  it('holidays: a moved holiday is listed under its new day when the refetch fails, and a later edit updates it there (#1074)', async () => {
+    const resolveMove = mockHolidayMoveInFlight(true)
+    const { getByRole, unmount } = renderAdmin('/admin/holidays')
+    await waitFor(() => expect(getByRole('gridcell', { name: 'New Year' })).toBeInTheDocument())
+
+    const row = getByRole('gridcell', { name: 'New Year' }).closest('tr') as HTMLTableRowElement
+    await commitCellEdit(row.querySelector('td[data-col-key="day"]') as HTMLElement, '2026-01-02')
+    await waitFor(() => expect(postJson).toHaveBeenCalledTimes(1))
+    resolveMove()
+
+    // The list cannot be reloaded, so the grid shows the save's answer: the row
+    // under its new id and day, not the stale row under the day it left.
+    await waitFor(() => expect(document.querySelector('td[data-row-id="20260102"][data-col-key="day"]')).not.toBeNull())
+    expect(document.querySelector('td[data-row-id="20260101"]')).toBeNull()
+
+    // A new edit on the moved row seeds its new day as the holiday it updates.
+    await commitCellEdit(getByRole('gridcell', { name: 'New Year' }), 'NY2')
+    await waitFor(() => expect(postJson).toHaveBeenCalledTimes(2))
+    expect(postJson).toHaveBeenLastCalledWith('/holiday/save', { day: '2026-01-02', name: 'NY2', originalDay: '2026-01-02' })
+    await expect(postJson.mock.results[1]!.value).resolves.toEqual({ id: 20260102, day: '2026-01-02', name: 'NY2' })
+
+    unmount()
+  })
 })
 
 describe('Admin list — inactive filter, paging, CSV export', () => {
