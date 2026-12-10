@@ -280,8 +280,9 @@ function savedEntryToRow(saved: SavedEntryResult['result'], previous?: TrackingE
 // so the grid shows it immediately and keeps it even if the reconciling refetch
 // fails. The save response is authoritative for the saved row; neighbour rows
 // (re-classed server-side) are reconciled by the follow-up invalidate, but losing
-// that refetch must never drop the user's just-saved work.
-export function upsertSavedEntry(queryClient: QueryClient, saved: SavedEntryResult['result']): void {
+// that refetch must never drop the user's just-saved work. Returns the entry as the
+// grid lists it, so a caller can follow the saved row without the refetch.
+export function upsertSavedEntry(queryClient: QueryClient, saved: SavedEntryResult['result']): TrackingEntry {
   // Look the previous row up across every cached range first: an edit can move an
   // entry into a range that has not cached it yet.
   const previous = queryClient
@@ -297,6 +298,8 @@ export function upsertSavedEntry(queryClient: QueryClient, saved: SavedEntryResu
 
     return [...without, row]
   })
+
+  return row.entry
 }
 
 // A chronological sort key from the row format: date is 'd/m/Y', so reorder it

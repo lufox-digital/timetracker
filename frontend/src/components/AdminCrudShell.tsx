@@ -84,6 +84,17 @@ export function AdminCrudShell(props: {
     ])
   }
 
+  // Put a saved row into the cached list in place of the row under oldId, in the
+  // list's row-wrapped shape. The reconciling refetch replaces it again.
+  function replaceListedRow(oldId: number, saved: Row): void {
+    const { rowKey } = props.descriptor
+    queryClient.setQueryData<Row[]>(listKey(), (existing) => existing?.map((wrapped) => {
+      const listed = wrapped?.[rowKey] as Row | null | undefined
+
+      return listed != null && Number(listed.id) === oldId ? { ...wrapped, [rowKey]: saved } : wrapped
+    }))
+  }
+
   const [editing, setEditing] = createSignal<FormValues | null>(null)
   // A store (not a signal) so typing in one field updates only that field's
   // control instead of recreating the whole object and re-evaluating every
@@ -372,9 +383,24 @@ export function AdminCrudShell(props: {
     fieldFor,
     isInlineEditable: isColInlineEditable,
     seedDraft: (row) => props.descriptor.toForm(row),
-    saveRow: async (draft) => {
-      await postJson(props.descriptor.saveEndpoint, props.descriptor.toPayload({ ...draft }))
+    saveRow: async (draft, row) => {
+      const saved = await postJson<unknown>(props.descriptor.saveEndpoint, props.descriptor.toPayload({ ...draft }))
+      const persistedId = (saved as { id?: unknown } | null | undefined)?.id
+      const persisted = typeof persistedId === 'number' ? { ...row, ...(saved as Row) } : undefined
+      // A save that re-keys its row (a holiday moved to another day, #1074) lists
+      // it under the new id at once, from the save's own answer: if the refetch
+      // below fails, the grid must not keep the row under the id it left, where
+      // the next edit would update a holiday that is gone. Only a re-keyed row is
+      // written: the other save endpoints answer in shapes that differ from their
+      // list rows, and their id does not change, so the stale row stays editable.
+      if (persisted !== undefined && persistedId !== Number(row.id)) {
+        replaceListedRow(Number(row.id), persisted)
+      }
       await refreshAfterMutation()
+
+      // Hand the controller the persisted row, so edits made during the save
+      // follow a re-keyed row there, even when the refetch above failed.
+      return persisted
     },
     onModalActivate: (row) => { openForm(row); return true },
     // Fields that belong together follow a committed cell, as in the dialog.
@@ -1179,6 +1205,7 @@ function FieldControl(props: {
             id={fieldControlId(props.field)}
             value={text()}
             onChange={(iso) => props.setField(props.field.name, iso)}
+            calendar
             required={props.field.required}
             disabled={disabled()}
           />

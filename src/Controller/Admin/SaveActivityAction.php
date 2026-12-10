@@ -60,7 +60,12 @@ final class SaveActivityAction extends BaseController
             $activity = new Activity();
         }
 
-        $sameNamedActivity = $objectRepository->findOneByName($activitySaveDto->name);
+        // activities.name has no unique index, so legacy duplicates exist. Like
+        // UniqueActivityNameValidator, check only a new or changed name:
+        // findOneByName() may return the OTHER record of a duplicate pair, and an
+        // unchanged name would then be rejected as a duplicate of itself (#1074).
+        $nameUnchanged = 0 !== $id && $activity->getName() === $activitySaveDto->name;
+        $sameNamedActivity = $nameUnchanged ? null : $objectRepository->findOneByName($activitySaveDto->name);
         if ($sameNamedActivity instanceof Activity && $activity->getId() !== $sameNamedActivity->getId()) {
             $response = new Response($this->translate('The activity name provided already exists.'));
             $response->setStatusCode(\Symfony\Component\HttpFoundation\Response::HTTP_NOT_ACCEPTABLE);

@@ -12,12 +12,15 @@ namespace Tests\Api\Functional;
 use Symfony\Component\HttpFoundation\Request;
 use Tests\AbstractWebTestCase;
 
+use function array_map;
 use function is_array;
+use function is_string;
 
 /**
  * API Functional Tests - Holiday CRUD Operations (real database).
  *
- * Holidays are immutable and keyed by day: create + delete only, no update.
+ * Holidays are keyed by day. A save without `originalDay` creates one; a save
+ * with `originalDay` updates that holiday (name and, optionally, its day).
  *
  * @internal
  *
@@ -79,6 +82,96 @@ final class HolidayCrudTest extends AbstractWebTestCase
         $this->createJsonRequest(Request::METHOD_POST, '/holiday/delete', ['day' => $day]);
     }
 
+    /**
+     * #1074: fixing a typo in a holiday's name must not fail the duplicate-day
+     * check against the holiday itself.
+     */
+    public function testUpdateWithoutChangingTheDaySucceeds(): void
+    {
+        $this->logInSession('unittest');
+        $day = '2099-01-04';
+        $this->createJsonRequest(Request::METHOD_POST, '/holiday/delete', ['day' => $day]);
+
+        $this->createJsonRequest(Request::METHOD_POST, '/holiday/save', ['day' => $day, 'name' => 'Nwe Year']);
+        $this->assertStatusCode(200);
+
+        $this->createJsonRequest(Request::METHOD_POST, '/holiday/save', ['originalDay' => $day, 'day' => $day, 'name' => 'New Year']);
+        $this->assertStatusCode(200);
+        $updated = $this->getJsonResponse($this->client->getResponse());
+        self::assertSame($day, $updated['day']);
+        self::assertSame('New Year', $updated['name']);
+        self::assertSame(['New Year'], $this->holidayNamesOn($day));
+
+        $this->createJsonRequest(Request::METHOD_POST, '/holiday/delete', ['day' => $day]);
+    }
+
+    /**
+     * MariaDB reports changed rows, so a re-save that changes nothing updates
+     * zero rows. That must stay a success, not read as a vanished holiday.
+     */
+    public function testUnchangedReSaveSucceeds(): void
+    {
+        $this->logInSession('unittest');
+        $day = '2099-01-12';
+        $this->createJsonRequest(Request::METHOD_POST, '/holiday/delete', ['day' => $day]);
+        $this->createJsonRequest(Request::METHOD_POST, '/holiday/save', ['day' => $day, 'name' => 'Same']);
+        $this->assertStatusCode(200);
+
+        $this->createJsonRequest(Request::METHOD_POST, '/holiday/save', ['originalDay' => $day, 'day' => $day, 'name' => 'Same']);
+        $this->assertStatusCode(200);
+        self::assertSame(['Same'], $this->holidayNamesOn($day));
+
+        $this->createJsonRequest(Request::METHOD_POST, '/holiday/delete', ['day' => $day]);
+    }
+
+    public function testUpdateMovesTheHolidayToAnotherDay(): void
+    {
+        $this->logInSession('unittest');
+        $from = '2099-01-05';
+        $to = '2099-01-06';
+        $this->createJsonRequest(Request::METHOD_POST, '/holiday/delete', ['day' => $from]);
+        $this->createJsonRequest(Request::METHOD_POST, '/holiday/delete', ['day' => $to]);
+
+        $this->createJsonRequest(Request::METHOD_POST, '/holiday/save', ['day' => $from, 'name' => 'Moved']);
+        $this->assertStatusCode(200);
+
+        $this->createJsonRequest(Request::METHOD_POST, '/holiday/save', ['originalDay' => $from, 'day' => $to, 'name' => 'Moved']);
+        $this->assertStatusCode(200);
+        self::assertSame([], $this->holidayNamesOn($from));
+        self::assertSame(['Moved'], $this->holidayNamesOn($to));
+
+        $this->createJsonRequest(Request::METHOD_POST, '/holiday/delete', ['day' => $to]);
+    }
+
+    public function testUpdateOntoAnotherHolidaysDayIsRejectedAsConflict(): void
+    {
+        $this->logInSession('unittest');
+        $first = '2099-01-07';
+        $second = '2099-01-08';
+        $this->createJsonRequest(Request::METHOD_POST, '/holiday/delete', ['day' => $first]);
+        $this->createJsonRequest(Request::METHOD_POST, '/holiday/delete', ['day' => $second]);
+        $this->createJsonRequest(Request::METHOD_POST, '/holiday/save', ['day' => $first, 'name' => 'First']);
+        $this->createJsonRequest(Request::METHOD_POST, '/holiday/save', ['day' => $second, 'name' => 'Second']);
+
+        $this->createJsonRequest(Request::METHOD_POST, '/holiday/save', ['originalDay' => $second, 'day' => $first, 'name' => 'Second']);
+        $this->assertStatusCode(409);
+        self::assertSame(['First'], $this->holidayNamesOn($first));
+        self::assertSame(['Second'], $this->holidayNamesOn($second));
+
+        $this->createJsonRequest(Request::METHOD_POST, '/holiday/delete', ['day' => $first]);
+        $this->createJsonRequest(Request::METHOD_POST, '/holiday/delete', ['day' => $second]);
+    }
+
+    public function testUpdateOfUnknownHolidayIsNotFound(): void
+    {
+        $this->logInSession('unittest');
+        $this->createJsonRequest(Request::METHOD_POST, '/holiday/delete', ['day' => '2099-01-09']);
+
+        $this->createJsonRequest(Request::METHOD_POST, '/holiday/save', ['originalDay' => '2099-01-09', 'day' => '2099-01-09', 'name' => 'Ghost']);
+        $this->assertStatusCode(404);
+        self::assertSame([], $this->holidayNamesOn('2099-01-09'));
+    }
+
     public function testSaveRejectsMalformedAndImpossibleDates(): void
     {
         $this->logInSession('unittest');
@@ -90,6 +183,14 @@ final class HolidayCrudTest extends AbstractWebTestCase
         // Impossible calendar date: Assert\Date rejects it, where new DateTime() would
         // have silently rolled it over to 2099-03-03.
         $this->createJsonRequest(Request::METHOD_POST, '/holiday/save', ['day' => '2099-02-31', 'name' => 'Bad']);
+        $this->assertStatusCode(422);
+    }
+
+    public function testSaveRejectsMalformedOriginalDay(): void
+    {
+        $this->logInSession('unittest');
+
+        $this->createJsonRequest(Request::METHOD_POST, '/holiday/save', ['originalDay' => '2099-02-31', 'day' => '2099-01-10', 'name' => 'Bad']);
         $this->assertStatusCode(422);
     }
 
@@ -107,5 +208,16 @@ final class HolidayCrudTest extends AbstractWebTestCase
 
         $this->createJsonRequest(Request::METHOD_POST, '/holiday/delete', ['day' => '2099-12-31']);
         $this->assertStatusCode(422);
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function holidayNamesOn(string $day): array
+    {
+        self::assertNotNull($this->connection);
+        $names = $this->connection->fetchFirstColumn('SELECT name FROM holidays WHERE day = ?', [$day]);
+
+        return array_map(static fn (mixed $name): string => is_string($name) ? $name : '', $names);
     }
 }

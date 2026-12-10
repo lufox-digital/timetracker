@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  */
 
-import { createRoot } from 'solid-js'
+import { createRoot, createSignal } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
 
 import type { FormValues } from '../admin/types'
@@ -129,6 +129,95 @@ describe('createInlineGridEdit flushRow', () => {
       edit.beginEdit(1, 'name') // untouched draft == seed, but a complete NEW row still saves (#495)
       await edit.flushRow(1)
       expect(saveNew).toHaveBeenCalledTimes(1)
+    })
+  })
+
+  it.each([
+    ['the refetch lists the persisted row', true],
+    ['the refetch fails and the list still shows the temp row', false],
+  ])('moves a draft edited during a re-keying save to the persisted row and rebases it there when %s', async (_case, refetched) => {
+    // A new row (temp id -1) whose create persists it as id 7, and the save answers
+    // with row 7. A field edited while the create was out must re-save as an update
+    // of row 7, with the fields it did not touch taken from row 7 as the save
+    // answered it, whether or not the refetched list shows row 7.
+    interface KeyedRow { id: number; name: string; note: string }
+    const persisted: KeyedRow = { id: 7, name: 'a', note: 'server' }
+    const [rows, setRows] = createSignal<KeyedRow[]>([{ id: -1, name: 'a', note: '' }])
+    let release: () => void = () => undefined
+    const saveRow = vi.fn()
+      .mockImplementationOnce(() => new Promise<KeyedRow>((resolve) => {
+        release = () => {
+          if (refetched) {
+            setRows([persisted])
+          }
+          resolve(persisted)
+        }
+      }))
+      .mockResolvedValue({ ...persisted, name: 'b' })
+    await createRoot(async (dispose) => {
+      try {
+        const edit = createInlineGridEdit<KeyedRow>({
+          rows,
+          fieldFor: () => ({ key: 'name', type: 'text' }) as never,
+          isInlineEditable: () => true,
+          seedDraft: (row) => ({ name: row.name, note: row.note }),
+          saveRow,
+          isNewRow: (row) => row.id < 0,
+          invalidFields: () => [],
+        })
+        edit.beginEdit(-1, 'name')
+        const flushing = edit.flushRow(-1)
+        edit.setDraftField(-1, 'name', 'b') // edited while the create is out
+        release()
+        await flushing
+        await Promise.resolve()
+
+        expect(saveRow).toHaveBeenCalledTimes(2)
+        expect(saveRow).toHaveBeenLastCalledWith({ name: 'b', note: 'server' }, { id: 7, name: 'a', note: 'server' })
+        expect(edit.drafts[-1]).toBeUndefined()
+        // The editor still open on the temp row follows it to the persisted row.
+        expect(edit.isEditing(7, 'name')).toBe(true)
+      } finally {
+        dispose()
+      }
+    })
+  })
+
+  it('keeps an editor the user opened on the persisted row before a resumed save settles', async () => {
+    // A new row (temp id -1) persists as id 7, and the host shows row 7 before
+    // the save resolves (the work log publishes it, then refreshes its totals).
+    // An editor the user opens on row 7 meanwhile must not be replaced by the
+    // resume column's editor.
+    interface KeyedRow { id: number; name: string; note: string }
+    const [rows, setRows] = createSignal<KeyedRow[]>([{ id: -1, name: 'a', note: '' }])
+    let release: () => void = () => undefined
+    const saveRow = vi.fn(() => new Promise<KeyedRow>((resolve) => { release = () => resolve({ id: 7, name: 'a', note: '' }) }))
+    const focusCell = vi.fn()
+    await createRoot(async (dispose) => {
+      try {
+        const edit = createInlineGridEdit<KeyedRow>({
+          rows,
+          fieldFor: () => ({ key: 'name', type: 'text' }) as never,
+          isInlineEditable: () => true,
+          seedDraft: (row) => ({ name: row.name, note: row.note }),
+          saveRow,
+          isNewRow: (row) => row.id < 0,
+          invalidFields: () => [],
+          resumeColAfterCreate: 'name',
+        })
+        edit.setMoveHandle({ move: vi.fn(), focusActive: vi.fn(), focusCell })
+        edit.beginEdit(-1, 'name')
+        const flushing = edit.flushRow(-1, true) // an in-row Enter commit
+        setRows([{ id: 7, name: 'a', note: '' }]) // the host shows the persisted row
+        edit.beginEdit(7, 'note') // the user opens another editor on it
+        release()
+        await flushing
+
+        expect(edit.isEditing(7, 'note')).toBe(true)
+        expect(focusCell).not.toHaveBeenCalled()
+      } finally {
+        dispose()
+      }
     })
   })
 

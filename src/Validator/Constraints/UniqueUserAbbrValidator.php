@@ -64,7 +64,9 @@ class UniqueUserAbbrValidator extends ConstraintValidator
                 ->setParameter('id', $userId);
         }
 
-        $existingUser = $queryBuilder->getQuery()->getOneOrNullResult();
+        // users.abbr has no unique index: legacy duplicates can make several rows
+        // match, and getOneOrNullResult() would throw on them (a 500).
+        $existingUser = $queryBuilder->setMaxResults(1)->getQuery()->getOneOrNullResult();
 
         if (null !== $existingUser) {
             $this->context->buildViolation($constraint->message)

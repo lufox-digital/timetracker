@@ -65,6 +65,46 @@ function renderAdmin(path = '/admin') {
   })
 }
 
+// Lists one holiday (New Year, 2026-01-01). The first save — the day move — hangs
+// until the returned resolveMove() runs; the server has then moved the holiday,
+// so the refetch lists it under 2026-01-02 (or, with refetchFails, the list
+// request fails from then on). Later saves resolve as the renamed row.
+function mockHolidayMoveInFlight(refetchFails = false): () => void {
+  let holidays = [{ holiday: { id: 20260101, day: '2026-01-01', name: 'New Year' } }]
+  mockEndpoints()
+  const listed = getJson.getMockImplementation() as (path: string) => Promise<unknown>
+  getJson.mockImplementation((path: string) => (path === '/getAllHolidays' ? Promise.resolve(holidays) : listed(path)))
+  let resolveMove!: () => void
+  postJson
+    .mockImplementationOnce(() => new Promise((resolve) => {
+      resolveMove = () => {
+        // The server moved the holiday: the refetch lists it under its new day.
+        holidays = [{ holiday: { id: 20260102, day: '2026-01-02', name: 'New Year' } }]
+        if (refetchFails) {
+          getJson.mockImplementation((path: string) =>
+            (path === '/getAllHolidays' ? Promise.reject(new Error('list down')) : listed(path)))
+        }
+        resolve({ id: 20260102, day: '2026-01-02', name: 'New Year' })
+      }
+    }))
+    // Like SaveHolidayAction: an update naming a day no holiday is stored on any
+    // more answers 404, so only a save that follows the move succeeds.
+    .mockImplementation((_path: string, payload: { originalDay?: string }) => (payload.originalDay === '2026-01-01'
+      ? Promise.reject(new Error('No entry for id.'))
+      : Promise.resolve({ id: 20260102, day: '2026-01-02', name: 'NY2' })))
+
+  return () => resolveMove()
+}
+
+// Opens the inline editor on a grid cell, types the value and commits it with Enter.
+async function commitCellEdit(cell: HTMLElement, value: string) {
+  cell.focus()
+  fireEvent.keyDown(cell, { key: 'Enter' })
+  const editor = (await screen.findByRole('textbox')) as HTMLInputElement
+  fireEvent.input(editor, { target: { value } })
+  fireEvent.keyDown(editor, { key: 'Enter' })
+}
+
 // Renders the customer grid (customer 1 has team 2) with the given team
 // catalogue, then opens the inline chip-combobox editor on the "Backend" teams cell.
 async function openTeamsCombobox(teams: { id: number; name: string }[]) {
@@ -467,15 +507,31 @@ describe('Admin', () => {
     unmount()
   })
 
-  it('holidays are immutable: no Edit button, and delete posts the day (not id)', async () => {
+  it('holidays: the Edit dialog saves a renamed holiday as an update of its stored day (#1074)', async () => {
+    mockEndpoints()
+    postJson.mockResolvedValue({ id: 20260101, day: '2026-01-01', name: 'New Year!' })
+    const { getByRole, unmount } = renderAdmin('/admin/holidays')
+    await waitFor(() => expect(getByRole('gridcell', { name: 'New Year' })).toBeInTheDocument())
+
+    fireEvent.click(getByRole('button', { name: /^Edit: / }))
+    const dialog = await screen.findByRole('dialog')
+    // The day field offers the calendar picker (#572's DateField), not only typing.
+    expect(within(dialog).getByRole('button', { name: 'Open calendar' })).toBeInTheDocument()
+
+    fireEvent.input(within(dialog).getByRole('textbox', { name: /Name/ }), { target: { value: 'New Year!' } })
+    fireEvent.submit(dialog.querySelector('form') as HTMLFormElement)
+
+    await waitFor(() => expect(postJson).toHaveBeenCalledWith('/holiday/save', { day: '2026-01-01', name: 'New Year!', originalDay: '2026-01-01' }))
+
+    unmount()
+  })
+
+  it('holidays delete posts the day (not id)', async () => {
     mockEndpoints()
     postJson.mockResolvedValue({ success: true })
     vi.spyOn(window, 'confirm').mockReturnValue(true)
-    const { getByRole, queryByRole, unmount } = renderAdmin('/admin/holidays')
+    const { getByRole, unmount } = renderAdmin('/admin/holidays')
     await waitFor(() => expect(getByRole('gridcell', { name: 'New Year' })).toBeInTheDocument())
-
-    // editable:false → the per-row Edit button is hidden (delete still applies).
-    expect(queryByRole('button', { name: /^Edit\b/ })).not.toBeInTheDocument()
 
     // Delete keys on the day, not the synthetic numeric id.
     fireEvent.click(getByRole('button', { name: /^Delete: / }))
@@ -861,6 +917,98 @@ describe('Admin inline cell editing', () => {
     await waitFor(() =>
       expect(postJson).toHaveBeenLastCalledWith('/customer/save', expect.objectContaining({ name: 'A2' })),
     )
+
+    unmount()
+  })
+
+  it('holidays: a name committed while a day move is saving follows the moved row (#1074)', async () => {
+    const resolveMove = mockHolidayMoveInFlight()
+    const { getByRole, unmount } = renderAdmin('/admin/holidays')
+    await waitFor(() => expect(getByRole('gridcell', { name: 'New Year' })).toBeInTheDocument())
+
+    // Move the holiday to the next day → commit → the complete row auto-saves; the POST hangs.
+    const row = getByRole('gridcell', { name: 'New Year' }).closest('tr') as HTMLTableRowElement
+    await commitCellEdit(row.querySelector('td[data-col-key="day"]') as HTMLElement, '2026-01-02')
+    await waitFor(() => expect(postJson).toHaveBeenCalledTimes(1))
+    expect(postJson).toHaveBeenLastCalledWith('/holiday/save', { day: '2026-01-02', name: 'New Year', originalDay: '2026-01-01' })
+
+    // Rename the same row WHILE the move is still in flight.
+    await commitCellEdit(getByRole('gridcell', { name: 'New Year' }), 'NY2')
+
+    // The move lands: the rename re-saves as an update of the holiday's NEW day,
+    // not of the day it has just left (which would 404 and drop the rename).
+    resolveMove()
+    await waitFor(() => expect(postJson).toHaveBeenCalledTimes(2))
+    expect(postJson).toHaveBeenLastCalledWith('/holiday/save', { day: '2026-01-02', name: 'NY2', originalDay: '2026-01-02' })
+    await waitFor(() => expect(getByRole('gridcell', { name: 'NY2' })).toBeInTheDocument())
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+
+    unmount()
+  })
+
+  it('holidays: a name committed while a day move is saving follows the moved row out of the filter (#1074)', async () => {
+    const resolveMove = mockHolidayMoveInFlight()
+    const { getByRole, unmount } = renderAdmin('/admin/holidays')
+    await waitFor(() => expect(getByRole('gridcell', { name: 'New Year' })).toBeInTheDocument())
+
+    // The list is filtered by the holiday's day: once moved, the refetch no longer
+    // shows it, and the rename must still follow it to its new day.
+    fireEvent.input(getByRole('searchbox'), { target: { value: '2026-01-01' } })
+
+    const row = getByRole('gridcell', { name: 'New Year' }).closest('tr') as HTMLTableRowElement
+    await commitCellEdit(row.querySelector('td[data-col-key="day"]') as HTMLElement, '2026-01-02')
+    await waitFor(() => expect(postJson).toHaveBeenCalledTimes(1))
+
+    await commitCellEdit(getByRole('gridcell', { name: 'New Year' }), 'NY2')
+
+    resolveMove()
+    await waitFor(() => expect(postJson).toHaveBeenCalledTimes(2))
+    expect(postJson).toHaveBeenLastCalledWith('/holiday/save', { day: '2026-01-02', name: 'NY2', originalDay: '2026-01-02' })
+
+    unmount()
+  })
+
+  it('holidays: a name committed while a day move is saving follows the moved row when the refetch fails (#1074)', async () => {
+    const resolveMove = mockHolidayMoveInFlight(true)
+    const { getByRole, unmount } = renderAdmin('/admin/holidays')
+    await waitFor(() => expect(getByRole('gridcell', { name: 'New Year' })).toBeInTheDocument())
+
+    const row = getByRole('gridcell', { name: 'New Year' }).closest('tr') as HTMLTableRowElement
+    await commitCellEdit(row.querySelector('td[data-col-key="day"]') as HTMLElement, '2026-01-02')
+    await waitFor(() => expect(postJson).toHaveBeenCalledTimes(1))
+
+    await commitCellEdit(getByRole('gridcell', { name: 'New Year' }), 'NY2')
+
+    // The move lands but the list cannot be reloaded: the save's own answer names
+    // the holiday's new day, so the rename still updates it there.
+    resolveMove()
+    await waitFor(() => expect(postJson).toHaveBeenCalledTimes(2))
+    expect(postJson).toHaveBeenLastCalledWith('/holiday/save', { day: '2026-01-02', name: 'NY2', originalDay: '2026-01-02' })
+    await expect(postJson.mock.results[1]!.value).resolves.toEqual({ id: 20260102, day: '2026-01-02', name: 'NY2' })
+
+    unmount()
+  })
+
+  it('holidays: a moved holiday is listed under its new day when the refetch fails, and a later edit updates it there (#1074)', async () => {
+    const resolveMove = mockHolidayMoveInFlight(true)
+    const { getByRole, unmount } = renderAdmin('/admin/holidays')
+    await waitFor(() => expect(getByRole('gridcell', { name: 'New Year' })).toBeInTheDocument())
+
+    const row = getByRole('gridcell', { name: 'New Year' }).closest('tr') as HTMLTableRowElement
+    await commitCellEdit(row.querySelector('td[data-col-key="day"]') as HTMLElement, '2026-01-02')
+    await waitFor(() => expect(postJson).toHaveBeenCalledTimes(1))
+    resolveMove()
+
+    // The list cannot be reloaded, so the grid shows the save's answer: the row
+    // under its new id and day, not the stale row under the day it left.
+    await waitFor(() => expect(document.querySelector('td[data-row-id="20260102"][data-col-key="day"]')).not.toBeNull())
+    expect(document.querySelector('td[data-row-id="20260101"]')).toBeNull()
+
+    // A new edit on the moved row seeds its new day as the holiday it updates.
+    await commitCellEdit(getByRole('gridcell', { name: 'New Year' }), 'NY2')
+    await waitFor(() => expect(postJson).toHaveBeenCalledTimes(2))
+    expect(postJson).toHaveBeenLastCalledWith('/holiday/save', { day: '2026-01-02', name: 'NY2', originalDay: '2026-01-02' })
+    await expect(postJson.mock.results[1]!.value).resolves.toEqual({ id: 20260102, day: '2026-01-02', name: 'NY2' })
 
     unmount()
   })

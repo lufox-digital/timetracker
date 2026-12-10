@@ -134,8 +134,8 @@ public function list(EntityManagerInterface $em): JsonResponse
 - `App\Entity\Holiday` has a `DateTime` primary key the ORM can't manage
   (persist/hydrate blow up stringifying the identifier) — do ALL holiday read
   AND write via DBAL (`$connection->fetchAllAssociative`/`insert`/`delete`),
-  never the ORM; reference `GetHolidaysAction`. Holidays are create+delete only
-  (immutable). Validate dates with `#[Assert\Date]`, never `new DateTime()`
+  never the ORM; reference `GetHolidaysAction`. A save with `originalDay` updates the
+  holiday stored on that day (name and day, #1074); without it, it creates one. Validate dates with `#[Assert\Date]`, never `new DateTime()`
   (it rolls impossible dates over instead of throwing). The list exposes a
   synthetic `Ymd` int `id` for the grid; delete keys on `{ day }`
 - The production image self-migrates on container start
