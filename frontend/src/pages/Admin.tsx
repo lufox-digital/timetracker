@@ -64,7 +64,7 @@ export default function Admin() {
 
     return entities.find((entity) => entity.key === key)?.key ?? entities[0]!.key
   }
-  const active = () => entities.find((entity) => entity.key === activeKey()) ?? entities[0]!
+  const descriptorFor = (key: string) => entities.find((entity) => entity.key === key) ?? entities[0]!
 
   return (
     <section class="admin-page">
@@ -151,10 +151,13 @@ export default function Admin() {
 
       {/* keyed on the active entity so the shell remounts on switch — its sort,
           filter and any open edit form reset instead of bleeding across
-          entities (and binding an open form to the wrong save endpoint). */}
+          entities (and binding an open form to the wrong save endpoint). Each
+          mount gets the descriptor of the key it was made for: a save that
+          finishes after the switch (or the shell's save of an unsaved row on
+          unmount) must post to that entity, not the one shown now (#1116). */}
       <Switch fallback={
         <Show when={activeKey()} keyed>
-          <AdminCrudShell descriptor={active()} options={lookup} />
+          {(key) => <AdminCrudShell descriptor={descriptorFor(key)} options={lookup} />}
         </Show>
       }>
         <Match when={activeKey() === STATUS_KEY}>

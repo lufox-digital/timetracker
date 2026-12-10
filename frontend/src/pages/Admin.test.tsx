@@ -1281,6 +1281,29 @@ describe('Admin inline cell editing', () => {
     unmount()
   })
 
+  it('saves a refused row to its own entity when the grid is left for another one (#1116)', async () => {
+    mockEndpoints()
+    postJson
+      .mockRejectedValueOnce(new ApiError(422, 'refused')) // the auto-save fails, the row stays unsaved
+      .mockResolvedValue([1, 'A1', true, false, [2]])
+    const { getByRole, unmount } = renderAdmin()
+    await waitFor(() => expect(getByRole('gridcell', { name: 'ACME' })).toBeInTheDocument())
+
+    await commitCellEdit(getByRole('gridcell', { name: 'ACME' }), 'A1')
+    await waitFor(() => expect(postJson).toHaveBeenCalledTimes(1))
+
+    // Leaving the customers for the users saves the unsaved customer row. It
+    // must go to the customer endpoint: posted to the users' one, it would
+    // overwrite an unrelated user with the same id.
+    fireEvent.click(getByRole('button', { name: 'Users' }))
+    await waitFor(() => expect(getByRole('gridcell', { name: 'jdoe' })).toBeInTheDocument())
+    await waitFor(() => expect(postJson).toHaveBeenCalledTimes(2))
+    expect(postJson).toHaveBeenLastCalledWith('/customer/save', expect.objectContaining({ name: 'A1' }))
+    expect(postJson).not.toHaveBeenCalledWith('/user/save', expect.anything())
+
+    unmount()
+  })
+
   it('holidays: a name committed while a day move is saving follows the moved row (#1074)', async () => {
     const resolveMove = mockHolidayMoveInFlight()
     const { getByRole, unmount } = renderAdmin('/admin/holidays')
