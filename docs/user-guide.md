@@ -124,6 +124,8 @@ browser.
   activity are valid. While a row has unsaved edits, a **disk icon** appears
   to force-save it and a **reset icon** discards the changes (a never-saved
   new row is removed).
+- **Reloading or closing the tab** while a row has unsaved edits makes the
+  browser ask first whether to leave the page.
 - **Delete** a row with its trash icon — a confirmation dialog guards against
   accidents.
 

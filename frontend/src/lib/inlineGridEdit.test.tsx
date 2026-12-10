@@ -289,3 +289,55 @@ describe('createInlineGridEdit select post-commit move', () => {
     })
   })
 })
+
+describe('createInlineGridEdit leave-page guard (#1096)', () => {
+  // What the browser reads: a cancelled beforeunload makes it ask before leaving.
+  const unloadAsks = (): boolean => {
+    const event = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(event)
+
+    return event.defaultPrevented
+  }
+
+  it('asks only while a row has unsaved changes, and stops once the row is saved', async () => {
+    await withController({}, async (edit) => {
+      await Promise.resolve() // let the mount finish: the user edits a mounted grid
+      expect(unloadAsks()).toBe(false)
+      edit.beginEdit(1, 'name') // a seeded draft alone is no change
+      expect(unloadAsks()).toBe(false)
+      edit.setDraftField(1, 'name', 'b')
+      expect(unloadAsks()).toBe(true)
+      await edit.flushRow(1)
+      expect(unloadAsks()).toBe(false)
+    })
+  })
+
+  it('keeps asking after a failed save, and stops once the change is discarded', async () => {
+    await withController({ saveRow: () => Promise.reject(new Error('boom')) }, async (edit) => {
+      edit.beginEdit(1, 'name')
+      edit.setDraftField(1, 'name', 'b')
+      await edit.flushRow(1)
+      expect(unloadAsks()).toBe(true)
+      edit.resetRow(1)
+      expect(unloadAsks()).toBe(false)
+    })
+  })
+
+  it('stops asking when the grid unmounts with a row still unsaved', () => {
+    const { edit, dispose } = createRoot((dispose) => ({
+      edit: createInlineGridEdit<Row>({
+        rows: () => [{ id: 1, name: 'a' }],
+        fieldFor: () => ({ key: 'name', type: 'text' }) as never,
+        isInlineEditable: () => true,
+        seedDraft: (row) => ({ name: row.name }),
+        saveRow: () => Promise.resolve(),
+      }),
+      dispose,
+    }))
+    edit.beginEdit(1, 'name')
+    edit.setDraftField(1, 'name', 'b')
+    expect(unloadAsks()).toBe(true)
+    dispose()
+    expect(unloadAsks()).toBe(false)
+  })
+})

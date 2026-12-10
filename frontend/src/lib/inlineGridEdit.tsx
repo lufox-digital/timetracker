@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  */
 
-import { createMemo, createSignal, createUniqueId, For, Match, onCleanup, onMount, Show, Switch, type Accessor } from 'solid-js'
+import { createEffect, createMemo, createSignal, createUniqueId, For, Match, onCleanup, onMount, Show, Switch, type Accessor } from 'solid-js'
 import { createStore, produce } from 'solid-js/store'
 
 import type { FieldDef, FormValues, OptionLookup } from '../admin/types'
@@ -496,6 +496,30 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
     return draft !== undefined
       && (config.invalidFields === undefined || config.invalidFields(draft, row).length === 0)
   }
+
+  // A row holding edits nothing has saved yet: the unmount save and the
+  // leave-page guard below both go by this.
+  const rowUnsaved = (id: number, row: R): boolean => rowDirty(id) || isNewAndComplete(id, row)
+  const hasUnsavedRows = createMemo(() => Object.keys(drafts).some((key) => {
+    const row = rowById(Number(key))
+
+    return row !== undefined && rowUnsaved(Number(key), row)
+  }))
+
+  // A reload or a closed tab would drop an unsaved row without a word (#1096):
+  // while one exists, the browser asks before the page goes. Only the browser's
+  // own prompt is possible here (it ignores any text of ours), and no save is
+  // tried, as the page may be gone before a request completes.
+  createEffect(() => {
+    if (!hasUnsavedRows()) {
+      return
+    }
+    const askBeforeLeaving = (event: BeforeUnloadEvent): void => {
+      event.preventDefault()
+    }
+    window.addEventListener('beforeunload', askBeforeLeaving)
+    onCleanup(() => window.removeEventListener('beforeunload', askBeforeLeaving))
+  })
 
   // Drop a row's draft + field-hints + original-row snapshot — the teardown
   // shared by save-success, modal take-over, reset, and the clean-up of an
@@ -1138,7 +1162,7 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
     for (const key of Object.keys(drafts)) {
       const id = Number(key)
       const row = rowById(id)
-      if (row !== undefined && !savingRows[id] && (rowDirty(id) || isNewAndComplete(id, row))) {
+      if (row !== undefined && !savingRows[id] && rowUnsaved(id, row)) {
         // Best-effort flush on unmount; the component is gone, so swallow a
         // failure (nowhere to surface it) rather than leak an unhandled rejection.
         void config.saveRow({ ...drafts[id]! }, row).catch(() => { /* discarded */ })

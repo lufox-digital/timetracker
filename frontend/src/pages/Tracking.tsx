@@ -1503,6 +1503,15 @@ export default function Tracking() {
   }
 
   const exportHref = (): string => `/export/${days()}`
+  // The export answers with a file and the page stays. As a download it is no
+  // leaving either, so an unsaved row does not raise the browser's leave-page
+  // prompt for it (#1096); a plain navigation would.
+  function downloadExport(): void {
+    const link = document.createElement('a')
+    link.href = exportHref()
+    link.download = ''
+    link.click()
+  }
 
   // Reload the worklog entries and the header totals (the Alt+R shortcut and the
   // toolbar refresh button share this). The reference/option lookups carry a long
@@ -1541,7 +1550,7 @@ export default function Tracking() {
         break
       case 'x':
         event.preventDefault()
-        window.location.assign(exportHref())
+        downloadExport()
         break
       case 'i':
         event.preventDefault()
@@ -1569,7 +1578,7 @@ export default function Tracking() {
     { id: 'wl-prolong', group: wl, label: () => m.help_sc_prolong(), shortcut: 'Alt+P', run: () => void prolongLast() },
     { id: 'wl-info', group: wl, label: () => m.help_sc_info(), shortcut: 'Alt+I', run: () => void showInfo() },
     { id: 'wl-refresh', group: wl, label: () => m.help_sc_refresh(), shortcut: 'Alt+R', run: () => refreshEntries() },
-    { id: 'wl-export', group: wl, label: () => m.help_sc_export(), shortcut: 'Alt+X', run: () => window.location.assign(exportHref()) },
+    { id: 'wl-export', group: wl, label: () => m.help_sc_export(), shortcut: 'Alt+X', run: downloadExport },
     ...(canBulkEnter() ? [{ id: 'wl-bulk', group: wl, label: () => m.cmd_bulk(), run: () => setBulkOpen(true) }] : []),
     { id: 'wl-days-today', group: wl, label: () => m.cmd_days_today(), run: () => applyDays(1) },
     { id: 'wl-days-week', group: wl, label: () => m.cmd_days_week(), run: () => applyDays(7) },
@@ -2168,7 +2177,7 @@ export default function Tracking() {
           </button>
           {/* Continue / Prolong / Info moved to per-row action icons; Alt+C/P/I
               still act on the keyboard-cursor row via the global shortcut handler. */}
-          <a class="action-button worklog-tool" href={exportHref()} aria-keyshortcuts="Alt+X" title={m.tracking_export()}>
+          <a class="action-button worklog-tool" href={exportHref()} download="" aria-keyshortcuts="Alt+X" title={m.tracking_export()}>
             <DownloadIcon />
             <span class="worklog-view-text">{m.tracking_export()}</span>
           </a>
