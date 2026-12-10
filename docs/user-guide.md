@@ -488,11 +488,12 @@ projects:
   If Jira refuses your token when you save an entry, the entry is still saved
   and the Worklog shows a notice with a link to authorize TimeTracker in that
   Jira. Either way you approve on the Jira *authorize* page, Jira sends you
-  back to TimeTracker, the token is stored (encrypted), and your most recent
-  entries are synced. On Jira Server/Data Center your previous token stays in
-  place until you approve; denying the request in Jira leaves it as it is, and
-  denying without a token stored switches the sync to that ticket system off
-  until you connect. On Jira Cloud, a token refresh that Atlassian rejects
+  back to TimeTracker, the token is stored (encrypted), and your oldest entry
+  from the last 30 days that is not yet in Jira, or was changed since it was
+  sent, is transferred. The others are sent when you next save them. On Jira
+  Server/Data Center your previous token stays in place until you approve;
+  denying the request in Jira leaves it as it is, and denying without a token
+  stored switches the sync to that ticket system off until you connect. On Jira Cloud, a token refresh that Atlassian rejects
   (HTTP 400, 401 or 403) removes the stored tokens; reconnect from the
   settings then.
 - **Ticket links:** ticket numbers in the Worklog link straight into the

@@ -15,6 +15,7 @@ use App\Entity\TicketSystem;
 use App\Entity\User;
 use App\Entity\UserTicketsystem;
 use App\Exception\Integration\Jira\JiraApiException;
+use App\Repository\EntryRepository;
 use App\Service\Integration\Jira\JiraOAuthApiService;
 use App\Service\Security\TokenEncryptionService;
 use DateTime;
@@ -583,6 +584,66 @@ final class JiraOAuthApiServiceTest extends TestCase
         $this->managerRegistry->method('getRepository')->willReturn($repository);
 
         return new Entry()->setTicket('TEST-1')->setWorklogId(77);
+    }
+
+    // ==================== Pending entry push tests ====================
+
+    public function testPushingOnePendingEntrySkipsAnEntryJiraCannotBookAndLeavesTheRestAlone(): void
+    {
+        // After an authorization the callback pushes one pending entry, oldest first. An
+        // entry Jira cannot book (its ticket does not exist there) must not use up that
+        // push, or it would block every reconnect for the 30 days of the sync window.
+        $missing = $this->pendingEntry(1, 'GONE-1');
+        $booked = $this->pendingEntry(2, 'TEST-2');
+        $untouched = $this->pendingEntry(3, 'TEST-3');
+
+        $entryRepository = self::createStub(EntryRepository::class);
+        $entryRepository->method('findByUserAndTicketSystemToSync')->willReturn([$missing, $booked, $untouched]);
+        $userTicketSystemRepository = self::createStub(EntityRepository::class);
+        $userTicketSystemRepository->method('findOneBy')->willReturn(null);
+        $this->managerRegistry->method('getRepository')->willReturnCallback(
+            static fn (string $class): EntityRepository => Entry::class === $class ? $entryRepository : $userTicketSystemRepository,
+        );
+        $this->managerRegistry->method('getManager')->willReturn($this->entityManager);
+        $this->ticketSystem->method('getBookTime')->willReturn(true);
+
+        $requests = [];
+        $client = self::createStub(Client::class);
+        $client->method('request')->willReturnCallback(static function (string $method, string $url) use (&$requests): ResponseInterface {
+            $requests[] = $method . ' ' . $url;
+            if ('issue/GONE-1' === $url) {
+                throw new ClientException('Not found', new Request($method, $url), new Response(404));
+            }
+
+            if ('POST' === $method) {
+                return new Response(201, [], (string) json_encode((object) ['id' => '555']));
+            }
+
+            return new Response(200, [], (string) json_encode((object) ['key' => 'TEST']));
+        });
+        $service = $this->createServiceWithClient($client);
+
+        $service->updateEntriesJiraWorkLogsLimited(10, 1);
+
+        self::assertNull($missing->getWorklogId());
+        self::assertFalse($missing->getSyncedToTicketsystem());
+        self::assertSame(555, $booked->getWorklogId());
+        self::assertTrue($booked->getSyncedToTicketsystem());
+        self::assertNull($untouched->getWorklogId());
+        self::assertFalse($untouched->getSyncedToTicketsystem());
+        self::assertSame(['GET issue/GONE-1', 'GET issue/TEST-2', 'POST issue/TEST-2/worklog'], $requests);
+    }
+
+    private function pendingEntry(int $id, string $ticket): Entry
+    {
+        return new Entry()
+            ->setId($id)
+            ->setTicket($ticket)
+            ->setDay('2026-12-01')
+            ->setStart('09:00')
+            ->setEnd('10:00')
+            ->setDuration(60)
+            ->setDescription('work');
     }
 
     // ==================== Create ticket tests ====================

@@ -350,10 +350,16 @@ class JiraOAuthApiService
     }
 
     /**
-     * Updates Jira work log entries to a set number of user entries and the set ticket system
-     * (entries ordered by date, time desc).
+     * Pushes up to $entryLimit of the user's pending entries on the set ticket system
+     * as Jira work logs, oldest first. Pending: not yet synced, or edited since
+     * the last push, with a duration, on the last 30 days up to today
+     * (EntryRepository::findByUserAndTicketSystemToSync()).
+     *
+     * With $syncLimit set, the push stops once that many entries got a worklog.
+     * An entry Jira does not book (its ticket does not exist there, or the request
+     * fails) does not count, so the next candidate is tried instead.
      */
-    public function updateEntriesJiraWorkLogsLimited(?int $entryLimit = null): void
+    public function updateEntriesJiraWorkLogsLimited(?int $entryLimit = null, ?int $syncLimit = null): void
     {
         if (!$this->checkUserTicketSystem()) {
             return;
@@ -364,6 +370,7 @@ class JiraOAuthApiService
         assert($objectRepository instanceof EntryRepository);
         $entries = $objectRepository->findByUserAndTicketSystemToSync((int) $this->user->getId(), (int) $this->ticketSystem->getId(), $entryLimit ?? 50);
 
+        $synced = 0;
         foreach ($entries as $entry) {
             try {
                 $this->updateEntryJiraWorkLog($entry);
@@ -373,6 +380,14 @@ class JiraOAuthApiService
                 // the batch; the finally still flushes the others.
             } finally {
                 $objectManager->flush();
+            }
+
+            if ($entry->getSyncedToTicketsystem() && null !== $entry->getWorklogId()) {
+                ++$synced;
+            }
+
+            if (null !== $syncLimit && $synced >= $syncLimit) {
+                return;
             }
         }
     }

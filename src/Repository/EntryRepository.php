@@ -65,6 +65,15 @@ class EntryRepository extends ServiceEntityRepository
 
     private const string FIELD_PLACEHOLDER = '{field}';
 
+    /**
+     * Days back from today that findByUserAndTicketSystemToSync() pushes (#1097).
+     * Older entries are left alone: their tickets may be closed by now, and a
+     * worklog on a years-old ticket surprises its readers. The bound also keeps
+     * an entry that Jira keeps rejecting from blocking the oldest-first queue
+     * for longer than this window.
+     */
+    private const int SYNC_WINDOW_DAYS = 30;
+
     public function __construct(
         ManagerRegistry $registry,
         private readonly TimeCalculationService $timeCalculationService,
@@ -1255,12 +1264,18 @@ class EntryRepository extends ServiceEntityRepository
     }
 
     /**
-     * Finds entries by user and ticket system for synchronization.
+     * Finds the user's entries on the ticket system that still need a worklog
+     * push, oldest first (#1097). Pending means the sync flag is false or NULL:
+     * an entry edited after its push keeps its worklog id while the flag is
+     * reset, so the worklog id alone does not mark an entry as synced. Only
+     * entries with a duration on the last SYNC_WINDOW_DAYS days up to today
+     * count.
      *
      * @return list<Entry>
      */
     public function findByUserAndTicketSystemToSync(int $userId, int $ticketSystemId, int $limit = 50): array
     {
+        $today = $this->clock->today();
         $queryBuilder = $this->createQueryBuilder('e')
             ->leftJoin('e.user', 'u')
             ->leftJoin('e.customer', 'c')
@@ -1274,12 +1289,19 @@ class EntryRepository extends ServiceEntityRepository
             ->andWhere('e.internalJiraTicketOriginalKey IS NULL OR e.internalJiraTicketOriginalKey = :emptyString')
             // ADR-025 §7: agent walltime is never booked as a worklog.
             ->andWhere('e.source = :humanSource')
+            ->andWhere('e.syncedToTicketsystem = false OR e.syncedToTicketsystem IS NULL')
+            ->andWhere('e.duration > 0')
+            ->andWhere('e.day >= :syncFromDay')
+            ->andWhere('e.day <= :syncToDay')
             ->setParameter('userId', $userId)
             ->setParameter('ticketSystemId', $ticketSystemId)
             ->setParameter('emptyString', '')
             ->setParameter('humanSource', EntrySource::HUMAN->value)
-            ->orderBy('e.day', 'DESC')
-            ->addOrderBy('e.start', 'DESC')
+            ->setParameter('syncFromDay', $today->modify(sprintf('-%d days', self::SYNC_WINDOW_DAYS))->format('Y-m-d'))
+            ->setParameter('syncToDay', $today->format('Y-m-d'))
+            ->orderBy('e.day', 'ASC')
+            ->addOrderBy('e.start', 'ASC')
+            ->addOrderBy('e.id', 'ASC')
             ->setMaxResults($limit);
         $this->excludeSeparateInternalJiraTickets($queryBuilder, $ticketSystemId);
         $result = $queryBuilder->getQuery()->getResult();
