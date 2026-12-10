@@ -2652,3 +2652,25 @@ describe('Tracking (Worklog grid)', () => {
     unmount()
   })
 })
+
+// #1073: /getTicketSystems is ROLE_ADMIN. A developer's work log must not
+// request it: a remembered session gets a 302 to /login for it, which raises
+// the re-login overlay over the page.
+describe('Tracking for a non-admin (#1073)', () => {
+  const adminRoles = window.APP_CONFIG!.roles
+
+  afterEach(() => {
+    window.APP_CONFIG!.roles = adminRoles
+  })
+
+  it('loads the work log without requesting the ROLE_ADMIN ticket systems', async () => {
+    window.APP_CONFIG!.roles = ['ROLE_USER']
+    mockApi()
+    const { getByRole, unmount } = renderTracking()
+
+    await waitFor(() => expect(getByRole('gridcell', { name: 'Work' })).toBeInTheDocument())
+    expect(getJson.mock.calls.map((call) => call[0])).not.toContain('/getTicketSystems')
+
+    unmount()
+  })
+})

@@ -157,6 +157,10 @@ export const activitiesQuery = optionSourceQuery('activities', '/getActivities',
 // The work-log grid serves every user, so it uses the open /getCustomers
 // (user-scoped) rather than the ROLE_ADMIN /getAllCustomers.
 export const trackingCustomersQuery = optionSourceQuery('tracking-customers', '/getCustomers', 'customer')
+// The users a non-admin may filter by: the open /getUsers answers a developer
+// with only themselves and other users with everyone (GetUsersAction). Its own
+// cache key keeps it apart from the ROLE_ADMIN /getAllUsers source (#1073).
+export const visibleUsersQuery = optionSourceQuery('visible-users', '/getUsers', 'user', 'username')
 
 // ── Time-tracking work-log entries (the /ui/tracking grid) ───────────────────
 // GET /getData/days/{days} returns row-wrapped entries; the grid
@@ -386,7 +390,7 @@ export function trackingProjectsQuery() {
 }
 
 // Ticket systems with their URL pattern (a "%s" placeholder), for linking a
-// ticket to its system. Open to all users (/getTicketSystems).
+// ticket to its system. /getTicketSystems is ROLE_ADMIN, so only admins load it.
 export interface TrackingTicketSystem {
   id: number
   ticketUrl: string

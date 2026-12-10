@@ -247,7 +247,8 @@ The Evaluation page analyses booked time. The filter bar offers:
 
 - **Quick date ranges** (Today, Yesterday, This/Last week, This/Last month,
   This/Last year, Last 7/30 days, Last 12 months) plus free **From/To** dates,
-- **Customer, Project, Team, User, Activity** dropdowns,
+- **Customer, Project, User, Activity** dropdowns, plus **Team** for PL and
+  ADMIN users (the team list is not open to other users),
 - **Ticket** and **Description** text filters.
 
 At least one criterion besides the date range (customer, project, team, user,

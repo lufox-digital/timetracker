@@ -174,3 +174,35 @@ describe('WorklogImportSection', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Preview' })).toBeEnabled())
   })
 })
+
+// #1073: /getTicketSystems is ROLE_ADMIN. A non-admin picks from the Jira
+// systems listed by the open /api/v2/jira/connections instead.
+describe('WorklogImportSection for a non-admin (#1073)', () => {
+  const adminRoles = window.APP_CONFIG!.roles
+
+  afterEach(() => {
+    window.APP_CONFIG!.roles = adminRoles
+  })
+
+  it('offers the Jira systems from /api/v2/jira/connections and never requests /getTicketSystems', async () => {
+    window.APP_CONFIG!.roles = ['ROLE_USER']
+    getJson.mockImplementation((path: string) => {
+      if (path === '/getTicketSystems') return Promise.reject(new Error('403 Forbidden'))
+      if (path === '/api/v2/jira/connections') {
+        return Promise.resolve({ connections: [{ ticket_system_id: 1, ticket_system_name: 'Jira Cloud', connected: true, connect_url: '/jira/connect/1' }] })
+      }
+      if (path === '/getActivities') return Promise.resolve([{ activity: { id: 2, name: 'Development' } }])
+
+      return Promise.resolve([])
+    })
+    createSyncRun.mockResolvedValue(makeRun({ counters: { would_create: 1 } }))
+    renderWithProviders(() => <WorklogImportSection />)
+
+    await pickOption('Ticket system', 'Jira Cloud')
+    await pickOption('Default activity', 'Development')
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+
+    await waitFor(() => expect(createSyncRun).toHaveBeenCalledWith(expect.objectContaining({ ticket_system_id: 1, dry_run: true })))
+    expect(getJson.mock.calls.map((call) => call[0])).not.toContain('/getTicketSystems')
+  })
+})

@@ -7,9 +7,10 @@ import { useQuery, useQueryClient } from '@tanstack/solid-query'
 import { createSignal, Show, type JSX } from 'solid-js'
 
 import { apiErrorMessage } from '../api/client'
-import { activitiesQuery, refreshEntriesAndWorktime, ticketSystemsQuery } from '../api/queries'
+import { jiraConnectionsQuery } from '../api/jiraConnections'
+import { activitiesQuery, refreshEntriesAndWorktime, ticketSystemsQuery, type NamedOption } from '../api/queries'
 import { createSyncRun, worklogSyncKeys, type CreateRunPayload, type SyncRun } from '../api/worklogSync'
-import { appConfig } from '../config'
+import { appConfig, hasRole } from '../config'
 import { isoDate } from '../lib/format'
 import { LabeledDateField } from './DateField'
 import { HelpPopover } from './HelpPopover'
@@ -35,7 +36,14 @@ function firstOfMonth(): string {
  */
 export function WorklogImportSection(): JSX.Element {
   const queryClient = useQueryClient()
-  const ticketSystems = useQuery(ticketSystemsQuery)
+  // /getTicketSystems is ROLE_ADMIN. A non-admin picks from the Jira systems the
+  // open /api/v2/jira/connections lists, the same ones Jira connect offers (#1073).
+  const isAdmin = hasRole('ROLE_ADMIN')
+  const adminTicketSystems = useQuery(() => ({ ...ticketSystemsQuery(), enabled: isAdmin }))
+  const jiraConnections = useQuery(() => ({ ...jiraConnectionsQuery(), enabled: !isAdmin }))
+  const ticketSystemOptions = (): NamedOption[] | undefined => isAdmin
+    ? adminTicketSystems.data
+    : jiraConnections.data?.connections.map((connection) => ({ id: connection.ticket_system_id, label: connection.ticket_system_name }))
   const activities = useQuery(activitiesQuery)
 
   const [ticketSystemId, setTicketSystemId] = createSignal(0)
@@ -104,7 +112,7 @@ export function WorklogImportSection(): JSX.Element {
             label={m.worklogsync_ticket_system()}
             value={ticketSystemId()}
             onChange={(value) => setTicketSystemId(typeof value === 'number' ? value : (value[0] ?? 0))}
-            options={ticketSystems.data}
+            options={ticketSystemOptions()}
             allLabel="—"
             disabled={busy()}
           />
