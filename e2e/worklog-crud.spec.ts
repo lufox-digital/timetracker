@@ -6,7 +6,7 @@
 import { test, expect } from '@playwright/test';
 import { loginIsolated } from './helpers/auth';
 import { goToWorklogPage } from './helpers/navigation';
-import { cleanupWorklogEntries, createWorklogEntry, openTextEditor, rowByStamp, clickRowAction } from './helpers/worklog';
+import { cleanupWorklogEntries, createWorklogEntry, openTextEditor, pickFirstOption, pickOptionByText, rowByStamp, clickRowAction, SEEDED_BOOKABLE_CUSTOMER } from './helpers/worklog';
 
 /**
  * End-to-end coverage of the SolidJS Worklog CRUD journey (create / edit / save /
@@ -144,5 +144,67 @@ test.describe('Worklog CRUD', () => {
     await expect(cell.locator('.relation-text')).toHaveCount(1);
     await expect(cell.locator('.relation-text')).toHaveText(original);
     expect(saveFired).toBe(false);
+  });
+
+  test('an edit made during a create lands on the created entry once, also when the created row is opened before the refetch (#1117)', async ({ page }) => {
+    // The worklog lists a created row as soon as its create answers, before the
+    // refetch after it is done. An edit made to the new row while the create was
+    // out must update that entry, never post the new row a second time.
+    const stamp = `e2e-${Date.now()}`;
+    await page.getByRole('button', { name: /Add entry|Eintrag hinzufügen/i }).click();
+    const fresh = page.locator('tr.tracking-row.is-new').first();
+    await expect(fresh).toBeVisible();
+    await page.keyboard.press('Escape');
+    for (const [colKey, value] of [['start', '00:00'], ['end', '00:15'], ['description', stamp]] as const) {
+      const editor = await openTextEditor(page, fresh, colKey);
+      await editor.fill(value);
+      await page.keyboard.press('Enter');
+    }
+
+    const creates: unknown[] = [];
+    const updates: unknown[] = [];
+    page.on('request', (request) => {
+      if (isSave(request)) {
+        const body = request.postDataJSON() as { id?: number };
+        (Number(body.id ?? 0) > 0 ? updates : creates).push(body);
+      }
+    });
+    let releaseCreate: () => void = () => undefined;
+    const createHeld = new Promise<void>((resolve) => { releaseCreate = resolve; });
+    await page.route('**/tracking/save', async (route) => { await createHeld; await route.continue(); }, { times: 1 });
+    let releaseRefetch: () => void = () => undefined;
+    const refetchHeld = new Promise<void>((resolve) => { releaseRefetch = resolve; });
+
+    // The last relation completes the row and starts the create, held open here.
+    await pickOptionByText(page, fresh, 'customer', SEEDED_BOOKABLE_CUSTOMER);
+    await pickFirstOption(page, fresh, 'project');
+    await pickFirstOption(page, fresh, 'activity');
+    await expect.poll(() => creates.length).toBe(1);
+    const description = await openTextEditor(page, fresh, 'description');
+    await description.fill(`${stamp}-edited`);
+    await page.keyboard.press('Enter');
+
+    // The create answers; the refetch it starts is held, and the user opens a
+    // cell of the created row the list already shows.
+    await page.route(/\/getData\/days\//, async (route) => { await refetchHeld; await route.continue(); }, { times: 1 });
+    releaseCreate();
+    const created = page.locator('tr.tracking-row:not(.is-new)').filter({ hasText: stamp });
+    await expect(created).toHaveCount(1, { timeout: 15000 });
+    const start = await openTextEditor(page, created, 'start');
+    await start.fill('00:05');
+    await page.keyboard.press('Tab'); // takes the new start, keeps the row open, saves nothing yet
+    await expect(created.locator('td[data-col-key="end"][data-inline-editing] input.inline-editor')).toBeFocused();
+    releaseRefetch();
+    await page.waitForLoadState('networkidle');
+    await page.keyboard.press('Escape');
+    await page.waitForLoadState('networkidle');
+
+    expect(creates).toHaveLength(1);
+    expect(updates.at(-1)).toMatchObject({ start: '00:05', description: `${stamp}-edited` });
+    await page.reload();
+    const rows = page.locator('tr.tracking-row').filter({ hasText: stamp });
+    await expect(rows).toHaveCount(1, { timeout: 15000 });
+    await expect(rows.locator('td[data-col-key="start"]')).toHaveText('00:05');
+    await expect(rows.locator('td[data-col-key="description"]')).toHaveText(`${stamp}-edited`);
   });
 });
