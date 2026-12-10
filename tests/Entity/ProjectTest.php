@@ -14,6 +14,7 @@ use App\Entity\Project;
 use App\Entity\TicketSystem;
 use App\Entity\User;
 use App\Enum\BillingType;
+use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -573,6 +574,17 @@ final class ProjectTest extends TestCase
         $project->setInternalJiraTicketSystem(null);
 
         self::assertNull($project->getInternalJiraTicketSystem());
+    }
+
+    public function testSetInternalJiraTicketSystemRefusesANonNumericId(): void
+    {
+        $project = new Project();
+
+        // The column holds a ticket system id; a name would have been refused
+        // by the INT column and must not be stored as 0 ("none") instead.
+        $this->expectException(InvalidArgumentException::class);
+
+        $project->setInternalJiraTicketSystem('internal-jira');
     }
 
     // ==================== hasInternalJiraProjectKey tests ====================
