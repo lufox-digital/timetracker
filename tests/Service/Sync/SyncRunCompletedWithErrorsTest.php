@@ -28,6 +28,7 @@ use App\Service\Sync\ImportWorklogsService;
 use App\Service\Sync\SyncWorklogsService;
 use DateTime;
 use DateTimeImmutable;
+use DateTimeZone;
 use GuzzleHttp\Exception\RequestException;
 use GuzzleHttp\Psr7\Request;
 use GuzzleHttp\Psr7\Response;
@@ -289,10 +290,10 @@ final class SyncRunCompletedWithErrorsTest extends AbstractWebTestCase
 
     public function testASecondImportRunDoesNotCreateAgainWhatTheFirstRunImported(): void
     {
-        $start = new DateTimeImmutable(self::DAY . ' 09:00:00')->getTimestamp();
+        $start = new DateTimeImmutable(self::DAY . ' 09:00:00', new DateTimeZone('UTC'))->getTimestamp();
         $this->publish('TIM-1', 501, $start, 60, 'imported');
         // Crosses midnight: the import refuses it as an item error.
-        $this->publish('TIM-1', 502, new DateTimeImmutable(self::DAY . ' 23:30:00')->getTimestamp(), 120, 'late');
+        $this->publish('TIM-1', 502, new DateTimeImmutable(self::DAY . ' 23:30:00', new DateTimeZone('UTC'))->getTimestamp(), 120, 'late');
 
         $first = $this->import();
 
@@ -311,7 +312,7 @@ final class SyncRunCompletedWithErrorsTest extends AbstractWebTestCase
 
     public function testTheStatusIsStoredAndReadBack(): void
     {
-        $this->publish('TIM-1', 502, new DateTimeImmutable(self::DAY . ' 23:30:00')->getTimestamp(), 120, 'late');
+        $this->publish('TIM-1', 502, new DateTimeImmutable(self::DAY . ' 23:30:00', new DateTimeZone('UTC'))->getTimestamp(), 120, 'late');
 
         $runId = $this->import()->getId();
         $this->entityManager->clear();
@@ -361,7 +362,7 @@ final class SyncRunCompletedWithErrorsTest extends AbstractWebTestCase
         $developer = $this->developer;
         $ticketSystem = $this->ticketSystem;
 
-        return $service->import($developer, $ticketSystem, new DateTimeImmutable(self::DAY), new DateTimeImmutable(self::DAY), 1, ['developer']);
+        return $service->import($developer, $ticketSystem, new DateTimeImmutable(self::DAY, new DateTimeZone('UTC')), new DateTimeImmutable(self::DAY, new DateTimeZone('UTC')), 1, ['developer']);
     }
 
     /**
