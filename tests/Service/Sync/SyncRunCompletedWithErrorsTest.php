@@ -194,11 +194,18 @@ final class SyncRunCompletedWithErrorsTest extends AbstractWebTestCase
         yield 'the exception text' => [new JiraApiException(str_repeat('ä', 300), 403)];
     }
 
-    public function testAMissingAuthorizationStillFailsTheRunAndNamesWhereToConnect(): void
+    /**
+     * The run records only that Jira wants an authorization; the UI links the user to
+     * TimeTracker's connect page of the run's ticket system. The authorize URL itself
+     * is not stored: for Jira Cloud it is Atlassian's page with a signed OAuth state
+     * bound to the user, and every admin can read a run's items and reasons.
+     */
+    #[DataProvider('authorizeUrlProvider')]
+    public function testAMissingAuthorizationStillFailsTheRunAndStoresNoAuthorizeUrl(string $authorizeUrl): void
     {
         $this->createSyncEntry($this->developer, self::DAY);
         $this->entityManager->flush();
-        $this->everyWriteFails = new JiraApiUnauthorizedException('401 - Unauthorized. Please authorize: https://tt.example/jira/connect/1', 401, 'https://tt.example/jira/connect/1');
+        $this->everyWriteFails = new JiraApiUnauthorizedException('401 - Unauthorized. Please authorize: ' . $authorizeUrl, 401, $authorizeUrl);
 
         $run = $this->sync();
 
@@ -206,7 +213,17 @@ final class SyncRunCompletedWithErrorsTest extends AbstractWebTestCase
         $item = $run->getItems()->last();
         self::assertInstanceOf(SyncRunItem::class, $item);
         self::assertNull($item->getIssueKey());
-        self::assertSame(['authorize_url' => 'https://tt.example/jira/connect/1'], $item->getPayload());
+        self::assertSame(['jira_authorization_required' => true], $item->getPayload());
+        self::assertSame('Jira: 401 - Unauthorized.', $item->getReason());
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function authorizeUrlProvider(): iterable
+    {
+        yield 'Jira Server: TimeTracker\'s connect page' => ['https://tt.example/jira/connect/1'];
+        yield 'Jira Cloud: Atlassian\'s authorize page with a signed state' => ['https://auth.atlassian.com/authorize?audience=api.atlassian.com&client_id=abc&scope=read%3Ajira-work&redirect_uri=https%3A%2F%2Ftt.example%2Fjiraoauthcallback&state=c2lnbmVkLXN0YXRl&response_type=code&prompt=consent'];
     }
 
     /**

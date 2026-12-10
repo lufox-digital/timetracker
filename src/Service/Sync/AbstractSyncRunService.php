@@ -22,7 +22,7 @@ use Doctrine\ORM\EntityManagerInterface;
 use Psr\Clock\ClockInterface;
 use Throwable;
 
-use function substr;
+use function mb_substr;
 
 /**
  * Shared scaffold for worklog sync runs (ADR-023 §4): run lifecycle and item recording.
@@ -36,20 +36,35 @@ abstract class AbstractSyncRunService
     }
 
     /**
-     * What the user needs to act on a failed run beyond its message: where to connect
-     * Jira when the run stopped on a missing or rejected authorization (#1095).
-     *
-     * @return array{authorize_url: string}|null
+     * Whether the run stopped on a missing or rejected Jira authorization (#1095).
      */
-    private function failurePayload(Throwable $throwable): ?array
+    private function isJiraUnauthorized(Throwable $throwable): bool
     {
         for ($cause = $throwable; $cause instanceof Throwable; $cause = $cause->getPrevious()) {
-            if ($cause instanceof JiraApiUnauthorizedException && null !== $cause->getRedirectUrl() && '' !== $cause->getRedirectUrl()) {
-                return ['authorize_url' => $cause->getRedirectUrl()];
+            if ($cause instanceof JiraApiUnauthorizedException) {
+                return true;
             }
         }
 
-        return null;
+        return false;
+    }
+
+    /**
+     * The error item of a failed run. A run that stopped on the Jira authorization
+     * records only that fact; the UI links to the connect page of the run's ticket
+     * system. The exception's authorize URL is not stored, in the reason or the
+     * payload: for Jira Cloud it is Atlassian's page with an OAuth state signed for
+     * the user, and every admin can read a run's items.
+     */
+    private function addFailureItem(SyncRun $syncRun, Throwable $throwable): void
+    {
+        if ($this->isJiraUnauthorized($throwable)) {
+            $this->addItem($syncRun, SyncItemKind::ERROR, reason: 'Jira: 401 - Unauthorized.', payload: ['jira_authorization_required' => true]);
+
+            return;
+        }
+
+        $this->addItem($syncRun, SyncItemKind::ERROR, reason: mb_substr($throwable->getMessage(), 0, 255));
     }
 
     /**
@@ -76,7 +91,7 @@ abstract class AbstractSyncRunService
             // Only touch the (unit-of-work) collection while the manager is still usable —
             // a persist that violated a DB constraint closes the EM mid-run.
             if ($this->entityManager->isOpen()) {
-                $this->addItem($syncRun, SyncItemKind::ERROR, reason: substr($throwable->getMessage(), 0, 255), payload: $this->failurePayload($throwable));
+                $this->addFailureItem($syncRun, $throwable);
             }
         }
 

@@ -22,6 +22,8 @@ use RuntimeException;
 use Symfony\Component\Clock\MockClock;
 use Tests\Fixtures\ExposedSyncRunService;
 
+use function str_repeat;
+
 #[CoversClass(AbstractSyncRunService::class)]
 final class AbstractSyncRunServiceTest extends TestCase
 {
@@ -92,6 +94,21 @@ final class AbstractSyncRunServiceTest extends TestCase
         self::assertNotFalse($item);
         self::assertSame(SyncItemKind::ERROR, $item->getKind());
         self::assertSame('boom', $item->getReason());
+    }
+
+    public function testALongFailureIsCutAtACharacterBoundary(): void
+    {
+        $this->entityManager->method('isOpen')->willReturn(true);
+        $this->entityManager->expects(self::once())->method('flush');
+
+        $syncRun = $this->service->run(new SyncRun(), static function (): void {
+            throw new LogicException(str_repeat('ä', 300));
+        });
+
+        $item = $syncRun->getItems()->first();
+        self::assertNotFalse($item);
+        // The reason column holds 255 characters, not 255 bytes.
+        self::assertSame(str_repeat('ä', 255), $item->getReason());
     }
 
     public function testClosedEntityManagerSurfacesTheOriginalCause(): void
