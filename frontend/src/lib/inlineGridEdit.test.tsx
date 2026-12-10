@@ -232,3 +232,60 @@ describe('createInlineGridEdit flushRow', () => {
     })
   })
 })
+
+describe('createInlineGridEdit select post-commit move', () => {
+  // A select commits from a body-portalled popup, so its move to the next cell
+  // waits for the next frame. When the user has opened another editor before
+  // that frame, the late move must not take the focus out of it: refocusing the
+  // cell closed the new editor at once (the e2e flake on the activity cell).
+  function withSelectController(body: (edit: ReturnType<typeof createInlineGridEdit<Row>>, handle: { move: ReturnType<typeof vi.fn>; focusActive: ReturnType<typeof vi.fn>; focusCell: ReturnType<typeof vi.fn> }, runFrames: () => void) => void): void {
+    const frames: FrameRequestCallback[] = []
+    const raf = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+      frames.push(callback)
+
+      return frames.length
+    })
+    try {
+      createRoot((dispose) => {
+        const edit = createInlineGridEdit<Row>({
+          rows: () => [{ id: 1, name: 'a' }],
+          fieldFor: (colKey) => (colKey === 'kind' ? { key: 'kind', name: 'kind', type: 'select' } : { key: 'name', name: 'name', type: 'text' }) as never,
+          isInlineEditable: () => true,
+          seedDraft: (row) => ({ name: row.name, kind: 0 }),
+          saveRow: () => Promise.resolve(),
+        })
+        const handle = { move: vi.fn(), focusActive: vi.fn(), focusCell: vi.fn() }
+        edit.setMoveHandle(handle)
+        try {
+          body(edit, handle, () => { for (const frame of frames.splice(0)) frame(0) })
+        } finally {
+          dispose()
+        }
+      })
+    } finally {
+      raf.mockRestore()
+    }
+  }
+
+  it('runs the move on the next frame when nothing else opened', () => {
+    withSelectController((edit, handle, runFrames) => {
+      edit.beginEdit(1, 'kind')
+      edit.commitCell(2, 'stay')
+      expect(handle.focusActive).not.toHaveBeenCalled()
+      runFrames()
+      expect(handle.focusActive).toHaveBeenCalledTimes(1)
+    })
+  })
+
+  it('skips the move when the user opened another editor before the frame', () => {
+    withSelectController((edit, handle, runFrames) => {
+      edit.beginEdit(1, 'kind')
+      edit.commitCell(2, 'stay')
+      edit.beginEdit(1, 'name') // the user moved on within the same frame
+      runFrames()
+      expect(handle.focusActive).not.toHaveBeenCalled()
+      expect(handle.move).not.toHaveBeenCalled()
+      expect(edit.editCell()).toEqual({ rowId: 1, colKey: 'name' })
+    })
+  })
+})

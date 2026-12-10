@@ -809,7 +809,10 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
       requestAnimationFrame(() => {
         const alive = moveHandle !== null
         try {
-          if (alive) {
+          // An editor opened since the commit means the user has moved on within
+          // this frame; moving now would take the focus out of that editor and
+          // close it again.
+          if (alive && editCell() === null) {
             advance()
           }
         } finally {
