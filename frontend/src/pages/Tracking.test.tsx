@@ -1496,6 +1496,129 @@ describe('Tracking (Worklog grid)', () => {
     unmount()
   })
 
+  // #1076: a ticket whose prefix maps to a project fills in customer and project
+  // on commit. Tab out of that ticket then has to skip the two fields it just
+  // filled and open the first one still empty (the activity), in every layout.
+  // The #588/#771 walks above Tab out of an EMPTY ticket, which derives nothing,
+  // so the customer is rightly next there and none of them saw this case.
+  function mockMappedTicket(): void {
+    mockTracking({
+      entries: [{ entry: DEFAULT_ENTRY }],
+      customers: [{ customer: { id: 1, name: 'ACME' } }, { customer: { id: 7, name: 'Fischer' } }],
+      projects: [{ project: { id: 4, name: 'Site' } }, { project: { id: 9, name: 'Haus', customer: 7, jiraId: 'FH' } }],
+      activities: [{ activity: { id: 5, name: 'Dev' } }, { activity: { id: 6, name: 'QA' } }],
+    })
+    postJson.mockResolvedValue({})
+  }
+
+  // The field whose editor holds focus: a text editor and a select's search input
+  // both carry the field's label.
+  const focusedField = (): string | null | undefined => document.activeElement?.getAttribute('aria-label')
+
+  it.each([
+    ['flat view', 'flat', undefined],
+    ['grouped view ordered by time', 'grouped', 'time'],
+    ['grouped view ordered by customer', 'grouped', 'context'],
+  ])('Tab out of a ticket that fills customer and project opens the activity (%s, #1076)', async (_layout, view, sort) => {
+    localStorage.setItem('tt-worklog-view', view)
+    if (sort !== undefined) {
+      localStorage.setItem('tt-worklog-sort', sort)
+    }
+    mockMappedTicket()
+    const { getByTitle, container, unmount } = renderTracking()
+    await waitFor(() => expect(container.querySelector('tr.tracking-row')).not.toBeNull())
+
+    fireEvent.click(getByTitle(/Add entry/i))
+    const ticket = await waitFor(() => {
+      const el = container.querySelector<HTMLInputElement>('tr.tracking-row.is-new input.inline-editor')
+      if (el === null || focusedField() !== 'Ticket') throw new Error('ticket editor not focused')
+
+      return el
+    })
+    fireEvent.input(ticket, { target: { value: 'FH-1' } })
+    fireEvent.keyDown(ticket, { key: 'Tab' })
+
+    await waitFor(() => expect(focusedField()).toBe('Activity'))
+    const row = container.querySelector<HTMLElement>('tr.tracking-row.is-new')!
+    expect(row.textContent).toContain('Fischer')
+    expect(row.textContent).toContain('Haus')
+    expect(saveCalls()).toHaveLength(0)
+
+    unmount()
+  })
+
+  it('Tab out of a ticket that maps to nothing still opens the customer (#1076)', async () => {
+    mockMappedTicket()
+    const { getByTitle, container, unmount } = renderTracking()
+    await waitFor(() => expect(container.querySelector('tr.tracking-row')).not.toBeNull())
+
+    fireEvent.click(getByTitle(/Add entry/i))
+    const ticket = await waitFor(() => {
+      const el = container.querySelector<HTMLInputElement>('tr.tracking-row.is-new td[data-col-key="ticket"] input')
+      if (el === null) throw new Error('ticket editor not open')
+
+      return el
+    })
+    fireEvent.input(ticket, { target: { value: 'XY-1' } })
+    fireEvent.keyDown(ticket, { key: 'Tab' })
+
+    await waitFor(() => expect(focusedField()).toBe('Customer'))
+
+    unmount()
+  })
+
+  it('Tab out of a changed ticket on an existing entry skips the re-derived customer and project (#1076)', async () => {
+    mockMappedTicket()
+    const { getByRole, container, unmount } = renderTracking()
+    await waitFor(() => expect(getByRole('gridcell', { name: 'ABC-1' })).toBeInTheDocument())
+
+    const ticket = editCell(container, 'ticket')
+    fireEvent.input(ticket, { target: { value: 'FH-2' } })
+    fireEvent.keyDown(ticket, { key: 'Tab' })
+
+    await waitFor(() => expect(focusedField()).toBe('Activity'))
+    expect(container.querySelector('td[data-row-id="1"][data-col-key="customer"]')?.textContent).toContain('Fischer')
+
+    unmount()
+  })
+
+  // Only a field the commit CHANGED counts as filled: an unchanged ticket re-derives
+  // the customer and project the entry already holds, and Tab goes on to the
+  // customer as it did before #1076.
+  it('Tab out of an unchanged mapped ticket on an existing entry still opens the customer (#1076)', async () => {
+    mockTracking({
+      entries: [{ entry: { ...DEFAULT_ENTRY, ticket: 'FH-1', customer: 7, project: 9 } }],
+      customers: [{ customer: { id: 1, name: 'ACME' } }, { customer: { id: 7, name: 'Fischer' } }],
+      projects: [{ project: { id: 4, name: 'Site' } }, { project: { id: 9, name: 'Haus', customer: 7, jiraId: 'FH' } }],
+      activities: [{ activity: { id: 5, name: 'Dev' } }, { activity: { id: 6, name: 'QA' } }],
+    })
+    postJson.mockResolvedValue({})
+    const { getByRole, container, unmount } = renderTracking()
+    await waitFor(() => expect(getByRole('gridcell', { name: 'FH-1' })).toBeInTheDocument())
+
+    const ticket = editCell(container, 'ticket')
+    fireEvent.keyDown(ticket, { key: 'Tab' })
+
+    await waitFor(() => expect(focusedField()).toBe('Customer'))
+
+    unmount()
+  })
+
+  // The skip is for fields a commit FILLED: a customer change clears a project of
+  // another customer, and that project is the next thing to pick.
+  it('Tab out of a changed customer still opens the project it cleared (#1076)', async () => {
+    mockMappedTicket()
+    const { getByRole, container, unmount } = renderTracking()
+    await waitFor(() => expect(getByRole('gridcell', { name: 'ABC-1' })).toBeInTheDocument())
+
+    editCell(container, 'customer')
+    fireEvent.keyDown(await highlightActivity('Fischer'), { key: 'Tab' })
+
+    await waitFor(() => expect(focusedField()).toBe('Project'))
+
+    unmount()
+  })
+
   it('Prolong sets the latest entry end to now and saves it', async () => {
     mockApi()
     postJson.mockResolvedValue({})

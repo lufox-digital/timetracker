@@ -388,7 +388,8 @@ export interface InlineGridEditConfig<R extends object> {
    *  true if it handled the activation. */
   onModalActivate?: (row: R) => boolean
   /** Called right after a cell commits, so the host can derive sibling draft
-   *  fields (e.g. a ticket → project/customer mapping). */
+   *  fields (e.g. a ticket → project/customer mapping) through setDraftField. A
+   *  Tab out of that cell steps over the fields it filled with a valid value. */
   onCommit?: (id: number, colKey: string, value: FormValues[string]) => void
   /** Called after a successful row save (e.g. a toast), with the row's id as
    *  `saveRow` resolved it (the persisted row's id), else the row's own id. Several
@@ -432,6 +433,10 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
   let lastFocusedRowId: number | null = null
   // Select commits whose post-commit move has not run yet (see commitCell).
   let pendingMoves = 0
+  // While the host's onCommit runs: the row it may fill sibling fields of, and the
+  // fields it filled (see commitCell and setDraftField).
+  let derivingRowId: number | null = null
+  let derivedFields = new Set<string>()
   // Non-reactive snapshot of the row a draft was seeded from, so a pending edit
   // can still save on unmount even if the parent already cleared the rows list
   // (e.g. route/tab change) — rowById() would then return undefined.
@@ -604,13 +609,18 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
   // longer a reliable account of where the user was (picking a customer then
   // skipped the project beside it and landed in the next cell).
   // Returns false when the open field is not one of the row's declared targets.
-  function stepWithinRow(direction: 'left' | 'right', open: { rowId: number; colKey: string }): boolean {
+  // `skip` names fields the step passes over: the ones the commit just filled in.
+  function stepWithinRow(direction: 'left' | 'right', open: { rowId: number; colKey: string }, skip: ReadonlySet<string>): boolean {
     const targets = editTargets(open.rowId)
     const at = targets.findIndex((target) => target.field === open.colKey)
     if (at === -1) {
       return false
     }
-    const next = at + (direction === 'right' ? 1 : -1)
+    const step = direction === 'right' ? 1 : -1
+    let next = at + step
+    while (next >= 0 && next < targets.length && skip.has(targets[next]!.field)) {
+      next += step
+    }
     // Past the end: a row that has never been saved wraps to the other end of
     // itself (the worklog opens one on its ticket, in the middle of the sequence,
     // so fields lie behind it as well as ahead); any other row stops at the row
@@ -633,11 +643,11 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
     return true
   }
 
-  function moveAndEdit(direction: 'left' | 'right', from?: { rowId: number; colKey: string }): void {
+  function moveAndEdit(direction: 'left' | 'right', from?: { rowId: number; colKey: string }, skip: ReadonlySet<string> = new Set()): void {
     // The field Tab left: commitCell clears the edit state before it moves, so the
     // caller passes what was open — reading editCell() here would always see null.
     const open = from ?? editCell()
-    if (open !== null && stepWithinRow(direction, open)) {
+    if (open !== null && stepWithinRow(direction, open, skip)) {
       return
     }
     // The open field is not one of the row's declared targets (a host that declares
@@ -711,8 +721,17 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
       return
     }
     setDrafts(cell.rowId, cell.colKey, value)
-    // Let the host react to a commit (e.g. derive sibling fields from a ticket).
-    config.onCommit?.(cell.rowId, cell.colKey, value)
+    // Let the host react to a commit (e.g. derive sibling fields from a ticket),
+    // noting the sibling fields it fills in.
+    derivingRowId = cell.rowId
+    derivedFields = new Set()
+    try {
+      config.onCommit?.(cell.rowId, cell.colKey, value)
+    } finally {
+      derivingRowId = null
+    }
+    const derived = derivedFields
+    derived.delete(cell.colKey)
     seedChar = undefined
     setEditCell(null)
     // If the net result equals the original row (no real change, or a value
@@ -737,6 +756,11 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
     const enterInSelect = direction === 'next' && fromSelect
     const staysInRowViaTab = direction === 'left' || direction === 'right'
     refreshHints(cell.rowId, !staysInRowViaTab && !enterInSelect, direction === 'next')
+    // Tab steps over the fields this commit filled in with a valid value: a ticket
+    // that maps to a project has just set the customer and project, so Tab goes on
+    // to the first field the user still has to fill (#1076). A field the commit
+    // cleared (a customer change resets the project) is invalid and keeps its turn.
+    const filledIn = autofilledValid(cell.rowId, derived)
 
     // The post-commit move (all through the grid's setActive — the single
     // roving-tabindex writer). Enter (stay/down) on an incomplete row is guided to
@@ -745,7 +769,7 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
     const { rowId, colKey } = cell
     const advance = (): void => {
       if (direction === 'left' || direction === 'right') {
-        moveAndEdit(direction, { rowId, colKey })
+        moveAndEdit(direction, { rowId, colKey }, filledIn)
 
         return
       }
@@ -826,6 +850,17 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
     if (autoSave && invalid.length === 0) {
       void flushRow(id, resumeEdit)
     }
+  }
+
+  // The fields of `derived` that now hold a valid value on the row.
+  function autofilledValid(id: number, derived: ReadonlySet<string>): ReadonlySet<string> {
+    const row = rowById(id)
+    if (derived.size === 0 || row === undefined) {
+      return derived
+    }
+    const invalid = config.invalidFields?.(drafts[id] ?? config.seedDraft(row), row) ?? []
+
+    return new Set([...derived].filter((field) => !invalid.includes(field)))
   }
 
   function cancelCell(): void {
@@ -1129,9 +1164,16 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
     resetRow,
     flushRow,
     // Set a sibling field on an existing draft (e.g. after a ticket→project map).
+    // Called from onCommit, the field counts as filled in by that commit only when
+    // the call changes it: an unchanged ticket re-derives the values the row holds.
     setDraftField: (id: number, colKey: string, value: FormValues[string]): void => {
-      if (drafts[id] !== undefined) {
+      const draft = drafts[id]
+      if (draft !== undefined) {
+        const changed = JSON.stringify(draft[colKey]) !== JSON.stringify(value)
         setDrafts(id, colKey, value)
+        if (derivingRowId === id && changed) {
+          derivedFields.add(colKey)
+        }
       }
     },
     setMoveHandle: (handle: GridMoveHandle | null): void => { moveHandle = handle },

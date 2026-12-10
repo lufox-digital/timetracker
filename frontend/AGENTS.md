@@ -115,7 +115,11 @@ See [`README.md`](README.md) for the full stack description.
   which sits between activity and description, does not decide where Tab goes
   (#771; the grouped view's Tab order thereby differs from its visual order, on
   purpose, as #588 asked). A row that has never been saved cycles: it opens on its ticket, which
-  sits in the middle of that order, so fields lie behind it as well as ahead. Anything that
+  sits in the middle of that order, so fields lie behind it as well as ahead. Tab steps over
+  the fields the commit it leaves has just filled in (`onCommit` → `setDraftField`, a mapped
+  ticket's customer and project) and opens the first one still to fill (#1076); a field the
+  commit cleared keeps its turn. A walk that Tabs out of an EMPTY ticket derives nothing, so
+  test the skip with a ticket that maps to a project. Anything that
   addresses the grid's cursor needs the CELL key, not the field name
   (`focusCell(id, cellKeyForField(field))`) — a `focusCell(id, 'ticket')` finds no
   cell here and silently leaves the cursor behind. The flat grid passes no
