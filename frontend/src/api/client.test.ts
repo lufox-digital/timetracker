@@ -6,7 +6,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { sessionExpired, setSessionExpired } from '../lib/session'
-import { ApiError, apiErrorMessage, getJson, JiraAuthorizationRequiredError, postForm, postJson, SessionExpiredError, ValidationError } from './client'
+import { ApiError, apiErrorMessage, getFile, getJson, JiraAuthorizationRequiredError, postForm, postJson, SessionExpiredError, ValidationError } from './client'
 
 interface FakeResponse {
   ok?: boolean
@@ -14,6 +14,7 @@ interface FakeResponse {
   redirected?: boolean
   url?: string
   contentType?: string
+  disposition?: string
   body?: string
 }
 
@@ -24,9 +25,19 @@ function mockFetch(fake: FakeResponse) {
     status,
     redirected: fake.redirected ?? false,
     url: fake.url ?? 'http://localhost/x',
-    headers: { get: (h: string) => (h.toLowerCase() === 'content-type' ? (fake.contentType ?? 'application/json') : null) },
+    headers: {
+      get: (h: string) => {
+        const name = h.toLowerCase()
+        if (name === 'content-disposition') {
+          return fake.disposition ?? null
+        }
+
+        return name === 'content-type' ? (fake.contentType ?? 'application/json') : null
+      },
+    },
     json: async () => JSON.parse(fake.body ?? 'null'),
     text: async () => fake.body ?? '',
+    blob: async () => new Blob([fake.body ?? '']),
   }
   response.clone = () => response
   const fetchMock = vi.fn().mockResolvedValue(response)
@@ -75,6 +86,30 @@ describe('api/client', () => {
     it('raises session-expired on a bare 401 (You need to login)', async () => {
       mockFetch({ ok: false, status: 401 })
       await expect(getJson('/x')).rejects.toBeInstanceOf(SessionExpiredError)
+      expect(sessionExpired()).toBe(true)
+    })
+  })
+
+  describe('getFile', () => {
+    it('returns the file the server sends', async () => {
+      mockFetch({ contentType: 'text/csv; charset=utf-8', body: 'a;b' })
+      const file = await getFile('/export/x.csv')
+
+      expect(await file.blob.text()).toBe('a;b')
+      expect(file.filename).toBe('export.csv')
+    })
+
+    it('names the file as the server does', async () => {
+      mockFetch({ contentType: 'text/csv', disposition: 'attachment; filename="developer-2026-12.csv"', body: 'a;b' })
+
+      expect((await getFile('/export/3')).filename).toBe('developer-2026-12.csv')
+    })
+
+    // A session waiting for its second factor is sent to the challenge page,
+    // which must not be saved as the file.
+    it('raises session-expired when the request was redirected to the 2FA challenge', async () => {
+      mockFetch({ status: 200, redirected: true, url: 'http://localhost/2fa', contentType: 'text/html; charset=UTF-8', body: '<!doctype html>' })
+      await expect(getFile('/export/x.csv')).rejects.toBeInstanceOf(SessionExpiredError)
       expect(sessionExpired()).toBe(true)
     })
   })

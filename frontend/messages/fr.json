@@ -910,5 +910,8 @@
   "jira_connections_connect": "Connecter Jira",
   "jira_connections_reconnect": "Reconnecter Jira",
   "jira_connections_none": "Aucun système de tickets Jira n'enregistre de worklogs.",
-  "jira_connections_error": "Les connexions Jira n'ont pas pu être chargées."
+  "jira_connections_error": "Les connexions Jira n'ont pas pu être chargées.",
+  "grid_leave_not_saved": "Les modifications de {entry} n'ont pas été enregistrées : {reason}",
+  "grid_leave_dismiss": "Masquer",
+  "grid_leave_incomplete": "Non enregistré : {entry}. Champs manquants : {fields}."
 }

@@ -14,6 +14,7 @@ import Tracking from './Tracking'
 const getJson = vi.fn()
 const postJson = vi.fn()
 const postForm = vi.fn()
+const getFile = vi.fn()
 
 vi.mock('../api/client', () => ({
   SessionExpiredError: class extends Error {},
@@ -23,6 +24,7 @@ vi.mock('../api/client', () => ({
   getJson: (...args: unknown[]) => getJson(...args),
   postJson: (...args: unknown[]) => postJson(...args),
   postForm: (...args: unknown[]) => postForm(...args),
+  getFile: (...args: unknown[]) => getFile(...args),
 }))
 
 // Single source for the grid's GET endpoints; each test supplies only the data
@@ -1665,6 +1667,26 @@ describe('Tracking (Worklog grid)', () => {
     await waitFor(() => expect(getByRole('gridcell', { name: 'ABC-1' })).toBeInTheDocument())
 
     expect(getByRole('link', { name: 'Export CSV' })).toHaveAttribute('href', '/export/3')
+
+    unmount()
+  })
+
+  it('leaves a modified click on the CSV export link to the browser', async () => {
+    mockApi()
+    getFile.mockReset()
+    getFile.mockReturnValue(new Promise(() => undefined)) // a plain click fetches the file
+    const { getByRole, unmount } = renderTracking()
+    await waitFor(() => expect(getByRole('gridcell', { name: 'ABC-1' })).toBeInTheDocument())
+    const link = getByRole('link', { name: 'Export CSV' })
+
+    // fireEvent returns false when the handler cancelled the browser's default.
+    for (const modified of [{ ctrlKey: true }, { metaKey: true }, { shiftKey: true }, { button: 1 }]) {
+      expect(fireEvent.click(link, modified)).toBe(true)
+    }
+    expect(getFile).not.toHaveBeenCalled()
+
+    expect(fireEvent.click(link)).toBe(false)
+    expect(getFile).toHaveBeenCalledWith('/export/3')
 
     unmount()
   })

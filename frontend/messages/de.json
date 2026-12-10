@@ -910,5 +910,8 @@
   "jira_connections_connect": "Jira verbinden",
   "jira_connections_reconnect": "Jira erneut verbinden",
   "jira_connections_none": "Kein Jira-Ticketsystem bucht Worklogs.",
-  "jira_connections_error": "Die Jira-Verbindungen konnten nicht geladen werden."
+  "jira_connections_error": "Die Jira-Verbindungen konnten nicht geladen werden.",
+  "grid_leave_not_saved": "Änderungen an {entry} wurden nicht gespeichert: {reason}",
+  "grid_leave_dismiss": "Ausblenden",
+  "grid_leave_incomplete": "Nicht gespeichert: {entry}. Es fehlen Angaben zu: {fields}."
 }

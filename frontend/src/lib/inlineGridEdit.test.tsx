@@ -3,15 +3,28 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  */
 
-import { createRoot, createSignal } from 'solid-js'
-import { describe, expect, it, vi } from 'vitest'
+import { createEffect, createMemo, createRoot, createSignal } from 'solid-js'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { FormValues } from '../admin/types'
+import { m } from '../paraglide/messages.js'
+import { dismissGridLeaveNotices, gridLeaveNotices } from './gridLeaveNotice'
 import { createInlineGridEdit, type InlineGridEditConfig } from './inlineGridEdit'
 
 interface Row {
   id: number
   name: string
+}
+
+/** One macrotask: every promise chain a resolved save starts has run by then. */
+const settle = (): Promise<void> => new Promise((resolve) => { setTimeout(resolve, 0) })
+
+/** What the browser reads: a cancelled beforeunload makes it ask before leaving. */
+const unloadAsks = (): boolean => {
+  const event = new Event('beforeunload', { cancelable: true })
+  window.dispatchEvent(event)
+
+  return event.defaultPrevented
 }
 
 /** The controller needs a reactive owner; tests run it inside a throwaway root. */
@@ -23,7 +36,7 @@ function withController<T>(
     try {
       const edit = createInlineGridEdit<Row>({
         rows: () => [{ id: 1, name: 'a' }],
-        fieldFor: () => ({ key: 'name', type: 'text' }) as never,
+        fieldFor: () => ({ name: 'name', label: () => 'Name', type: 'text' }),
         isInlineEditable: () => true,
         seedDraft: (row) => ({ name: row.name }),
         saveRow: () => Promise.resolve(),
@@ -291,14 +304,6 @@ describe('createInlineGridEdit select post-commit move', () => {
 })
 
 describe('createInlineGridEdit leave-page guard (#1096)', () => {
-  // What the browser reads: a cancelled beforeunload makes it ask before leaving.
-  const unloadAsks = (): boolean => {
-    const event = new Event('beforeunload', { cancelable: true })
-    window.dispatchEvent(event)
-
-    return event.defaultPrevented
-  }
-
   it('asks only while a row has unsaved changes, and stops once the row is saved', async () => {
     await withController({}, async (edit) => {
       await Promise.resolve() // let the mount finish: the user edits a mounted grid
@@ -339,5 +344,401 @@ describe('createInlineGridEdit leave-page guard (#1096)', () => {
     expect(unloadAsks()).toBe(true)
     dispose()
     expect(unloadAsks()).toBe(false)
+  })
+
+  it('asks while an open editor holds typed text nothing has committed yet', async () => {
+    await withController({}, async (edit) => {
+      await Promise.resolve()
+      edit.beginEdit(1, 'name')
+      edit.notePendingInput(true) // the editor reports typed text
+      expect(unloadAsks()).toBe(true)
+      edit.notePendingInput(false) // typed back to the value it opened with
+      expect(unloadAsks()).toBe(false)
+      edit.notePendingInput(true)
+      edit.cancelCell() // Escape drops the typed text
+      expect(unloadAsks()).toBe(false)
+    })
+  })
+
+  // An edit back to the value the row was opened with, made while a save runs:
+  // once that save is done the row differs from what the server holds, and the
+  // prompt and the row's unsaved cue must follow, also when that follow-up save
+  // fails.
+  for (const outcome of ['running', 'failed'] as const) {
+    it(`keeps asking while the follow-up of an edit back is ${outcome}`, async () => {
+      let finishFirst: () => void = () => undefined
+      let finishSecond: () => void = () => undefined
+      let failSecond: (error: Error) => void = () => undefined
+      const saveRow = vi.fn(() => Promise.resolve()) // the save of the unsaved row as the test grid goes
+        .mockImplementationOnce(() => new Promise<void>((resolve) => { finishFirst = resolve }))
+        .mockImplementationOnce(() => new Promise<void>((resolve, reject) => { finishSecond = resolve; failSecond = reject }))
+      await withController({ saveRow, invalidFields: () => [] }, async (edit) => {
+        await Promise.resolve()
+        let cue = false // what the row's unsaved cue shows
+        createRoot(() => createEffect(() => { cue = edit.isDirty(1) }))
+        edit.beginEdit(1, 'name')
+        edit.commitCell('b') // the first save starts
+        edit.beginEdit(1, 'name')
+        edit.commitCell('a') // back to the opening value while it runs
+        expect(unloadAsks()).toBe(true) // the first save is still running
+        finishFirst()
+        await settle()
+        expect(saveRow).toHaveBeenCalledTimes(2)
+        if (outcome === 'failed') {
+          failSecond(new Error('refused'))
+          await settle()
+        }
+
+        expect(cue).toBe(true)
+        expect(unloadAsks()).toBe(true)
+        finishSecond() // a save still running as the grid goes holds the page
+        await settle()
+      })
+    })
+  }
+
+  it('keeps asking when the open cell is activated again (a double-click inside its editor)', async () => {
+    await withController({}, async (edit) => {
+      await Promise.resolve()
+      edit.beginEdit(1, 'name')
+      edit.notePendingInput(true, 'typed')
+      expect(edit.beginEdit(1, 'name')).toBe(true)
+      expect(unloadAsks()).toBe(true)
+    })
+  })
+})
+
+describe('createInlineGridEdit save after the grid is left (#1096)', () => {
+  beforeEach(() => dismissGridLeaveNotices())
+
+  // A grid whose page is left while row 1 holds the unsaved name 'b'.
+  function leftGrid(overrides: Partial<InlineGridEditConfig<Row>>): { edit: ReturnType<typeof createInlineGridEdit<Row>>; dispose: () => void } {
+    const grid = createRoot((dispose) => ({
+      edit: createInlineGridEdit<Row>({
+        rows: () => [{ id: 1, name: 'a' }],
+        fieldFor: () => ({ key: 'name', type: 'text' }) as never,
+        isInlineEditable: () => true,
+        seedDraft: (row) => ({ name: row.name }),
+        saveRow: () => Promise.resolve(),
+        describeRow: (draft) => `row ${String(draft.name)}`,
+        saveErrorMessage: (caught) => `reason: ${(caught as Error).message}`,
+        ...overrides,
+      }),
+      dispose,
+    }))
+    grid.edit.beginEdit(1, 'name')
+    grid.edit.setDraftField(1, 'name', 'b')
+
+    return grid
+  }
+
+  it('shows a save that fails after the unmount, with the row and the reason', async () => {
+    const saveRow = vi.fn(() => Promise.reject(new Error('Project is no longer active.')))
+    leftGrid({ saveRow }).dispose()
+    await settle()
+
+    expect(saveRow).toHaveBeenCalledWith({ name: 'b' }, { id: 1, name: 'a' })
+    expect(gridLeaveNotices()).toEqual([m.grid_leave_not_saved({ entry: 'row b', reason: 'reason: Project is no longer active.' })])
+  })
+
+  it('shows the failure of a save that was still running when the grid unmounted', async () => {
+    let refuse: (error: Error) => void = () => undefined
+    const saveRow = vi.fn(() => new Promise<void>((_resolve, reject) => { refuse = reject }))
+    const { edit, dispose } = leftGrid({ saveRow })
+    const flushing = edit.flushRow(1) // e.g. focus left the table for the nav link
+    dispose()
+    refuse(new Error('overlap'))
+    await flushing
+
+    expect(saveRow).toHaveBeenCalledTimes(1) // the unmount does not post it again
+    expect(gridLeaveNotices()).toEqual([m.grid_leave_not_saved({ entry: 'row b', reason: 'reason: overlap' })])
+  })
+
+  it('shows nothing for a successful save after the unmount, nor for a failure while the grid is mounted', async () => {
+    leftGrid({}).dispose()
+    await settle()
+    expect(gridLeaveNotices()).toEqual([])
+
+    const { edit, dispose } = leftGrid({ saveRow: () => Promise.reject(new Error('boom')) })
+    await edit.flushRow(1)
+    expect(edit.rowErrors[1]).toBe('reason: boom') // the row shows it in place
+    expect(gridLeaveNotices()).toEqual([])
+    edit.resetRow(1)
+    dispose()
+  })
+  it('does not post an incomplete new row on unmount, and names its missing fields', async () => {
+    const saveRow = vi.fn(() => Promise.reject(new Error('Project ID must be positive')))
+    const labels: Record<string, string> = { name: 'Name', project: 'Project', activity: 'Activity' }
+    leftGrid({
+      saveRow,
+      isNewRow: () => true,
+      seedDraft: (row) => ({ name: row.name, project: 0, activity: 0 }),
+      fieldFor: (key) => ({ name: key, label: () => labels[key] ?? key, type: 'text' }),
+      invalidFields: (draft) => ['project', 'activity'].filter((key) => draft[key] === 0),
+    }).dispose()
+    await settle()
+
+    expect(saveRow).not.toHaveBeenCalled()
+    expect(gridLeaveNotices()).toEqual([m.grid_leave_incomplete({ entry: 'row b', fields: 'Project and Activity' })])
+  })
+
+  it('keeps an untouched new row clean when its seed moves with the clock', async () => {
+    // A worklog row's suggested end follows the wall clock, so a fresh seed taken
+    // later differs from the one the draft was seeded with.
+    let suggestedEnd = '11:20'
+    const saveRow = vi.fn(() => Promise.resolve())
+    const { edit, dispose } = createRoot((dispose) => ({
+      edit: createInlineGridEdit<Row>({
+        rows: () => [{ id: -1, name: '' }],
+        fieldFor: (key) => ({ name: key, label: () => key, type: 'text' }),
+        isInlineEditable: () => true,
+        seedDraft: (row) => ({ name: row.name, end: suggestedEnd, project: 0 }),
+        saveRow,
+        isNewRow: () => true,
+        invalidFields: (draft) => (draft.project === 0 ? ['project'] : []),
+      }),
+      dispose,
+    }))
+    edit.beginEdit(-1, 'name') // "+" opens an editor on the fresh row
+    suggestedEnd = '11:25'
+    expect(edit.isDirty(-1)).toBe(false)
+    dispose()
+    await settle()
+
+    expect(saveRow).not.toHaveBeenCalled()
+    expect(gridLeaveNotices()).toEqual([])
+  })
+
+  it('takes over text still in the open editor when the grid goes, and saves the row once', async () => {
+    const saveRow = vi.fn(() => Promise.resolve())
+    const { edit, dispose } = createRoot((dispose) => ({
+      edit: createInlineGridEdit<Row>({
+        rows: () => [{ id: 1, name: 'a' }],
+        fieldFor: (key) => ({ name: key, label: () => key, type: 'text' }),
+        isInlineEditable: () => true,
+        seedDraft: (row) => ({ name: row.name }),
+        saveRow,
+        invalidFields: () => [], // a complete row: a commit saves it at once
+      }),
+      dispose,
+    }))
+    edit.beginEdit(1, 'name')
+    edit.notePendingInput(true, 'typed') // e.g. Alt+2 or Back with the focus in the editor
+    dispose()
+    edit.commitCell('typed') // the editor's blur as it is removed
+    await settle()
+
+    expect(saveRow).toHaveBeenCalledTimes(1)
+    expect(saveRow).toHaveBeenCalledWith({ name: 'typed' }, { id: 1, name: 'a' })
+  })
+
+  // A save of the row is still running when the grid goes, and the row changed
+  // again meanwhile: the newer state must still be sent once that save is done.
+  function savingGrid(): { edit: ReturnType<typeof createInlineGridEdit<Row>>; dispose: () => void; saveRow: ReturnType<typeof vi.fn>; finishFirst: () => void } {
+    let finishFirst: () => void = () => undefined
+    const saveRow = vi.fn()
+      .mockImplementationOnce(() => new Promise<void>((resolve) => { finishFirst = resolve }))
+      .mockImplementation(() => Promise.resolve())
+    const grid = createRoot((dispose) => ({
+      edit: createInlineGridEdit<Row>({
+        rows: () => [{ id: 1, name: 'a' }],
+        fieldFor: (key) => ({ name: key, label: () => key, type: 'text' }),
+        isInlineEditable: () => true,
+        seedDraft: (row) => ({ name: row.name, end: '09:00' }),
+        saveRow,
+        invalidFields: () => [], // complete: every commit saves at once
+      }),
+      dispose,
+    }))
+    grid.edit.beginEdit(1, 'name')
+    grid.edit.commitCell('b') // the first save starts and is held open
+    expect(saveRow).toHaveBeenCalledTimes(1)
+    grid.edit.beginEdit(1, 'end')
+
+    return { ...grid, saveRow, finishFirst: () => finishFirst() }
+  }
+
+  it('sends an edit made during a running save once that save is done, after the grid is gone', async () => {
+    const { edit, dispose, saveRow, finishFirst } = savingGrid()
+    edit.commitCell('10:00') // committed while the first save runs
+    dispose()
+    finishFirst()
+    await settle()
+
+    expect(saveRow).toHaveBeenCalledTimes(2)
+    expect(saveRow).toHaveBeenLastCalledWith({ name: 'b', end: '10:00' }, { id: 1, name: 'a' })
+  })
+
+  it('sends text left in the open editor of a saving row once that save is done', async () => {
+    const { edit, dispose, saveRow, finishFirst } = savingGrid()
+    edit.notePendingInput(true, '10:00') // typed, then Alt+2 with the focus still in the editor
+    dispose()
+    finishFirst()
+    await settle()
+
+    expect(saveRow).toHaveBeenCalledTimes(2)
+    expect(saveRow).toHaveBeenLastCalledWith({ name: 'b', end: '10:00' }, { id: 1, name: 'a' })
+  })
+
+  // The edit is sent only once the running save is done, and the grid's own
+  // prompt went with the grid: the browser asks until it has been sent.
+  it('asks before a reload while an edit made during a running save waits for it, after the grid is gone', async () => {
+    const { edit, dispose, saveRow, finishFirst } = savingGrid()
+    edit.commitCell('10:00')
+    dispose()
+    expect(unloadAsks()).toBe(true)
+    finishFirst()
+    await settle()
+
+    expect(saveRow).toHaveBeenCalledTimes(2)
+    expect(unloadAsks()).toBe(false)
+  })
+
+  // The server holds the first save's values once it is done: what changed
+  // since is measured against those, and a created row is updated afterwards,
+  // never created twice. Both hold whether or not the grid is still there.
+  // The rows are a memo in the grid's root, as on the worklog page: once the
+  // grid is gone it no longer follows the list. `listed` false is a saved row
+  // the refetched list does not show (a date outside the shown range).
+  function rowSavingGrid(start: Row, listed = true): { edit: ReturnType<typeof createInlineGridEdit<Row>>; dispose: () => void; saveRow: ReturnType<typeof vi.fn>; finishFirst: (saved: Row) => void } {
+    let finishFirst: (saved: Row) => void = () => undefined
+    const saveRow = vi.fn()
+      .mockImplementationOnce(() => new Promise<Row>((resolve) => { finishFirst = resolve }))
+      .mockImplementation(() => Promise.resolve())
+    const grid = createRoot((dispose) => {
+      const [list, setList] = createSignal<Row[]>([start])
+      const rows = createMemo(() => list())
+
+      return {
+        setList,
+        edit: createInlineGridEdit<Row>({
+          rows,
+          fieldFor: (key) => ({ name: key, label: () => key, type: 'text' }),
+          isInlineEditable: () => true,
+          isNewRow: (row) => row.id <= 0,
+          seedDraft: (row) => ({ name: row.name, end: '09:00' }),
+          saveRow,
+          invalidFields: () => [],
+        }),
+        dispose,
+      }
+    })
+    grid.edit.beginEdit(start.id, 'name')
+    grid.edit.commitCell('b') // the first save starts and is held open
+    grid.edit.beginEdit(start.id, 'end')
+
+    // The page refetches its list, then the save answers with the saved row.
+    return {
+      edit: grid.edit,
+      dispose: grid.dispose,
+      saveRow,
+      finishFirst: (saved) => {
+        grid.setList(listed ? [saved] : [])
+        finishFirst(saved)
+      },
+    }
+  }
+
+  // The refetch drops a created row outside the shown range before its create
+  // settles; the edit made meanwhile moves to the created id, and its save fails.
+  it('asks before a reload while the failed update of a created row the list does not show waits', async () => {
+    let finishCreate: (saved: Row) => void = () => undefined
+    const saveRow = vi.fn()
+      .mockImplementationOnce(() => new Promise<Row>((resolve) => { finishCreate = resolve }))
+      .mockImplementation(() => Promise.reject(new Error('overlap')))
+    await createRoot(async (dispose) => {
+      try {
+        const [list, setList] = createSignal<Row[]>([{ id: -1, name: 'a' }])
+        const rows = createMemo(() => list())
+        const edit = createInlineGridEdit<Row>({
+          rows,
+          fieldFor: (key) => ({ name: key, label: () => key, type: 'text' }),
+          isInlineEditable: () => true,
+          isNewRow: (row) => row.id <= 0,
+          seedDraft: (row) => ({ name: row.name, end: '09:00' }),
+          saveRow,
+          invalidFields: () => [],
+        })
+        edit.beginEdit(-1, 'name')
+        edit.commitCell('b') // the create starts
+        edit.beginEdit(-1, 'end')
+        edit.commitCell('10:00') // edited during the create
+        setList([]) // the refetch: the created row lies outside the shown range
+        finishCreate({ id: 7, name: 'b' })
+        await settle()
+
+        expect(saveRow).toHaveBeenCalledTimes(2)
+        expect(saveRow).toHaveBeenLastCalledWith({ name: 'b', end: '10:00' }, { id: 7, name: 'b' })
+        expect(edit.drafts[7]).toEqual({ name: 'b', end: '10:00' })
+        expect(unloadAsks()).toBe(true)
+      } finally {
+        dispose()
+      }
+    })
+  })
+
+  for (const left of [false, true]) {
+    const when = left ? 'after the grid is gone' : 'while the grid stays'
+
+    it(`updates a created row with an edit made during its create, ${when}`, async () => {
+      const { edit, dispose, saveRow, finishFirst } = rowSavingGrid({ id: -1, name: 'a' })
+      edit.commitCell('10:00')
+      if (left) {
+        dispose()
+      }
+      finishFirst({ id: 7, name: 'b' })
+      await settle()
+
+      expect(saveRow).toHaveBeenCalledTimes(2)
+      expect(saveRow).toHaveBeenLastCalledWith({ name: 'b', end: '10:00' }, { id: 7, name: 'b' })
+      dispose()
+    })
+
+    it(`updates a created row the refetched list does not show, ${when}`, async () => {
+      const { edit, dispose, saveRow, finishFirst } = rowSavingGrid({ id: -1, name: 'a' }, false)
+      edit.commitCell('10:00')
+      if (left) {
+        dispose()
+      }
+      finishFirst({ id: 7, name: 'b' })
+      await settle()
+
+      expect(saveRow).toHaveBeenCalledTimes(2)
+      expect(saveRow).toHaveBeenLastCalledWith({ name: 'b', end: '10:00' }, { id: 7, name: 'b' })
+      dispose()
+    })
+
+    it(`sends an edit back to the value the row was opened with during its save, ${when}`, async () => {
+      const { edit, dispose, saveRow, finishFirst } = rowSavingGrid({ id: 1, name: 'a' })
+      edit.beginEdit(1, 'name')
+      edit.commitCell('a') // back to what the row held before the first save
+      if (left) {
+        dispose()
+      }
+      finishFirst({ id: 1, name: 'b' })
+      await settle()
+
+      expect(saveRow).toHaveBeenCalledTimes(2)
+      expect(saveRow).toHaveBeenLastCalledWith({ name: 'a', end: '09:00' }, { id: 1, name: 'a' })
+      dispose()
+    })
+  }
+
+  it('sends nothing more when the save fails and the row was edited back meanwhile', async () => {
+    let failFirst: (error: Error) => void = () => undefined
+    const saveRow = vi.fn()
+      .mockImplementationOnce(() => new Promise<void>((_resolve, reject) => { failFirst = reject }))
+      .mockImplementation(() => Promise.resolve())
+    await withController({ saveRow, invalidFields: () => [] }, async (edit) => {
+      edit.beginEdit(1, 'name')
+      edit.commitCell('b')
+      edit.beginEdit(1, 'name')
+      edit.commitCell('a') // the server still holds 'a' once the save of 'b' fails
+      failFirst(new Error('refused'))
+      await settle()
+
+      expect(saveRow).toHaveBeenCalledTimes(1)
+      expect(edit.drafts[1]).toBeUndefined()
+    })
   })
 })

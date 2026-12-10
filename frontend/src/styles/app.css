@@ -1234,7 +1234,8 @@ main:has(.tracking) {
    text colour, which carries the contrast on the warning background in both
    schemes (the link colour is not tuned for it). */
 .jira-auth-notice,
-.legacy-passkey-notice {
+.legacy-passkey-notice,
+.grid-leave-notice {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -1247,14 +1248,16 @@ main:has(.tracking) {
   color: var(--color-warning-text);
 }
 .jira-auth-notice p,
-.legacy-passkey-notice p {
+.legacy-passkey-notice p,
+.grid-leave-notice p {
   flex: 1 1 30ch;
   margin: 0;
 }
 .jira-auth-notice a,
 .jira-auth-notice .link-button,
 .legacy-passkey-notice a,
-.legacy-passkey-notice .link-button {
+.legacy-passkey-notice .link-button,
+.grid-leave-notice .link-button {
   color: inherit;
   font-weight: 600;
 }

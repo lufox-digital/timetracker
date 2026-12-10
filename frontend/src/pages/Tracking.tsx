@@ -7,7 +7,7 @@ import { useQuery, useQueryClient } from '@tanstack/solid-query'
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, type JSX } from 'solid-js'
 import { Portal } from 'solid-js/web'
 
-import { apiErrorMessage, getJson, postForm, postJson, ValidationError } from '../api/client'
+import { apiErrorMessage, getFile, getJson, postForm, postJson, SessionExpiredError, ValidationError } from '../api/client'
 import { activitiesQuery, ENTRIES_KEY, trackingCustomersQuery, trackingEntriesQuery, trackingProjectsQuery, trackingTicketSystemsQuery, upsertSavedEntry, type EntrySummaryResponse, type NamedOption, type JiraAuthorizationNotice as JiraNotice, type SavedEntryResult, type SummaryScope, type TrackingEntry } from '../api/queries'
 import { appConfig, canBulkEnter, hasRole } from '../config'
 import type { FieldDef, OptionLookup, OptionSource } from '../admin/types'
@@ -1112,6 +1112,14 @@ export default function Tracking() {
       flashNotice(m.tracking_saved())
     },
     saveErrorMessage: (caught) => apiErrorMessage(caught, m.app_load_error()),
+    // Names the entry in the notice of a save that failed after the page was left
+    // (#1096): its date and times, and its description (or ticket) when it has one.
+    describeRow: (draft) => {
+      const when = `${formatUserDate(str(draft.date))} ${str(draft.start)}–${str(draft.end)}`
+      const what = str(draft.description) || str(draft.ticket)
+
+      return what === '' ? when : `${when} (${what})`
+    },
     // Required for a bookable entry — the row auto-saves once all are valid.
     invalidFields: (draft) => {
       const invalid: string[] = []
@@ -1503,14 +1511,27 @@ export default function Tracking() {
   }
 
   const exportHref = (): string => `/export/${days()}`
-  // The export answers with a file and the page stays. As a download it is no
-  // leaving either, so an unsaved row does not raise the browser's leave-page
-  // prompt for it (#1096); a plain navigation would.
-  function downloadExport(): void {
+  // The export is fetched and handed to the browser as a download, so the page
+  // stays: a navigation to it would raise the leave-page prompt for an unsaved
+  // row (#1096). Fetching first also means an expired session shows the in-place
+  // re-login (getFile) instead of the browser saving the login page as the file.
+  async function downloadExport(): Promise<void> {
+    let file: { blob: Blob; filename: string }
+    try {
+      file = await getFile(exportHref())
+    } catch (caught) {
+      if (!(caught instanceof SessionExpiredError)) {
+        setPageError(apiErrorMessage(caught, m.app_load_error()))
+      }
+
+      return
+    }
+    const url = URL.createObjectURL(file.blob)
     const link = document.createElement('a')
-    link.href = exportHref()
-    link.download = ''
+    link.href = url
+    link.download = file.filename
     link.click()
+    window.setTimeout(() => URL.revokeObjectURL(url), 0)
   }
 
   // Reload the worklog entries and the header totals (the Alt+R shortcut and the
@@ -1550,7 +1571,7 @@ export default function Tracking() {
         break
       case 'x':
         event.preventDefault()
-        downloadExport()
+        void downloadExport()
         break
       case 'i':
         event.preventDefault()
@@ -1578,7 +1599,7 @@ export default function Tracking() {
     { id: 'wl-prolong', group: wl, label: () => m.help_sc_prolong(), shortcut: 'Alt+P', run: () => void prolongLast() },
     { id: 'wl-info', group: wl, label: () => m.help_sc_info(), shortcut: 'Alt+I', run: () => void showInfo() },
     { id: 'wl-refresh', group: wl, label: () => m.help_sc_refresh(), shortcut: 'Alt+R', run: () => refreshEntries() },
-    { id: 'wl-export', group: wl, label: () => m.help_sc_export(), shortcut: 'Alt+X', run: downloadExport },
+    { id: 'wl-export', group: wl, label: () => m.help_sc_export(), shortcut: 'Alt+X', run: () => void downloadExport() },
     ...(canBulkEnter() ? [{ id: 'wl-bulk', group: wl, label: () => m.cmd_bulk(), run: () => setBulkOpen(true) }] : []),
     { id: 'wl-days-today', group: wl, label: () => m.cmd_days_today(), run: () => applyDays(1) },
     { id: 'wl-days-week', group: wl, label: () => m.cmd_days_week(), run: () => applyDays(7) },
@@ -1749,6 +1770,7 @@ export default function Tracking() {
                   options={optionLookup}
                   onCommit={editor.commitCell}
                   onCancel={editor.cancelCell}
+                  onPendingChange={editor.notePendingInput}
                 />
               }
             >
@@ -1890,6 +1912,7 @@ export default function Tracking() {
                 options={optionLookup}
                 onCommit={editor.commitCell}
                 onCancel={editor.cancelCell}
+                onPendingChange={editor.notePendingInput}
               />
             </span>
           </Show>
@@ -2040,6 +2063,7 @@ export default function Tracking() {
                                         options={optionLookup}
                                         onCommit={editor.commitCell}
                                         onCancel={editor.cancelCell}
+                                        onPendingChange={editor.notePendingInput}
                                       />
                                     </>
                                   }
@@ -2177,7 +2201,15 @@ export default function Tracking() {
           </button>
           {/* Continue / Prolong / Info moved to per-row action icons; Alt+C/P/I
               still act on the keyboard-cursor row via the global shortcut handler. */}
-          <a class="action-button worklog-tool" href={exportHref()} download="" aria-keyshortcuts="Alt+X" title={m.tracking_export()}>
+          <a class="action-button worklog-tool" href={exportHref()} onClick={(event) => {
+            // A modified click (new tab or window, middle button) stays the
+            // browser's: it requests the export itself, as a plain link would.
+            if (event.ctrlKey || event.metaKey || event.shiftKey || event.button !== 0) {
+              return
+            }
+            event.preventDefault()
+            void downloadExport()
+          }} aria-keyshortcuts="Alt+X" title={m.tracking_export()}>
             <DownloadIcon />
             <span class="worklog-view-text">{m.tracking_export()}</span>
           </a>

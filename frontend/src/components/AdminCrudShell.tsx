@@ -440,6 +440,7 @@ export function AdminCrudShell(props: {
     },
     onSaved: () => flashNotice(m.admin_saved()),
     saveErrorMessage: (caught) => apiErrorMessage(caught, m.app_load_error()),
+    describeRow: (_draft, row) => props.descriptor.rowLabel(row),
     // Required fields must be filled for the row to auto-save; an empty one is
     // hinted (border) until then. A select/relation "none" is 0; for a numeric
     // field 0 is a real value, so it isn't treated as empty.
@@ -919,6 +920,7 @@ export function AdminCrudShell(props: {
                                       options={props.options}
                                       onCommit={editor.commitCell}
                                       onCancel={editor.cancelCell}
+                                      onPendingChange={editor.notePendingInput}
                                     />
                                   </>
                                 }

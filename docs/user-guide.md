@@ -124,8 +124,14 @@ browser.
   activity are valid. While a row has unsaved edits, a **disk icon** appears
   to force-save it and a **reset icon** discards the changes (a never-saved
   new row is removed).
-- **Reloading or closing the tab** while a row has unsaved edits makes the
-  browser ask first whether to leave the page.
+- **Reloading or closing the tab** while a row has unsaved edits or is
+  being saved, or while an open cell holds typed text, makes the browser ask
+  first whether to leave the page. **Going to another page** of
+  TimeTracker saves the row; an edit made while a save of the row was still
+  running is sent once that save is done, and until then a reload asks first
+  too. If a save fails, the next page shows which
+  entry was not saved and why, until you dismiss the message. A new row that
+  still lacks required fields is not sent; the message lists what is missing.
 - **Delete** a row with its trash icon — a confirmation dialog guards against
   accidents.
 

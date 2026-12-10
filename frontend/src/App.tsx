@@ -6,7 +6,7 @@
 import { Dialog } from '@ark-ui/solid/dialog'
 import { Navigate, Route, Router, useLocation, useNavigate } from '@solidjs/router'
 import { QueryClient, QueryClientProvider } from '@tanstack/solid-query'
-import { createEffect, createMemo, createSignal, onCleanup, onMount, Show, type Component, type JSX, type ParentProps } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, type Component, type JSX, type ParentProps } from 'solid-js'
 import { Dynamic, Portal } from 'solid-js/web'
 
 import { SessionExpiredError } from './api/client'
@@ -16,6 +16,7 @@ import { SessionExpiredOverlay } from './components/SessionExpiredOverlay'
 import { ShortcutsDialog } from './components/ShortcutsDialog'
 import { SidebarAdminMenu } from './components/SidebarAdminMenu'
 import { appConfig, canBill, hasRole } from './config'
+import { dismissGridLeaveNotices, gridLeaveNotices } from './lib/gridLeaveNotice'
 import { sessionExpired, setSessionExpired, startSessionMonitor } from './lib/session'
 import { initHeaderDynamics, refreshLoginStatus } from './header'
 import { syncNav } from './nav'
@@ -105,6 +106,26 @@ function PageDialog(props: { title: string; onClose: () => void; children: JSX.E
         </Dialog.Positioner>
       </Portal>
     </Dialog.Root>
+  )
+}
+
+// A grid row whose save failed after its page was left (#1096): the page that
+// would show the row's error is gone, so it is shown on whatever page the user
+// went to, until dismissed. Dismissing hands the focus to `focusAfter`, as the
+// button it was on goes away.
+function GridLeaveNotice(props: { focusAfter: () => HTMLElement | null | undefined }) {
+  return (
+    <Show when={gridLeaveNotices().length > 0}>
+      <div class="grid-leave-notice">
+        <For each={gridLeaveNotices()}>{(text) => <p role="alert">{text}</p>}</For>
+        <button type="button" class="link-button" onClick={() => {
+            props.focusAfter()?.focus({ preventScroll: true })
+            dismissGridLeaveNotices()
+          }}>
+          {m.grid_leave_dismiss()}
+        </button>
+      </div>
+    </Show>
   )
 }
 
@@ -207,6 +228,11 @@ function Layout(props: ParentProps) {
         <h1 id="page-heading" class="visually-hidden">{mainHeading()}</h1>
         <p ref={(el) => { liveRef = el }} class="visually-hidden" aria-live="polite" aria-atomic="true" />
         <LegacyPasskeyNotice />
+        {/* Under an open modal page the dialog hides #main-content from
+            assistive technology, so the notice moves into the dialog. */}
+        <Show when={!isModal()}>
+          <GridLeaveNotice focusAfter={() => mainRef} />
+        </Show>
         {/* On a modal route #main-content shows the page you came from; the
             modal page itself is rendered in the dialog below. */}
         <Show when={isModal()} fallback={props.children}>
@@ -215,6 +241,7 @@ function Layout(props: ParentProps) {
       </main>
       <Show when={isModal()}>
         <PageDialog title={routeTitle()} onClose={() => navigate(toRoutePath(lastFullPath()))}>
+          <GridLeaveNotice focusAfter={() => document.querySelector<HTMLElement>('.modal-page')} />
           {props.children}
         </PageDialog>
       </Show>

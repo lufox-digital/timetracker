@@ -910,5 +910,8 @@
   "jira_connections_connect": "Connect Jira",
   "jira_connections_reconnect": "Reconnect Jira",
   "jira_connections_none": "No Jira ticket system books worklogs.",
-  "jira_connections_error": "The Jira connections could not be loaded."
+  "jira_connections_error": "The Jira connections could not be loaded.",
+  "grid_leave_not_saved": "Changes to {entry} were not saved: {reason}",
+  "grid_leave_dismiss": "Dismiss",
+  "grid_leave_incomplete": "Not saved: {entry}. Missing: {fields}."
 }

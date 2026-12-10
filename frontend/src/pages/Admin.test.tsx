@@ -105,6 +105,20 @@ async function commitCellEdit(cell: HTMLElement, value: string) {
   fireEvent.keyDown(editor, { key: 'Enter' })
 }
 
+// Renders the customer grid with its first save held open: the returned
+// resolveFirst() lets it finish; later saves answer as customer "A2".
+async function renderCustomersWithHeldSave() {
+  mockEndpoints()
+  let resolveFirst!: () => void
+  postJson
+    .mockImplementationOnce(() => new Promise<void>((resolve) => { resolveFirst = () => resolve() })) // 1st save hangs
+    .mockResolvedValue([1, 'A2', true, false, [2]])
+  const rendered = renderAdmin()
+  await waitFor(() => expect(rendered.getByRole('gridcell', { name: 'ACME' })).toBeInTheDocument())
+
+  return { ...rendered, resolveFirst: () => resolveFirst() }
+}
+
 // Renders the customer grid (customer 1 has team 2) with the given team
 // catalogue, then opens the inline chip-combobox editor on the "Backend" teams cell.
 async function openTeamsCombobox(teams: { id: number; name: string }[]) {
@@ -1247,13 +1261,7 @@ describe('Admin inline cell editing', () => {
   })
 
   it('does not drop an edit committed while an auto-save is in flight', async () => {
-    mockEndpoints()
-    let resolveFirst!: () => void
-    postJson
-      .mockImplementationOnce(() => new Promise<void>((resolve) => { resolveFirst = () => resolve() })) // 1st save hangs
-      .mockResolvedValue([1, 'A2', true, false, [2]])
-    const { getByRole, unmount } = renderAdmin()
-    await waitFor(() => expect(getByRole('gridcell', { name: 'ACME' })).toBeInTheDocument())
+    const { getByRole, unmount, resolveFirst } = await renderCustomersWithHeldSave()
 
     // Edit name → A1 → commit. The complete row auto-saves, but the POST hangs.
     const cell = getByRole('gridcell', { name: 'ACME' })
@@ -1299,6 +1307,25 @@ describe('Admin inline cell editing', () => {
     await waitFor(() => expect(getByRole('gridcell', { name: 'jdoe' })).toBeInTheDocument())
     await waitFor(() => expect(postJson).toHaveBeenCalledTimes(2))
     expect(postJson).toHaveBeenLastCalledWith('/customer/save', expect.objectContaining({ name: 'A1' }))
+    expect(postJson).not.toHaveBeenCalledWith('/user/save', expect.anything())
+
+    unmount()
+  })
+
+  it('saves an edit made during a save to its own entity once that save is done after a switch (#1096, #1116)', async () => {
+    const { getByRole, unmount, resolveFirst } = await renderCustomersWithHeldSave()
+
+    await commitCellEdit(getByRole('gridcell', { name: 'ACME' }), 'A1')
+    await waitFor(() => expect(postJson).toHaveBeenCalledTimes(1))
+
+    // A second edit while the first save runs, then a switch to Users.
+    await commitCellEdit(getByRole('gridcell', { name: 'A1' }), 'A2')
+    fireEvent.click(getByRole('button', { name: 'Users' }))
+    await waitFor(() => expect(getByRole('gridcell', { name: 'jdoe' })).toBeInTheDocument())
+
+    resolveFirst()
+    await waitFor(() => expect(postJson).toHaveBeenCalledTimes(2))
+    expect(postJson).toHaveBeenLastCalledWith('/customer/save', expect.objectContaining({ name: 'A2' }))
     expect(postJson).not.toHaveBeenCalledWith('/user/save', expect.anything())
 
     unmount()

@@ -910,5 +910,8 @@
   "jira_connections_connect": "Подключить Jira",
   "jira_connections_reconnect": "Переподключить Jira",
   "jira_connections_none": "Ни одна система тикетов Jira не вносит worklog.",
-  "jira_connections_error": "Не удалось загрузить подключения к Jira."
+  "jira_connections_error": "Не удалось загрузить подключения к Jira.",
+  "grid_leave_not_saved": "Изменения в {entry} не сохранены: {reason}",
+  "grid_leave_dismiss": "Скрыть",
+  "grid_leave_incomplete": "Не сохранено: {entry}. Не заполнено: {fields}."
 }
