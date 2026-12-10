@@ -1937,9 +1937,9 @@ paths:
               schema:
                 $ref: '#/components/schemas/UnauthorizedResponse'
         '422':
-          description: Validation error, for example a preset whose project is neither global nor owned by its customer; no entry is created
+          description: Validation error as plain message text, for example a preset whose project is neither global nor owned by its customer; no entry is created
           content:
-            application/json:
+            text/html:
               schema:
                 type: string
               examples:
@@ -1950,9 +1950,9 @@ paths:
                 preset:
                   value: Preset not found
         '200':
-          description: OK
+          description: OK, as plain message text
           content:
-            application/json:
+            text/html:
               schema:
                 type: string
                 example: All entries have been saved.
