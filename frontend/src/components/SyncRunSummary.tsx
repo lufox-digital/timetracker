@@ -7,6 +7,7 @@ import { For, Match, Show, Switch } from 'solid-js'
 
 import type { SyncRun, SyncRunItem } from '../api/worklogSync'
 import { appConfig } from '../config'
+import { formatUserDate } from '../lib/dateFormat'
 import { m } from '../paraglide/messages.js'
 
 // Status value → localized badge label. Unknown statuses fall back to the raw
@@ -227,7 +228,7 @@ export function SyncRunSummary(props: { run: SyncRun; showStatus?: boolean }) {
             <For each={failedItems()}>
               {(item) => (
                 <tr>
-                  <td>{item.day ?? '—'}</td>
+                  <td>{item.day === null ? '—' : formatUserDate(item.day)}</td>
                   <td>{item.issue_key ?? '—'}</td>
                   <td>{reasonText(item.reason)}</td>
                 </tr>

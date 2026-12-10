@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest'
 import { axe } from 'vitest-axe'
 
 import type { SyncRun } from '../api/worklogSync'
+import { DEFAULT_PREF, setDateFormat } from '../lib/dateFormat'
 import { reasonText, SyncRunSummary } from './SyncRunSummary'
 
 function makeRun(overrides: Partial<SyncRun> = {}): SyncRun {
@@ -347,6 +348,31 @@ describe('SyncRunSummary', () => {
   it.each(['__proto__', 'constructor', 'toString', 'hasOwnProperty'])('keeps the remote text %j as it came', (name) => {
     expect(reasonText(name)).toBe(name)
     expect(reasonText(`no TT activity for Personio absence type: ${name}`)).toBe(`No activity for the Personio absence type: ${name}`)
+  })
+
+  it('shows the day of a failed item in the user\u2019s date format, a dash without one', () => {
+    setDateFormat({ mode: 'custom', pattern: 'DD.MM.YYYY' })
+    try {
+      const failed = (day: string | null) => ({
+        kind: 'error',
+        issue_key: 'TIM-3',
+        remote_worklog_id: null,
+        entry_id: null,
+        day,
+        author: null,
+        reason: 'refused',
+        payload: null,
+        created_at: '2026-07-10T08:00:30+00:00',
+      })
+      const run = makeRun({ status: 'completed_with_errors', counters: { errors: 2 }, items: [failed('2026-07-03'), failed(null)] })
+      const { getByRole, unmount } = render(() => <SyncRunSummary run={run} />)
+
+      const days = [...getByRole('table', { name: 'Failed items' }).querySelectorAll('tbody tr td:first-child')].map((cell) => cell.textContent)
+      expect(days).toEqual(['03.07.2026', '—'])
+      unmount()
+    } finally {
+      setDateFormat(DEFAULT_PREF)
+    }
   })
 
   it('leaves the status to the caller when it shows its own headline', () => {
