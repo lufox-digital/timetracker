@@ -4,19 +4,19 @@
  */
 
 import { useQueryClient, useQuery } from '@tanstack/solid-query'
-import { createComputed, createMemo, createSignal, For, Match, onCleanup, Show, Switch } from 'solid-js'
+import { createComputed, createMemo, createSignal, createUniqueId, For, Match, onCleanup, Show, Switch } from 'solid-js'
 import { createStore, reconcile } from 'solid-js/store'
 import { Dynamic } from 'solid-js/web'
 
 import { apiErrorMessage, getJson, postJson, postMultipart } from '../api/client'
 import { coerceActive, optionSourceKey } from '../api/queries'
-import { chipValues, createInlineGridEdit, fieldSelectOptions, InlineEditor, INLINE_OVERLAY_TYPES, INLINE_TYPES, ReadonlyChips } from '../lib/inlineGridEdit'
+import { chipValues, createInlineGridEdit, fieldSelectOptions, InlineEditor, INLINE_OVERLAY_TYPES, INLINE_TYPES, numberEcho, numberInvalidMessage, numberPlaceholder, ReadonlyChips } from '../lib/inlineGridEdit'
 import { ChipSelect } from '../lib/chipSelect'
 import { gridNav } from '../lib/gridNavigation'
 import { DiskIcon, DownloadIcon, EditIcon, RefreshIcon, ResetIcon, TrashIcon } from '../lib/icons'
 import { getFitColumns, setFitColumns } from '../lib/adminColumnFit'
 import { createAdminTableLayout } from '../lib/adminTableLayout'
-import { parseNumberField } from '../lib/decimal'
+import { formatNumberInput, parseNumberField } from '../lib/decimal'
 import { AdminFitControl } from './AdminFitControl'
 import { CellOverflowTip } from './CellOverflowTip'
 import { DateField } from './DateField'
@@ -32,6 +32,23 @@ type Row = Record<string, unknown>
 // ~1k rows) but rendering every row at once is the cost — paging keeps the DOM,
 // the gridNav ARIA sync and per-row work bounded.
 const PAGE_SIZE = 50
+
+// Compares two sort values number by number; NaN counts as the lowest.
+function compareNumbers(a: number | readonly number[], b: number | readonly number[]): number {
+  const left = typeof a === 'number' ? [a] : a
+  const right = typeof b === 'number' ? [b] : b
+  for (let i = 0; i < Math.max(left.length, right.length); i++) {
+    const x = left[i] ?? -Infinity
+    const y = right[i] ?? -Infinity
+    const l = Number.isNaN(x) ? -Infinity : x
+    const r = Number.isNaN(y) ? -Infinity : y
+    if (l !== r) {
+      return l < r ? -1 : 1
+    }
+  }
+
+  return 0
+}
 
 // One CSV field: guard against formula injection (a leading =,+,-,@ is neutered
 // with a leading apostrophe) and quote/escape per RFC 4180.
@@ -125,9 +142,10 @@ export function AdminCrudShell(props: {
       .filter((row): row is Row => row != null && typeof row === 'object'),
   )
 
-  // Column sorting. cellText() yields exactly what the grid shows (id→label,
-  // ✓/—, …) so the sort order matches the visible values. Clicking a header
-  // cycles none → ascending → descending → none.
+  // Column sorting, in the order of the visible values: a column with a
+  // sortValue compares those numbers (a factor: 1.125 before 1.5; contract hours
+  // day by day), every other column its cellText() (id→label, ✓/—, …) with
+  // numeric collation. Clicking a header cycles none → ascending → descending → none.
   const [sort, setSort] = createSignal<{ key: string; dir: 'asc' | 'desc' } | null>(null)
   // Free-text filter: matches against the visible text of every column.
   const [filter, setFilter] = createSignal('')
@@ -191,6 +209,9 @@ export function AdminCrudShell(props: {
 
   const cellText = (row: Row, col: ColumnDef): string =>
     col.render ? col.render(row, props.options) : String(row[col.key] ?? '')
+  // The text on screen; the CSV export keeps cellText() (dot decimals).
+  const shownText = (row: Row, col: ColumnDef): string =>
+    col.display ? col.display(row, props.options) : cellText(row, col)
 
   function toggleSort(key: string) {
     setSort((current) =>
@@ -220,7 +241,7 @@ export function AdminCrudShell(props: {
 
     return rows().map((row) => ({
       row,
-      haystack: columns.map((col) => cellText(row, col)).join(' ').toLowerCase(),
+      haystack: columns.map((col) => shownText(row, col)).join(' ').toLowerCase(),
     }))
   })
 
@@ -238,8 +259,13 @@ export function AdminCrudShell(props: {
     const factor = current.dir === 'asc' ? 1 : -1
 
     return matched
-      .map((entry) => ({ row: entry.row, key: cellText(entry.row, sortCol) }))
-      .sort((a, b) => factor * a.key.localeCompare(b.key, undefined, { numeric: true }))
+      .map((entry) => ({ row: entry.row, text: cellText(entry.row, sortCol), numbers: sortCol.sortValue?.(entry.row) }))
+      .sort((a, b) =>
+        factor *
+        (a.numbers !== undefined && b.numbers !== undefined
+          ? compareNumbers(a.numbers, b.numbers)
+          : a.text.localeCompare(b.text, undefined, { numeric: true })),
+      )
       .map((entry) => entry.row)
   })
 
@@ -432,7 +458,7 @@ export function AdminCrudShell(props: {
 
   // A cell shows the committed draft value (through the column's own formatter)
   // while the row is dirty, else the persisted value.
-  const displayText = (row: Row, col: ColumnDef): string => cellText(editor.overlayRow(row), col)
+  const displayText = (row: Row, col: ColumnDef): string => shownText(editor.overlayRow(row), col)
 
   // ---- Column sizing + "fit columns to width" (#1027) ---------------------
   // Widths per column from min/max rules, low-priority columns hidden while the
@@ -530,7 +556,7 @@ export function AdminCrudShell(props: {
     // A number field holding text that is not a number keeps the last valid
     // number in the form values. The browser stops that submit, except in a form
     // with its own validate (novalidate), so count such fields here too.
-    const invalidNumbers = [...(formEl?.querySelectorAll<HTMLInputElement>('input[inputmode="decimal"]') ?? [])].filter((input) => !input.validity.valid).length
+    const invalidNumbers = [...(formEl?.querySelectorAll<HTMLInputElement>('input[data-number-field]') ?? [])].filter((input) => !input.validity.valid).length
     const count = Object.keys(errors).length + invalidNumbers
     if (count > 0) {
       setError(count === 1 ? m.admin_form_errors_one() : m.admin_form_errors_many({ count: String(count) }))
@@ -1102,29 +1128,34 @@ function FieldControl(props: {
       .map((option) => ({ value: option.id, label: option.label }))
   })
 
-  // Number fields keep the text as typed ("7,5") while the form holds the parsed
-  // value (7.5). Text that is not a number is kept and flagged, and the form
-  // value stays at the last valid number; an empty field means 0.
+  // Number fields keep the text as typed ("7,5", "7:30") while the form holds
+  // the parsed value (7.5), read by the browser's locale. Text that is not a
+  // number is kept and flagged, and the form value stays at the last valid
+  // number; an empty field means 0. A stored value starts in the browser's
+  // notation, so it reads back as itself.
   const [numberDraft, setNumberDraft] = createSignal<string | null>(null)
   const numberInvalid = () => {
     const draft = numberDraft()
 
-    return draft !== null && parseNumberField(draft) === null
+    return draft !== null && parseNumberField(draft, props.field.unit) === null
   }
   const numberText = () => {
     const draft = numberDraft()
     if (draft === null) {
-      return text()
+      return formatNumberInput(value(), undefined, props.field.unit)
     }
-    const parsed = parseNumberField(draft)
+    const parsed = parseNumberField(draft, props.field.unit)
 
-    return parsed === null || parsed === value() ? draft : text()
+    return parsed === null || parsed === value() ? draft : formatNumberInput(value(), undefined, props.field.unit)
   }
+  // The recognized value (or the error) under the field; nothing when empty.
+  const numberEchoId = createUniqueId()
+  const shownNumberEcho = () => numberEcho(numberText(), props.field.unit)
   const onNumberInput = (input: HTMLInputElement) => {
     const draft = input.value
     setNumberDraft(draft)
-    const parsed = parseNumberField(draft)
-    input.setCustomValidity(parsed === null ? m.admin_number_invalid() : '')
+    const parsed = parseNumberField(draft, props.field.unit)
+    input.setCustomValidity(parsed === null ? numberInvalidMessage(props.field.unit) : '')
     if (parsed !== null) {
       props.setField(props.field.name, parsed)
     }
@@ -1234,14 +1265,25 @@ function FieldControl(props: {
           <input
             id={fieldControlId(props.field)}
             type="text"
-            inputmode="decimal"
+            // Hours get the full keyboard, so a phone can type "7:30"; submit()
+            // finds number fields by data-number-field, not by the keypad.
+            inputmode={props.field.unit === 'hours' ? undefined : 'decimal'}
+            data-number-field=""
             autocomplete="off"
             required={props.field.required}
             disabled={disabled()}
             aria-invalid={numberInvalid() ? 'true' : undefined}
+            placeholder={numberPlaceholder(props.field.unit)}
+            aria-describedby={shownNumberEcho() !== null ? numberEchoId : undefined}
             value={numberText()}
             onInput={(e) => onNumberInput(e.currentTarget)}
           />
+          {/* aria-hidden keeps the echo from being read a second time as page
+              text; aria-describedby still reads it as the input's
+              description. */}
+          <Show when={shownNumberEcho()}>
+            {(echo) => <span id={numberEchoId} class={echo().invalid ? 'field-hint field-echo is-invalid' : 'field-hint field-echo'} aria-hidden="true">{echo().text}</span>}
+          </Show>
         </div>
       </Match>
       <Match when={true}>

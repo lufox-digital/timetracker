@@ -854,6 +854,17 @@ main:has(.tracking) {
   margin: -0.4rem 0 0;
 }
 
+/* The value a number field recognized ("= 07:30 h"), or why it did not.
+   Normal weight: .field > span makes a field's spans bold for its label. */
+.field > .field-echo {
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.field > .field-echo.is-invalid {
+  color: var(--color-danger-text);
+}
+
 /* ---- Responsive-hybrid field layout (form overhaul) ----------------------
    Inside a .stack-form (Settings, the admin dialogs, bulk/billing forms) a
    field's label sits BESIDE its control on a wide container and collapses back
@@ -2673,6 +2684,36 @@ kbd {
 
 .inline-ghost {
   visibility: hidden;
+}
+
+/* The value an inline number editor recognized, or why it did not: a small
+   label hanging under the cell, out of flow so the table never reflows. */
+.inline-number-echo {
+  position: absolute;
+  top: calc(100% + 2px);
+  inset-inline-end: 0;
+  z-index: 5;
+  padding: 0.15rem 0.45rem;
+  border: 1px solid var(--color-border);
+  border-radius: 4px;
+  background-color: var(--color-surface);
+  box-shadow: 0 4px 12px rgb(0 0 0 / 0.12);
+  color: var(--color-text-muted);
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 400;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.inline-number-echo.is-invalid {
+  color: var(--color-danger-text);
+}
+
+/* The table's scroll box clips below its last row: hang the label above. */
+.data-table tr:last-child .inline-number-echo {
+  top: auto;
+  bottom: calc(100% + 2px);
 }
 
 .data-table td[data-inline-editing] .inline-editor:not(.inline-check):not(.inline-tags):not(.inline-date-input) {

@@ -6,6 +6,7 @@
 import type { JSX } from 'solid-js'
 
 import type { NamedOption } from '../api/queries'
+import type { NumberUnit } from '../lib/decimal'
 
 /** Named, shared dropdown sources an admin form field can reference. */
 export type OptionSource = 'customers' | 'projects' | 'users' | 'teams' | 'ticketSystems' | 'activities'
@@ -26,6 +27,13 @@ export interface ColumnDef {
   /** Render a cell from the raw row object (e.g. id→name). For a `boolean`
    *  column this is the (invisible) sort key only — the cell shows a dot. */
   render?: (row: Record<string, unknown>, options: OptionLookup) => string
+  /** The cell text on screen when it differs from the machine-readable value
+   *  (e.g. "1,125" or "07:20" for 1.125 and 7.33333). Sort and CSV export keep
+   *  `render` / the raw value; the free-text filter matches this text. */
+  display?: (row: Record<string, unknown>, options: OptionLookup) => string
+  /** Sort the column by these numbers (several compare in turn) instead of by
+   *  its text, e.g. a factor or the hours per day of a contract. */
+  sortValue?: (row: Record<string, unknown>) => number | readonly number[]
   /** Cell/header alignment. Numbers → 'right', booleans → 'center'. */
   align?: 'left' | 'right' | 'center'
   /** Render the cell as an on/off indicator (green dot for true, empty for
@@ -63,6 +71,9 @@ export interface FieldDef {
    * plain ISO text input; set true only for the worklog date column.
    */
   enhancedDate?: boolean
+  /** For a `number` field only: 'hours' also accepts a duration ("7:30",
+   *  "7h 30m") and echoes the value as HH:MM. The value stays decimal hours. */
+  unit?: NumberUnit
 }
 
 export type FormValues = Record<string, string | number | boolean | number[] | string[]>

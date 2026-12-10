@@ -6,6 +6,7 @@
 import { TicketSystemFormBody } from '../components/TicketSystemForm'
 import { num, str } from '../lib/coerce'
 import { formatUserDate } from '../lib/dateFormat'
+import { formatHoursDisplay, formatNumberDisplay } from '../lib/decimal'
 import { linkCustomerAndProject } from '../lib/projectDerivation'
 import { m } from '../paraglide/messages.js'
 import { ticketSystemPayload, validateTicketSystem } from './ticketSystemForm'
@@ -57,10 +58,17 @@ function localeLabel(value: unknown): string {
   return LOCALE_NAMES[code] ?? code
 }
 
-/** Per-day working hours in week order (Mon→Sun), compact, for the contract list.
- *  Contract keys are JS getDay()-indexed, so hours_0 is Sunday. */
-function hoursSummary(row: Row): string {
-  return [1, 2, 3, 4, 5, 6, 0].map((day) => String(Number(row[`hours_${day}`] ?? 0))).join(' / ')
+/** Per-day working hours in week order (Mon→Sun), compact, for the contract list:
+ *  decimal hours for sorting and the CSV export, HH:MM (like the echo under the
+ *  hours fields) on screen. Contract keys are JS getDay()-indexed, so hours_0 is
+ *  Sunday. */
+function hoursSummary(row: Row, format: (hours: number) => string = String): string {
+  return weekHours(row).map((hours) => format(hours)).join(' / ')
+}
+
+/** The contract hours per day, Mon→Sun (hours_0 is Sunday). */
+function weekHours(row: Row): number[] {
+  return [1, 2, 3, 4, 5, 6, 0].map((day) => Number(row[`hours_${day}`] ?? 0))
 }
 
 /** Billing method (0/1/2) → its label, for the project list. */
@@ -467,7 +475,7 @@ export function adminEntities(): EntityDescriptor[] {
       columns: [
         { key: 'name', size: 'text', priority: 1, label: () => m.admin_f_name() },
         { key: 'needsTicket', size: 'flag', priority: 2, label: () => m.admin_f_needs_ticket(), render: (row) => mark(pick(row, 'needsTicket', 'needs_ticket')), align: 'center', boolean: true },
-        { key: 'factor', size: 'num', priority: 2, label: () => m.admin_f_factor(), align: 'right' },
+        { key: 'factor', size: 'num', priority: 2, label: () => m.admin_f_factor(), align: 'right', display: (row) => formatNumberDisplay(num(row.factor)), sortValue: (row) => num(row.factor) },
       ],
       fields: [
         { name: 'name', label: () => m.admin_f_name(), type: 'text', required: true },
@@ -492,19 +500,19 @@ export function adminEntities(): EntityDescriptor[] {
         { key: 'user_id', size: 'user', priority: 1, label: () => m.admin_f_username(), render: (row, o) => rel('users')(row, 'user_id', o) },
         { key: 'start', size: 'date', priority: 1, label: () => m.admin_f_start() },
         { key: 'end', size: 'date', priority: 2, label: () => m.admin_f_end() },
-        { key: 'hours_summary', size: 'code', priority: 3, label: () => m.admin_f_hours(), render: (row) => hoursSummary(row) },
+        { key: 'hours_summary', size: 'code', priority: 3, label: () => m.admin_f_hours(), render: (row) => hoursSummary(row), display: (row) => hoursSummary(row, formatHoursDisplay), sortValue: weekHours },
       ],
       fields: [
         { name: 'user_id', label: () => m.admin_f_username(), type: 'select', source: 'users', required: true },
         { name: 'start', label: () => m.admin_f_start(), type: 'date', required: true },
         { name: 'end', label: () => m.admin_f_end(), type: 'date' },
-        { name: 'hours_1', label: () => m.admin_day_1(), type: 'number' },
-        { name: 'hours_2', label: () => m.admin_day_2(), type: 'number' },
-        { name: 'hours_3', label: () => m.admin_day_3(), type: 'number' },
-        { name: 'hours_4', label: () => m.admin_day_4(), type: 'number' },
-        { name: 'hours_5', label: () => m.admin_day_5(), type: 'number' },
-        { name: 'hours_6', label: () => m.admin_day_6(), type: 'number' },
-        { name: 'hours_0', label: () => m.admin_day_0(), type: 'number' },
+        { name: 'hours_1', label: () => m.admin_day_1(), type: 'number', unit: 'hours' },
+        { name: 'hours_2', label: () => m.admin_day_2(), type: 'number', unit: 'hours' },
+        { name: 'hours_3', label: () => m.admin_day_3(), type: 'number', unit: 'hours' },
+        { name: 'hours_4', label: () => m.admin_day_4(), type: 'number', unit: 'hours' },
+        { name: 'hours_5', label: () => m.admin_day_5(), type: 'number', unit: 'hours' },
+        { name: 'hours_6', label: () => m.admin_day_6(), type: 'number', unit: 'hours' },
+        { name: 'hours_0', label: () => m.admin_day_0(), type: 'number', unit: 'hours' },
       ],
       rowLabel: (row) => str(row.start),
       toForm: (row) => row === null

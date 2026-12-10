@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  */
 
-import { cleanup, fireEvent, screen, waitFor, within } from '@solidjs/testing-library'
+import { cleanup, fireEvent, isInaccessible, screen, waitFor, within } from '@solidjs/testing-library'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { axe } from 'vitest-axe'
 
@@ -594,13 +594,14 @@ describe('Admin decimal number fields (#1075)', () => {
     }
   }
 
-  // Opens the inline editor on the factor cell ("1") of the activity "Dev".
+  // Opens the inline editor on the factor cell ("1.0") of the activity "Dev".
   async function openInlineFactorEditor() {
     mockEndpoints()
     const utils = renderAdmin('/admin/activities')
     await waitFor(() => expect(utils.getByRole('gridcell', { name: 'Dev' })).toBeInTheDocument())
 
-    const cell = utils.getByRole('gridcell', { name: '1' })
+    // The list shows the factor in the browser notation (jsdom: en-US).
+    const cell = utils.getByRole('gridcell', { name: '1.0' })
     cell.focus()
     fireEvent.keyDown(cell, { key: 'Enter' })
     const editor = await waitFor(() => {
@@ -616,8 +617,9 @@ describe('Admin decimal number fields (#1075)', () => {
     postJson.mockResolvedValue([1])
     const { form, monday, unmount } = await openContractDialog()
 
-    // A decimal keypad on touch devices, and no browser step that refuses 7.5.
-    expect(monday.getAttribute('inputmode')).toBe('decimal')
+    // A full keyboard on touch devices, which can type "7:30" as well as 7.5,
+    // and no browser step that refuses 7.5.
+    expect(monday.getAttribute('inputmode')).toBeNull()
     fireEvent.input(monday, { target: { value: typed } })
     expect(monday.validity.valid).toBe(true)
     form.requestSubmit()
@@ -629,10 +631,11 @@ describe('Admin decimal number fields (#1075)', () => {
 
   it('flags a contract hours value that is not a number instead of saving it as 0', async () => {
     const { form, monday, unmount } = await openContractDialog()
-    fireEvent.input(monday, { target: { value: '7h' } })
+    // "7h" is a duration now; minutes past 59 are not.
+    fireEvent.input(monday, { target: { value: '7h 75m' } })
 
     expect(monday.validity.valid).toBe(false)
-    expect(monday.value).toBe('7h')
+    expect(monday.value).toBe('7h 75m')
     // requestSubmit runs the browser's constraint validation, as the Save
     // button does; the invalid field stops the submit before any request.
     form.requestSubmit()
@@ -679,6 +682,338 @@ describe('Admin decimal number fields (#1075)', () => {
     expect(cell.querySelector('input.inline-editor')).toBe(editor)
     expect(editor.getAttribute('aria-invalid')).toBe('true')
     expect(editor.validity.valid).toBe(false)
+    expect(postJson).not.toHaveBeenCalled()
+
+    unmount()
+  })
+})
+
+describe('Admin number fields read by the browser locale', () => {
+  // Number fields read the browser's language: under de-DE "1.000" is a
+  // thousand, under en-US "1,000" is. An echo under each field says what was
+  // recognized, and hours fields take a duration such as "7:30" too.
+  let language: { mockRestore: () => void } | undefined
+  function browserLanguage(tag: string) {
+    language = vi.spyOn(window.navigator, 'language', 'get').mockReturnValue(tag)
+  }
+  afterEach(() => {
+    language?.mockRestore()
+    language = undefined
+  })
+
+  const echoOf = (input: HTMLInputElement): HTMLElement | null => {
+    const id = input.getAttribute('aria-describedby')
+
+    return id === null ? null : document.getElementById(id)
+  }
+
+  async function openDialog(path: string, rows: Record<string, unknown[]>) {
+    mockEndpoints()
+    const endpoints = getJson.getMockImplementation() as (path: string) => Promise<unknown>
+    getJson.mockImplementation((p: string) => (rows[p] !== undefined ? Promise.resolve(rows[p]) : endpoints(p)))
+    const utils = renderAdmin(path)
+    await waitFor(() => expect(utils.getAllByRole('button', { name: /^Edit: / }).length).toBeGreaterThan(0))
+    fireEvent.click(utils.getAllByRole('button', { name: /^Edit: / })[0]!)
+    const dialog = await screen.findByRole('dialog')
+
+    return { ...utils, dialog, form: dialog.querySelector('form') as HTMLFormElement }
+  }
+
+  const contract = { contract: { id: 9, user_id: 3, start: '2026-01-01', end: '', hours_1: 8, hours_2: 8, hours_3: 8, hours_4: 8, hours_5: 8, hours_6: 0, hours_0: 0 } }
+
+  it('lists contract hours as durations, like the echo', async () => {
+    browserLanguage('de-DE')
+    mockEndpoints()
+    const endpoints = getJson.getMockImplementation() as (path: string) => Promise<unknown>
+    getJson.mockImplementation((p: string) => (p === '/getContracts' ? Promise.resolve([{ contract: { ...contract.contract, hours_1: 7.33333 } }]) : endpoints(p)))
+    const { getByRole, unmount } = renderAdmin('/admin/contracts')
+
+    await waitFor(() => expect(getByRole('gridcell', { name: '07:20 / 08:00 / 08:00 / 08:00 / 08:00 / 00:00 / 00:00' })).toBeInTheDocument())
+
+    unmount()
+  })
+
+  // The CSV export keeps the raw values (dot decimal, decimal hours) that a
+  // spreadsheet or script reads back; only the list on screen is formatted.
+  async function exportedCsv(path: string, endpoint: string, rows: unknown[], shown: string): Promise<string> {
+    mockEndpoints()
+    const endpoints = getJson.getMockImplementation() as (path: string) => Promise<unknown>
+    getJson.mockImplementation((p: string) => (p === endpoint ? Promise.resolve(rows) : endpoints(p)))
+    let blob: Blob | undefined
+    const created = vi.spyOn(URL, 'createObjectURL').mockImplementation((b) => {
+      blob = b as Blob
+
+      return 'blob:x'
+    })
+    const revoked = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    const { getByRole, unmount } = renderAdmin(path)
+    try {
+      await waitFor(() => expect(getByRole('gridcell', { name: shown })).toBeInTheDocument())
+      fireEvent.click(getByRole('button', { name: 'Export CSV' }))
+
+      return await blob!.text()
+    } finally {
+      unmount()
+      created.mockRestore()
+      revoked.mockRestore()
+      click.mockRestore()
+    }
+  }
+
+  it('exports contract hours as decimal hours, not as the durations on screen', async () => {
+    browserLanguage('de-DE')
+    const text = await exportedCsv('/admin/contracts', '/getContracts', [{ contract: { ...contract.contract, hours_1: 7.33333 } }], '07:20 / 08:00 / 08:00 / 08:00 / 08:00 / 00:00 / 00:00')
+
+    expect(text).toContain('7.33333 / 8 / 8 / 8 / 8 / 0 / 0')
+    expect(text).not.toContain('07:20')
+  })
+
+  it('exports the activity factor with a dot decimal, not in the browser notation', async () => {
+    browserLanguage('de-DE')
+    const text = await exportedCsv('/admin/activities', '/getActivities', [{ activity: { id: 5, name: 'Dev', needsTicket: false, factor: 1.125 } }], '1,125')
+
+    expect(text.split('\r\n')[1]).toMatch(/,1\.125$/)
+  })
+
+  // Sorting by a number column follows the values, not their text: "1.125"
+  // sorts before "1.5", and 7:20 (7.33333) before 7:30.
+  const columnTexts = (key: string): string[] => [...document.querySelectorAll(`td[data-col-key="${key}"]`)].map((cell) => cell.textContent ?? '')
+
+  it('sorts the factor column by value', async () => {
+    browserLanguage('de-DE')
+    mockEndpoints()
+    const endpoints = getJson.getMockImplementation() as (path: string) => Promise<unknown>
+    const activity = (id: number, name: string, factor: number) => ({ activity: { id, name, needsTicket: false, factor } })
+    getJson.mockImplementation((p: string) => (p === '/getActivities' ? Promise.resolve([activity(1, 'A', 1.5), activity(2, 'B', 10), activity(3, 'C', 1.125), activity(4, 'D', 0.75)]) : endpoints(p)))
+    const { getByRole, unmount } = renderAdmin('/admin/activities')
+    await waitFor(() => expect(getByRole('gridcell', { name: '1,125' })).toBeInTheDocument())
+
+    fireEvent.click(getByRole('button', { name: /Factor/ }))
+    expect(columnTexts('factor')).toEqual(['0,75', '1,125', '1,5', '10,0'])
+    fireEvent.click(getByRole('button', { name: /Factor/ }))
+    expect(columnTexts('factor')).toEqual(['10,0', '1,5', '1,125', '0,75'])
+
+    unmount()
+  })
+
+  it('sorts a text column the same way whatever order the rows arrive in', async () => {
+    // Names that look partly like numbers: a comparator mixing numeric and
+    // text comparison has no total order here ("1.125" < "1.5" < "1.10a" < "1.125").
+    const orders = [['1.125', '1.5', '1.10a'], ['1.5', '1.10a', '1.125'], ['1.10a', '1.125', '1.5'], ['1.125', '1.10a', '1.5']]
+    for (const names of orders) {
+      getJson.mockImplementation((path: string) =>
+        path === '/getAllCustomers'
+          ? Promise.resolve(names.map((name, i) => ({ customer: { id: i + 1, name, active: true, global: false, teams: [] } })))
+          : Promise.resolve([]),
+      )
+      const { getByRole, unmount } = renderAdmin()
+      await waitFor(() => expect(getByRole('gridcell', { name: '1.10a' })).toBeInTheDocument())
+      fireEvent.click(getByRole('button', { name: /Name/ }))
+      expect(columnTexts('name')).toEqual(['1.5', '1.10a', '1.125'])
+      unmount()
+    }
+  })
+
+  it('sorts contract hours by the stored hours per day, sub-minute values included', async () => {
+    browserLanguage('de-DE')
+    mockEndpoints()
+    const endpoints = getJson.getMockImplementation() as (path: string) => Promise<unknown>
+    const week = (id: number, monday: number, tuesday: number) => ({ contract: { ...contract.contract, id, hours_1: monday, hours_2: tuesday } })
+    getJson.mockImplementation((p: string) => (p === '/getContracts' ? Promise.resolve([week(1, 8, 8), week(2, 7.999, 9), week(3, 8, 7.5), week(4, 7.5, 8), week(5, 7.25, 8)]) : endpoints(p)))
+    const { getByRole, unmount } = renderAdmin('/admin/contracts')
+    await waitFor(() => expect(columnTexts('hours_summary')).toHaveLength(5))
+
+    fireEvent.click(getByRole('button', { name: /Hours \(Mon/ }))
+    expect(columnTexts('hours_summary').map((text) => text.split(' / ').slice(0, 2).join(' / '))).toEqual([
+      '07:15 / 08:00',
+      '07:30 / 08:00',
+      '08:00 (7,999) / 09:00',
+      '08:00 / 07:30',
+      '08:00 / 08:00',
+    ])
+
+    unmount()
+  })
+
+  it('sorts the contract hours column by the durations shown', async () => {
+    browserLanguage('de-DE')
+    mockEndpoints()
+    const endpoints = getJson.getMockImplementation() as (path: string) => Promise<unknown>
+    const withMonday = (id: number, hours: number) => ({ contract: { ...contract.contract, id, hours_1: hours } })
+    getJson.mockImplementation((p: string) => (p === '/getContracts' ? Promise.resolve([withMonday(1, 7.5), withMonday(2, 7.33333), withMonday(3, 10)]) : endpoints(p)))
+    const { getByRole, unmount } = renderAdmin('/admin/contracts')
+    await waitFor(() => expect(columnTexts('hours_summary')).toHaveLength(3))
+
+    fireEvent.click(getByRole('button', { name: /Hours \(Mon/ }))
+    expect(columnTexts('hours_summary').map((text) => text.slice(0, 5))).toEqual(['07:20', '07:30', '10:00'])
+
+    unmount()
+  })
+
+  it('starts an hours value that is no short decimal as its duration', async () => {
+    browserLanguage('de-DE')
+    postJson.mockResolvedValue([1])
+    // 7:20 as the database returns it (a single-precision float).
+    const stored = { contract: { ...contract.contract, hours_1: 7.33333 } }
+    const { dialog, form, unmount } = await openDialog('/admin/contracts', { '/getContracts': [stored] })
+    const monday = within(dialog).getByRole('textbox', { name: 'Monday (h)' }) as HTMLInputElement
+    expect(monday.value).toBe('7:20')
+    expect(echoOf(monday)?.textContent).toBe('= 07:20 h')
+
+    // Untouched, the stored value goes back unchanged.
+    form.requestSubmit()
+    await waitFor(() => expect(postJson).toHaveBeenCalledWith('/contract/save', expect.objectContaining({ hours_1: 7.33333 })))
+
+    unmount()
+  })
+
+  it('echoes a duration typed into a contract hours field and saves it as decimal hours', async () => {
+    browserLanguage('de-DE')
+    postJson.mockResolvedValue([1])
+    const { dialog, form, unmount } = await openDialog('/admin/contracts', { '/getContracts': [contract] })
+    const monday = within(dialog).getByRole('textbox', { name: 'Monday (h)' }) as HTMLInputElement
+    expect(monday.getAttribute('placeholder')).toBe('e.g. 7:30')
+    // The stored value is echoed before anything is typed.
+    expect(echoOf(monday)?.textContent).toBe('= 08:00 h')
+
+    fireEvent.input(monday, { target: { value: '7:30' } })
+    expect(echoOf(monday)?.textContent).toBe('= 07:30 h')
+    expect(monday.validity.valid).toBe(true)
+    // The echo describes the field; it is not part of its name.
+    expect(within(dialog).getByRole('textbox', { name: 'Monday (h)', description: '= 07:30 h' })).toBe(monday)
+
+    fireEvent.input(monday, { target: { value: '7,25' } })
+    expect(echoOf(monday)?.textContent).toBe('= 07:15 h')
+    expect(monday.value).toBe('7,25')
+
+    // No whole minute: the echo keeps the decimal that is saved.
+    fireEvent.input(monday, { target: { value: '7,999' } })
+    expect(echoOf(monday)?.textContent).toBe('= 08:00 h (7,999)')
+
+    fireEvent.input(monday, { target: { value: '7h 30m' } })
+    form.requestSubmit()
+    await waitFor(() => expect(postJson).toHaveBeenCalledWith('/contract/save', expect.objectContaining({ id: 9, hours_1: 7.5 })))
+
+    unmount()
+  })
+
+  it('shows the error in the echo for hours that are not a duration, and no echo when empty', async () => {
+    browserLanguage('de-DE')
+    const { dialog, form, unmount } = await openDialog('/admin/contracts', { '/getContracts': [contract] })
+    const monday = within(dialog).getByRole('textbox', { name: 'Monday (h)' }) as HTMLInputElement
+
+    fireEvent.input(monday, { target: { value: '7:75' } })
+    expect(monday.validity.valid).toBe(false)
+    expect(monday.validationMessage).toBe('Enter a duration, for example 7:30, 7h 30m or 7,5.')
+    expect(echoOf(monday)?.textContent).toBe(monday.validationMessage)
+    expect(echoOf(monday)?.className).toBe('field-hint field-echo is-invalid')
+    fireEvent.input(monday, { target: { value: '7:30' } })
+    expect(echoOf(monday)?.className).toBe('field-hint field-echo')
+
+    fireEvent.input(monday, { target: { value: '' } })
+    expect(echoOf(monday)).toBeNull()
+    expect(monday.validity.valid).toBe(true)
+
+    fireEvent.input(monday, { target: { value: '7:75' } })
+    form.requestSubmit()
+    expect(postJson).not.toHaveBeenCalled()
+
+    unmount()
+  })
+
+  it('starts the factor field in the browser notation and echoes grouping as a number', async () => {
+    browserLanguage('de-DE')
+    postJson.mockResolvedValue([5, 'Dev', false, 1000])
+    const { dialog, form, unmount } = await openDialog('/admin/activities', { '/getActivities': [{ activity: { id: 5, name: 'Dev', needsTicket: false, factor: 1.125 } }] })
+    const factor = [...dialog.querySelectorAll<HTMLInputElement>('input[inputmode="decimal"]')].at(-1)!
+    // "1.125" would read as 1125 under de-DE.
+    expect(factor.value).toBe('1,125')
+    expect(factor.getAttribute('placeholder')).toBe('e.g. 1,5')
+
+    fireEvent.input(factor, { target: { value: '1,5' } })
+    expect(echoOf(factor)?.textContent).toBe('= 1,5')
+    fireEvent.input(factor, { target: { value: 'abc' } })
+    expect(echoOf(factor)?.textContent).toBe('Enter a number, for example 1,5.')
+    // A grouped thousand follows the locale, and the echo shows it unambiguously.
+    fireEvent.input(factor, { target: { value: '1.000' } })
+    expect(echoOf(factor)?.textContent).toBe('= 1.000,0')
+    form.requestSubmit()
+    await waitFor(() => expect(postJson).toHaveBeenCalledWith('/activity/save', expect.objectContaining({ id: 5, factor: 1000 })))
+
+    unmount()
+  })
+
+  it('reads the factor by en-US in the dialog: a comma groups, a lone decimal comma is habit', async () => {
+    browserLanguage('en-US')
+    const { dialog, unmount } = await openDialog('/admin/activities', { '/getActivities': [{ activity: { id: 5, name: 'Dev', needsTicket: false, factor: 1.125 } }] })
+    const factor = [...dialog.querySelectorAll<HTMLInputElement>('input[inputmode="decimal"]')].at(-1)!
+    expect(factor.value).toBe('1.125')
+    fireEvent.input(factor, { target: { value: '1,000' } })
+    expect(echoOf(factor)?.textContent).toBe('= 1,000.0')
+    fireEvent.input(factor, { target: { value: '1,5' } })
+    expect(echoOf(factor)?.textContent).toBe('= 1.5')
+
+    unmount()
+  })
+
+  it('starts the inline factor editor in the browser notation, echoes the value and keeps a stored value on Enter', async () => {
+    browserLanguage('de-DE')
+    mockEndpoints()
+    const endpoints = getJson.getMockImplementation() as (path: string) => Promise<unknown>
+    getJson.mockImplementation((p: string) => (p === '/getActivities' ? Promise.resolve([{ activity: { id: 5, name: 'Dev', needsTicket: false, factor: 1.125 } }]) : endpoints(p)))
+    const { getByRole, unmount } = renderAdmin('/admin/activities')
+    await waitFor(() => expect(getByRole('gridcell', { name: 'Dev' })).toBeInTheDocument())
+    const cell = getByRole('gridcell', { name: '1,125' })
+    cell.focus()
+    fireEvent.keyDown(cell, { key: 'Enter' })
+    const editor = await waitFor(() => {
+      const input = cell.querySelector('input.inline-editor')
+      expect(input).not.toBeNull()
+      return input as HTMLInputElement
+    })
+
+    expect(editor.value).toBe('1,125')
+    expect(editor.getAttribute('placeholder')).toBe('e.g. 1,5')
+    expect(echoOf(editor)?.textContent).toBe('= 1,125')
+    // The echo describes the editor and, like the dialog's echo, is hidden as
+    // cell content, so a screen reader does not read it a second time.
+    expect(editor).toHaveAccessibleDescription('= 1,125')
+    expect(isInaccessible(echoOf(editor)!)).toBe(true)
+    expect(cell).toHaveAccessibleName('Factor')
+    fireEvent.input(editor, { target: { value: '0,75' } })
+    expect(echoOf(editor)?.textContent).toBe('= 0,75')
+    expect(echoOf(editor)?.className).toBe('inline-number-echo')
+    fireEvent.input(editor, { target: { value: '0,75x' } })
+    expect(echoOf(editor)?.textContent).toBe('Enter a number, for example 1,5.')
+    expect(echoOf(editor)?.className).toBe('inline-number-echo is-invalid')
+    fireEvent.input(editor, { target: { value: '' } })
+    expect(echoOf(editor)).toBeNull()
+
+    unmount()
+  })
+
+  it('saves nothing on Enter in an untouched inline factor cell under de-DE', async () => {
+    browserLanguage('de-DE')
+    postJson.mockResolvedValue([5, 'Dev', false, 1.125])
+    mockEndpoints()
+    const endpoints = getJson.getMockImplementation() as (path: string) => Promise<unknown>
+    getJson.mockImplementation((p: string) => (p === '/getActivities' ? Promise.resolve([{ activity: { id: 5, name: 'Dev', needsTicket: false, factor: 1.125 } }]) : endpoints(p)))
+    const { getByRole, unmount } = renderAdmin('/admin/activities')
+    await waitFor(() => expect(getByRole('gridcell', { name: 'Dev' })).toBeInTheDocument())
+    const cell = getByRole('gridcell', { name: '1,125' })
+    cell.focus()
+    fireEvent.keyDown(cell, { key: 'Enter' })
+    const editor = await waitFor(() => {
+      const input = cell.querySelector('input.inline-editor')
+      expect(input).not.toBeNull()
+      return input as HTMLInputElement
+    })
+
+    // The seed must read back as 1.125; "1.125" would be 1125 under de-DE.
+    fireEvent.keyDown(editor, { key: 'Enter' })
+    await waitFor(() => expect(cell.querySelector('input.inline-editor')).toBeNull())
+    await new Promise((resolve) => setTimeout(resolve, 50))
     expect(postJson).not.toHaveBeenCalled()
 
     unmount()

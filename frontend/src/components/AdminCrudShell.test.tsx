@@ -32,9 +32,12 @@ const descriptor: EntityDescriptor = {
   saveEndpoint: '/widget/save',
   deleteEndpoint: '/widget/delete',
   columns: [{ key: 'hours', label: () => 'Hours' }],
-  fields: [{ name: 'hours', label: () => 'Hours', type: 'number' }],
+  fields: [
+    { name: 'hours', label: () => 'Hours', type: 'number' },
+    { name: 'day', label: () => 'Day', type: 'number', unit: 'hours' },
+  ],
   rowLabel: () => 'widget',
-  toForm: () => ({ id: 0, hours: 8 }),
+  toForm: () => ({ id: 0, hours: 8, day: 8 }),
   toPayload: (values) => ({ ...values }),
   validate: () => ({}),
 }
@@ -49,7 +52,13 @@ async function openAddDialog() {
   const form = dialog.querySelector('form') as HTMLFormElement
   expect(form.noValidate).toBe(true)
 
-  return { ...utils, dialog, form, hours: within(dialog).getByLabelText('Hours') as HTMLInputElement }
+  return {
+    ...utils,
+    dialog,
+    form,
+    hours: within(dialog).getByRole('textbox', { name: 'Hours' }) as HTMLInputElement,
+    day: within(dialog).getByRole('textbox', { name: 'Day' }) as HTMLInputElement,
+  }
 }
 
 afterEach(() => {
@@ -81,6 +90,34 @@ describe('AdminCrudShell number fields in a form with its own validate (#1075)',
     expect(hours.getAttribute('aria-invalid')).toBe('true')
     expect(within(dialog).getByRole('alert')).toHaveTextContent('1 field needs attention.')
     expect(document.activeElement).toBe(hours)
+
+    unmount()
+  })
+
+  it('counts an hours field that is not a duration too, though it has no decimal keypad', async () => {
+    const { dialog, form, day, unmount } = await openAddDialog()
+    // A full keyboard, so a phone can type "7:30".
+    expect(day.getAttribute('inputmode')).toBeNull()
+
+    fireEvent.input(day, { target: { value: '7:75' } })
+    form.requestSubmit()
+
+    expect(postJson).not.toHaveBeenCalled()
+    expect(day.getAttribute('aria-invalid')).toBe('true')
+    expect(within(dialog).getByRole('alert')).toHaveTextContent('1 field needs attention.')
+    expect(document.activeElement).toBe(day)
+
+    unmount()
+  })
+
+  it('saves a duration typed into an hours field as decimal hours', async () => {
+    postJson.mockResolvedValue([1])
+    const { form, day, unmount } = await openAddDialog()
+
+    fireEvent.input(day, { target: { value: '7:30' } })
+    form.requestSubmit()
+
+    await waitFor(() => expect(postJson).toHaveBeenCalledWith('/widget/save', expect.objectContaining({ day: 7.5 })))
 
     unmount()
   })

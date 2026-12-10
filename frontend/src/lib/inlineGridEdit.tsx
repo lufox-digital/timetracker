@@ -10,7 +10,7 @@ import type { FieldDef, FormValues, OptionLookup } from '../admin/types'
 import { DatePopover } from '../components/DatePopover'
 import { isRealIsoDate, type DateFormatPref } from './dateFormat'
 import { dateGhost, parseDateInput } from './dateInput'
-import { parseNumberField } from './decimal'
+import { describeNumber, formatNumberInput, numberExample, parseNumberField, type NumberUnit } from './decimal'
 import { isoDate } from './format'
 import { getEnterBehavior } from './gridEditPref'
 import type { ActivateKey, GridMoveHandle } from './gridNavigation'
@@ -37,6 +37,37 @@ export const INLINE_TYPES = new Set<FieldDef['type']>(['text', 'number', 'date',
 // the auto-layout table re-flow the column. Checkbox and multiselect editors stay
 // in flow (they aren't single-line text and size differently).
 export const INLINE_OVERLAY_TYPES = new Set<FieldDef['type']>(['text', 'number', 'date'])
+
+/** The message for number field text that is not a number, naming what the
+ *  field accepts. */
+export function numberInvalidMessage(unit?: NumberUnit): string {
+  return unit === 'hours' ? m.admin_hours_invalid({ example: formatNumberInput(7.5) }) : m.admin_number_invalid({ example: numberExample() })
+}
+
+/** The placeholder of a number field: an example in the browser's notation. */
+export function numberPlaceholder(unit?: NumberUnit): string {
+  return m.admin_number_placeholder({ example: numberExample(unit) })
+}
+
+/** The echo under a number field: the recognized value ("= 07:30 h",
+ *  "= 1,5"), the error for text that is not a number, or null when empty. */
+export function numberEcho(raw: string, unit?: NumberUnit): { text: string; invalid: boolean } | null {
+  const description = describeNumber(raw, unit)
+  if (description.state === 'empty') {
+    return null
+  }
+  if (description.state === 'invalid') {
+    return { text: numberInvalidMessage(unit), invalid: true }
+  }
+
+  if (unit !== 'hours') {
+    return { text: m.admin_number_echo({ value: description.text }), invalid: false }
+  }
+  const echo = m.admin_hours_echo({ duration: description.text })
+
+  // Hours that are no whole minute show the decimal that is saved: "= 08:00 h (7,999)".
+  return { text: description.exact === undefined ? echo : echo + ' (' + description.exact + ')', invalid: false }
+}
 
 /** Shared option resolution for both the modal FieldControl and the inline
  *  editor, so relation/static dropdowns stay identical in either surface. */
@@ -99,7 +130,11 @@ export function InlineEditor(props: {
   const isCheckbox = (): boolean => props.field.type === 'checkbox'
   // Enhanced date cell (opt-in): calendar popover + type-the-day autocomplete.
   const isEnhancedDate = (): boolean => props.field.type === 'date' && props.field.enhancedDate === true
-  const [value, setValue] = createSignal<string | boolean>(isCheckbox() ? Boolean(props.initial) : String(props.initial ?? ''))
+  const isNumber = (): boolean => props.field.type === 'number'
+  // A number starts in the browser's notation ("1,125" under de), so the text
+  // reads back as the stored value; "1.125" would read as 1125 there.
+  const numberSeed = (): string => formatNumberInput(props.initial, undefined, props.field.unit)
+  const [value, setValue] = createSignal<string | boolean>(isCheckbox() ? Boolean(props.initial) : isNumber() ? numberSeed() : String(props.initial ?? ''))
   let control: HTMLInputElement | HTMLSelectElement | undefined
   // Stable id linking the date input to its visually-hidden format hint, so the
   // required YYYY-MM-DD format is announced (a placeholder alone is not reliable).
@@ -114,6 +149,9 @@ export function InlineEditor(props: {
   let done = false
 
   const [numberInvalid, setNumberInvalid] = createSignal(false)
+  // The recognized value (or the error) under a number editor, while typing.
+  const echoId = createUniqueId()
+  const echo = createMemo(() => (isNumber() ? numberEcho(value() as string, props.field.unit) : null))
 
   function coerced(): FormValues[string] | null {
     if (isCheckbox()) {
@@ -127,10 +165,10 @@ export function InlineEditor(props: {
     if (isEnhancedDate()) {
       return isRealIsoDate(raw) ? raw : (parseDateInput(raw, today(), ISO_PREF) ?? raw)
     }
-    if (props.field.type === 'number') {
-      // A point or a German decimal comma (#1075); empty is 0. Not a number:
-      // null, which finish() refuses to commit.
-      return parseNumberField(raw)
+    if (isNumber()) {
+      // Read by the browser's locale, plus durations for hours; empty is 0. Not
+      // a number: null, which finish() refuses to commit.
+      return parseNumberField(raw, props.field.unit)
     }
     if (props.field.type === 'select' && props.field.stringValue !== true) {
       return Number(raw)
@@ -161,7 +199,7 @@ export function InlineEditor(props: {
       }
       setNumberInvalid(true)
       if (control instanceof HTMLInputElement) {
-        control.setCustomValidity(m.admin_number_invalid())
+        control.setCustomValidity(numberInvalidMessage(props.field.unit))
         control.reportValidity()
       }
 
@@ -293,10 +331,10 @@ export function InlineEditor(props: {
           // which changes the format on edit. Text keeps it yyyy-mm-dd throughout.
           // Numbers too: type="number" refuses 7.2 (step 1) and a decimal comma.
           type="text"
-          inputmode={props.field.type === 'number' ? 'decimal' : undefined}
+          inputmode={isNumber() && props.field.unit !== 'hours' ? 'decimal' : undefined}
           aria-invalid={numberInvalid() ? 'true' : undefined}
-          placeholder={props.field.type === 'date' ? 'YYYY-MM-DD' : props.placeholder}
-          aria-describedby={props.field.type === 'date' ? dateHintId : undefined}
+          placeholder={props.field.type === 'date' ? 'YYYY-MM-DD' : isNumber() ? (props.placeholder ?? numberPlaceholder(props.field.unit)) : props.placeholder}
+          aria-describedby={props.field.type === 'date' ? dateHintId : echo() !== null ? echoId : undefined}
           class="inline-editor"
           aria-label={props.label}
           value={value() as string}
@@ -306,6 +344,9 @@ export function InlineEditor(props: {
         />
         <Show when={props.field.type === 'date'}>
           <span id={dateHintId} class="visually-hidden">{m.tracking_date_format_hint()}</span>
+        </Show>
+        <Show when={echo()}>
+          {(shown) => <span id={echoId} class={shown().invalid ? 'inline-number-echo is-invalid' : 'inline-number-echo'} aria-hidden="true">{shown().text}</span>}
         </Show>
       </Match>
     </Switch>
