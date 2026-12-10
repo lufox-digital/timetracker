@@ -487,11 +487,11 @@ class SyncWorklogsService extends AbstractSyncRunService
      * answer. The exception message holds Guzzle's summary instead, which spends most
      * of the 255 characters on the request URL and cuts the body short.
      */
-    private static function refusalReason(JiraApiException $jiraApiException): string
+    private function refusalReason(JiraApiException $jiraApiException): string
     {
         $previous = $jiraApiException->getPrevious();
         $messages = $previous instanceof ResponseException
-            ? self::jiraErrorMessages((string) $previous->getResponse()->getBody())
+            ? $this->jiraErrorMessages((string) $previous->getResponse()->getBody())
             : [];
 
         if ([] !== $messages) {
@@ -507,7 +507,7 @@ class SyncWorklogsService extends AbstractSyncRunService
      *
      * @return list<string>
      */
-    private static function jiraErrorMessages(string $body): array
+    private function jiraErrorMessages(string $body): array
     {
         try {
             $decoded = json_decode($body, true, 8, JSON_THROW_ON_ERROR);
@@ -627,7 +627,7 @@ class SyncWorklogsService extends AbstractSyncRunService
             }
 
             $context->syncRun->incrementCounter('errors');
-            $this->addItem($context->syncRun, SyncItemKind::ERROR, issueKey: $issueKey, remoteWorklogId: $entry->getWorklogId(), entry: $entry, reason: self::refusalReason($jiraApiException));
+            $this->addItem($context->syncRun, SyncItemKind::ERROR, issueKey: $issueKey, remoteWorklogId: $entry->getWorklogId(), entry: $entry, reason: $this->refusalReason($jiraApiException));
 
             return;
         }

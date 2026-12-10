@@ -41,7 +41,7 @@ abstract class AbstractSyncRunService
      *
      * @return array{authorize_url: string}|null
      */
-    private static function failurePayload(Throwable $throwable): ?array
+    private function failurePayload(Throwable $throwable): ?array
     {
         for ($cause = $throwable; $cause instanceof Throwable; $cause = $cause->getPrevious()) {
             if ($cause instanceof JiraApiUnauthorizedException && null !== $cause->getRedirectUrl() && '' !== $cause->getRedirectUrl()) {
@@ -76,7 +76,7 @@ abstract class AbstractSyncRunService
             // Only touch the (unit-of-work) collection while the manager is still usable —
             // a persist that violated a DB constraint closes the EM mid-run.
             if ($this->entityManager->isOpen()) {
-                $this->addItem($syncRun, SyncItemKind::ERROR, reason: substr($throwable->getMessage(), 0, 255), payload: self::failurePayload($throwable));
+                $this->addItem($syncRun, SyncItemKind::ERROR, reason: substr($throwable->getMessage(), 0, 255), payload: $this->failurePayload($throwable));
             }
         }
 
