@@ -186,7 +186,7 @@ A static OpenAPI 3.0 specification ships at `public/api.yml` (title "Time Tracke
 ```
 
 **Errors**:
-- `422 Unprocessable Entity`: Validation errors, missing preset, no contract found
+- `422 Unprocessable Entity`: Validation errors, missing preset, no contract found, or a preset whose project is neither global nor owned by its customer (no entry is created)
 - `401 Unauthorized`: Not authenticated
 
 ---
@@ -784,7 +784,7 @@ The project must be global or belong to the customer, otherwise `422` with a mes
 
 ### POST /api/v2/bulk-entries
 
-**Purpose**: Bulk-fill a date range from a preset — the UI's "Massen-Eintragung" (ADR-022 Phase 4; MCP mirror: `bulk_log_time`). Body: `{preset_id, start_date, end_date, use_contract?, skip_weekend?, skip_holidays?, start_time?, end_time?}`; answers `201 {success, message}` or `422 {message}`.
+**Purpose**: Bulk-fill a date range from a preset — the UI's "Massen-Eintragung" (ADR-022 Phase 4; MCP mirror: `bulk_log_time`). Body: `{preset_id, start_date, end_date, use_contract?, skip_weekend?, skip_holidays?, start_time?, end_time?}`; answers `201 {success, message}` or `422 {message}`. A preset whose project is neither global nor owned by its customer answers `422` and creates no entry.
 
 **Authentication**: Session, or Bearer PAT with `entries:write`
 

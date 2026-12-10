@@ -1035,7 +1035,15 @@ paths:
                   example: "17:00"
       responses:
         '422':
-          description: Validation failure (unknown preset, bad range)
+          description: Validation failure (unknown preset, bad range, or a preset whose project is neither global nor owned by its customer; then no entry is created)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                projectOfAnotherCustomer:
+                  value:
+                    message: Project "Website" does not belong to customer "Acme".
         '201':
           description: Created — a summary message of what was booked
 
@@ -1928,6 +1936,15 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/UnauthorizedResponse'
+        '422':
+          description: Validation error, for example a preset whose project is neither global nor owned by its customer; no entry is created
+          content:
+            application/json:
+              schema:
+                type: string
+              examples:
+                projectOfAnotherCustomer:
+                  value: Project "Website" does not belong to customer "Acme".
         '406':
           description: Error
           content:

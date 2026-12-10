@@ -214,6 +214,10 @@ description and are maintained by administrators.
    default).
 4. **Create entries** writes the whole range at once.
 
+A preset whose project belongs to another customer creates no entries; the
+server answers with a message naming both. A global project fits every
+customer.
+
 ## Overview — monthly calendar and balance
 
 ![Overview calendar for a month with per-day worked time, deltas and a summary panel with a progress ring](images/month.png)
