@@ -45,6 +45,44 @@ final class ProjectDatabaseTest extends AbstractWebTestCase
         $this->entityManager = $entityManager;
     }
 
+    /**
+     * internal_jira_ticket_system is an INT column. Mapped as a string, the int
+     * the driver returned for a non-NULL value was kept as the original value
+     * while the property held "0", so every flush issued UPDATE projects for
+     * each such loaded project and concurrent entry saves deadlocked on that
+     * row (#1121).
+     */
+    public function testLoadedProjectIsNotScheduledForUpdate(): void
+    {
+        $this->entityManager->clear();
+        $project = $this->entityManager->find(Project::class, 1);
+        self::assertInstanceOf(Project::class, $project);
+        self::assertSame('0', $project->getInternalJiraTicketSystem());
+
+        $unitOfWork = $this->entityManager->getUnitOfWork();
+        $unitOfWork->computeChangeSets();
+
+        self::assertSame([], $unitOfWork->getEntityChangeSet($project));
+    }
+
+    public function testInternalJiraTicketSystemSurvivesAReloadUnchanged(): void
+    {
+        $project = $this->entityManager->find(Project::class, 1);
+        self::assertInstanceOf(Project::class, $project);
+        $project->setInternalJiraTicketSystem('1');
+        $this->entityManager->flush();
+        $this->entityManager->clear();
+
+        $reloaded = $this->entityManager->find(Project::class, 1);
+        self::assertInstanceOf(Project::class, $reloaded);
+        self::assertSame('1', $reloaded->getInternalJiraTicketSystem());
+
+        $unitOfWork = $this->entityManager->getUnitOfWork();
+        $unitOfWork->computeChangeSets();
+
+        self::assertSame([], $unitOfWork->getEntityChangeSet($reloaded));
+    }
+
     public function testPersistAndFind(): void
     {
         // Create a customer for the project

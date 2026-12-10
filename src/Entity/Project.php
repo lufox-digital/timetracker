@@ -18,9 +18,12 @@ use DateTimeInterface;
 use Doctrine\Common\Collections\ArrayCollection;
 use Doctrine\Common\Collections\Collection;
 use Doctrine\ORM\Mapping as ORM;
+use InvalidArgumentException;
 use Override;
 
 use function in_array;
+
+use const FILTER_VALIDATE_INT;
 
 #[ORM\Entity(repositoryClass: ProjectRepository::class)]
 #[ORM\Table(name: 'projects')]
@@ -168,9 +171,17 @@ class Project extends Base
     #[ORM\Column(name: 'internal_jira_project_key', type: 'string', length: 255, nullable: true)]
     protected ?string $internalJiraProjectKey = null;
 
-    /** the id of the internal jira ticket system. */
-    #[ORM\Column(name: 'internal_jira_ticket_system', type: 'string', length: 255, nullable: true)]
-    protected ?string $internalJiraTicketSystem = null;
+    /**
+     * the id of the internal jira ticket system.
+     *
+     * Mapped as the INT column it is: mapped as a string, the int the driver
+     * returns for a non-NULL value never equalled the string the property held,
+     * so every flush rewrote each such loaded project and concurrent entry
+     * saves deadlocked on that row (#1121). The accessors keep the string
+     * interface.
+     */
+    #[ORM\Column(name: 'internal_jira_ticket_system', type: 'integer', nullable: true)]
+    protected ?int $internalJiraTicketSystem = null;
 
     /**
      * Sets the additional Information.
@@ -208,9 +219,18 @@ class Project extends Base
         // Normalize empty string to null for nullable DB column
         if ('' === $nInternalJiraTicketSystem || null === $nInternalJiraTicketSystem) {
             $this->internalJiraTicketSystem = null;
-        } else {
-            $this->internalJiraTicketSystem = $nInternalJiraTicketSystem;
+
+            return $this;
         }
+
+        // An id, as the INT column always required: a cast would store a
+        // name as 0 ("none") where the column refused it.
+        $id = filter_var($nInternalJiraTicketSystem, FILTER_VALIDATE_INT);
+        if (false === $id) {
+            throw new InvalidArgumentException('The internal Jira ticket system must be given by its id.');
+        }
+
+        $this->internalJiraTicketSystem = $id;
 
         return $this;
     }
@@ -675,7 +695,7 @@ class Project extends Base
      */
     public function getInternalJiraTicketSystem(): ?string
     {
-        return $this->internalJiraTicketSystem;
+        return null === $this->internalJiraTicketSystem ? null : (string) $this->internalJiraTicketSystem;
     }
 
     /**

@@ -238,7 +238,7 @@ public ?int $project_lead = null         // Project lead user ID (not mapped)
 public ?int $technical_lead = null       // Technical lead user ID (not mapped)
 public ?string $ticket_system = null     // External ticket system (not mapped)
 public bool $additionalInformationFromExternal = false  // External data flag
-public ?string $internalJiraTicketSystem = null         // Internal JIRA system
+public ?string $internalJiraTicketSystem = null         // Internal JIRA ticket system id
 public string $internalJiraProjectKey = ''              // Internal JIRA key
 public ?string $invoice = null                          // Invoice reference
 public ?string $internalReference = null                // Internal reference
@@ -273,7 +273,7 @@ public ?string $externalReference = null                // External reference
   "technical_lead": 7,
   "ticket_system": "jira",
   "additionalInformationFromExternal": true,
-  "internalJiraTicketSystem": "internal-jira",
+  "internalJiraTicketSystem": "2",
   "internalJiraProjectKey": "IMAD"
 }
 ```
