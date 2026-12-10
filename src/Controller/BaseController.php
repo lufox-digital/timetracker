@@ -23,9 +23,12 @@ declare(strict_types=1);
 
 namespace App\Controller;
 
+use App\Entity\Customer;
+use App\Entity\Project;
 use App\Entity\User;
 use App\Enum\UserType;
 use App\Model\Response;
+use App\Response\Error;
 use Deprecated;
 use Doctrine\Persistence\ManagerRegistry;
 use Exception;
@@ -239,5 +242,25 @@ class BaseController extends AbstractController
         ?string $locale = null,
     ): string {
         return $this->translator->trans($id, $parameters, $domain, $locale);
+    }
+
+    /**
+     * Refuses a project that belongs to another customer (#1103): a project
+     * is valid for a customer when it is global or owned by that customer.
+     * Shared by the entry and the preset save.
+     */
+    protected function projectCustomerMismatch(Customer $customer, Project $project): ?Error
+    {
+        if ($project->isValidForCustomer($customer)) {
+            return null;
+        }
+
+        return new Error(
+            $this->translate('Project "%project%" does not belong to customer "%customer%".', [
+                '%project%' => $project->getName(),
+                '%customer%' => (string) $customer->getName(),
+            ]),
+            Response::HTTP_UNPROCESSABLE_ENTITY,
+        );
     }
 }

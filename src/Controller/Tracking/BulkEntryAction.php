@@ -21,6 +21,7 @@ use App\Enum\EntryClass;
 use App\Event\EntryEvent;
 use App\Exception\PresetNotFoundException;
 use App\Model\Response;
+use App\Response\Error;
 use DateInterval;
 use DateTime;
 use Exception;
@@ -35,6 +36,9 @@ use Symfony\Contracts\Service\Attribute\Required;
 
 use function count;
 use function in_array;
+use function is_array;
+use function is_string;
+use function json_decode;
 use function sprintf;
 
 final class BulkEntryAction extends BaseTrackingController
@@ -120,6 +124,11 @@ final class BulkEntryAction extends BaseTrackingController
         $customer = $doctrine->getRepository(Customer::class)->find($preset->getCustomerId());
         $project = $doctrine->getRepository(Project::class)->find($preset->getProjectId());
         $activity = $doctrine->getRepository(Activity::class)->find($preset->getActivityId());
+
+        $mismatchResponse = $this->presetPairMismatchResponse($customer, $project);
+        if ($mismatchResponse instanceof Response) {
+            return $mismatchResponse;
+        }
 
         $contractHoursArray = [];
         if ($bulkEntryDto->isUseContract()) {
@@ -344,6 +353,34 @@ final class BulkEntryAction extends BaseTrackingController
     private function createDateOrNow(string $value): DateTime
     {
         return new DateTime('' !== $value ? $value : 'now');
+    }
+
+    /**
+     * #1103: a preset stored before the check, or saved again with its
+     * unchanged pair, can hold a project of another customer.
+     *
+     * @return Response|null the 422 refusal, or null when the pair is valid
+     */
+    private function presetPairMismatchResponse(?Customer $customer, ?Project $project): ?Response
+    {
+        $mismatchError = $customer instanceof Customer && $project instanceof Project
+            ? $this->projectCustomerMismatch($customer, $project)
+            : null;
+        if (!$mismatchError instanceof Error) {
+            return null;
+        }
+
+        return $this->createResponse(
+            $this->errorMessage($mismatchError),
+            \Symfony\Component\HttpFoundation\Response::HTTP_UNPROCESSABLE_ENTITY,
+        );
+    }
+
+    private function errorMessage(Error $error): string
+    {
+        $data = json_decode((string) $error->getContent(), true);
+
+        return is_array($data) && is_string($data['message'] ?? null) ? $data['message'] : '';
     }
 
     private function createResponse(string $content, int $statusCode): Response

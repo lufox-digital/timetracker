@@ -1035,7 +1035,15 @@ paths:
                   example: "17:00"
       responses:
         '422':
-          description: Validation failure (unknown preset, bad range)
+          description: Validation failure (unknown preset, bad range, or a preset whose project is neither global nor owned by its customer). The project/customer check runs before any entry is created; a later error, such as a day whose duration is not above 0, can come after the entries of earlier days were saved.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                projectOfAnotherCustomer:
+                  value:
+                    message: Project "Website" does not belong to customer "Acme".
         '201':
           description: Created — a summary message of what was booked
 
@@ -1928,21 +1936,23 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/UnauthorizedResponse'
-        '406':
-          description: Error
+        '422':
+          description: Validation error as plain message text. A preset whose project is neither global nor owned by its customer is refused before any entry is created; a later error, such as a day whose duration is not above 0, can come after the entries of earlier days were saved.
           content:
-           application/json:
+            text/html:
               schema:
                 type: string
               examples:
+                projectOfAnotherCustomer:
+                  value: Project "Website" does not belong to customer "Acme".
                 duration:
                   value: Duration must be greater than 0!
                 preset:
                   value: Preset not found
         '200':
-          description: OK
+          description: OK, as plain message text
           content:
-            application/json:
+            text/html:
               schema:
                 type: string
                 example: All entries have been saved.
@@ -2152,6 +2162,10 @@ paths:
                 nameTooShort:
                   value:
                     message: Please provide a valid preset name with at least 3 letters.
+                projectOfAnotherCustomer:
+                  summary: The project is neither global nor owned by the customer
+                  value:
+                    message: Project "Website" does not belong to customer "Acme".
         '404':
           description: No entry for id
           content:
@@ -2502,6 +2516,16 @@ paths:
                 - project
                 - activity
       responses:
+        '422':
+          description: Validation error, for example a project that is neither global nor owned by the customer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                projectOfAnotherCustomer:
+                  value:
+                    message: Project "Website" does not belong to customer "Acme".
         '500':
           description: Error
         '401':

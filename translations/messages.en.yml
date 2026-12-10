@@ -86,6 +86,7 @@
 "Validation failed": "Validation failed"
 "Entry is already owned by a different user.": "Entry is already owned by a different user."
 "Project is no longer active.": "Project is no longer active."
+"Project \"%project%\" does not belong to customer \"%customer%\".": "Project \"%project%\" does not belong to customer \"%customer%\"."
 "Could not save the entry. Please try again.": "Could not save the entry. Please try again."
 "Given customer does not exist.": "Given customer does not exist."
 "Given project does not exist.": "Given project does not exist."

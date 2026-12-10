@@ -147,18 +147,19 @@ final class SaveEntryAction extends BaseTrackingController
         // ticket changes) and the day-class recalculation of a moved entry
         $previousEntry = $isNewEntry ? null : clone $entry;
 
+        $mismatchError = $this->validateProjectCustomerPair($previousEntry, $customer, $project);
+        if ($mismatchError instanceof Error) {
+            return $mismatchError;
+        }
+
         $populateError = $this->populateEntry($entry, $entrySaveDto, $user, $customer, $project, $activity, $ticket);
         if ($populateError instanceof Error) {
             return $populateError;
         }
 
-        // Only block an inactive project when it is newly assigned or changed — an
-        // existing entry that KEEPS its (since-deactivated) project must still save,
-        // so editing its other fields (start/end/description) never fails. The UI
-        // also hides inactive projects from the picker, so a fresh pick is active.
-        $projectChanged = !$previousEntry instanceof Entry || $previousEntry->getProjectId() !== $project->getId();
-        if ($projectChanged && !$project->getActive()) {
-            return new Error($this->translate('Project is no longer active.'), Response::HTTP_BAD_REQUEST);
+        $inactiveProjectError = $this->validateProjectActive($previousEntry, $project);
+        if ($inactiveProjectError instanceof Error) {
+            return $inactiveProjectError;
         }
 
         $durationError = $this->calculateDuration($entry);
@@ -185,6 +186,37 @@ final class SaveEntryAction extends BaseTrackingController
 
             return new Error($this->translate('Could not save the entry. Please try again.'), Response::HTTP_INTERNAL_SERVER_ERROR);
         }
+    }
+
+    /**
+     * The project must be global or belong to the customer (#1103). Only a new
+     * entry or a changed pair is checked, so an existing entry that KEEPS a
+     * stored pair (legacy data, or a project moved to another customer later)
+     * can still be edited, like the inactive-project rule.
+     */
+    private function validateProjectCustomerPair(?Entry $previousEntry, Customer $customer, Project $project): ?Error
+    {
+        $pairChanged = !$previousEntry instanceof Entry
+            || $previousEntry->getCustomerId() !== $customer->getId()
+            || $previousEntry->getProjectId() !== $project->getId();
+
+        return $pairChanged ? $this->projectCustomerMismatch($customer, $project) : null;
+    }
+
+    /**
+     * Only block an inactive project when it is newly assigned or changed — an
+     * existing entry that KEEPS its (since-deactivated) project must still save,
+     * so editing its other fields (start/end/description) never fails. The UI
+     * also hides inactive projects from the picker, so a fresh pick is active.
+     */
+    private function validateProjectActive(?Entry $previousEntry, Project $project): ?Error
+    {
+        $projectChanged = !$previousEntry instanceof Entry || $previousEntry->getProjectId() !== $project->getId();
+        if ($projectChanged && !$project->getActive()) {
+            return new Error($this->translate('Project is no longer active.'), Response::HTTP_BAD_REQUEST);
+        }
+
+        return null;
     }
 
     private function resolveCustomer(?int $customerId): Customer|JsonResponse|Error

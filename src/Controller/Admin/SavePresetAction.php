@@ -66,6 +66,12 @@ final class SavePresetAction extends BaseController
             $preset = new Preset();
         }
 
+        // Outside the try below, which turns every exception into a 500.
+        $mismatchError = $this->validateProjectCustomerPair($preset, $customer, $project);
+        if ($mismatchError instanceof Error) {
+            return $mismatchError;
+        }
+
         try {
             if (!$customer instanceof Customer || !$project instanceof Project || !$activity instanceof Activity) {
                 throw new IncompletePresetException('Please choose a customer, a project and an activity.');
@@ -89,5 +95,22 @@ final class SavePresetAction extends BaseController
         }
 
         return new JsonResponse($preset->toArray());
+    }
+
+    /**
+     * The project must be global or belong to the customer (#1103). A stored
+     * preset that keeps its pair is not checked, so it stays editable.
+     */
+    private function validateProjectCustomerPair(Preset $preset, ?Customer $customer, ?Project $project): ?Error
+    {
+        if (!$customer instanceof Customer || !$project instanceof Project) {
+            return null;
+        }
+
+        $pairUnchanged = null !== $preset->getId()
+            && $preset->getCustomerId() === $customer->getId()
+            && $preset->getProjectId() === $project->getId();
+
+        return $pairUnchanged ? null : $this->projectCustomerMismatch($customer, $project);
     }
 }

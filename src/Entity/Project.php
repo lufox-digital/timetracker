@@ -358,6 +358,21 @@ class Project extends Base
     }
 
     /**
+     * Whether an entry or preset may pair this project with the customer: a
+     * global project goes with every customer, any other only with its own.
+     */
+    public function isValidForCustomer(Customer $customer): bool
+    {
+        if ($this->global) {
+            return true;
+        }
+
+        $ownCustomerId = $this->customer?->getId();
+
+        return null !== $ownCustomerId && $ownCustomerId === $customer->getId();
+    }
+
+    /**
      * Sets the project's global status.
      *
      * @param bool $global the status to be set

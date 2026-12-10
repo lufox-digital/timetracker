@@ -103,6 +103,7 @@ A static OpenAPI 3.0 specification ships at `public/api.yml` (title "Time Tracke
 - Start time must be before end time
 - Ticket format: alphanumeric with hyphens/underscores
 - All referenced entities must exist and be active
+- The project must be global or belong to the given customer, otherwise `422` with a message naming both. An existing entry that keeps its stored customer and project is not checked, so it stays editable
 
 **Response (200 OK)**:
 ```json
@@ -127,6 +128,7 @@ A static OpenAPI 3.0 specification ships at `public/api.yml` (title "Time Tracke
 **Errors**:
 - `400 Bad Request`: Invalid data, missing required fields, time validation errors
 - `401 Unauthorized`: Not authenticated
+- `422 Unprocessable Entity`: The project belongs to another customer and is not global
 - `500 Internal Server Error`: Database operation failed
 
 ---
@@ -184,7 +186,7 @@ A static OpenAPI 3.0 specification ships at `public/api.yml` (title "Time Tracke
 ```
 
 **Errors**:
-- `422 Unprocessable Entity`: Validation errors, missing preset, no contract found
+- `422 Unprocessable Entity`: Validation errors, missing preset, no contract found, or a preset whose project is neither global nor owned by its customer. The project/customer check runs before any entry is created; a later error, such as a day whose duration is not above 0, can come after the entries of earlier days were saved.
 - `401 Unauthorized`: Not authenticated
 
 ---
@@ -421,12 +423,14 @@ A static OpenAPI 3.0 specification ships at `public/api.yml` (title "Time Tracke
 {
   "id": 0,
   "name": "Meeting Template",  // Required
-  "customer_id": 5,           // Required
-  "project_id": 10,           // Required
-  "activity_id": 2,           // Required
+  "customer": 5,              // Required
+  "project": 10,              // Required
+  "activity": 2,              // Required
   "description": "Template for meetings"
 }
 ```
+
+The project must be global or belong to the customer, otherwise `422` with a message naming both. A stored preset that keeps its customer and project is not checked.
 
 #### POST /preset/delete
 **Purpose**: Delete preset
@@ -780,7 +784,7 @@ A static OpenAPI 3.0 specification ships at `public/api.yml` (title "Time Tracke
 
 ### POST /api/v2/bulk-entries
 
-**Purpose**: Bulk-fill a date range from a preset — the UI's "Massen-Eintragung" (ADR-022 Phase 4; MCP mirror: `bulk_log_time`). Body: `{preset_id, start_date, end_date, use_contract?, skip_weekend?, skip_holidays?, start_time?, end_time?}`; answers `201 {success, message}` or `422 {message}`.
+**Purpose**: Bulk-fill a date range from a preset — the UI's "Massen-Eintragung" (ADR-022 Phase 4; MCP mirror: `bulk_log_time`). Body: `{preset_id, start_date, end_date, use_contract?, skip_weekend?, skip_holidays?, start_time?, end_time?}`; answers `201 {success, message}` or `422 {message}`. A preset whose project is neither global nor owned by its customer answers `422` and creates no entry.
 
 **Authentication**: Session, or Bearer PAT with `entries:write`
 
