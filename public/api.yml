@@ -1945,13 +1945,6 @@ paths:
               examples:
                 projectOfAnotherCustomer:
                   value: Project "Website" does not belong to customer "Acme".
-        '406':
-          description: Error
-          content:
-           application/json:
-              schema:
-                type: string
-              examples:
                 duration:
                   value: Duration must be greater than 0!
                 preset:
