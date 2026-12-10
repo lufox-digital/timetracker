@@ -1035,7 +1035,7 @@ paths:
                   example: "17:00"
       responses:
         '422':
-          description: Validation failure (unknown preset, bad range, or a preset whose project is neither global nor owned by its customer; then no entry is created)
+          description: Validation failure (unknown preset, bad range, or a preset whose project is neither global nor owned by its customer). The project/customer check runs before any entry is created; a later error, such as a day whose duration is not above 0, can come after the entries of earlier days were saved.
           content:
             application/json:
               schema:
@@ -1937,7 +1937,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/UnauthorizedResponse'
         '422':
-          description: Validation error as plain message text, for example a preset whose project is neither global nor owned by its customer; no entry is created
+          description: Validation error as plain message text. A preset whose project is neither global nor owned by its customer is refused before any entry is created; a later error, such as a day whose duration is not above 0, can come after the entries of earlier days were saved.
           content:
             text/html:
               schema:

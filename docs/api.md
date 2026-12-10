@@ -186,7 +186,7 @@ A static OpenAPI 3.0 specification ships at `public/api.yml` (title "Time Tracke
 ```
 
 **Errors**:
-- `422 Unprocessable Entity`: Validation errors, missing preset, no contract found, or a preset whose project is neither global nor owned by its customer (no entry is created)
+- `422 Unprocessable Entity`: Validation errors, missing preset, no contract found, or a preset whose project is neither global nor owned by its customer. The project/customer check runs before any entry is created; a later error, such as a day whose duration is not above 0, can come after the entries of earlier days were saved.
 - `401 Unauthorized`: Not authenticated
 
 ---
