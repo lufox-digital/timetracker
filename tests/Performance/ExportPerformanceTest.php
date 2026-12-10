@@ -518,7 +518,7 @@ final class ExportPerformanceTest extends TestCase
         // Mock JIRA API factory with performance-optimized mock
         $jiraApiFactory = $this->createMock(\App\Service\Integration\Jira\JiraOAuthApiFactory::class);
         $jiraApi = $this->createMock(\App\Service\Integration\Jira\JiraOAuthApiService::class);
-        $jiraApi->method('searchTicket')
+        $jiraApi->method('searchAllIssues')
             ->willReturnCallback(static function ($jql, $fields, $limit) {
                 // Simulate JIRA response with minimal processing time
                 $tickets = [];
@@ -532,7 +532,7 @@ final class ExportPerformanceTest extends TestCase
                     ];
                 }
 
-                return (object) ['issues' => $tickets];
+                return $tickets;
             });
         $jiraApiFactory->method('create')->willReturn($jiraApi);
 

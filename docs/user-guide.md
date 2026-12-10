@@ -278,7 +278,12 @@ workbook for controlling/invoicing:
    month is preselected.
 3. Optionally **limit the export to billable entries** (only offered when the
    instance enables the billable field via `APP_SHOW_BILLABLE_FIELD_IN_EXPORT`)
-   and/or **insert ticket titles** fetched from the ticket system.
+   and/or **insert ticket titles** fetched from the ticket system. The titles
+   and billable labels are read from Jira in searches of up to 500 tickets
+   each. If one of these searches fails, only its tickets are written without
+   title and label; the other tickets keep theirs. On Jira Server, a ticket
+   that does not exist in Jira does not make its search fail; it only gets no
+   title. How Jira Cloud answers a search with such a ticket is not measured.
 4. **Export** downloads the file.
 
 The workbook is based on a template and includes a per-user statistics sheet
