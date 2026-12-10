@@ -149,6 +149,9 @@ function WorklogSyncArea(): JSX.Element {
   async function trigger(): Promise<void> {
     setBusy(true)
     setError('')
+    // Unmount the previous run's outcome first: a role="alert" node that stays in
+    // the DOM with the same text is not announced again on a repeated failure.
+    setResult(null)
     try {
       const run = await createSyncRun(buildPayload())
       setResult(run)
@@ -247,7 +250,14 @@ function WorklogSyncArea(): JSX.Element {
             <Show when={result()}>
               {(run) => (
                 <div class="sync-result">
-                  <p role="status" class="form-status is-ok">{statusLabel(run().status)}</p>
+                  {/* The run is created with 201 even when it ended failed: only a
+                      completed run is a success status, anything else is an error (#1049). */}
+                  <Show
+                    when={run().status === 'completed'}
+                    fallback={<p role="alert" class="form-status is-error">{statusLabel(run().status)}</p>}
+                  >
+                    <p role="status" class="form-status is-ok">{statusLabel(run().status)}</p>
+                  </Show>
                   <SyncRunSummary run={run()} />
                 </div>
               )}

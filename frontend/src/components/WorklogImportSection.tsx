@@ -74,6 +74,14 @@ export function WorklogImportSection(): JSX.Element {
   async function runImport(dryRun: boolean): Promise<void> {
     setBusy(true)
     setError('')
+    // Unmount the previous outcome before the request: a role="alert" node that
+    // stays in the DOM with the same text is not announced a second time. Execute
+    // keeps the preview it was started from (its button holds focus, and a thrown
+    // request leaves it there to retry); a failed preview offers no Execute anyway.
+    setResult(null)
+    if (dryRun) {
+      setPreview(null)
+    }
     try {
       const run = await createSyncRun(payload(dryRun))
       if (dryRun) {
@@ -89,7 +97,7 @@ export function WorklogImportSection(): JSX.Element {
         void refreshEntriesAndWorktime(queryClient)
       }
     } catch (caught) {
-      setError(apiErrorMessage(caught, m.worklogsync_import_error()))
+      setError(apiErrorMessage(caught, dryRun ? m.worklogsync_preview_error() : m.worklogsync_import_error()))
     } finally {
       setBusy(false)
     }
@@ -137,17 +145,26 @@ export function WorklogImportSection(): JSX.Element {
           </div>
 
           {/* Preview result: a dry-run summary with an explicit "nothing yet" note
-              and the button that commits the import. */}
+              and the button that commits the import. A preview run that did not
+              complete (201 with a failed run, e.g. no Jira token) is an error and
+              offers nothing to execute (#1049). */}
           <Show when={preview()}>
             {(run) => (
               <div class="sync-preview">
-                <p role="status" class="form-status is-ok">{m.worklogsync_dryrun_note()}</p>
+                <Show
+                  when={run().status === 'completed'}
+                  fallback={<p role="alert" class="form-status is-error">{m.worklogsync_preview_error()}</p>}
+                >
+                  <p role="status" class="form-status is-ok">{m.worklogsync_dryrun_note()}</p>
+                </Show>
                 <SyncRunSummary run={run()} />
-                <div class="form-actions">
-                  <button type="button" class="primary-button" disabled={!canRun()} onClick={() => void runImport(false)}>
-                    {busy() ? m.app_saving() : m.worklogsync_execute()}
-                  </button>
-                </div>
+                <Show when={run().status === 'completed'}>
+                  <div class="form-actions">
+                    <button type="button" class="primary-button" disabled={!canRun()} onClick={() => void runImport(false)}>
+                      {busy() ? m.app_saving() : m.worklogsync_execute()}
+                    </button>
+                  </div>
+                </Show>
               </div>
             )}
           </Show>
@@ -156,7 +173,14 @@ export function WorklogImportSection(): JSX.Element {
           <Show when={result()}>
             {(run) => (
               <div class="sync-result">
-                <p role="status" class="form-status is-ok">{m.worklogsync_import_done()}</p>
+                {/* The run is created with 201 even when it ended failed: only a
+                    completed run is "Import complete", anything else is an error (#1049). */}
+                <Show
+                  when={run().status === 'completed'}
+                  fallback={<p role="alert" class="form-status is-error">{m.worklogsync_import_error()}</p>}
+                >
+                  <p role="status" class="form-status is-ok">{m.worklogsync_import_done()}</p>
+                </Show>
                 <SyncRunSummary run={run()} />
               </div>
             )}

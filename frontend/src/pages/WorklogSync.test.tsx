@@ -126,6 +126,22 @@ async function pickTriggerTicketSystem(): Promise<void> {
   fireEvent.click(await screen.findByRole('option', { name: 'Jira Cloud' }))
 }
 
+// The run a failing sync answers with (#1049).
+function failedRun(): SyncRun {
+  return makeRun({ status: 'failed', counters: { errors: 1 } })
+}
+
+function resultAlert(container: HTMLElement): Element | null {
+  return container.querySelector('.sync-result [role="alert"]')
+}
+
+// A run request that stays pending until the test settles it, so the state
+// between a retry click and its answer can be observed.
+function pendingRun(): { request: () => Promise<SyncRun>; settle: (run: SyncRun) => void } {
+  let settle: (run: SyncRun) => void = () => {}
+  return { request: () => new Promise<SyncRun>((resolve) => (settle = resolve)), settle: (run) => settle(run) }
+}
+
 const FULL_ROLES = ['ROLE_USER', 'ROLE_PL', 'ROLE_ADMIN']
 
 afterEach(() => {
@@ -254,6 +270,44 @@ describe('WorklogSync', () => {
     // jsdom leaves a button inside the <label> out of the name; Chromium adds its
     // aria-label ("From Open calendar"), so the calendar trigger must sit outside.
     expect((screen.getByRole('textbox', { name: label }) as HTMLInputElement).labels?.[0]?.querySelector('button')).toBeNull()
+  })
+
+  it('shows a run that ended failed as an alert, not as a success status (#1049)', async () => {
+    mockRefs()
+    createSyncRun.mockResolvedValue(failedRun())
+    const { container } = renderWithProviders(() => <WorklogSync />)
+
+    await pickTriggerTicketSystem()
+    fireEvent.click(screen.getByRole('button', { name: 'Trigger a run' }))
+
+    await waitFor(() => expect(container.querySelector('.sync-result .form-status')).toBeInTheDocument())
+    const status = container.querySelector('.sync-result .form-status')
+    expect(status).toHaveTextContent('Failed')
+    expect(status).toHaveClass('is-error')
+    expect(status).toHaveAttribute('role', 'alert')
+    expect(container.querySelector('.form-status.is-ok')).not.toBeInTheDocument()
+  })
+
+  it('re-mounts the failed-run alert on a retry so a second identical failure is announced again', async () => {
+    mockRefs()
+    const retry = pendingRun()
+    createSyncRun.mockResolvedValueOnce(failedRun()).mockImplementationOnce(retry.request)
+    const { container } = renderWithProviders(() => <WorklogSync />)
+
+    await pickTriggerTicketSystem()
+    fireEvent.click(screen.getByRole('button', { name: 'Trigger a run' }))
+    await waitFor(() => expect(resultAlert(container)).toBeInTheDocument())
+    const firstAlert = resultAlert(container)
+
+    // While the retry is pending, the old alert is gone: a live region that only
+    // stays in the DOM with the same text is not announced a second time.
+    fireEvent.click(screen.getByRole('button', { name: 'Trigger a run' }))
+    await waitFor(() => expect(createSyncRun).toHaveBeenCalledTimes(2))
+    expect(resultAlert(container)).not.toBeInTheDocument()
+
+    retry.settle(failedRun())
+    await waitFor(() => expect(resultAlert(container)).toBeInTheDocument())
+    expect(resultAlert(container)).not.toBe(firstAlert)
   })
 
   it('does not expose the sync area to a non-admin', () => {

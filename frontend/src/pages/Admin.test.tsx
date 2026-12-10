@@ -495,6 +495,31 @@ describe('Admin', () => {
     unmount()
   })
 
+  it('keeps a failed sync-all as a danger-styled alert for longer than five seconds (#1049)', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      mockEndpoints()
+      postJson.mockResolvedValue({ success: false })
+      vi.spyOn(window, 'confirm').mockReturnValue(true)
+      const { getByRole, findByRole, container, unmount } = renderAdmin('/admin/projects')
+      await waitFor(() => expect(getByRole('gridcell', { name: 'Site' })).toBeInTheDocument())
+
+      fireEvent.click(getByRole('button', { name: 'Sync all subtickets' }))
+
+      const alert = await findByRole('alert')
+      expect(alert).toHaveTextContent('Some projects could not be synced.')
+      expect(alert).toHaveClass('admin-error-banner')
+      expect(container.querySelector('.form-status.is-ok')).toBeNull()
+
+      vi.advanceTimersByTime(6000)
+      expect(getByRole('alert')).toHaveTextContent('Some projects could not be synced.')
+
+      unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('does not sync all when the confirm dialog is cancelled', async () => {
     mockEndpoints()
     vi.spyOn(window, 'confirm').mockReturnValue(false)
