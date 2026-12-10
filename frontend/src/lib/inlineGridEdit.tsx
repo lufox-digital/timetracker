@@ -132,10 +132,11 @@ export function InlineEditor(props: {
   onCommit: (value: FormValues[string], direction?: CommitDirection) => void
   onCancel: () => void
   /** Told whether the typed value differs from the one the editor opened with,
-   *  so the grid can ask before a reload drops it (#1096). The value comes as a
-   *  function: read when the grid takes the text over, it resolves a shorthand
-   *  date against that day, as a commit would. */
-  onPendingChange?: (pending: boolean, value: PendingValue | null) => void
+   *  so the grid can ask before a reload drops it (#1096), and that text when the
+   *  editor goes without a commit (gone, #1122). The value comes as a function:
+   *  read when the grid takes the text over, it resolves a shorthand date
+   *  against that day, as a commit would. */
+  onPendingChange?: (pending: boolean, value: PendingValue | null, gone?: boolean) => void
 }) {
   const isCheckbox = (): boolean => props.field.type === 'checkbox'
   // Enhanced date cell (opt-in): calendar popover + type-the-day autocomplete.
@@ -257,6 +258,18 @@ export function InlineEditor(props: {
       cancel()
     }
   }
+
+  // The editor can go without a blur: Firefox and WebKit fire none when its
+  // row leaves the list or is rendered anew from a new row object (#1122).
+  // Text typed so far is handed over as gone, for the grid to keep.
+  onCleanup(() => {
+    if (!done && value() !== openedWith) {
+      const typed = coerced()
+      if (typed !== null) {
+        props.onPendingChange?.(true, () => typed, true)
+      }
+    }
+  })
 
   onMount(() => {
     if (props.seed !== undefined && control instanceof HTMLInputElement) {
@@ -484,6 +497,8 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
   // That text as the editor would commit it, taken over if the grid goes while
   // the editor is still open (a shortcut or Back leaves with the focus in it).
   let pendingValue: PendingValue | null = null
+  // The cell that text was typed into.
+  let pendingCell: { rowId: number; colKey: string } | null = null
   // Rows whose next successful save should resume the edit session (#588). The
   // intent must stick to the ROW, not to one flushRow call: the Enter commit's
   // flush can find an earlier flush still in flight (e.g. a row-leave flush the
@@ -637,6 +652,7 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
     seedDraftOnce(id, row)
     setPendingInput(false)
     pendingValue = null
+    pendingCell = null
     const field = config.fieldFor(colKey)
     // Only text-like fields are seeded with the keystroke that opened them.
     seedChar = char !== undefined && (field?.type === 'text' || field?.type === 'number' || field?.type === 'date') ? char : undefined
@@ -1054,11 +1070,7 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
     // editor open on the persisted row blocks it too: the user opened it there
     // once the host showed the row, or on the temp row and the re-key moved it.
     const openCell = editCell()
-    if (openCell !== null && openCell.rowId !== oldId) {
-      return
-    }
-    const active = document.activeElement
-    if (active !== null && active !== document.body && tableEl?.contains(active) !== true && !inEditorPopup(active)) {
+    if ((openCell !== null && openCell.rowId !== oldId) || focusLeftGrid()) {
       return
     }
     lastFocusedRowId = newId
@@ -1083,6 +1095,53 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
     resumePending.delete(id)
 
     return true
+  }
+
+  // Focus on a control outside the grid: the user went on elsewhere. Focus on
+  // <body> (where a removed editor leaves it), in the table or in an editor's
+  // popup is not that.
+  function focusLeftGrid(): boolean {
+    const active = document.activeElement
+
+    return active !== null && active !== document.body && tableEl?.contains(active) !== true && !inEditorPopup(active)
+  }
+
+  // Focus on a cell of a row other than the given ones: the user moved there.
+  function focusOnOtherRow(...ids: number[]): boolean {
+    const rowId = rowIdOf(document.activeElement)
+
+    return rowId !== null && !ids.includes(rowId)
+  }
+
+  // Text still in the open editor goes into its draft, as the editor's blur
+  // would commit it. The editor's input can be gone without that blur: the grid
+  // unmounts, or the row it sat in leaves the list, which Chromium reports as a
+  // blur and Firefox and WebKit do not (#1122).
+  //
+  // A number the editor cannot read is refused, as a commit refuses it; once
+  // the grid is gone, the page the user went to names the field and the row.
+  function takeOverPendingInput(): void {
+    const open = editCell()
+    const draft = open === null ? undefined : drafts[open.rowId]
+    if (open === null || draft === undefined || pendingValue === null) {
+      return
+    }
+    const value = pendingValue()
+    if (value === null) {
+      if (disposed) {
+        reportInvalidNumber(open.rowId, open.colKey, draft)
+      }
+
+      return
+    }
+    setDrafts(open.rowId, open.colKey, value)
+    config.onCommit?.(open.rowId, open.colKey, value)
+    setPendingInput(false)
+    pendingValue = null
+    pendingCell = null
+    // The editor that shows the row again starts from the draft, not from
+    // the keystroke that opened the one before it.
+    seedChar = undefined
   }
 
   // A save that re-keyed its row (a new row's temp id, or a holiday moved to
@@ -1206,6 +1265,21 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
   // draft unless it changed since it was sent (else follow a re-keyed row with
   // it), tell the owner, and — for a new row the server re-keyed — resume the
   // edit on the persisted id. Returns the id the row's draft lives under.
+  // An editor open on a re-keyed row goes with the row it sat in, without a
+  // blur in Firefox and WebKit (#1122): what was typed there is an edit made
+  // during the save. The editor follows the row only while the user has not
+  // gone on to a control outside the grid or to a cell of another row, as
+  // the focus it takes on opening would pull them back.
+  function takeOverRekeyedEditor(id: number, persistedId: number): void {
+    if (editCell()?.rowId !== id) {
+      return
+    }
+    takeOverPendingInput()
+    if (focusLeftGrid() || focusOnOtherRow(id, persistedId)) {
+      setEditCell(null)
+    }
+  }
+
   function settleSavedRow(id: number, persisted: R | void, sent: FormValues, sentJson: string): number {
     const persistedId = persisted === undefined ? id : idOf(persisted)
     // Consume the resume intent before clearDraftState drops it with the
@@ -1213,6 +1287,9 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
     // superseded (see resumePending) — a successful save always consumes it.
     const resume = resumePending.delete(id)
     const rekeyed = persisted !== undefined && persistedId !== id
+    if (rekeyed) {
+      takeOverRekeyedEditor(id, persistedId)
+    }
     const draftId = settleDraftOfSavedRow(id, persisted, sent, sentJson, rekeyed)
     // A draft kept under its id is saved next from the row this save answered
     // with (its version, #1118), not from the row as the edit opened it.
@@ -1480,27 +1557,12 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
     }).finally(release)
   }
 
-  // Text still in the open editor is taken over as its blur would commit it. A
-  // number the editor cannot read is refused, as a commit refuses it; the page
-  // the user went to names the field and the row.
-  function takeOverOpenEditor(): void {
-    const open = editCell()
-    const draft = open === null ? undefined : drafts[open.rowId]
-    if (open === null || draft === undefined || pendingValue === null) {
-      return
-    }
-    const typed = pendingValue()
-    if (typed !== null) {
-      setDrafts(open.rowId, open.colKey, typed)
-      config.onCommit?.(open.rowId, open.colKey, typed)
-
-      return
-    }
-    const row = rowById(open.rowId)
+  function reportInvalidNumber(id: number, colKey: string, draft: FormValues): void {
+    const row = rowById(id)
     if (row !== undefined) {
       reportGridLeaveFailure(m.grid_leave_invalid_number({
-        entry: describeRow(open.rowId, { ...draft }, row),
-        field: config.fieldFor(open.colKey)?.label() ?? open.colKey,
+        entry: describeRow(id, { ...draft }, row),
+        field: config.fieldFor(colKey)?.label() ?? colKey,
       }))
     }
   }
@@ -1508,7 +1570,7 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
   // Unmount / navigation away must not silently drop a pending edit.
   onCleanup(() => {
     disposed = true
-    takeOverOpenEditor()
+    takeOverPendingInput()
     for (const key of Object.keys(drafts)) {
       // A row whose save is still running is sent by that save's follow-up
       // once it is done (flushRow), if it changed meanwhile.
@@ -1559,10 +1621,24 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
       }
     },
     /** The open editor reports whether its text differs from the value it opened
-     *  with (InlineEditor's onPendingChange). */
-    notePendingInput: (pending: boolean, value: PendingValue | FormValues[string] | null = null): void => {
+     *  with (InlineEditor's onPendingChange), and that text when it goes without
+     *  a commit. Gone text stays in the draft of the cell it was typed into while
+     *  that cell is still the open one (its row was removed or rendered anew);
+     *  an editor the grid opened elsewhere meanwhile replaced it. */
+    notePendingInput: (pending: boolean, value: PendingValue | FormValues[string] | null = null, gone = false): void => {
+      const read: PendingValue | null = pending ? (typeof value === 'function' ? value : () => value) : null
+      if (gone) {
+        const open = editCell()
+        if (open !== null && open.rowId === pendingCell?.rowId && open.colKey === pendingCell.colKey) {
+          pendingValue = read
+          takeOverPendingInput()
+        }
+
+        return
+      }
       setPendingInput(pending)
-      pendingValue = pending ? (typeof value === 'function' ? value : () => value) : null
+      pendingValue = read
+      pendingCell = pending ? editCell() : null
     },
     setMoveHandle: (handle: GridMoveHandle | null): void => { moveHandle = handle },
     setTableEl: (el: HTMLElement | undefined): void => { tableEl = el },

@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  */
 
-import { test, expect } from '@playwright/test';
+import { test, expect, type Locator, type Page } from '@playwright/test';
 import { loginIsolated } from './helpers/auth';
 import { goToWorklogPage } from './helpers/navigation';
 import { cleanupWorklogEntries, createWorklogEntry, openTextEditor, pickFirstOption, pickOptionByText, rowByStamp, clickRowAction, SEEDED_BOOKABLE_CUSTOMER } from './helpers/worklog';
@@ -215,4 +215,112 @@ test.describe('Worklog CRUD', () => {
     await expect(rows.locator('td[data-col-key="start"]')).toHaveText('00:05');
     await expect(rows.locator('td[data-col-key="description"]')).toHaveText(`${stamp}-edited`);
   });
+  test('text typed into an editor of a saved row while its save runs is kept when the row renders anew (#1122)', async ({ page }) => {
+    // The save hands the grid a new object for the row, which renders it anew.
+    // Firefox and WebKit fire no blur on the editor that goes with it.
+    const stamp = await createEntry(page);
+    const row = rowByStamp(page, stamp);
+    const saves: { start?: string; description?: string }[] = [];
+    page.on('request', (request) => {
+      if (isSave(request)) {
+        saves.push(request.postDataJSON() as { start?: string; description?: string });
+      }
+    });
+    let releaseSave: () => void = () => undefined;
+    const saveHeld = new Promise<void>((resolve) => { releaseSave = resolve; });
+    await page.route('**/tracking/save', async (route) => { await saveHeld; await route.continue(); }, { times: 1 });
+    const description = await openTextEditor(page, row, 'description');
+    await description.fill(`${stamp}-edited`);
+    await page.keyboard.press('Enter'); // the save starts and is held
+    await expect.poll(() => saves.length).toBe(1);
+    const start = await openTextEditor(page, rowByStamp(page, `${stamp}-edited`), 'start');
+    await start.fill('00:05'); // no Enter
+    releaseSave();
+
+    await expect.poll(() => saves.at(-1), { timeout: 15000 }).toMatchObject({ start: '00:05', description: `${stamp}-edited` });
+  });
+
+  // The worklog removes the new row as its create answers, before the refetch.
+  // Chromium blurs the removed editor, which commits its text; Firefox and
+  // WebKit fire no event, so the text has to survive the re-key without it, and
+  // the editor that follows the row must not pull the focus back from a control
+  // the user went to meanwhile (#1122).
+  async function newRowWithHeldCreate(page: Page, stamp: string): Promise<{ fresh: Locator; creates: unknown[]; updates: unknown[]; releaseCreate: () => void }> {
+    await page.getByRole('button', { name: /Add entry|Eintrag hinzufügen/i }).click();
+    const fresh = page.locator('tr.tracking-row.is-new').first();
+    await expect(fresh).toBeVisible();
+    await page.keyboard.press('Escape');
+    for (const [colKey, value] of [['start', '00:00'], ['end', '00:15'], ['description', stamp]] as const) {
+      const editor = await openTextEditor(page, fresh, colKey);
+      await editor.fill(value);
+      await page.keyboard.press('Enter');
+    }
+    const creates: unknown[] = [];
+    const updates: unknown[] = [];
+    page.on('request', (request) => {
+      if (isSave(request)) {
+        const body = request.postDataJSON() as { id?: number };
+        (Number(body.id ?? 0) > 0 ? updates : creates).push(body);
+      }
+    });
+    let releaseCreate: () => void = () => undefined;
+    const createHeld = new Promise<void>((resolve) => { releaseCreate = resolve; });
+    await page.route('**/tracking/save', async (route) => { await createHeld; await route.continue(); }, { times: 1 });
+    await pickOptionByText(page, fresh, 'customer', SEEDED_BOOKABLE_CUSTOMER);
+    await pickFirstOption(page, fresh, 'project');
+    await pickFirstOption(page, fresh, 'activity');
+    await expect.poll(() => creates.length).toBe(1);
+
+    return { fresh, creates, updates, releaseCreate };
+  }
+
+  test('text typed into a new row\'s open editor while its create runs is saved on the created entry (#1122)', async ({ page }) => {
+    const stamp = `e2e-${Date.now()}`;
+    const { fresh, creates, updates, releaseCreate } = await newRowWithHeldCreate(page, stamp);
+    const description = await openTextEditor(page, fresh, 'description');
+    await description.fill(`${stamp}-typed`); // no Enter: the text is still in the editor
+    releaseCreate();
+    await expect(page.locator('tr.tracking-row.is-new')).toHaveCount(0, { timeout: 15000 });
+    await page.waitForLoadState('networkidle');
+
+    expect(creates).toHaveLength(1);
+    await expect.poll(() => updates.at(-1), { timeout: 15000 }).toMatchObject({ description: `${stamp}-typed` });
+    await page.keyboard.press('Escape');
+    await page.waitForLoadState('networkidle');
+    await page.reload();
+    const rows = page.locator('tr.tracking-row').filter({ hasText: stamp });
+    await expect(rows).toHaveCount(1, { timeout: 15000 });
+    await expect(rows.locator('td[data-col-key="description"]')).toHaveText(`${stamp}-typed`);
+  });
+
+  for (const target of ['the days field', 'a cell of another row'] as const) {
+    test(`an editor open on a new row does not take the focus back from ${target} when the create answers (#1122)`, async ({ page }) => {
+      const other = target === 'a cell of another row' ? await createEntry(page) : '';
+      const stamp = `e2e-${Date.now()}`;
+      const { fresh, creates, updates, releaseCreate } = await newRowWithHeldCreate(page, stamp);
+      const description = await openTextEditor(page, fresh, 'description');
+      await description.fill(`${stamp}-typed`);
+      let releaseRefetch: () => void = () => undefined;
+      const refetchHeld = new Promise<void>((resolve) => { releaseRefetch = resolve; });
+      await page.route(/\/getData\/days\//, async (route) => { await refetchHeld; await route.continue(); }, { times: 1 });
+      releaseCreate();
+      // The new row leaves the list with its editor; the user goes elsewhere.
+      await expect(page.locator('tr.tracking-row.is-new')).toHaveCount(0, { timeout: 15000 });
+      const moved = target === 'the days field'
+        ? page.locator('#tracking-days-input')
+        : rowByStamp(page, other).locator('td[data-col-key="start"]');
+      await moved.click();
+      await expect(moved).toBeFocused();
+      releaseRefetch();
+      // The create settles once its refetch is done; its follow-up saves the text.
+      await expect.poll(() => updates.at(-1), { timeout: 15000 }).toMatchObject({ description: `${stamp}-typed` });
+
+      await expect(moved).toBeFocused();
+      await expect(page.locator('td[data-inline-editing]')).toHaveCount(0);
+      await page.waitForLoadState('networkidle');
+      await expect(moved).toBeFocused();
+      await expect(page.locator('td[data-inline-editing]')).toHaveCount(0);
+      expect(creates).toHaveLength(1);
+    });
+  }
 });
