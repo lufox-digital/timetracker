@@ -22,6 +22,7 @@ use App\Exception\Integration\Jira\JiraApiException;
 use App\Exception\Integration\Jira\JiraApiUnauthorizedException;
 use App\Service\Integration\Jira\JiraOAuthApiFactory;
 use App\Service\Sync\WorklogWriteService;
+use App\Service\Tracking\EntryVersionGuard;
 use App\Service\Util\TicketService;
 use Doctrine\Persistence\ManagerRegistry;
 use Exception;
@@ -195,7 +196,12 @@ class EntryEventSubscriber implements EventSubscriberInterface
             $internalTicketSystem = $this->findInternalTicketSystem($project);
             if ($internalTicketSystem instanceof TicketSystem && $this->canBookOn($internalTicketSystem)) {
                 $this->noticeUnauthorized($entryEvent, $internalTicketSystem, function () use ($entry, $previousEntry, $project, $user, $internalTicketSystem): void {
-                    $this->remapEntryToInternalTicket($entry, $project, $user, $internalTicketSystem);
+                    // An entry changed elsewhere during the remap is not remapped:
+                    // its worklog is not booked under the external key either.
+                    if (!$this->remapEntryToInternalTicket($entry, $project, $user, $internalTicketSystem)) {
+                        return;
+                    }
+
                     // With the previous snapshot, a changed ticket moves the worklog
                     // off the old internal issue instead of pushing its id to the
                     // new one (#936).
@@ -445,13 +451,22 @@ class EntryEventSubscriber implements EventSubscriberInterface
      * Finds (by summary) or creates the mirror issue in the internal Jira
      * project and rewrites the entry to it, keeping the external ticket in
      * internalJiraTicketOriginalKey (v4: CrudController::handleInternalJiraTicketSystem).
+     *
+     * This runs after the save committed, after Jira calls, so another writer may
+     * have changed the entry meanwhile (#1118). The entry is rewritten only while
+     * it is as this request read it, under a row lock; otherwise it keeps the
+     * other change, and its next save remaps it. Until then the entry itself is
+     * not touched: a change left in it would be written by any later flush of
+     * the request, past the version check, or fail that flush.
+     *
+     * @return bool whether the entry names the mirror issue
      */
     private function remapEntryToInternalTicket(
         Entry $entry,
         Project $project,
         User $user,
         TicketSystem $internalTicketSystem,
-    ): void {
+    ): bool {
         // A ticket of the internal project itself (a continued mirrored entry
         // without its ext. ticket, or an internal key typed by hand) is the
         // mirror issue already: searching for it by summary finds nothing and
@@ -460,7 +475,7 @@ class EntryEventSubscriber implements EventSubscriberInterface
             && 1 === preg_match(TicketService::TICKET_REGEXP, $entry->getTicket(), $matches)
             && $project->matchesInternalJiraProject($matches[1])
         ) {
-            return;
+            return true;
         }
 
         // when an already-mirrored entry is edited, the internal issue must
@@ -500,19 +515,32 @@ class EntryEventSubscriber implements EventSubscriberInterface
             // issue does not exist in the internal Jira, create it - with
             // the EXTERNAL key as its summary (relevant when an already
             // mirrored entry is edited and the mirror issue vanished: the
-            // entry's ticket holds the internal key at this point)
-            $entry->setTicket($externalTicket);
-            $issue = $api->createTicket($entry);
+            // entry's ticket holds the internal key at this point). A copy
+            // carries it, see above.
+            $mirrored = clone $entry;
+            $mirrored->setTicket($externalTicket);
+            $issue = $api->createTicket($mirrored);
         }
 
         if (!is_object($issue) || !property_exists($issue, 'key') || !is_string($issue->key) || '' === $issue->key) {
             throw new JiraApiException('Unexpected response from Jira when resolving the internal ticket', 500);
         }
 
-        $entry->setInternalJiraTicketOriginalKey($externalTicket);
-        $entry->setTicket($issue->key);
+        $internalTicket = $issue->key;
+        $objectManager = $this->managerRegistry->getManager();
+        $remapped = EntryVersionGuard::applyUnlessChanged($objectManager, $entry, static function () use ($entry, $externalTicket, $internalTicket): void {
+            $entry->setInternalJiraTicketOriginalKey($externalTicket);
+            $entry->setTicket($internalTicket);
+        });
+        if (!$remapped) {
+            $this->logger?->warning('Entry changed elsewhere during its internal ticket remap; its next save remaps it', ['entry' => $entry->getId()]);
 
-        $this->managerRegistry->getManager()->flush();
+            return false;
+        }
+
+        $objectManager->flush();
+
+        return true;
     }
 
     /**

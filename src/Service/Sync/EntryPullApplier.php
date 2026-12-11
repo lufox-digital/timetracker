@@ -14,13 +14,13 @@ use App\Entity\Entry;
 use App\Entity\Project;
 use App\Entity\TicketSystem;
 use App\Enum\WorklogField;
+use App\Service\Tracking\EntryVersionGuard;
 use App\ValueObject\Sync\PullResult;
 use App\ValueObject\Sync\WorklogSnapshot;
 use DateTime;
 use Doctrine\ORM\EntityManagerInterface;
 
 use function in_array;
-use function is_numeric;
 use function mb_substr;
 use function sprintf;
 
@@ -73,7 +73,7 @@ class EntryPullApplier
         }
 
         $mutate = fn () => $this->applyFields($entry, $remote, $project, $pullStarted || $pullDuration, $pullComment, $start, $end, $newDuration);
-        if (!$this->applyUnlessChangedElsewhere($entry, $mutate)) {
+        if (!EntryVersionGuard::applyUnlessChanged($this->entityManager, $entry, $mutate)) {
             return new PullResult(false, 'the entry was changed in TimeTracker since it was read; it keeps that change, and the next run compares it with Jira again');
         }
 
@@ -99,42 +99,6 @@ class EntryPullApplier
             // $remote->comment is already the decoded description (RemoteWorklogNormalizer).
             $entry->setDescription(mb_substr($remote->comment, 0, Entry::DESCRIPTION_MAX_LENGTH));
         }
-    }
-
-    /**
-     * Runs $mutate and stores the result, unless the entry's stored version is no longer
-     * the one it was loaded with. An entry not stored yet has no version to compare and
-     * is only changed.
-     *
-     * @param callable(): void $mutate
-     *
-     * @return bool whether the entry was changed
-     */
-    private function applyUnlessChangedElsewhere(Entry $entry, callable $mutate): bool
-    {
-        $entryId = $entry->getId();
-        if (null === $entryId) {
-            $mutate();
-
-            return true;
-        }
-
-        return $this->entityManager->wrapInTransaction(function () use ($entry, $entryId, $mutate): bool {
-            $stored = $this->entityManager->getConnection()->createQueryBuilder()
-                ->select('version')
-                ->from('entries')
-                ->where('id = :id')
-                ->setParameter('id', $entryId)
-                ->forUpdate()
-                ->fetchOne();
-            if (!is_numeric($stored) || (int) $stored !== $entry->getVersion()) {
-                return false;
-            }
-
-            $mutate();
-
-            return true;
-        });
     }
 
     /**
