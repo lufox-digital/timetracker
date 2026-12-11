@@ -468,7 +468,7 @@ class WorklogCreateReconciler
             return static fn (JiraWorkLog $workLog): ?bool => null;
         }
 
-        return static fn (JiraWorkLog $workLog): bool => self::isWorklogOf($sender, $senderRow, $workLog);
+        return fn (JiraWorkLog $workLog): ?bool => $this->isWorklogOf($sender, $senderRow, $ticketSystem, $workLog);
     }
 
     /**
@@ -509,22 +509,33 @@ class WorklogCreateReconciler
     }
 
     /**
-     * Whether the user wrote the worklog, by stored account id or user name. On Jira Server a
-     * worklog carries no account id, and JiraAuthorMapper stores the Jira user name as the
-     * remote id where it differs from the TimeTracker username.
+     * Whether the user wrote the worklog; null when the worklog does not name its author. The
+     * Jira id stored for the user (JiraAuthorMapper stores the account id, on Jira Server the
+     * user name) is the only proof: a Jira user who merely shares the TimeTracker username is
+     * someone else. Without a stored id the TimeTracker username is the user's Jira name, as
+     * JiraAuthorMapper itself matches it, unless another user's connection claims that name.
      */
-    private static function isWorklogOf(User $user, ?UserTicketsystem $userTicketSystem, JiraWorkLog $workLog): bool
+    private function isWorklogOf(User $user, ?UserTicketsystem $userTicketSystem, TicketSystem $ticketSystem, JiraWorkLog $workLog): ?bool
     {
-        $storedId = $userTicketSystem?->getRemoteAccountId();
-        $identity = new JiraUserIdentity(accountId: '' === $storedId ? null : $storedId, name: $user->getUsername());
-        if ($identity->matchesWorklogAuthor($workLog)) {
-            return true;
+        $accountId = '' === $workLog->authorAccountId ? null : $workLog->authorAccountId;
+        $name = '' === $workLog->authorName ? null : $workLog->authorName;
+        if (null === $accountId && null === $name) {
+            return null;
         }
 
-        return null === $workLog->authorAccountId
-            && null !== $storedId && '' !== $storedId
-            && null !== $workLog->authorName
-            && 0 === strcasecmp($storedId, $workLog->authorName);
+        $storedId = $userTicketSystem?->getRemoteAccountId();
+        if (null !== $storedId && '' !== $storedId) {
+            return $accountId === $storedId || (null !== $name && 0 === strcasecmp($storedId, $name));
+        }
+
+        $username = (string) $user->getUsername();
+        if (null === $name || '' === $username || 0 !== strcasecmp($username, $name)) {
+            return false;
+        }
+
+        $claimed = $this->entityManager->getRepository(UserTicketsystem::class)->findOneBy(['ticketSystem' => $ticketSystem, 'remoteAccountId' => $name]);
+
+        return !$claimed instanceof UserTicketsystem || $claimed->getUser()?->getId() === $user->getId();
     }
 
     /**

@@ -64,12 +64,14 @@ use function array_slice;
 use function array_values;
 use function count;
 use function implode;
+use function in_array;
 use function is_string;
 use function json_decode;
 use function json_encode;
 use function preg_match;
 use function sprintf;
 use function str_contains;
+use function strtoupper;
 
 use const JSON_THROW_ON_ERROR;
 
@@ -1297,6 +1299,75 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
 
         self::assertSame(['POST issue/TIM-1/worklog', 'PUT issue/TIM-1/worklog/9001'], $this->writes, self::describe($run));
         self::assertSame(9001, $this->reloadEntry($entryId)->getWorklogId());
+    }
+
+    /**
+     * #1110 security review: a Jira Server user whose name equals the sender's TimeTracker
+     * username is another person when the sender's own Jira name is stored. Their worklog,
+     * carrying the entry's marker, is not the sender's: the check under the author's token
+     * neither takes it over nor deletes it.
+     */
+    public function testAWorklogOfAnotherJiraUserNamedLikeTheSenderIsNotTheSenders(): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync(asProjectOwner: true);
+        $this->jiraWorklogs[9001]['worklog']['author'] = ['name' => (string) $this->admin->getUsername()];
+        $this->entityManager->clear();
+        $senderRow = $this->entityManager->getRepository(UserTicketsystem::class)->findOneBy(['user' => $this->admin->getId(), 'ticketSystem' => $this->ticketSystem->getId()]);
+        self::assertInstanceOf(UserTicketsystem::class, $senderRow);
+        $senderRow->setRemoteAccountId('sebastian.mendel')->setAvoidConnection(true);
+        $this->entityManager->flush();
+
+        $run = $this->sync();
+
+        self::assertNotContains('PUT issue/TIM-1/worklog/9001', $this->writes, self::describe($run));
+        self::assertNotContains('DELETE issue/10001/worklog/9001', $this->writes, self::describe($run));
+        self::assertArrayHasKey(9001, $this->jiraWorklogs);
+        self::assertNotSame(9001, $this->reloadEntry($entryId)->getWorklogId());
+    }
+
+    /**
+     * With no Jira id stored for the sender, a Server worklog whose author name is the sender's
+     * TimeTracker username is the sender's, as JiraAuthorMapper matches it, unless another
+     * user's connection has that name stored as its Jira id.
+     */
+    #[DataProvider('usernameClaimProvider')]
+    public function testWithoutAStoredIdTheSendersUsernameNamesTheirWorklogUnlessAnotherUserClaimsIt(bool $claimedByAnother): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->connect($this->developer);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync(asProjectOwner: true);
+        $adminName = (string) $this->admin->getUsername();
+        $this->jiraWorklogs[9001]['worklog']['author'] = ['name' => strtoupper($adminName)];
+        $this->entityManager->clear();
+        $rows = $this->entityManager->getRepository(UserTicketsystem::class);
+        $senderRow = $rows->findOneBy(['user' => $this->admin->getId(), 'ticketSystem' => $this->ticketSystem->getId()]);
+        $authorRow = $rows->findOneBy(['user' => $this->developer->getId(), 'ticketSystem' => $this->ticketSystem->getId()]);
+        self::assertInstanceOf(UserTicketsystem::class, $senderRow);
+        self::assertInstanceOf(UserTicketsystem::class, $authorRow);
+        $senderRow->setRemoteAccountId(null)->setAvoidConnection(true);
+        $authorRow->setRemoteAccountId($claimedByAnother ? $adminName : null);
+        $this->entityManager->flush();
+
+        $run = $this->sync();
+
+        self::assertSame(!$claimedByAnother, in_array('PUT issue/TIM-1/worklog/9001', $this->writes, true), self::describe($run));
+        self::assertSame(!$claimedByAnother, 9001 === $this->reloadEntry($entryId)->getWorklogId());
+    }
+
+    /**
+     * @return iterable<string, array{bool}>
+     */
+    public static function usernameClaimProvider(): iterable
+    {
+        yield 'unclaimed' => [false];
+        yield 'claimed by another user' => [true];
     }
 
     /**
