@@ -619,6 +619,14 @@ class SyncWorklogsService extends AbstractSyncRunService
      */
     private function poolUnmatchedRemote(SyncRunContext $context, array $remoteByWorklogId): void
     {
+        // The rows of creates whose answer may have been lost (#1110) are read before the
+        // links: a decision that takes a worklog over stores the link and deletes the row in
+        // one transaction, so one of the two reads sees it.
+        $holdings = [];
+        foreach ($remoteByWorklogId as $worklogId => $record) {
+            $holdings[$worklogId] = $this->worklogCreateAttempts?->holdingAttempt((int) $context->ticketSystem->getId(), $record['issueKey'], $record['issueId'] ?? null, $record['comment'] ?? null);
+        }
+
         $linkedEntries = $this->entryRepository->findByWorklogIdsAndTicketSystem(array_keys($remoteByWorklogId), $context->ticketSystem);
         foreach ($remoteByWorklogId as $worklogId => $record) {
             // A worklog that already belongs to a local entry outside the candidates (e.g.
@@ -634,7 +642,7 @@ class SyncWorklogsService extends AbstractSyncRunService
             // A worklog a create whose answer may have been lost (#1110) may have booked is
             // that entry's: neither a move target for an entry of this run nor an import
             // candidate.
-            $holding = $this->worklogCreateAttempts?->holdingAttempt((int) $context->ticketSystem->getId(), $record['issueKey'], $record['issueId'] ?? null, $record['comment'] ?? null);
+            $holding = $holdings[$worklogId];
             if ($holding instanceof OpenWorklogCreate) {
                 $context->syncRun->incrementCounter('lost_push_held');
                 $this->addItem($context->syncRun, SyncItemKind::REMOTE_ONLY, issueKey: $record['issueKey'], remoteWorklogId: $worklogId, author: $record['author'], reason: $holding->heldReason(), payload: ['remote' => $record['snapshot']->toArray(), 'updated' => $record['updated']]);

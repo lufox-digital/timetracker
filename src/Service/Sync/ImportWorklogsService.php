@@ -271,16 +271,18 @@ class ImportWorklogsService extends AbstractSyncRunService
             return;
         }
 
+        // A create whose answer may have been lost (#1110) may have booked this worklog: it
+        // is that entry's, and importing it would book the time a second time. A run for other
+        // authors skips it below, as it skips their other worklogs. Its row is read before the
+        // link: a decision that takes the worklog over stores the link and deletes the row in
+        // one transaction, so one of the two reads sees it.
+        $holding = $this->worklogCreateAttempts?->holdingAttempt((int) $importRunContext->ticketSystem->getId(), $issueKey, $jiraWorkLog->issueId, $jiraWorkLog->comment);
         if ($this->entryRepository->findOneByWorklogIdAndTicketSystem($jiraWorkLog->id, $importRunContext->ticketSystem) instanceof Entry) {
             $syncRun->incrementCounter('already_linked');
 
             return;
         }
 
-        // A create whose answer may have been lost (#1110) may have booked this worklog: it
-        // is that entry's, and importing it would book the time a second time. A run for other
-        // authors skips it below, as it skips their other worklogs.
-        $holding = $this->worklogCreateAttempts?->holdingAttempt((int) $importRunContext->ticketSystem->getId(), $issueKey, $jiraWorkLog->issueId, $jiraWorkLog->comment);
         if ($holding instanceof OpenWorklogCreate && $this->isTargetAuthor($importRunContext, $jiraWorkLog)) {
             $syncRun->incrementCounter('lost_push_held');
             $this->addItem(

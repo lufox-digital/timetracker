@@ -23,6 +23,7 @@ use App\Entity\UserTicketsystem;
 use App\Entity\WorklogSyncState;
 use App\Enum\SyncItemKind;
 use App\Enum\SyncRunStatus;
+use App\Enum\WorklogCreateAttemptState;
 use App\Exception\Integration\Jira\JiraApiUnauthorizedException;
 use App\Repository\CustomerRepository;
 use App\Repository\EntryRepository;
@@ -33,9 +34,11 @@ use App\Service\Sync\CustomerUpserter;
 use App\Service\Sync\EntryWorklogProjector;
 use App\Service\Sync\ImportWorklogsService;
 use App\Service\Sync\JiraAuthorMapper;
+use App\Service\Sync\OpenWorklogCreate;
 use App\Service\Sync\ProjectImportProposalService;
 use App\Service\Sync\RemoteWorklogNormalizer;
 use App\Service\Sync\TicketProjectResolver;
+use App\Service\Sync\WorklogCreateAttempts;
 use App\Service\Tracking\DayClassService;
 use App\ValueObject\Sync\ProjectResolution;
 use DateTimeImmutable;
@@ -120,6 +123,28 @@ final class ImportWorklogsServiceTest extends TestCase
             new ProjectImportProposalService($apiFactory),
             new CustomerUpserter($this->customerRepository),
             new MockClock('2026-07-09 12:00:00'),
+        );
+    }
+
+    private function serviceWith(WorklogCreateAttempts $attempts): ImportWorklogsService
+    {
+        $apiFactory = self::createStub(JiraOAuthApiFactory::class);
+        $apiFactory->method('create')->willReturn($this->api);
+
+        return new ImportWorklogsService(
+            $this->entityManager,
+            $this->entryRepository,
+            $apiFactory,
+            new RemoteWorklogNormalizer(),
+            new EntryWorklogProjector(),
+            $this->projectResolver,
+            $this->authorMapper,
+            $this->dayClassService,
+            $this->userRepository,
+            new ProjectImportProposalService($apiFactory),
+            new CustomerUpserter($this->customerRepository),
+            new MockClock('2026-07-09 12:00:00'),
+            $attempts,
         );
     }
 
@@ -247,6 +272,41 @@ final class ImportWorklogsServiceTest extends TestCase
         self::assertCount(1, $entries);
         // varchar(255) column under strict SQL mode would otherwise close the EntityManager.
         self::assertSame(Entry::DESCRIPTION_MAX_LENGTH, mb_strlen($entries[0]->getDescription()));
+    }
+
+    /**
+     * CodeRabbit on #1130: a decision in another request takes the worklog over between the
+     * import's two reads, storing the link and deleting the create's row in one transaction.
+     * The import reads the row first, so it sees the row or the link, never neither.
+     */
+    public function testATakeOverBetweenTheReadsOfLinkAndHoldDoesNotImportTheWorklog(): void
+    {
+        $worklog = new JiraWorkLog(id: 5001, comment: '#42: Development: work', started: '2026-06-10T09:00:00.000+0200', timeSpentSeconds: 3600, updated: '2026-06-10T10:00:00.000+0200', authorAccountId: 'acc-jdoe', authorName: 'jdoe');
+        $this->stubRemote(['TIM-1'], ['TIM-1' => [$worklog]]);
+        $this->projectResolver->method('resolve')->willReturn(new ProjectResolution($this->project, 'prefix'));
+        $this->authorMapper->method('remoteKey')->willReturn('acc-jdoe');
+        $this->authorMapper->method('find')->willReturn($this->author);
+        $this->entryRepository->method('findUnlinkedDuplicate')->willReturn(null);
+        // Whichever read comes first sees the state before the takeover, the other one after it.
+        $takenOver = false;
+        $this->entryRepository->method('findOneByWorklogIdAndTicketSystem')->willReturnCallback(static function () use (&$takenOver): ?Entry {
+            $linked = $takenOver ? new Entry() : null;
+            $takenOver = true;
+
+            return $linked;
+        });
+        $attempts = self::createStub(WorklogCreateAttempts::class);
+        $attempts->method('holdingAttempt')->willReturnCallback(static function () use (&$takenOver): ?OpenWorklogCreate {
+            $open = $takenOver ? null : new OpenWorklogCreate(1, 42, 1, 'TIM-1', null, 7, 7, WorklogCreateAttemptState::PENDING, null, null, null, null);
+            $takenOver = true;
+
+            return $open;
+        });
+
+        $syncRun = $this->serviceWith($attempts)->import($this->triggeredBy, $this->ticketSystem, new DateTimeImmutable('2026-06-01'), new DateTimeImmutable('2026-06-30'), 1);
+
+        self::assertSame(0, $syncRun->getCounters()['created'] ?? 0);
+        self::assertSame([], array_values(array_filter($this->persisted, static fn (object $o): bool => $o instanceof Entry)));
     }
 
     public function testAlreadyLinkedWorklogIsSkipped(): void
