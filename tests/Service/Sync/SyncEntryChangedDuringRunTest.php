@@ -259,9 +259,15 @@ final class SyncEntryChangedDuringRunTest extends AbstractWebTestCase
         $entry->setDescription('changed locally');
         $this->duringNextWrite = fn () => $this->linkAsUser($entryId, 777);
 
-        $this->pushAndFlush($entry);
+        $outcome = $this->pushAndFlush($entry);
 
         self::assertSame(777, $this->storedWorklogId($entryId));
+        // Nor is the push counted as the entry's write, or worklog 501 taken as its base.
+        self::assertSame(WriteOutcome::LINKED_ELSEWHERE, $outcome);
+        self::assertSame(777, $entry->getWorklogId());
+        $state = $this->entityManager->getRepository(WorklogSyncState::class)->findOneBy(['entry' => $entryId]);
+        self::assertInstanceOf(WorklogSyncState::class, $state);
+        self::assertStringNotContainsString('changed locally', (string) json_encode($state->getBasePayload()));
     }
 
     /**

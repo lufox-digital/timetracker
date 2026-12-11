@@ -22,6 +22,7 @@ use App\Exception\Integration\Jira\JiraApiUnauthorizedException;
 use App\Repository\WorklogSyncStateRepository;
 use App\Service\Integration\Jira\JiraOAuthApiService;
 use DateTimeImmutable;
+use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\ParameterType;
 use Doctrine\ORM\EntityManagerInterface;
 use JsonException;
@@ -289,7 +290,9 @@ class WorklogWriteService
      * Only a link the Jira call changed is stored, and only over the link this request
      * loaded (#1118): another request may have linked the entry to a newer worklog
      * meanwhile, which a loaded link must not replace. The entry then takes the stored
-     * link. The flush does not write the link either, for the same reason.
+     * link. The flush does not write the link either, for the same reason. A link
+     * the Jira call kept is checked against the row as well: the write was then not
+     * the entry's own either, and its worklog must not become the entry's base.
      *
      * @return bool whether the row holds the entry's link; false when the entry was
      *              linked elsewhere and now carries that link
@@ -300,34 +303,53 @@ class WorklogWriteService
         $worklogId = $entry->getWorklogId();
         $synced = $entry->getSyncedToTicketsystem();
         [$loadedWorklogId, $loadedSynced] = $this->loadedLink($entry, $capturedWorklogId, $capturedSynced);
-        if (null === $entryId || ($worklogId === $loadedWorklogId && $synced === $loadedSynced)) {
+        if (null === $entryId) {
             return true;
         }
 
         $connection = $this->entityManager->getConnection();
+        if ($worklogId === $loadedWorklogId && $synced === $loadedSynced) {
+            // Nothing to write, but the row may have been linked elsewhere meanwhile:
+            // the write then was not the entry's own either.
+            return $this->holdsLink($connection, $entry, $entryId);
+        }
+
         $stored = $connection->executeStatement(
             'UPDATE entries SET worklog_id = ?, synced_to_ticketsystem = ? WHERE id = ? AND worklog_id <=> ?',
             [$worklogId, $synced, $entryId, $loadedWorklogId],
             [ParameterType::INTEGER, ParameterType::BOOLEAN, ParameterType::INTEGER, ParameterType::INTEGER],
         );
-        if (0 === $stored) {
-            // No row matched, or the row held these values already.
-            $row = $connection->fetchAssociative('SELECT worklog_id, synced_to_ticketsystem FROM entries WHERE id = ?', [$entryId]);
-            $storedId = is_numeric($row['worklog_id'] ?? null) ? (int) $row['worklog_id'] : null;
-            $storedSynced = (bool) ($row['synced_to_ticketsystem'] ?? false);
-            if ($storedId !== $worklogId || $storedSynced !== $synced) {
-                $this->logger?->warning('Worklog link not stored: the entry was linked elsewhere meanwhile', ['entry' => $entryId, 'worklog' => $worklogId, 'stored' => $storedId]);
-                $entry->setWorklogId($storedId);
-                $entry->setSyncedToTicketsystem($storedSynced);
-                $this->markStored($entry, $storedId, $storedSynced);
-
-                return false;
-            }
+        // No row matched, or the row held these values already.
+        if (0 === $stored && !$this->holdsLink($connection, $entry, $entryId)) {
+            return false;
         }
 
         $this->markStored($entry, $worklogId, $synced);
 
         return true;
+    }
+
+    /**
+     * Whether the row holds the entry's link. When it holds another, the entry was
+     * linked elsewhere meanwhile and takes the stored link.
+     */
+    private function holdsLink(Connection $connection, Entry $entry, int $entryId): bool
+    {
+        $worklogId = $entry->getWorklogId();
+        $synced = $entry->getSyncedToTicketsystem();
+        $row = $connection->fetchAssociative('SELECT worklog_id, synced_to_ticketsystem FROM entries WHERE id = ?', [$entryId]);
+        $storedId = is_numeric($row['worklog_id'] ?? null) ? (int) $row['worklog_id'] : null;
+        $storedSynced = (bool) ($row['synced_to_ticketsystem'] ?? false);
+        if ($storedId === $worklogId && $storedSynced === $synced) {
+            return true;
+        }
+
+        $this->logger?->warning('Worklog link not stored: the entry was linked elsewhere meanwhile', ['entry' => $entryId, 'worklog' => $worklogId, 'stored' => $storedId]);
+        $entry->setWorklogId($storedId);
+        $entry->setSyncedToTicketsystem($storedSynced);
+        $this->markStored($entry, $storedId, $storedSynced);
+
+        return false;
     }
 
     /** The unit of work takes the link as the row's state, so the flush does not write it. */
