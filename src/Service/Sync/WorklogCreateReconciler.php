@@ -285,7 +285,8 @@ class WorklogCreateReconciler
             throw new WorklogCreateLeftOpen(WorklogCreateAttemptState::UNRESOLVED, WorklogCreateAttemptReason::NO_TOKEN);
         }
 
-        $api = $this->jiraOAuthApiFactory->create($user, $ticketSystem);
+        // Bounded: the decision runs under the row's lease.
+        $api = $this->jiraOAuthApiFactory->create($user, $ticketSystem)->boundRequests();
         $worklogs = $this->readWorklogs($api, $attempt, $bySender, $requestPath);
         $free = null === $worklogs ? [] : $this->unlinkedMarked($attempt, $worklogs, $ticketSystem);
         if (null === $free || [] === $free) {

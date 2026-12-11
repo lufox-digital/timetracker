@@ -72,11 +72,18 @@ class JiraOAuthApiService
 
     private const string MSG_UNKNOWN_GUZZLE_EXCEPTION = 'Unknown Guzzle exception: ';
 
-    /** Seconds to connect to Jira; every client sets it, so no Jira call hangs a request or a lease. */
+    /**
+     * Seconds to connect to Jira for a time-bounded request: a worklog create, and the requests
+     * of an API in bounded mode (boundRequests()). Other requests keep Guzzle's default of no
+     * limit, as a search or a page of 1000 worklogs may legitimately take long.
+     */
     public const int CONNECT_TIMEOUT = 10;
 
-    /** Seconds for a whole Jira request, connect included (#1110: a create's lease outlives it). */
+    /** Seconds for a whole time-bounded request, connect included (#1110: a lease outlives it). */
     public const int REQUEST_TIMEOUT = 60;
+
+    /** Whether every getResponse() request carries the time limits (boundRequests()). */
+    private bool $boundRequests = false;
 
     /** Outbox of worklog creates (#1110); null for an API not built by JiraOAuthApiFactory. */
     protected ?WorklogCreateAttempts $worklogCreateAttempts = null;
@@ -180,8 +187,6 @@ class JiraOAuthApiService
             'base_uri' => $this->getJiraApiUrl(),
             'handler' => $handlerStack,
             'auth' => 'oauth',
-            'connect_timeout' => self::CONNECT_TIMEOUT,
-            'timeout' => self::REQUEST_TIMEOUT,
         ]);
 
         return $this->clients[$key];
@@ -510,7 +515,8 @@ class JiraOAuthApiService
         [$attemptId, $leaseToken] = $this->worklogCreateAttempts->open($entry, $this->ticketSystemId(), $issueKey, $issueId, $this->user->getId(), $loadedLink);
 
         try {
-            $workLog = JiraWorkLog::fromApiResponse($this->post($url, $this->worklogPayload($entry)));
+            // Bounded: the create's lease must outlive the request.
+            $workLog = JiraWorkLog::fromApiResponse($this->getResponse('POST', $url, $this->worklogPayload($entry), true));
         } catch (JiraApiException $jiraApiException) {
             $code = $jiraApiException->getCode();
             if ($code >= 400 && $code < 500 && 408 !== $code) {
@@ -1267,6 +1273,28 @@ class JiraOAuthApiService
     }
 
     /**
+     * Puts every later getResponse() request of this API (the GET, POST, PUT and DELETE of the
+     * REST resources) under CONNECT_TIMEOUT and REQUEST_TIMEOUT, for a caller working under a
+     * lease (#1110: the reconciler of lost worklog creates).
+     */
+    public function boundRequests(): static
+    {
+        $this->boundRequests = true;
+
+        return $this;
+    }
+
+    /**
+     * The request options limiting its time, when bounded.
+     *
+     * @return array{connect_timeout?: int, timeout?: int}
+     */
+    private function timeLimits(bool $bounded = false): array
+    {
+        return $bounded || $this->boundRequests ? ['connect_timeout' => self::CONNECT_TIMEOUT, 'timeout' => self::REQUEST_TIMEOUT] : [];
+    }
+
+    /**
      * Execute GET request and return response as simple object.
      *
      * @throws JiraApiException
@@ -1325,11 +1353,11 @@ class JiraOAuthApiService
      * @throws JiraApiInvalidResourceException
      * @throws JsonException                   when a response body is not JSON
      */
-    protected function getResponse(string $method, string $url, array $data = []): object
+    protected function getResponse(string $method, string $url, array $data = [], bool $bounded = false): object
     {
-        $additionalParameter = [];
+        $additionalParameter = $this->timeLimits($bounded);
         if ([] !== $data) {
-            $additionalParameter = [
+            $additionalParameter += [
                 'headers' => [
                     'Content-Type' => 'application/json',
                 ],

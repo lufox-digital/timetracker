@@ -719,9 +719,7 @@ class JiraCloudApiService extends JiraOAuthApiService
      */
     protected function createHttpClient(array $config): Client
     {
-        // Token refresh and API calls alike are bounded (#1110): a hanging call would outlast
-        // the lease of a worklog create.
-        return new Client($config + ['connect_timeout' => self::CONNECT_TIMEOUT, 'timeout' => self::REQUEST_TIMEOUT]);
+        return new Client($config);
     }
 
     /**

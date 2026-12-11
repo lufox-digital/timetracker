@@ -136,6 +136,9 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
     /** @var array<string, int> issue keys whose GET Jira fails, with the HTTP status */
     private array $brokenIssues = [];
 
+    /** @var list<array{string, bool}> each request, and whether it carried a timeout */
+    private array $requestLog = [];
+
     /** The user whose token Jira refuses (401), if any. */
     private ?string $refusedTokenOwner = null;
 
@@ -1966,6 +1969,41 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
     }
 
     /**
+     * #1110 review: only the worklog create and the requests deciding a lost create carry the
+     * bound a lease relies on; the sync's own reads (searches, worklog pages) keep Guzzle's
+     * default of no time limit, as before the outbox.
+     */
+    public function testOnlyTheCreateAndTheDecisionOfALostCreateAreTimeBounded(): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync();
+        $this->reloadEntry($entryId)->setDescription('changed after the lost answer');
+        $this->entityManager->flush();
+        $this->saveUnchanged($entryId);
+        $this->sync();
+
+        $bounded = [];
+        $unbounded = [];
+        foreach ($this->requestLog as [$request, $isBounded]) {
+            if ($isBounded) {
+                $bounded[$request] = true;
+            } else {
+                $unbounded[$request] = true;
+            }
+        }
+
+        self::assertArrayHasKey('POST issue/TIM-1/worklog', $bounded);
+        self::assertArrayNotHasKey('POST issue/TIM-1/worklog', $unbounded);
+        self::assertArrayHasKey('PUT issue/TIM-1/worklog/9001', $bounded);
+        self::assertArrayHasKey('GET issue/10001/worklog?maxResults=1000&startAt=0', $bounded);
+        self::assertArrayHasKey('GET issue/TIM-1/worklog?maxResults=1000&startAt=0', $unbounded);
+        self::assertArrayHasKey('POST search/', $unbounded);
+    }
+
+    /**
      * A deleted entry whose lost create's worklog Jira will not let be deleted: its create
      * stays open.
      */
@@ -2088,6 +2126,7 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
     {
         $body = isset($options['body']) && is_string($options['body']) ? json_decode($options['body'], true, 8, JSON_THROW_ON_ERROR) : [];
         self::assertIsArray($body);
+        $this->requestLog[] = [$method . ' ' . $url, isset($options['timeout'], $options['connect_timeout'])];
 
         if ($tokenOwner === $this->refusedTokenOwner) {
             throw new ClientException('Unauthorized', new Request($method, $url), new Response(401));
