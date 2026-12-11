@@ -25,7 +25,10 @@
 #     Version20260622_AddMinEntryDuration are such, so the holidays.name width
 #     that #716 fixed would NOT be caught by this check;
 #   * an object the dump declares and no migration touches is identical on both
-#     sides by construction.
+#     sides by construction;
+#   * a migration with no row in the dump's doctrine_migration_versions insert
+#     runs on both sides, so the dump's lack of its schema change cancels out
+#     (#1127). tests/Config/FullSqlMigrationVersionsTest fails on that instead.
 # A statement that cannot be guarded — MODIFY COLUMN above all — is fully
 # covered, which is where the sharper defects have been.
 #
@@ -63,9 +66,10 @@ MIGRATE_DATABASE_URL="${MIGRATE_DATABASE_URL:?set MIGRATE_DATABASE_URL to a DSN 
 echo "==> seeding drift_dump from sql/full.sql, as a fresh install does"
 $DB_CLIENT -e 'DROP DATABASE IF EXISTS drift_dump; CREATE DATABASE drift_dump;'
 $DB_CLIENT drift_dump < "$ROOT/sql/full.sql"
-# A fresh install runs whatever the dump does NOT record as applied — the newest
-# migration usually has no seeded row yet. Both sides must carry that effect,
-# otherwise the pending migration reads as drift.
+# A fresh install runs whatever the dump does NOT record as applied. Every
+# migration must have a seeded row (tests/Config/FullSqlMigrationVersionsTest,
+# #1127), so this normally runs nothing; where a row is missing, both sides must
+# carry the migration's effect, otherwise the pending migration reads as drift.
 DATABASE_URL="${DUMP_DATABASE_URL:?set DUMP_DATABASE_URL to a DSN pointing at drift_dump}" \
   $PHP_CONSOLE doctrine:migrations:migrate -n --allow-no-migration
 
