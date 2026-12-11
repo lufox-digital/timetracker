@@ -13,8 +13,8 @@ use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\Validator\Constraints as Assert;
 
 /**
- * Delete payload for a holiday. The primary key is the day (holidays have no
- * numeric id), so the day identifies the row to remove.
+ * Delete payload for a holiday. The day is unique and is what the API keys
+ * holidays by, so the day identifies the row to remove.
  */
 final readonly class HolidayDeleteDto
 {

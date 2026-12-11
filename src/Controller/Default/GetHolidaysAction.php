@@ -49,7 +49,7 @@ final class GetHolidaysAction extends BaseController
         // Default to January if no month provided (test expects January holiday)
         $filterMonth = null !== $month ? (int) $month : 1;
 
-        // Direct SQL query to avoid Holiday entity hydration issues with SQLite
+        // Direct SQL query, like the other holiday endpoints
         /** @var Connection $connection */
         $connection = $this->managerRegistry->getConnection();
 

@@ -13,7 +13,7 @@ use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\Validator\Constraints as Assert;
 
 /**
- * Save payload for a holiday. Holidays are keyed by day and have no numeric id:
+ * Save payload for a holiday. The API keys holidays by day, not by their database id:
  * an empty `originalDay` creates a holiday, a set one updates the holiday stored
  * on that day (its name and, optionally, its day). No #[Map] auto-mapping: the
  * Holiday entity is constructor-only and persisted via DBAL.

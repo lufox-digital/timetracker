@@ -21,9 +21,15 @@ use Override;
  */
 #[ORM\Entity(repositoryClass: HolidayRepository::class)]
 #[ORM\Table(name: 'holidays')]
+#[ORM\UniqueConstraint(name: 'uniq_holidays_day', columns: ['day'])]
 class Holiday extends Base
 {
+    // A surrogate key: the ORM cannot hash the DateTime day as identifier (#1128).
     #[ORM\Id]
+    #[ORM\Column(type: 'integer')]
+    #[ORM\GeneratedValue(strategy: 'AUTO')]
+    private ?int $id = null;
+
     #[ORM\Column(name: 'day', type: 'date')]
     private readonly DateTime $day;
 
