@@ -537,7 +537,7 @@ class EntryEventSubscriber implements EventSubscriberInterface
             $entry->setTicket($internalTicket);
         });
         if (!$remapped) {
-            $this->logger?->warning('Entry changed elsewhere during its internal ticket remap; its next save remaps it', ['entry' => $entry->getId()]);
+            $this->logger?->warning('Entry changed or held by another write during its internal ticket remap; its next save remaps it', ['entry' => $entry->getId()]);
 
             return false;
         }

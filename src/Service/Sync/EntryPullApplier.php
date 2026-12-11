@@ -74,7 +74,7 @@ class EntryPullApplier
 
         $mutate = fn () => $this->applyFields($entry, $remote, $project, $pullStarted || $pullDuration, $pullComment, $start, $end, $newDuration);
         if (!EntryVersionGuard::applyUnlessChanged($this->entityManager, $entry, $mutate)) {
-            return new PullResult(false, 'the entry was changed in TimeTracker since it was read; it keeps that change, and the next run compares it with Jira again');
+            return new PullResult(false, 'the entry was changed or held by another write in TimeTracker since it was read; it keeps its stored state, and the next run compares it with Jira again');
         }
 
         $dayAfter = $entry->getDay()->format('Y-m-d');

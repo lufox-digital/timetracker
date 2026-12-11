@@ -10,6 +10,8 @@ declare(strict_types=1);
 namespace App\Service\Tracking;
 
 use App\Entity\Entry;
+use Doctrine\DBAL\Connection;
+use Doctrine\DBAL\Exception\LockWaitTimeoutException;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\Persistence\ObjectManager;
 
@@ -30,8 +32,17 @@ final class EntryVersionGuard
      * the check and the write. An entry not stored yet has no version to compare and
      * is mutated without a check, for its writer to persist.
      *
-     * On a version mismatch $mutate is not run: the entry keeps no change that a
-     * later flush could write over the other writer's.
+     * On a version mismatch $mutate is not run and nothing is flushed: the entry
+     * keeps no change that a later flush could write over the other writer's, and
+     * the request's other pending changes stay with their own writer. The entity
+     * manager's wrapInTransaction() is not used: it flushes after the callback
+     * whatever it returns, and closes the entity manager on any exception.
+     *
+     * A row another transaction holds past the lock wait also leaves $mutate unrun:
+     * the entry is left for a later write, and the entity manager stays open for the
+     * rest of the request. A deadlock is not caught: the server ends the whole
+     * transaction then, so it cannot be committed as if nothing happened, and the
+     * exception reaches the caller.
      *
      * @param callable(): void $mutate
      *
@@ -48,21 +59,33 @@ final class EntryVersionGuard
 
         assert($objectManager instanceof EntityManagerInterface);
 
-        return $objectManager->wrapInTransaction(static function (EntityManagerInterface $entityManager) use ($entry, $entryId, $mutate): bool {
-            $stored = $entityManager->getConnection()->createQueryBuilder()
+        return $objectManager->getConnection()->transactional(static function (Connection $connection) use ($objectManager, $entry, $entryId, $mutate): bool {
+            if (self::storedVersion($connection, $entryId) !== $entry->getVersion()) {
+                return false;
+            }
+
+            $mutate();
+            $objectManager->flush();
+
+            return true;
+        });
+    }
+
+    /** The entry's stored version under a row lock; null when the lock is not had. */
+    private static function storedVersion(Connection $connection, int $entryId): ?int
+    {
+        try {
+            $stored = $connection->createQueryBuilder()
                 ->select('version')
                 ->from('entries')
                 ->where('id = :id')
                 ->setParameter('id', $entryId)
                 ->forUpdate()
                 ->fetchOne();
-            if (!is_numeric($stored) || (int) $stored !== $entry->getVersion()) {
-                return false;
-            }
+        } catch (LockWaitTimeoutException) {
+            return null;
+        }
 
-            $mutate();
-
-            return true;
-        });
+        return is_numeric($stored) ? (int) $stored : null;
     }
 }

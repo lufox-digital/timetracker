@@ -47,6 +47,7 @@
             <exclude>tests/Service/Ldap/LdapClientServiceIntegrationTest.php</exclude>
             <!-- Runs the sync services against the database. -->
             <exclude>tests/Service/Sync/SyncEntryChangedDuringRunTest.php</exclude>
+            <exclude>tests/Service/Tracking/EntryVersionGuardTest.php</exclude>
             <!--
                 These three boot the kernel and resolve a real EntityManager, so
                 they need MySQL. They sat here and passed whenever the database
@@ -117,6 +118,7 @@
             <directory>tests/Repository</directory>
             <directory>tests/EventListener</directory>
             <file>tests/Service/Sync/SyncEntryChangedDuringRunTest.php</file>
+            <file>tests/Service/Tracking/EntryVersionGuardTest.php</file>
             <directory>tests/Command</directory>
             <!-- runs in the unit suite; listing it twice makes PHPUnit warn and a run of all suites exit 1 -->
             <exclude>tests/Command/CreateUserCommandTest.php</exclude>
