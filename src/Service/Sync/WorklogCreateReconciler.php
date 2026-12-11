@@ -16,10 +16,12 @@ use App\Entity\Project;
 use App\Entity\TicketSystem;
 use App\Entity\User;
 use App\Entity\UserTicketsystem;
+use App\Entity\WorklogSyncState;
 use App\Enum\DeploymentType;
 use App\Enum\EntrySource;
 use App\Enum\WorklogCreateAttemptReason;
 use App\Enum\WorklogCreateAttemptState;
+use App\Enum\WorklogSyncStatus;
 use App\Exception\Integration\Jira\JiraApiException;
 use App\Exception\Integration\Jira\JiraApiInvalidResourceException;
 use App\Exception\Integration\Jira\JiraApiUnauthorizedException;
@@ -29,6 +31,7 @@ use App\Service\Integration\Jira\JiraOAuthApiService;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
 use JsonException;
+use Psr\Clock\ClockInterface;
 use Psr\Log\LoggerInterface;
 use Throwable;
 
@@ -80,6 +83,8 @@ class WorklogCreateReconciler
         private readonly EntityManagerInterface $entityManager,
         private readonly WorklogCreateAttempts $worklogCreateAttempts,
         private readonly JiraOAuthApiFactory $jiraOAuthApiFactory,
+        private readonly RemoteWorklogNormalizer $remoteWorklogNormalizer,
+        private readonly ClockInterface $clock,
         private readonly ?LoggerInterface $logger = null,
     ) {
     }
@@ -307,7 +312,7 @@ class WorklogCreateReconciler
         }
 
         if ($entry instanceof Entry && !$goingAway && $this->entryBooks($attempt, $entry, $ticketSystem, $api)) {
-            $this->takeOver($attempt, $token, $entry, $worklog, $api);
+            $this->takeOver($attempt, $token, $entry, $worklog, $api, $ticketSystem);
 
             return;
         }
@@ -604,11 +609,11 @@ class WorklogCreateReconciler
      * @throws JiraApiUnauthorizedException
      * @throws JiraApiException
      */
-    private function takeOver(OpenWorklogCreate $attempt, string $token, Entry $entry, JiraWorkLog $worklog, JiraOAuthApiService $api): void
+    private function takeOver(OpenWorklogCreate $attempt, string $token, Entry $entry, JiraWorkLog $worklog, JiraOAuthApiService $api, TicketSystem $ticketSystem): void
     {
         $worklogId = (int) $worklog->id;
         try {
-            $api->updateIssueWorklog($entry, $entry->getTicket(), $worklogId);
+            $written = $api->updateIssueWorklog($entry, $entry->getTicket(), $worklogId);
         } catch (JiraApiUnauthorizedException $jiraApiUnauthorizedException) {
             throw $jiraApiUnauthorizedException;
         } catch (JiraApiException|JsonException $exception) {
@@ -630,7 +635,34 @@ class WorklogCreateReconciler
             $unitOfWork->setOriginalEntityProperty(spl_object_id($entry), 'syncedToTicketsystem', true);
         }
 
+        $this->rebase($entry, $written, $ticketSystem);
         $this->logger?->info('Worklog of a create whose answer was lost taken over', ['entry' => $attempt->entryRef, 'worklog' => $worklogId]);
+    }
+
+    /**
+     * Gives the entry's sync state the base of the worklog it now links, as a push does after
+     * its write: a state left with the base of a worklog the entry was linked to before would
+     * make the next push see an edit in Jira. Without a usable answer the state goes. An entry
+     * without a state gets its base from the next push, as any entry does.
+     */
+    private function rebase(Entry $entry, JiraWorkLog $written, TicketSystem $ticketSystem): void
+    {
+        $state = $this->entityManager->getRepository(WorklogSyncState::class)->findOneBy(['entry' => $entry]);
+        if (!$state instanceof WorklogSyncState) {
+            return;
+        }
+
+        if (null === $written->started || '' === $written->started || null === $written->updated || '' === $written->updated) {
+            $this->entityManager->remove($state);
+
+            return;
+        }
+
+        $state->setTicketSystem($ticketSystem)->setStatus(WorklogSyncStatus::IN_SYNC)
+            ->setBasePayload($this->remoteWorklogNormalizer->normalize($written, $entry->getTicket())->toArray())
+            ->setBaseUpdatedAt($written->updated)
+            ->setConflictRemotePayload(null)
+            ->setLastSyncedAt(DateTimeImmutable::createFromInterface($this->clock->now()));
     }
 
     /**

@@ -18,12 +18,14 @@ use App\Entity\SyncRunItem;
 use App\Entity\TicketSystem;
 use App\Entity\User;
 use App\Entity\UserTicketsystem;
+use App\Entity\WorklogSyncState;
 use App\Enum\DeploymentType;
 use App\Enum\EntrySource;
 use App\Enum\SyncItemKind;
 use App\Enum\SyncRunStatus;
 use App\Enum\TicketSystemType;
 use App\Enum\WorklogCreateAttemptReason;
+use App\Enum\WorklogSyncStatus;
 use App\Event\EntryEvent;
 use App\Exception\Integration\Jira\JiraApiException;
 use App\Exception\Integration\Jira\JiraApiUnauthorizedException;
@@ -1819,6 +1821,40 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
     {
         yield 'forbidden' => [403];
         yield 'bad gateway' => [502];
+    }
+
+    /**
+     * #1110 review: the entry still has the sync state of a worklog it was linked to before
+     * (its base stamped by that worklog). Taking over the lost create's worklog outside a push
+     * (here a save's pass before the push) must give the state the new worklog's base, else the
+     * push that follows parks the entry as a conflict nobody caused.
+     */
+    public function testATakeOverRebasesTheEntrysSyncState(): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync();
+        $linked = $this->reloadEntry($entryId);
+        $ticketSystem = $this->entityManager->find(TicketSystem::class, $this->ticketSystem->getId());
+        self::assertInstanceOf(TicketSystem::class, $ticketSystem);
+        $this->entityManager->persist(new WorklogSyncState()->setEntry($linked)->setTicketSystem($ticketSystem)->setStatus(WorklogSyncStatus::IN_SYNC)->setBasePayload(['issue_key' => 'TIM-1', 'started_ts' => 1_900_000_000, 'duration_minutes' => 60, 'comment' => 'the worklog linked before'])->setBaseUpdatedAt('2020-01-01T00:00:00.000+0000')->setLastSyncedAt(new DateTimeImmutable('2020-01-01')));
+        $this->entityManager->flush();
+
+        $this->saveUnchanged($entryId, 'changed after the lost answer');
+        $this->reloadEntry($entryId)->setDescription('changed again');
+        $this->entityManager->flush();
+        $run = $this->sync();
+
+        self::assertSame(['POST issue/TIM-1/worklog', 'PUT issue/TIM-1/worklog/9001', 'PUT issue/TIM-1/worklog/9001'], $this->writes, self::describe($run));
+        self::assertSame(9001, $this->reloadEntry($entryId)->getWorklogId());
+        self::assertFalse($this->hasOpenCreate($entryId));
+        $state = $this->entityManager->getConnection()->fetchAssociative('SELECT status, base_updated_at FROM worklog_sync_state WHERE entry_id = ?', [$entryId]);
+        self::assertSame(['status' => WorklogSyncStatus::IN_SYNC->value, 'base_updated_at' => '2030-05-14T18:00:00.000+0000'], $state);
+        $comment = $this->jiraWorklogs[9001]['worklog']['comment'] ?? null;
+        self::assertIsString($comment);
+        self::assertStringEndsWith('changed again', $comment);
     }
 
     /**
