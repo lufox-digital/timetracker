@@ -33,6 +33,7 @@ import { PageDialog } from '../components/PageDialog'
 import { sessionExpired } from '../lib/session'
 import { updateWorktime } from '../header'
 import { dmyToIso, parseTime, toIsoDate } from '../lib/timeParse'
+import { noteStoredRow, queueEntryWrite, rebaseContent, storedSince, type EntryContent } from '../lib/entryWrites'
 import { m } from '../paraglide/messages.js'
 
 const DAYS_OPTIONS = [1, 3, 7, 35] as const
@@ -1082,21 +1083,22 @@ export default function Tracking() {
         throw new ValidationError(m.tracking_time_order())
       }
       const isNew = num(entry.id) <= 0
+      const content: EntryContent = {
+        date: str(draft.date),
+        start,
+        end,
+        ticket: draft.ticket,
+        description: draft.description,
+        customer: draft.customer,
+        project: draft.project,
+        activity: draft.activity,
+        extTicket: extTicketFor(draft.ticket, entry),
+      }
       let saved: SavedEntryResult
       try {
-        saved = await postJson<SavedEntryResult>('/tracking/save', savePayload({
-          id: num(entry.id),
-          date: str(draft.date),
-          start,
-          end,
-          ticket: draft.ticket,
-          description: draft.description,
-          customer: draft.customer,
-          project: draft.project,
-          activity: draft.activity,
-          extTicket: extTicketFor(draft.ticket, entry),
-          version: entry.version,
-        }))
+        saved = isNew
+          ? await postJson<SavedEntryResult>('/tracking/save', savePayload({ id: num(entry.id), ...content }))
+          : await queueEntryWrite(queryClient, num(entry.id), () => saveEntryContent(num(entry.id), entry, content))
       } catch (caught) {
         if (isSaveConflict(caught)) {
           await refreshWorklog()
@@ -1348,7 +1350,8 @@ export default function Tracking() {
     try {
       // /tracking/delete reads form params ($request->request), so it must be
       // posted as a form — not a JSON body.
-      await postForm('/tracking/delete', { id: num(entry.id) })
+      // After every write of the entry still running (lib/entryWrites).
+      await queueEntryWrite(queryClient, num(entry.id), () => postForm('/tracking/delete', { id: num(entry.id) }))
       // Drop any pending inline draft for the now-deleted entry — and for its
       // ADR-025 pair partner, which the server deletes together with it.
       editor.takeDraft(num(entry.id))
@@ -1469,8 +1472,8 @@ export default function Tracking() {
   }
 
   // Prolong-last (Alt+P): set the latest entry's end to now and save it.
-  // Rows whose Prolong runs. A second Prolong of the row (a double click, a held
-  // Alt+P) would send the version the first one replaces, and be refused (#1118).
+  // Rows whose Prolong runs: a second Prolong of the row (a double click, a held
+  // Alt+P) would only send the same end again.
   const prolonging = new Set<number>()
 
   async function prolongLast(entry?: TrackingEntry): Promise<void> {
@@ -1487,14 +1490,42 @@ export default function Tracking() {
   }
 
   async function prolongRow(chosen: TrackingEntry): Promise<void> {
-    // A save of the row still running answers with a new version: wait for it,
-    // then take the row as it stands now (#1118).
-    await editor.whenSaved(num(chosen.id))
-    const base = humanEntries().find((row) => row.id === chosen.id) ?? chosen
     setPageError('')
+    const id = num(chosen.id)
+    try {
+      // In the entry's write queue: a save of the row still running answers
+      // with a new version, and Prolong goes out after it (#1118).
+      const prolonged = await queueEntryWrite(queryClient, id, () => sendProlong(chosen))
+      if (prolonged === null) {
+        return
+      }
+      const { saved, draft } = prolonged
+      upsertSavedEntry(queryClient, saved.result) // keep the prolonged row if the refetch fails
+      setJiraNotices((shown) => mergeJiraNotices(shown, saved.jiraAuthorization))
+      // The draft is persisted now — clear it, unless it was opened or changed
+      // while Prolong ran: its own save then goes out onto the prolonged row.
+      if (JSON.stringify(editor.drafts[id] ?? null) === draft) {
+        editor.takeDraft(id)
+      }
+      await refreshWorklog()
+      const refused = jiraNoticeAnnouncement(saved.jiraAuthorization)
+      announce(refused !== '' ? `${m.tracking_prolonged()}. ${refused}` : m.tracking_prolonged())
+    } catch (caught) {
+      if (isSaveConflict(caught)) {
+        await refreshWorklog()
+      }
+      setPageError(apiErrorMessage(caught, m.app_load_error()))
+    }
+  }
+
+  // Prolong's turn in the write queue: the row as it stands now, after every
+  // earlier write of it. Answers null when the end would not follow the start.
+  async function sendProlong(chosen: TrackingEntry): Promise<{ saved: SavedEntryResult; draft: string } | null> {
+    const base = humanEntries().find((row) => row.id === chosen.id) ?? chosen
     // Fold in any pending in-cell edit on this row so Prolong doesn't save stale
     // server values or silently discard the draft (the draft's date is already
     // ISO; the untouched row's is d/m/Y).
+    const draft = JSON.stringify(editor.drafts[num(base.id)] ?? null)
     const merged = editor.overlayRow(base)
     const date = str(merged.date).includes('-') ? str(merged.date) : toIsoDate(str(merged.date))
     const start = parseTime(str(merged.start)) ?? str(merged.start)
@@ -1510,34 +1541,48 @@ export default function Tracking() {
     if (end <= start) {
       setPageError(m.tracking_prolong_not_started())
 
-      return
+      return null
     }
-    try {
-      const saved = await postJson<SavedEntryResult>('/tracking/save', savePayload({
-        id: num(base.id),
-        date,
-        start,
-        end,
-        ticket: merged.ticket,
-        description: merged.description,
-        customer: merged.customer,
-        project: merged.project,
-        activity: merged.activity,
-        extTicket: extTicketFor(merged.ticket, base),
-        version: editor.editedFrom(base).version,
-      }))
-      upsertSavedEntry(queryClient, saved.result) // keep the prolonged row if the refetch fails
-      setJiraNotices((shown) => mergeJiraNotices(shown, saved.jiraAuthorization))
-      editor.takeDraft(num(base.id)) // the draft is now persisted — clear it
-      await refreshWorklog()
-      const refused = jiraNoticeAnnouncement(saved.jiraAuthorization)
-      announce(refused !== '' ? `${m.tracking_prolonged()}. ${refused}` : m.tracking_prolonged())
-    } catch (caught) {
-      if (isSaveConflict(caught)) {
-        await refreshWorklog()
-      }
-      setPageError(apiErrorMessage(caught, m.app_load_error()))
-    }
+    const saved = await saveEntryContent(num(base.id), editor.editedFrom(base), {
+      date,
+      start,
+      end,
+      ticket: merged.ticket,
+      description: merged.description,
+      customer: merged.customer,
+      project: merged.project,
+      activity: merged.activity,
+      extTicket: extTicketFor(merged.ticket, base),
+    })
+
+    return { saved, draft }
+  }
+
+  // The content of a listed or saved row as a write sends it.
+  const contentOf = (row: TrackingEntry | SavedEntryResult['result']): EntryContent => ({
+    date: str(row.date),
+    start: str(row.start),
+    end: str(row.end),
+    ticket: row.ticket,
+    description: row.description,
+    customer: row.customer,
+    project: row.project,
+    activity: row.activity,
+    extTicket: row.extTicket,
+  })
+
+  // Saves an existing entry edited from the row `from`; call it in the entry's
+  // write queue. When the app's own writes stored the entry since `from`, the
+  // save names the version they returned and goes out onto the row they
+  // stored: what it changed against `from`, theirs for the rest (#1118).
+  async function saveEntryContent(id: number, from: TrackingEntry, content: EntryContent): Promise<SavedEntryResult> {
+    const stored = storedSince<SavedEntryResult['result']>(queryClient, id, from.version)
+    const sent = stored === undefined ? content : rebaseContent(content, contentOf(from), contentOf(stored))
+    const version = stored?.version ?? from.version
+    const saved = await postJson<SavedEntryResult>('/tracking/save', savePayload({ id, ...sent, version }))
+    noteStoredRow(queryClient, id, version, saved.result)
+
+    return saved
   }
 
   // Change the day range and persist the choice (so it survives a remount/login).

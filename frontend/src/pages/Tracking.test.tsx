@@ -535,6 +535,120 @@ describe('Tracking (Worklog grid)', () => {
     unmount()
   })
 
+  // Every write of an entry waits for the one before it and names the version
+  // that one returned (#1118). A save started while a Prolong of the row runs
+  // goes out after it, onto the prolonged row: the end it never touched is the
+  // Prolong's, not the one the edit was opened with.
+  it('sends a save started during a prolong of the row after it, onto the prolonged row', async () => {
+    mockApiWith([{ entry: { ...DEFAULT_ENTRY, version: 4 } }])
+    let finishProlong: () => void = () => undefined
+    postJson.mockImplementationOnce(() => new Promise((resolve) => {
+      finishProlong = () => resolve({ result: { ...DEFAULT_ENTRY, end: '12:00', version: 5 } })
+    }))
+    postJson.mockResolvedValue({ result: { ...DEFAULT_ENTRY, end: '12:00', ticket: 'XYZ-9', version: 6 } })
+    const { getByRole, container, unmount } = renderTracking()
+    await waitFor(() => expect(getByRole('gridcell', { name: 'ABC-1' })).toBeInTheDocument())
+
+    fireEvent.click(getByRole('button', { name: 'Prolong' }))
+    await waitFor(() => expect(postJson).toHaveBeenCalledTimes(1))
+    const editor = editCell(container, 'ticket')
+    fireEvent.input(editor, { target: { value: 'xyz-9' } })
+    fireEvent.keyDown(editor, { key: 'Enter' })
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(postJson).toHaveBeenCalledTimes(1)
+
+    finishProlong()
+    await waitFor(() => expect(postJson).toHaveBeenCalledTimes(2))
+    expect(postJson).toHaveBeenLastCalledWith('/tracking/save', expect.objectContaining({ id: 1, version: 5, ticket: 'XYZ-9', end: '12:00' }))
+    unmount()
+  })
+
+  // The save sent when the page is left may still run when the user is back:
+  // the grid then opens the row as the list held it before that save. A save of
+  // it waits for the leave-save and goes out onto the row that save stored.
+  it('sends a save of a row whose leave-save still runs after it, onto the row it stored', async () => {
+    mockApiWith([{ entry: { ...DEFAULT_ENTRY, version: 4 } }])
+    let finishLeave: () => void = () => undefined
+    postJson.mockImplementationOnce(() => new Promise((resolve) => {
+      finishLeave = () => resolve({ result: { ...DEFAULT_ENTRY, description: 'Left', version: 5 } })
+    }))
+    postJson.mockResolvedValue({ result: { ...DEFAULT_ENTRY, description: 'Left', ticket: 'XYZ-9', version: 6 } })
+    const first = renderTracking()
+    await waitFor(() => expect(first.getByRole('gridcell', { name: 'ABC-1' })).toBeInTheDocument())
+    fireEvent.input(editCell(first.container, 'description'), { target: { value: 'Left' } })
+    first.unmount()
+    await waitFor(() => expect(postJson).toHaveBeenCalledTimes(1))
+    expect(postJson).toHaveBeenLastCalledWith('/tracking/save', expect.objectContaining({ id: 1, version: 4, description: 'Left' }))
+
+    const second = renderWithProviders(() => <Tracking />, { queryClient: first.queryClient })
+    await waitFor(() => expect(second.getByRole('gridcell', { name: 'ABC-1' })).toBeInTheDocument())
+    const editor = editCell(second.container, 'ticket')
+    fireEvent.input(editor, { target: { value: 'xyz-9' } })
+    fireEvent.keyDown(editor, { key: 'Enter' })
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(postJson).toHaveBeenCalledTimes(1)
+
+    finishLeave()
+    await waitFor(() => expect(postJson).toHaveBeenCalledTimes(2))
+    expect(postJson).toHaveBeenLastCalledWith('/tracking/save', expect.objectContaining({ id: 1, version: 5, ticket: 'XYZ-9', description: 'Left' }))
+    second.unmount()
+  })
+
+  // A cell opened while a Prolong of its row runs keeps its draft when the
+  // Prolong is done; an edit made in it is then saved onto the prolonged row.
+  it('keeps an edit opened during a prolong of the row and saves it onto the prolonged row', async () => {
+    mockApiWith([{ entry: { ...DEFAULT_ENTRY, version: 4 } }])
+    let finishProlong: () => void = () => undefined
+    postJson.mockImplementationOnce(() => new Promise((resolve) => {
+      finishProlong = () => {
+        mockApiWith([{ entry: { ...DEFAULT_ENTRY, end: '12:00', version: 5 } }])
+        resolve({ result: { ...DEFAULT_ENTRY, end: '12:00', version: 5 } })
+      }
+    }))
+    postJson.mockResolvedValue({ result: { ...DEFAULT_ENTRY, end: '12:00', ticket: 'XYZ-9', version: 6 } })
+    const { getByRole, container, unmount } = renderTracking()
+    await waitFor(() => expect(getByRole('gridcell', { name: 'ABC-1' })).toBeInTheDocument())
+
+    fireEvent.click(getByRole('button', { name: 'Prolong' }))
+    await waitFor(() => expect(postJson).toHaveBeenCalledTimes(1))
+    editCell(container, 'ticket')
+    finishProlong()
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    // The prolonged row is drawn anew, with the cell still open.
+    const editor = container.querySelector<HTMLInputElement>('td[data-row-id="1"][data-col-key="ticket"] input')
+    expect(editor).not.toBeNull()
+    fireEvent.input(editor as HTMLInputElement, { target: { value: 'xyz-9' } })
+    fireEvent.keyDown(editor as HTMLInputElement, { key: 'Enter' })
+
+    await waitFor(() => expect(postJson).toHaveBeenCalledTimes(2))
+    expect(postJson).toHaveBeenLastCalledWith('/tracking/save', expect.objectContaining({ id: 1, version: 5, ticket: 'XYZ-9', end: '12:00' }))
+    unmount()
+  })
+
+  it('sends the delete of a row after its running save', async () => {
+    mockApiWith([{ entry: { ...DEFAULT_ENTRY, version: 4 } }])
+    let finishSave: () => void = () => undefined
+    postJson.mockImplementationOnce(() => new Promise((resolve) => {
+      finishSave = () => resolve({ result: { ...DEFAULT_ENTRY, ticket: 'XYZ-9', version: 5 } })
+    }))
+    postForm.mockResolvedValue({ success: true })
+    const { getByRole, container, unmount } = renderTracking()
+    await waitFor(() => expect(getByRole('gridcell', { name: 'ABC-1' })).toBeInTheDocument())
+    const editor = editCell(container, 'ticket')
+    fireEvent.input(editor, { target: { value: 'xyz-9' } })
+    fireEvent.keyDown(editor, { key: 'Enter' })
+    await waitFor(() => expect(postJson).toHaveBeenCalledTimes(1))
+
+    fireEvent.click(getByRole('button', { name: 'Delete' }))
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete' }))
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(postForm).not.toHaveBeenCalled()
+
+    finishSave()
+    await waitFor(() => expect(postForm).toHaveBeenCalledWith('/tracking/delete', { id: 1 }))
+    unmount()
+  })
+
   // A double click on Prolong, or a held Alt+P, must not send the row twice with
   // the same version: the second would be refused as changed (#1118).
   it('ignores a second prolong of the row while its first one runs', async () => {

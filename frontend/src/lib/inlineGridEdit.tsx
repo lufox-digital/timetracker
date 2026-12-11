@@ -441,8 +441,6 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
   const [editCell, setEditCell] = createSignal<{ rowId: number; colKey: string } | null>(null)
   const [drafts, setDrafts] = createStore<Record<number, FormValues>>({})
   const [savingRows, setSavingRows] = createStore<Record<number, boolean>>({})
-  // The save running per row, settled either way (whenSaved).
-  const rowSaves = new Map<number, Promise<void>>()
   const [rowErrors, setRowErrors] = createStore<Record<number, string>>({})
   // Per-row list of missing/invalid column keys, for the quiet (border) hint
   // shown while auto-saving — never a blocking error message.
@@ -1212,14 +1210,11 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
     const label = describeRow(id, snapshot, row)
     let draftId = id
     try {
-      const saving = Promise.resolve(config.saveRow(snapshot, row))
-      rowSaves.set(id, saving.then(() => undefined, () => undefined))
-      draftId = settleSavedRow(id, await saving, snapshot, sentJson)
+      draftId = settleSavedRow(id, await config.saveRow(snapshot, row), snapshot, sentJson)
     } catch (caught) {
       showFailedSave(id, label, caught, resumeEdit, sentJson)
     } finally {
       setSavingRows(id, false)
-      rowSaves.delete(id)
     }
     // Edits arrived during the save (draft kept + changed) → persist the newer
     // state (recomputes hints; auto-saves again only if still complete). The
@@ -1359,16 +1354,6 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
     fieldInvalid: (id: number, colKey: string): boolean => (fieldHints[id]?.includes(colKey) ?? false),
     seedChar: (): string | undefined => seedChar,
     overlayRow,
-    /** Resolves once no save of the row runs, a follow-up save included: a
-     *  save of the row sent meanwhile would name the version the running save
-     *  is about to replace (#1118). */
-    whenSaved: async (id: number): Promise<void> => {
-      let running = rowSaves.get(id)
-      while (running !== undefined) {
-        await running
-        running = rowSaves.get(id)
-      }
-    },
     /** The row a draft was opened from, else the row itself: a save of the
      *  draft names its version (#1118), not that of a newer refetched row. */
     editedFrom: (row: R): R => originalRows.get(idOf(row)) ?? row,
