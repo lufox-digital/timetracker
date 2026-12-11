@@ -998,7 +998,7 @@ class SyncWorklogsService extends AbstractSyncRunService
         // A create of this entry whose answer may have been lost (#1110) may have booked the
         // worklog that replaces this one, which is held back above: until that create is
         // decided, the old worklog's absence says nothing about the entry.
-        if ([] !== ($this->worklogCreateAttempts?->openFor((int) $entry->getId()) ?? [])) {
+        if ($this->hasOpenCreate($entry)) {
             $context->syncRun->incrementCounter('absence_lost_push');
 
             return;
@@ -1047,6 +1047,11 @@ class SyncWorklogsService extends AbstractSyncRunService
         }
 
         // Local dirty or no base: park instead of deleting local work.
+        $this->parkOrphaned($context, $entry, $state, $deletedWorklogId);
+    }
+
+    private function parkOrphaned(SyncRunContext $context, Entry $entry, ?WorklogSyncState $state, int $deletedWorklogId): void
+    {
         if ($context->dryRun) {
             $context->syncRun->incrementCounter('would_orphan');
 
@@ -1059,6 +1064,11 @@ class SyncWorklogsService extends AbstractSyncRunService
 
         $context->syncRun->incrementCounter('orphaned');
         $this->addItem($context->syncRun, SyncItemKind::LOCAL_ONLY, issueKey: $entry->getTicket(), remoteWorklogId: $deletedWorklogId, entry: $entry, reason: 'remote worklog absent; local entry modified — parked');
+    }
+
+    private function hasOpenCreate(Entry $entry): bool
+    {
+        return [] !== ($this->worklogCreateAttempts?->openFor((int) $entry->getId()) ?? []);
     }
 
     private function deleteLocalEntry(SyncRunContext $context, Entry $entry, int $deletedWorklogId): void
