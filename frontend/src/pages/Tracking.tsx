@@ -1469,11 +1469,24 @@ export default function Tracking() {
   }
 
   // Prolong-last (Alt+P): set the latest entry's end to now and save it.
+  // Rows whose Prolong runs. A second Prolong of the row (a double click, a held
+  // Alt+P) would send the version the first one replaces, and be refused (#1118).
+  const prolonging = new Set<number>()
+
   async function prolongLast(entry?: TrackingEntry): Promise<void> {
     const chosen = entry ?? humanEntries()[0]
-    if (chosen === undefined) {
+    if (chosen === undefined || prolonging.has(num(chosen.id))) {
       return
     }
+    prolonging.add(num(chosen.id))
+    try {
+      await prolongRow(chosen)
+    } finally {
+      prolonging.delete(num(chosen.id))
+    }
+  }
+
+  async function prolongRow(chosen: TrackingEntry): Promise<void> {
     // A save of the row still running answers with a new version: wait for it,
     // then take the row as it stands now (#1118).
     await editor.whenSaved(num(chosen.id))

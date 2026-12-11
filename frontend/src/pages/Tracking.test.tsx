@@ -535,6 +535,32 @@ describe('Tracking (Worklog grid)', () => {
     unmount()
   })
 
+  // A double click on Prolong, or a held Alt+P, must not send the row twice with
+  // the same version: the second would be refused as changed (#1118).
+  it('ignores a second prolong of the row while its first one runs', async () => {
+    mockApiWith([{ entry: { ...DEFAULT_ENTRY, version: 4 } }])
+    let finishProlong: () => void = () => undefined
+    postJson.mockImplementationOnce(() => new Promise((resolve) => {
+      finishProlong = () => {
+        mockApiWith([{ entry: { ...DEFAULT_ENTRY, end: '12:00', version: 5 } }])
+        resolve({ result: { ...DEFAULT_ENTRY, date: '2026-06-16', end: '12:00', version: 5 } })
+      }
+    }))
+    const { getByRole, unmount } = renderTracking()
+    await waitFor(() => expect(getByRole('gridcell', { name: 'ABC-1' })).toBeInTheDocument())
+
+    fireEvent.click(getByRole('button', { name: 'Prolong' }))
+    fireEvent.keyDown(document, { key: 'p', altKey: true })
+    fireEvent.click(getByRole('button', { name: 'Prolong' }))
+    await waitFor(() => expect(postJson).toHaveBeenCalledTimes(1))
+    finishProlong()
+    await new Promise((resolve) => setTimeout(resolve, 50))
+
+    expect(postJson).toHaveBeenCalledTimes(1)
+    expect(postJson).toHaveBeenCalledWith('/tracking/save', expect.objectContaining({ id: 1, version: 4 }))
+    unmount()
+  })
+
   it('refetches the list when a prolong is refused as changed elsewhere', async () => {
     mockApiWith([{ entry: { ...DEFAULT_ENTRY, version: 4 } }])
     const { ApiError } = await import('../api/client')
