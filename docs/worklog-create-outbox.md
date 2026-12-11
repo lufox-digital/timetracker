@@ -37,8 +37,9 @@ Events that need the lease token (the answer of a POST, PUT or DELETE, a stored 
 | link not stored, and the delete of W fails, or the process dies or its flush fails | answered | stays answered until the lease runs out, then open | creator until it runs out | no after the lease | lease released at the answer (finding 2) |
 | claim | open | deciding | decider, 150 s | - | same |
 | claim | sending, answered, cooling, deciding | unchanged; the decision reports `busy` | unchanged | yes | **cooling did not exist**: a lost POST was claimable (finding 1) |
-| issue read 404 under the sender's token, and a second usable token (the author's) also gets 404 | deciding | none (the issue is gone, its worklogs with it) | - | no | resolved on the sender's 404 alone (finding 5) |
-| issue read 404 under the sender's token, no second token, or the second token sees the issue or fails | deciding | open, `unresolved`, `not_visible` | released | no | resolved (finding 5) |
+| issue read 404 under the token of a sender who is the entry's author | deciding | none (taken as gone: a sender who cannot see the issue cannot book there either) | - | no | same (kept by decision; see Known limits) |
+| issue read 404 under the token of a sender who is not the author, and the author's usable token also gets 404 | deciding | none (the issue is gone, its worklogs with it) | - | no | resolved on the sender's 404 alone (finding 5) |
+| issue read 404 under the token of a sender who is not the author, and the author has no usable token, or the author's token sees the issue or fails | deciding | open, `unresolved`, `not_visible` | released | no | resolved (finding 5) |
 | issue read 404 under the author's token | deciding | open, `unresolved`, `not_visible` | released | no | same |
 | issue read fails otherwise (5xx, timeout, unreadable) | deciding | open, `pending`, `lookup_failed` | released | no (nothing was written) | same |
 | 401 under the sender's token, author differs and is usable | deciding | deciding under the author's token | decider | - | same |
@@ -66,7 +67,7 @@ A row left open is an `error` item of the run of the user whose entry it is, and
 
 ## Known limits
 
-- The sender is also the entry's author in most cases, so a 404 under their token has no second token to confirm it. The row stays `not_visible` until the sender regains access to the issue or a person deletes the row; until then every push of that entry is refused.
+- A 404 under the token of a sender who is also the entry's author (the common case) has no second token to confirm it and is taken for the issue being gone (decided for #1110). The accepted risk: if that user only lost access, and regains it while the issue still holds the first worklog, a later save of the entry books it again, and Jira holds the time twice.
 - A PUT that never reached Jira and a PUT that landed look the same to `own_write` only when the worklog already held those values; both are then taken over, which is what the PUT would have done.
 - `own_write` compares comment, start instant and duration. An edit in Jira that sets exactly the values TimeTracker sent is taken for TimeTracker's own update.
 - The cooling lease assumes Jira requests end within 60 s. A request held longer than the client's timeout (by a proxy, say) is not covered; production timings were not measured.

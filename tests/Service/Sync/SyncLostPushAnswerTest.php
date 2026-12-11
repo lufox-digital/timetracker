@@ -1464,11 +1464,13 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
     }
 
     /**
-     * #1110 review 2, a limit: the developer sent the create, so the issue's 404 under their
-     * token has no second token to confirm it. Gone and hidden look the same; the create stays
-     * open as not visible, and the entry is not booked on its new ticket until a person decides.
+     * #1110 review 2, decided by the user: the developer sent the create for their own entry, so
+     * no second token can confirm the issue's 404. A sender who cannot see the issue cannot book
+     * a second worklog there either: the 404 counts as the issue being gone, the create closes,
+     * and the entry is booked on its new ticket. The accepted risk: if the developer regains
+     * access to TIM-1 while it still holds the first worklog, Jira holds the time twice.
      */
-    public function testA404UnderTheSendersOwnTokenWithoutASecondTokenKeepsTheCreateOpen(): void
+    public function testA404UnderTheOwnTokenOfASenderWhoIsTheAuthorClosesTheCreate(): void
     {
         $entry = $this->createSyncEntry($this->developer, self::DAY);
         $this->entityManager->flush();
@@ -1483,8 +1485,9 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
 
         $run = $this->sync();
 
-        self::assertSame(['POST issue/TIM-1/worklog'], $this->writes, self::describe($run));
-        self::assertSame(['state' => 'unresolved', 'reason' => 'not_visible'], $this->openCreateState($entryId));
+        self::assertSame(['POST issue/TIM-1/worklog', 'POST issue/TIM-2/worklog'], $this->writes, self::describe($run));
+        self::assertFalse($this->hasOpenCreate($entryId));
+        self::assertSame(SyncRunStatus::COMPLETED, $run->getStatus(), self::describe($run));
     }
 
     /**

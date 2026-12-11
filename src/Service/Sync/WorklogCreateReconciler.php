@@ -425,15 +425,20 @@ class WorklogCreateReconciler
     }
 
     /**
-     * Whether the issue answers 404 to the entry author's token too, the sender's having got
-     * one. Without an author other than the sender, or a usable connection of theirs, or an
-     * answer that tells, it is not confirmed.
+     * Whether the issue is gone, the sender's token having got a 404. A sender who is the
+     * entry's author settles it (decided for #1110): one who cannot see the issue cannot book a
+     * second worklog there either. Another sender needs the author's token to get a 404 too;
+     * without a usable connection of the author's, or an answer that tells, it is not confirmed.
      *
      * @throws JiraApiException when Jira limits the rate
      */
     private function goneForTheAuthor(OpenWorklogCreate $attempt, TicketSystem $ticketSystem): bool
     {
-        $author = $attempt->authorUserId !== $attempt->sentByUserId ? $this->authorWithUsableConnection($attempt, $ticketSystem) : null;
+        if ($attempt->authorUserId === $attempt->sentByUserId) {
+            return true;
+        }
+
+        $author = $this->authorWithUsableConnection($attempt, $ticketSystem);
         if (!$author instanceof User) {
             return false;
         }
