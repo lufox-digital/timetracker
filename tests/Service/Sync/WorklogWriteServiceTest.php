@@ -490,6 +490,25 @@ final class WorklogWriteServiceTest extends TestCase
         self::assertStringContainsString('ABC-1', $refused->getMessage());
     }
 
+    /**
+     * Jira refuses the token for the delete: the run stops for the reconnect, whose
+     * report holds no message (it may carry the authorize URL). The worklog left in
+     * Jira is logged at error level, which production keeps, with its issue and id.
+     */
+    public function testARefusedTokenForTheCleanupDeleteLogsTheWorklogLeftInJira(): void
+    {
+        $logger = $this->createMock(LoggerInterface::class);
+        $logger->expects(self::once())->method('error')->with(
+            self::stringContains('remove it in Jira'),
+            self::callback(static fn (array $context): bool => 9001 === ($context['worklog'] ?? null) && 'ABC-1' === ($context['issue'] ?? null) && 42 === ($context['entry'] ?? null)),
+        );
+        $service = new WorklogWriteService($this->entityManager, $this->syncStateRepository, new RemoteWorklogNormalizer(), new MockClock('2026-07-09 12:00:00'), $logger);
+
+        $refused = $this->pushBookingForAnEntryLinkedElsewhere($service, new JiraApiUnauthorizedException('401 - Unauthorized. Please authorize: https://jira.example/connect', 401));
+
+        self::assertInstanceOf(JiraApiUnauthorizedException::class, $refused);
+    }
+
     /** @return iterable<string, array{int, int}> */
     public static function deleteFailureProvider(): iterable
     {

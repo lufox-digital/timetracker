@@ -253,6 +253,10 @@ class WorklogWriteService
         try {
             $api->deleteIssueWorklog($ticket, $worklogId);
         } catch (JiraApiUnauthorizedException $jiraApiUnauthorizedException) {
+            // The run stops for the reconnect, and its report keeps no message
+            // (it can hold the authorize URL): the worklog left in Jira is named here.
+            $this->logger?->error('Worklog booked for an entry linked elsewhere meanwhile not deleted: Jira refused the token; remove it in Jira', ['entry' => $entry->getId(), 'issue' => $ticket, 'worklog' => $worklogId]);
+
             throw $jiraApiUnauthorizedException;
         } catch (JiraApiException|JsonException $exception) {
             throw new JiraApiException(sprintf('Entry %d was linked to another worklog during the push; worklog %d it booked on %s could not be deleted, remove it in Jira.', (int) $entry->getId(), $worklogId, $ticket), $this->cleanupFailureCode($exception), null, $exception);
