@@ -1261,10 +1261,6 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
     return merged
   }
 
-  // What a successful save settles, in order: consume the resume intent, drop the
-  // draft unless it changed since it was sent (else follow a re-keyed row with
-  // it), tell the owner, and — for a new row the server re-keyed — resume the
-  // edit on the persisted id. Returns the id the row's draft lives under.
   // An editor open on a re-keyed row goes with the row it sat in, without a
   // blur in Firefox and WebKit (#1122): what was typed there is an edit made
   // during the save. The editor follows the row only while the user has not
@@ -1280,6 +1276,10 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
     }
   }
 
+  // What a successful save settles, in order: consume the resume intent, drop the
+  // draft unless it changed since it was sent (else follow a re-keyed row with
+  // it), tell the owner, and — for a new row the server re-keyed — resume the
+  // edit on the persisted id. Returns the id the row's draft lives under.
   function settleSavedRow(id: number, persisted: R | void, sent: FormValues, sentJson: string): number {
     const persistedId = persisted === undefined ? id : idOf(persisted)
     // Consume the resume intent before clearDraftState drops it with the
