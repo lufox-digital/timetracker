@@ -28,6 +28,7 @@ use JsonException;
 use Psr\Clock\ClockInterface;
 use Psr\Log\LoggerInterface;
 
+use function is_int;
 use function spl_object_id;
 
 /**
@@ -226,11 +227,12 @@ class WorklogWriteService
      * meanwhile, which a loaded link must not replace. The flush does not write the link
      * either, for the same reason.
      */
-    private function storeLink(Entry $entry, ?int $loadedWorklogId, bool $loadedSynced): void
+    private function storeLink(Entry $entry, ?int $capturedWorklogId, bool $capturedSynced): void
     {
         $entryId = $entry->getId();
         $worklogId = $entry->getWorklogId();
         $synced = $entry->getSyncedToTicketsystem();
+        [$loadedWorklogId, $loadedSynced] = $this->loadedLink($entry, $capturedWorklogId, $capturedSynced);
         if (null === $entryId || ($worklogId === $loadedWorklogId && $synced === $loadedSynced)) {
             return;
         }
@@ -249,6 +251,29 @@ class WorklogWriteService
         if (0 === $stored) {
             $this->logger?->warning('Worklog link not stored: the entry was linked elsewhere meanwhile', ['entry' => $entryId, 'worklog' => $worklogId]);
         }
+    }
+
+    /**
+     * The link the entry's row holds as far as this request knows: as loaded, or as
+     * this request last stored it (the unit of work's original data). Not the
+     * entity's own value before the Jira call: callers clear it in memory without
+     * storing it (the delete before a ticket change books anew), and a guard on that
+     * value would miss the row. An entity the unit of work does not manage has only
+     * the captured value.
+     *
+     * @return array{?int, bool}
+     */
+    private function loadedLink(Entry $entry, ?int $capturedWorklogId, bool $capturedSynced): array
+    {
+        $unitOfWork = $this->entityManager->getUnitOfWork();
+        if (!$unitOfWork->isInIdentityMap($entry)) {
+            return [$capturedWorklogId, $capturedSynced];
+        }
+
+        $original = $unitOfWork->getOriginalEntityData($entry);
+        $worklogId = $original['worklogId'] ?? null;
+
+        return [is_int($worklogId) ? $worklogId : null, (bool) ($original['syncedToTicketsystem'] ?? false)];
     }
 
     /**
