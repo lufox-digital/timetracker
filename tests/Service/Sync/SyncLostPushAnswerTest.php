@@ -2141,6 +2141,29 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
     }
 
     /**
+     * CodeRabbit on #1130: the create's answer named its worklog, but the link was not stored.
+     * Someone then removed the marker from the worklog's comment in Jira. The worklog the answer
+     * named is still the create's: it counts as edited, and nothing is booked again.
+     */
+    public function testTheAnsweredWorklogOfACreateStillCountsWithoutItsMarker(): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync();
+        $this->entityManager->getConnection()->executeStatement('UPDATE worklog_create_attempts SET answered_worklog_id = 9001 WHERE entry_ref = ?', [$entryId]);
+        $this->leaseRunsOut();
+        $this->jiraWorklogs[9001]['worklog'] = ['comment' => 'booked by hand', 'updated' => '2030-05-15T08:00:00.000+0000'] + $this->jiraWorklogs[9001]['worklog'];
+
+        $run = $this->sync();
+
+        self::assertSame(['POST issue/TIM-1/worklog'], $this->writes, self::describe($run));
+        self::assertSame(['state' => 'unresolved', 'reason' => 'edited'], $this->openCreateState($entryId), self::describe($run));
+        self::assertSame(1, $this->developerEntryCount(), self::describe($run));
+    }
+
+    /**
      * #1110 F6: a save reads one page of the issue's worklogs at most and leaves a longer list
      * to the sync run, which reads it whole.
      */

@@ -527,9 +527,12 @@ class WorklogCreateReconciler
     {
         $marked = array_values(array_filter(
             $worklogs,
+            // The worklog the create's answer named is the create's, whatever its comment says
+            // now; without an answer, the marker in the comment is all that tells it.
             static fn (JiraWorkLog $workLog): bool => $workLog->hasValidId()
-                && WorklogCreateAttempts::entryRefInComment($workLog->comment) === $attempt->entryRef
-                && (null === $attempt->answeredWorklogId || $attempt->answeredWorklogId === $workLog->id),
+                && (null === $attempt->answeredWorklogId
+                    ? WorklogCreateAttempts::entryRefInComment($workLog->comment) === $attempt->entryRef
+                    : $attempt->answeredWorklogId === $workLog->id),
         ));
         if ([] === $marked) {
             return [[], false];
