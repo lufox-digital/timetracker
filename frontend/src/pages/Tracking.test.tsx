@@ -2018,6 +2018,25 @@ describe('Tracking (Worklog grid)', () => {
     }
   })
 
+  it('clears the error of a failed CSV export when the next one starts', async () => {
+    mockApi()
+    getFile.mockReset()
+    const { ApiError } = await import('../api/client')
+    getFile.mockRejectedValueOnce(Object.assign(new ApiError(500, 'Export failed.'), { status: 500, message: 'Export failed.' }))
+    getFile.mockReturnValueOnce(new Promise(() => undefined)) // the retry is still running
+    const { getByRole, queryByRole, unmount } = renderTracking()
+    await waitFor(() => expect(getByRole('gridcell', { name: 'ABC-1' })).toBeInTheDocument())
+
+    fireEvent.click(getByRole('link', { name: 'Export CSV' }))
+    await waitFor(() => expect(getByRole('alert')).toHaveTextContent('Export failed.'))
+    fireEvent.click(getByRole('link', { name: 'Export CSV' }))
+
+    await waitFor(() => expect(queryByRole('alert')).toBeNull())
+    expect(getFile).toHaveBeenCalledTimes(2)
+
+    unmount()
+  })
+
   it('Alt+P prolongs the latest entry from the keyboard', async () => {
     mockApi()
     postJson.mockResolvedValue({})

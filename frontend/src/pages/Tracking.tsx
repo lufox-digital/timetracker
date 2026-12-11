@@ -1630,6 +1630,7 @@ export default function Tracking() {
   // row (#1096). Fetching first also means an expired session shows the in-place
   // re-login (getFile) instead of the browser saving the login page as the file.
   async function downloadExport(): Promise<void> {
+    setPageError('')
     let file: { blob: Blob; filename: string }
     try {
       file = await getFile(exportHref())
