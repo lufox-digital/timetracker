@@ -305,6 +305,8 @@ final class ImportWorklogsServiceTest extends TestCase
 
         $syncRun = $this->serviceWith($attempts)->import($this->triggeredBy, $this->ticketSystem, new DateTimeImmutable('2026-06-01'), new DateTimeImmutable('2026-06-30'), 1);
 
+        self::assertSame(SyncRunStatus::COMPLETED, $syncRun->getStatus());
+        self::assertSame(1, $syncRun->getCounters()['already_linked'] ?? 0);
         self::assertSame(0, $syncRun->getCounters()['created'] ?? 0);
         self::assertSame([], array_values(array_filter($this->persisted, static fn (object $o): bool => $o instanceof Entry)));
     }

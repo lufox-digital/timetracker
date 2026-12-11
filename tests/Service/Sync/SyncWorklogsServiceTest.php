@@ -505,6 +505,8 @@ final class SyncWorklogsServiceTest extends TestCase
 
         $syncRun = $this->serviceWith($entryRepository, $attempts)->syncUser($this->targetUser, $this->targetUser, $this->ticketSystem, new DateTimeImmutable('2026-06-01'), new DateTimeImmutable('2026-06-30'), false);
 
+        self::assertSame(SyncRunStatus::COMPLETED, $syncRun->getStatus());
+        self::assertSame(1, $syncRun->getCounters()['already_linked'] ?? 0);
         self::assertSame(0, $syncRun->getCounters()['remote_only'] ?? 0);
     }
 
