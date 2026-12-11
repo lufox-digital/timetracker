@@ -31,6 +31,8 @@ use App\Service\Util\TicketService;
 use BadMethodCallException;
 use DateTime;
 use DateTimeInterface;
+use Doctrine\DBAL\Connection;
+use Doctrine\ORM\EntityManagerInterface;
 use InvalidArgumentException;
 use Symfony\Component\HttpFoundation\Exception\BadRequestException;
 use Symfony\Component\HttpKernel\Attribute\MapRequestPayload;
@@ -47,6 +49,7 @@ use function array_map;
 use function assert;
 use function count;
 use function in_array;
+use function is_numeric;
 use function sprintf;
 
 final class SaveEntryAction extends BaseTrackingController
@@ -168,14 +171,7 @@ final class SaveEntryAction extends BaseTrackingController
         }
 
         try {
-            $unauthorizedTicketSystems = $this->persistEntry($entry, $isNewEntry, $previousEntry);
-
-            // v4 parity: recalculate the day-break/pause/overlap rendering
-            // classes of the affected day(s)
-            $this->recalculateDayClasses($entry, $previousEntry, $user);
-
-            // Return JSON response matching test expectations
-            return $this->buildEntryResponse($entry, $entrySaveDto, $unauthorizedTicketSystems);
+            return $this->saveAndRespond($entry, $isNewEntry, $previousEntry, $user, $entrySaveDto);
         } catch (Throwable $throwable) {
             // Log the detail server-side; never leak a raw exception message (which
             // can carry SQL, paths or internals) into the user-facing API response.
@@ -295,11 +291,6 @@ final class SaveEntryAction extends BaseTrackingController
     }
 
     /**
-     * Optimistic locking (#1118): the entry changed since the client read it, so
-     * a save of the older edit must not overwrite the newer one. A client that
-     * names no version is not checked.
-     */
-    /**
      * Refuses a save of an entry someone else owns, or of one that changed
      * since the client loaded it (#1118).
      */
@@ -313,13 +304,42 @@ final class SaveEntryAction extends BaseTrackingController
         return $this->versionConflict($entry, $entrySaveDto);
     }
 
+    /**
+     * Optimistic locking (#1118): the entry changed since the client read it, so
+     * a save of the older edit must not overwrite the newer one. A client that
+     * names no version is not checked. This check fails early; the one that
+     * counts runs under the row lock when the entry is written (persistEntry).
+     */
     private function versionConflict(?Entry $entry, EntrySaveDto $entrySaveDto): ?Error
     {
         if (!$entry instanceof Entry || null === $entrySaveDto->version || $entrySaveDto->version === $entry->getVersion()) {
             return null;
         }
 
+        return $this->conflictError();
+    }
+
+    private function conflictError(): Error
+    {
         return new Error($this->translate('This entry was changed elsewhere in the meantime. Reset the row to load the saved version.'), Response::HTTP_CONFLICT);
+    }
+
+    /**
+     * The version stored now, read under a row lock that holds until the
+     * transaction ends: a concurrent save of the same entry waits here and
+     * then reads the version this one wrote.
+     */
+    private function lockedVersion(Connection $connection, int $entryId): int
+    {
+        $version = $connection->createQueryBuilder()
+            ->select('version')
+            ->from('entries')
+            ->where('id = :id')
+            ->setParameter('id', $entryId)
+            ->forUpdate()
+            ->fetchOne();
+
+        return is_numeric($version) ? (int) $version : 0;
     }
 
     /**
@@ -469,13 +489,32 @@ final class SaveEntryAction extends BaseTrackingController
     }
 
     /**
-     * @return list<TicketSystem> the Jira ticket systems that refused the user's token during the sync
+     * @return list<TicketSystem>|Error the Jira ticket systems that refused the user's token during the sync,
+     *                                  or the conflict when the entry changed since the client read it
      */
-    private function persistEntry(Entry $entry, bool $isNewEntry, ?Entry $previousEntry): array
+    private function persistEntry(Entry $entry, bool $isNewEntry, ?Entry $previousEntry, ?int $expectedVersion): array|Error
     {
         $entityManager = $this->managerRegistry->getManager();
-        $entityManager->persist($entry);
-        $entityManager->flush();
+        assert($entityManager instanceof EntityManagerInterface);
+        $connection = $entityManager->getConnection();
+        // The version check and the write are one step (#1118): two saves of
+        // the same version both pass the early check, and only the lock makes
+        // the second one see the first. The lock is released before the Jira
+        // sync below, which can wait on the network.
+        $entryId = $entry->getId();
+        $conflict = $connection->transactional(function () use ($entityManager, $connection, $entry, $entryId, $expectedVersion): bool {
+            if (null !== $entryId && null !== $expectedVersion && $this->lockedVersion($connection, $entryId) !== $expectedVersion) {
+                return true;
+            }
+
+            $entityManager->persist($entry);
+            $entityManager->flush();
+
+            return false;
+        });
+        if ($conflict) {
+            return $this->conflictError();
+        }
 
         // Dispatch entry event for Jira sync
         if (!$this->eventDispatcher instanceof EventDispatcherInterface) {
@@ -489,6 +528,21 @@ final class SaveEntryAction extends BaseTrackingController
         );
 
         return $entryEvent->getTicketSystemsNeedingAuthorization();
+    }
+
+    private function saveAndRespond(Entry $entry, bool $isNewEntry, ?Entry $previousEntry, User $user, EntrySaveDto $entrySaveDto): JsonResponse|Error
+    {
+        $unauthorizedTicketSystems = $this->persistEntry($entry, $isNewEntry, $previousEntry, $entrySaveDto->version);
+        if ($unauthorizedTicketSystems instanceof Error) {
+            return $unauthorizedTicketSystems;
+        }
+
+        // v4 parity: recalculate the day-break/pause/overlap rendering
+        // classes of the affected day(s)
+        $this->recalculateDayClasses($entry, $previousEntry, $user);
+
+        // Return JSON response matching test expectations
+        return $this->buildEntryResponse($entry, $entrySaveDto, $unauthorizedTicketSystems);
     }
 
     private function recalculateDayClasses(Entry $entry, ?Entry $previousEntry, User $user): void

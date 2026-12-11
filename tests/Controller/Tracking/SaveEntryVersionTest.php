@@ -10,6 +10,10 @@ declare(strict_types=1);
 namespace Tests\Controller\Tracking;
 
 use App\Entity\Entry;
+use Doctrine\DBAL\Connection;
+use Doctrine\ORM\EntityManagerInterface;
+use Doctrine\ORM\Event\PostLoadEventArgs;
+use Doctrine\ORM\Events;
 use Symfony\Component\HttpFoundation\Request;
 use Tests\AbstractWebTestCase;
 
@@ -94,6 +98,48 @@ final class SaveEntryVersionTest extends AbstractWebTestCase
         self::assertSame('C', $entry->getDescription());
         self::assertSame('10:00', $entry->getEnd()->format('H:i'));
         self::assertSame($newer['version'], $entry->getVersion());
+    }
+
+    /**
+     * Two saves naming the same version: the other one is written after this
+     * one loaded the entry and passed the first check, before it writes. The
+     * check made under the row lock refuses it instead of overwriting.
+     */
+    public function testSaveRacingAnotherSaveOfTheSameVersionIsRefusedWith409(): void
+    {
+        $this->logInSession('unittest');
+        $created = $this->saved(['description' => 'A']);
+        /** @var \Doctrine\Bundle\DoctrineBundle\Registry $doctrine */
+        $doctrine = $this->client->getContainer()->get('doctrine');
+        $manager = $doctrine->getManager();
+        self::assertInstanceOf(EntityManagerInterface::class, $manager);
+        $manager->clear();
+        $manager->getEventManager()->addEventListener(Events::postLoad, new class($manager->getConnection(), $created['id']) {
+            private bool $done = false;
+
+            public function __construct(private readonly Connection $connection, private readonly int $id)
+            {
+            }
+
+            public function postLoad(PostLoadEventArgs $postLoadEventArgs): void
+            {
+                $entity = $postLoadEventArgs->getObject();
+                if ($this->done || !$entity instanceof Entry || $entity->getId() !== $this->id) {
+                    return;
+                }
+
+                $this->done = true;
+                $this->connection->executeStatement("UPDATE entries SET version = version + 1, description = 'C' WHERE id = ?", [$this->id]);
+            }
+        });
+
+        $data = $this->save(['id' => $created['id'], 'version' => $created['version'], 'description' => 'B']);
+
+        $this->assertStatusCode(409);
+        self::assertIsString($data['message'] ?? null);
+        $entry = $this->storedEntry($created['id']);
+        self::assertSame('C', $entry->getDescription());
+        self::assertSame($created['version'] + 1, $entry->getVersion());
     }
 
     public function testSaveWithCurrentVersionSucceedsAndReturnsTheNextVersion(): void
