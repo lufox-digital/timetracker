@@ -121,12 +121,14 @@ class WorklogCreateAttempts
 
     /**
      * Jira answered the create with this worklog. The row stays until the entry's link to it is
-     * stored (deleteAnswered()), so a link that is never stored leaves it to the reconciler.
+     * stored (deleteAnswered()), so a link that is never stored leaves it to the reconciler. The
+     * sender keeps the lease meanwhile: a decision must not delete the worklog the sender is
+     * about to link. When the link is never stored, the lease runs out.
      */
     public function answered(int $id, string $token, int $worklogId): void
     {
         $this->connection()->executeStatement(
-            'UPDATE worklog_create_attempts SET answered_worklog_id = ?, lease_token = NULL, lease_until = NULL WHERE id = ? AND lease_token = ?',
+            'UPDATE worklog_create_attempts SET answered_worklog_id = ? WHERE id = ? AND lease_token = ?',
             [$worklogId, $id, $token],
             [ParameterType::INTEGER, ParameterType::INTEGER, ParameterType::STRING],
         );

@@ -1236,6 +1236,33 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
     }
 
     /**
+     * #1110 review 2, cell "POST answered": Jira answered the create, and the request that sent
+     * it has not stored the link yet. A decision running meanwhile (here a delete of the entry)
+     * must not take the row: it would delete the worklog the request is about to link.
+     */
+    public function testAnAnsweredCreateIsNotDecidedBeforeItsLinkIsStored(): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->connect($this->developer);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        [$developer, $ticketSystem] = $this->freshRunArguments();
+        $fresh = $this->entityManager->find(Entry::class, $entryId);
+        self::assertInstanceOf(Entry::class, $fresh);
+        // Booked and answered; the link is in memory only, its write still to come.
+        $this->jiraClient($developer, $ticketSystem)->updateEntryJiraWorkLog($fresh);
+        $reconciler = self::getContainer()->get(WorklogCreateReconciler::class);
+        self::assertInstanceOf(WorklogCreateReconciler::class, $reconciler);
+
+        $leftOpen = $reconciler->settle($entryId, null, goingAway: true, requestPath: false);
+
+        self::assertCount(1, $leftOpen);
+        self::assertSame(WorklogCreateAttemptReason::BUSY, $leftOpen[0][1]);
+        self::assertSame(['POST issue/TIM-1/worklog'], $this->writes);
+        self::assertCount(1, $this->jiraWorklogs);
+    }
+
+    /**
      * A new entry, never sent before, is booked with one create; the ticket's worklogs are not
      * read, however many it holds.
      */
