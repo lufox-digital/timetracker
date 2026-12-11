@@ -193,6 +193,27 @@ function editCell(container: HTMLElement, colKey: string): HTMLInputElement {
   return control
 }
 
+// Renders entry 1 at version 4, whose saves are refused as changed elsewhere,
+// and counts the fetches of the list from then on.
+async function renderRefusedAsChangedElsewhere() {
+  mockApiWith([{ entry: { ...DEFAULT_ENTRY, version: 4 } }])
+  const { ApiError } = await import('../api/client')
+  postJson.mockRejectedValue(Object.assign(new ApiError(409, 'Changed elsewhere.'), { status: 409, message: 'Changed elsewhere.' }))
+  const view = renderTracking()
+  await waitFor(() => expect(view.getByRole('gridcell', { name: 'ABC-1' })).toBeInTheDocument())
+  const listFetches = (): number => getJson.mock.calls.filter((args) => String(args[0]).startsWith('/getData/days/')).length
+
+  return { ...view, listFetches, before: listFetches() }
+}
+
+// Changes the ticket of entry 1 to XYZ-9 and waits until its save is sent.
+async function saveTicketEdit(container: HTMLElement): Promise<void> {
+  const editor = editCell(container, 'ticket')
+  fireEvent.input(editor, { target: { value: 'xyz-9' } })
+  fireEvent.keyDown(editor, { key: 'Enter' })
+  await waitFor(() => expect(postJson).toHaveBeenCalledTimes(1))
+}
+
 describe('Tracking (Worklog grid)', () => {
   it('renders recent entries with resolved relation names and the server duration', async () => {
     mockApi()
@@ -479,13 +500,7 @@ describe('Tracking (Worklog grid)', () => {
   // A save refused as changed elsewhere keeps the edit and shows why; the list
   // is fetched again, so a reset of the row shows what the server holds now.
   it('refetches the list when a save is refused as changed elsewhere, and keeps the edit', async () => {
-    mockApiWith([{ entry: { ...DEFAULT_ENTRY, version: 4 } }])
-    const { ApiError } = await import('../api/client')
-    postJson.mockRejectedValue(Object.assign(new ApiError(409, 'Changed elsewhere.'), { status: 409, message: 'Changed elsewhere.' }))
-    const { getByRole, container, unmount } = renderTracking()
-    await waitFor(() => expect(getByRole('gridcell', { name: 'ABC-1' })).toBeInTheDocument())
-    const listFetches = (): number => getJson.mock.calls.filter((args) => String(args[0]).startsWith('/getData/days/')).length
-    const before = listFetches()
+    const { getByRole, container, unmount, listFetches, before } = await renderRefusedAsChangedElsewhere()
     // Another tab saved the entry meanwhile: the refetch shows its newer version.
     mockApiWith([{ entry: { ...DEFAULT_ENTRY, version: 5, description: 'Newer' } }])
 
@@ -521,10 +536,7 @@ describe('Tracking (Worklog grid)', () => {
     const { getByRole, container, unmount } = renderTracking()
     await waitFor(() => expect(getByRole('gridcell', { name: 'ABC-1' })).toBeInTheDocument())
 
-    const editor = editCell(container, 'ticket')
-    fireEvent.input(editor, { target: { value: 'xyz-9' } })
-    fireEvent.keyDown(editor, { key: 'Enter' })
-    await waitFor(() => expect(postJson).toHaveBeenCalledTimes(1))
+    await saveTicketEdit(container)
     fireEvent.click(getByRole('button', { name: 'Prolong' }))
     await new Promise((resolve) => setTimeout(resolve, 50))
     expect(postJson).toHaveBeenCalledTimes(1)
@@ -552,10 +564,7 @@ describe('Tracking (Worklog grid)', () => {
     const { getByRole, container, unmount } = renderTracking()
     await waitFor(() => expect(getByRole('gridcell', { name: 'ABC-1' })).toBeInTheDocument())
 
-    const editor = editCell(container, 'ticket')
-    fireEvent.input(editor, { target: { value: 'xyz-9' } })
-    fireEvent.keyDown(editor, { key: 'Enter' })
-    await waitFor(() => expect(postJson).toHaveBeenCalledTimes(1))
+    await saveTicketEdit(container)
     fireEvent.keyDown(document, { key: 'p', altKey: true })
     finishSave()
 
@@ -799,13 +808,7 @@ describe('Tracking (Worklog grid)', () => {
   })
 
   it('refetches the list when a prolong is refused as changed elsewhere', async () => {
-    mockApiWith([{ entry: { ...DEFAULT_ENTRY, version: 4 } }])
-    const { ApiError } = await import('../api/client')
-    postJson.mockRejectedValue(Object.assign(new ApiError(409, 'Changed elsewhere.'), { status: 409, message: 'Changed elsewhere.' }))
-    const { getByRole, container, unmount } = renderTracking()
-    await waitFor(() => expect(getByRole('gridcell', { name: 'ABC-1' })).toBeInTheDocument())
-    const listFetches = (): number => getJson.mock.calls.filter((args) => String(args[0]).startsWith('/getData/days/')).length
-    const before = listFetches()
+    const { getByRole, container, unmount, listFetches, before } = await renderRefusedAsChangedElsewhere()
 
     fireEvent.click(getByRole('button', { name: 'Prolong' }))
 

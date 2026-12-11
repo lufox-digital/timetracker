@@ -37,6 +37,7 @@ use Doctrine\DBAL\Connection;
 use Doctrine\ORM\OptimisticLockException;
 use Tests\AbstractWebTestCase;
 use Tests\Traits\CreatesWorklogSyncFixtures;
+use Tests\Traits\KeepsFakeJiraWorklogs;
 use Throwable;
 
 use function array_filter;
@@ -65,11 +66,9 @@ use const JSON_THROW_ON_ERROR;
 final class SyncEntryChangedDuringRunTest extends AbstractWebTestCase
 {
     use CreatesWorklogSyncFixtures;
+    use KeepsFakeJiraWorklogs;
 
     private const string DAY = '2030-05-14';
-
-    /** @var array<int, array{issueKey: string, worklog: JiraWorkLog}> the fake Jira's worklogs by id */
-    private array $jiraWorklogs = [];
 
     private int $nextWorklogId = 9001;
 
@@ -108,7 +107,7 @@ final class SyncEntryChangedDuringRunTest extends AbstractWebTestCase
         $api->method('searchIssueKeysWithWorklogs')->willReturnCallback(
             fn (): JiraIssueKeySearchResult => new JiraIssueKeySearchResult($this->issueKeys(), false),
         );
-        $api->method('getIssueWorklogs')->willReturnCallback($this->issueWorklogs(...));
+        $api->method('getIssueWorklogs')->willReturnCallback($this->worklogsOnIssue(...));
         $api->method('getIssueWorklog')->willReturnCallback(function (string $issueKey, int $worklogId): ?JiraWorkLog {
             $during = $this->duringNextWorklogRead;
             $this->duringNextWorklogRead = null;
@@ -473,13 +472,7 @@ final class SyncEntryChangedDuringRunTest extends AbstractWebTestCase
 
         $run = $this->sync();
 
-        self::assertSame(501, $this->storedWorklogId($entryId), self::describe($run));
-        self::assertSame('U1', $this->storedBaseUpdatedAt($entryId));
-        self::assertArrayNotHasKey('relinked', $run->getCounters(), self::describe($run));
-        $errors = $this->errorItems($run);
-        self::assertCount(1, $errors, self::describe($run));
-        self::assertStringStartsWith('relink failed: the entry was changed', $errors[0]->getReason());
-        self::assertSame('changed by the user', $this->storedDescription($entryId));
+        $this->assertRelinkRefusedAsChanged($entryId, $run, 'relink failed: the entry was changed');
     }
 
     public function testARelinkOnTheSameIssueLinksTheEntryToTheNewWorklog(): void
@@ -535,13 +528,7 @@ final class SyncEntryChangedDuringRunTest extends AbstractWebTestCase
 
         $run = $this->sync();
 
-        self::assertSame(501, $this->storedWorklogId($entryId), self::describe($run));
-        self::assertSame('U1', $this->storedBaseUpdatedAt($entryId));
-        self::assertArrayNotHasKey('relinked', $run->getCounters(), self::describe($run));
-        $errors = $this->errorItems($run);
-        self::assertCount(1, $errors, self::describe($run));
-        self::assertStringStartsWith('relink issue move failed: the entry was changed', $errors[0]->getReason());
-        self::assertSame('changed by the user', $this->storedDescription($entryId));
+        $this->assertRelinkRefusedAsChanged($entryId, $run, 'relink issue move failed: the entry was changed');
     }
 
     /**
@@ -705,31 +692,20 @@ final class SyncEntryChangedDuringRunTest extends AbstractWebTestCase
     }
 
     /**
-     * @return list<JiraWorkLog>
+     * The run refused the link of an entry the user saved meanwhile: the entry keeps
+     * its worklog, its base and the user's description, and one error item says why.
+     *
+     * @param non-empty-string $reason the start of the error item's reason
      */
-    private function issueWorklogs(string $issueKey): array
+    private function assertRelinkRefusedAsChanged(int $entryId, SyncRun $run, string $reason): void
     {
-        $worklogs = [];
-        foreach ($this->jiraWorklogs as $stored) {
-            if ($stored['issueKey'] === $issueKey) {
-                $worklogs[] = $stored['worklog'];
-            }
-        }
-
-        return $worklogs;
-    }
-
-    /**
-     * @return list<string>
-     */
-    private function issueKeys(): array
-    {
-        $keys = [];
-        foreach ($this->jiraWorklogs as $stored) {
-            $keys[$stored['issueKey']] = true;
-        }
-
-        return array_keys($keys);
+        self::assertSame(501, $this->storedWorklogId($entryId), self::describe($run));
+        self::assertSame('U1', $this->storedBaseUpdatedAt($entryId));
+        self::assertArrayNotHasKey('relinked', $run->getCounters(), self::describe($run));
+        $errors = $this->errorItems($run);
+        self::assertCount(1, $errors, self::describe($run));
+        self::assertStringStartsWith($reason, $errors[0]->getReason());
+        self::assertSame('changed by the user', $this->storedDescription($entryId));
     }
 
     private function developerEntryCount(): int

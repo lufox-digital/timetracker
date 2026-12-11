@@ -19,11 +19,10 @@ use Doctrine\DBAL\Tools\DsnParser;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\Event\PostLoadEventArgs;
 use Doctrine\ORM\Events;
-use Symfony\Component\HttpFoundation\Request;
 use Tests\AbstractWebTestCase;
+use Tests\Traits\SavesTrackingEntries;
 
 use function is_numeric;
-use function json_decode;
 
 /**
  * Optimistic locking of /tracking/save (#1118): a save that names the version
@@ -39,63 +38,13 @@ use function json_decode;
  */
 final class SaveEntryVersionTest extends AbstractWebTestCase
 {
+    use SavesTrackingEntries;
+
     /** @var list<string> descriptions the Jira double received */
     private array $pushed = [];
 
     /** whether the other request commits at the resend's next Jira call */
     private bool $commitAtJira = false;
-
-    /**
-     * @param array<string, string|int> $overrides
-     *
-     * @return array<mixed>
-     */
-    private function save(array $overrides): array
-    {
-        $this->client->request(Request::METHOD_POST, '/tracking/save', $overrides + [
-            'date' => '2024-03-13',
-            'start' => '09:00:00',
-            'end' => '10:00:00',
-            'project_id' => 1,
-            'customer_id' => 1,
-            'activity_id' => 1,
-        ], [], ['HTTP_ACCEPT' => 'application/json']);
-
-        $data = json_decode((string) $this->client->getResponse()->getContent(), true);
-        self::assertIsArray($data);
-
-        return $data;
-    }
-
-    /**
-     * @param array<string, string|int> $overrides
-     *
-     * @return array{id: int, version: int}
-     */
-    private function saved(array $overrides): array
-    {
-        $data = $this->save($overrides);
-        $this->assertStatusCode(200);
-        self::assertIsArray($data['result']);
-        $id = $data['result']['id'];
-        $version = $data['result']['version'];
-        self::assertIsInt($id);
-        self::assertIsInt($version);
-
-        return ['id' => $id, 'version' => $version];
-    }
-
-    private function storedEntry(int $id): Entry
-    {
-        /** @var \Doctrine\Bundle\DoctrineBundle\Registry $doctrine */
-        $doctrine = $this->client->getContainer()->get('doctrine');
-        $manager = $doctrine->getManager();
-        $manager->clear(); // the row as stored, not the unit-of-work copy
-        $entry = $manager->getRepository(Entry::class)->find($id);
-        self::assertInstanceOf(Entry::class, $entry);
-
-        return $entry;
-    }
 
     public function testSaveWithStaleVersionIsRefusedWith409AndLeavesTheEntryUnchanged(): void
     {

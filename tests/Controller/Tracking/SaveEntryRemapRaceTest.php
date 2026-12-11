@@ -15,12 +15,10 @@ use App\Exception\Integration\Jira\JiraApiException;
 use App\Service\Integration\Jira\JiraOAuthApiFactory;
 use App\Service\Integration\Jira\JiraOAuthApiService;
 use Doctrine\DBAL\Connection;
-use Doctrine\Persistence\ManagerRegistry;
 use stdClass;
-use Symfony\Component\HttpFoundation\Request;
 use Tests\AbstractWebTestCase;
+use Tests\Traits\SavesTrackingEntries;
 
-use function json_decode;
 use function sprintf;
 
 /**
@@ -35,6 +33,8 @@ use function sprintf;
  */
 final class SaveEntryRemapRaceTest extends AbstractWebTestCase
 {
+    use SavesTrackingEntries;
+
     private ?int $changeDuringSearch = null;
 
     private bool $mirrorIssueGone = false;
@@ -352,57 +352,5 @@ final class SaveEntryRemapRaceTest extends AbstractWebTestCase
         self::assertInstanceOf(Connection::class, $connection);
 
         return $connection;
-    }
-
-    /**
-     * @param array<string, string|int> $overrides
-     *
-     * @return array<mixed>
-     */
-    private function save(array $overrides): array
-    {
-        $this->client->request(Request::METHOD_POST, '/tracking/save', $overrides + [
-            'date' => '2024-03-13',
-            'start' => '09:00:00',
-            'end' => '10:00:00',
-            'project_id' => 1,
-            'customer_id' => 1,
-            'activity_id' => 1,
-        ], [], ['HTTP_ACCEPT' => 'application/json']);
-
-        $data = json_decode((string) $this->client->getResponse()->getContent(), true);
-        self::assertIsArray($data);
-
-        return $data;
-    }
-
-    /**
-     * @param array<string, string|int> $overrides
-     *
-     * @return array{id: int, version: int}
-     */
-    private function saved(array $overrides): array
-    {
-        $data = $this->save($overrides);
-        $this->assertStatusCode(200);
-        self::assertIsArray($data['result']);
-        $id = $data['result']['id'];
-        $version = $data['result']['version'];
-        self::assertIsInt($id);
-        self::assertIsInt($version);
-
-        return ['id' => $id, 'version' => $version];
-    }
-
-    private function storedEntry(int $id): Entry
-    {
-        $doctrine = self::getContainer()->get('doctrine');
-        self::assertInstanceOf(ManagerRegistry::class, $doctrine);
-        $manager = $doctrine->getManager();
-        $manager->clear();
-        $entry = $manager->getRepository(Entry::class)->find($id);
-        self::assertInstanceOf(Entry::class, $entry);
-
-        return $entry;
     }
 }

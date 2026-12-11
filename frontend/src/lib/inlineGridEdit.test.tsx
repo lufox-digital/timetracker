@@ -767,40 +767,9 @@ describe('createInlineGridEdit save after the grid is left (#1096)', () => {
     })
   })
 
-  // The same after the grid is gone: the server holds what the user last chose,
-  // so the page the user went to shows no failure for it.
-  it('shows no failure after the unmount when the row was edited back during the failed save', async () => {
-    let failFirst: (error: Error) => void = () => undefined
-    const saveRow = vi.fn()
-      .mockImplementationOnce(() => new Promise<void>((_resolve, reject) => { failFirst = reject }))
-      .mockImplementation(() => Promise.resolve())
-    const { edit, dispose } = createRoot((dispose) => ({
-      edit: createInlineGridEdit<Row>({
-        rows: () => [{ id: 1, name: 'a' }],
-        fieldFor: () => ({ name: 'name', label: () => 'Name', type: 'text' }),
-        isInlineEditable: () => true,
-        seedDraft: (row) => ({ name: row.name }),
-        saveRow,
-        invalidFields: () => [],
-      }),
-      dispose,
-    }))
-    edit.beginEdit(1, 'name')
-    edit.commitCell('b')
-    edit.beginEdit(1, 'name')
-    edit.commitCell('a') // back to the stored value while the save of 'b' runs
-    dispose()
-    failFirst(new Error('Description cannot be longer than 255 characters'))
-    await settle()
-
-    expect(saveRow).toHaveBeenCalledTimes(1)
-    expect(gridLeaveNotices()).toEqual([])
-  })
-
-  // The same, but the save got no answer: it may have committed, and the server
-  // may hold 'b'. The value the row was opened with then is no proof of what is
-  // stored, so the edit back to it is sent once that save is done.
-  it('sends an edit back to the opened value after the unmount when the failed save may have committed', async () => {
+  // A grid left after row 1 was edited to 'b' and back to the opened value 'a'
+  // while the save of 'b' runs; that save then fails with `error`.
+  async function leaveEditedBackDuringFailedSave(error: Error): Promise<ReturnType<typeof vi.fn>> {
     let failFirst: (error: Error) => void = () => undefined
     const saveRow = vi.fn()
       .mockImplementationOnce(() => new Promise<void>((_resolve, reject) => { failFirst = reject }))
@@ -821,8 +790,26 @@ describe('createInlineGridEdit save after the grid is left (#1096)', () => {
     edit.beginEdit(1, 'name')
     edit.commitCell('a') // back to the opened value while the save of 'b' runs
     dispose()
-    failFirst(new TypeError('Failed to fetch')) // the answer was lost
+    failFirst(error)
     await settle()
+
+    return saveRow
+  }
+
+  // The same after the grid is gone: the server holds what the user last chose,
+  // so the page the user went to shows no failure for it.
+  it('shows no failure after the unmount when the row was edited back during the failed save', async () => {
+    const saveRow = await leaveEditedBackDuringFailedSave(new Error('Description cannot be longer than 255 characters'))
+
+    expect(saveRow).toHaveBeenCalledTimes(1)
+    expect(gridLeaveNotices()).toEqual([])
+  })
+
+  // The same, but the save got no answer: it may have committed, and the server
+  // may hold 'b'. The value the row was opened with then is no proof of what is
+  // stored, so the edit back to it is sent once that save is done.
+  it('sends an edit back to the opened value after the unmount when the failed save may have committed', async () => {
+    const saveRow = await leaveEditedBackDuringFailedSave(new TypeError('Failed to fetch')) // the answer was lost
 
     expect(saveRow).toHaveBeenCalledTimes(2)
     expect(saveRow).toHaveBeenLastCalledWith({ name: 'a' }, { id: 1, name: 'b' })
