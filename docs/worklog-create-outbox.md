@@ -55,8 +55,10 @@ Events that need the lease token (the answer of a POST, PUT or DELETE, a stored 
 | DELETE refused (4xx other than 404, 408) | deciding | open, `unresolved`, `delete_refused` | released | no | same |
 | DELETE lost (timeout, 5xx, 408, an unreadable body) | deciding | cooling, `pending`, `delete_failed` | nobody, 150 s from now | yes: the DELETE may still land | **`unresolved`, `delete_refused`, lease released** (finding 3) |
 | database exception or any other exception before a PUT or DELETE was sent | deciding | open, state unchanged | released | no | same |
-| database exception or any other exception while a PUT or DELETE is unanswered | deciding | cooling, state unchanged | nobody, 150 s from now | yes | **lease released** |
-| exception in the cron's pass over a ticket system's rows | - | the row it hit stays as above; the pass goes on with the next row and the user runs follow | - | - | **the cron's whole pass, and the user runs after it, aborted on anything but a Jira or JSON error** (finding 6) |
+| database exception or any other exception while a PUT or DELETE is unanswered | deciding | cooling, state unchanged | nobody, 150 s from now | yes | **lease released** (found with finding 3) |
+| the release after an exception fails too (the database is gone) | deciding | stays deciding until the claim's lease runs out, then open | decider until it runs out | no after the lease | the second exception replaced the first (found with finding 6) |
+| exception in the cron's pass while deciding a row | - | the row stays as above and is reported `lookup_failed`; the pass goes on with the next row and the user runs follow | - | - | **the cron's whole pass, and the user runs after it, aborted on anything but a Jira or JSON error** (finding 6) |
+| 429 in the cron's pass | - | the rows decided so far are reported; the pass ends, the user runs follow | - | - | the rows decided so far went unreported |
 
 ## What a run reports
 
@@ -66,3 +68,5 @@ A row left open is an `error` item of the run of the user whose entry it is, and
 
 - The sender is also the entry's author in most cases, so a 404 under their token has no second token to confirm it. The row stays `not_visible` until the sender regains access to the issue or a person deletes the row; until then every push of that entry is refused.
 - A PUT that never reached Jira and a PUT that landed look the same to `own_write` only when the worklog already held those values; both are then taken over, which is what the PUT would have done.
+- `own_write` compares comment, start instant and duration. An edit in Jira that sets exactly the values TimeTracker sent is taken for TimeTracker's own update.
+- The cooling lease assumes Jira requests end within 60 s. A request held longer than the client's timeout (by a proxy, say) is not covered; production timings were not measured.
