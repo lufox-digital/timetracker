@@ -118,6 +118,8 @@ final class JiraOAuthApiServiceReadTest extends TestCase
      * issue's worklogs would be missing from the remote read, and sync and
      * verify count a missing remote worklog as deleted unless the read reported
      * a gap (RemoteReadGaps). The exception makes RemoteWorklogReader report one.
+     * Its code is 502, an invalid answer from upstream, so callers that sort Jira
+     * failures by code never take it for a transport error (code 0).
      */
     public function testGetIssueWorklogsRejectsAResponseWithoutAWorklogList(): void
     {
@@ -125,6 +127,7 @@ final class JiraOAuthApiServiceReadTest extends TestCase
 
         $this->expectException(JiraApiException::class);
         $this->expectExceptionMessageIsOrContains('without a worklog list');
+        $this->expectExceptionCode(502);
         $service->getIssueWorklogs('ABC-1');
     }
 

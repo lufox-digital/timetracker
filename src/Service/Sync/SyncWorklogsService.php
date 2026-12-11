@@ -72,6 +72,9 @@ use const PHP_INT_MAX;
  */
 class SyncWorklogsService extends AbstractSyncRunService
 {
+    /** Open worklog creates (#1110) a run decides besides those of its own pushes. */
+    private const int LOST_CREATES_PER_RUN = 50;
+
     public function __construct(
         EntityManagerInterface $entityManager,
         private readonly EntryRepository $entryRepository,
@@ -91,6 +94,8 @@ class SyncWorklogsService extends AbstractSyncRunService
         private readonly RoleHierarchyInterface $roleHierarchy,
         ClockInterface $clock,
         private readonly ?LoggerInterface $logger = null,
+        private readonly ?WorklogCreateReconciler $worklogCreateReconciler = null,
+        private readonly ?WorklogCreateAttempts $worklogCreateAttempts = null,
     ) {
         parent::__construct($entityManager, $clock);
     }
@@ -318,6 +323,7 @@ class SyncWorklogsService extends AbstractSyncRunService
         // can hide worklogs that still exist in Jira; their entries must then not be concluded
         // deleted (or moved) in Jira.
         $gaps = new RemoteReadGaps();
+        $triedSince = $this->worklogCreateReconciler?->tries() ?? 0;
         $onNotice = function (string $type, ?string $issueKey = null, ?Throwable $throwable = null, ?int $worklogId = null) use ($context, $gaps): void {
             $gaps->record($type, $worklogId);
             $this->onRemoteNotice($context->syncRun, $type, $issueKey, $throwable, $worklogId);
@@ -346,6 +352,8 @@ class SyncWorklogsService extends AbstractSyncRunService
 
         $this->handleUnmatched($context, $targetUser);
         $this->remapPendingEntries($context, $targetUser, $from, $to);
+
+        $this->settleLostCreates($context, $triedSince);
 
         $this->entityManager->flush();
 
@@ -434,9 +442,9 @@ class SyncWorklogsService extends AbstractSyncRunService
      * for one that never synced). Matched remote worklogs are removed from $remoteByWorklogId;
      * the ids whose worklog is absent from the read — and still absent on its own issue — are returned.
      *
-     * @param list<Entry>                                                                                       $entries
-     * @param array<int, array{snapshot: WorklogSnapshot, updated: ?string, author: ?string, issueKey: string}> $remoteByWorklogId
-     * @param callable(string, ?string=, ?Throwable=, ?int=): void                                              $onNotice
+     * @param list<Entry>                                                                                                                             $entries
+     * @param array<int, array{snapshot: WorklogSnapshot, updated: ?string, author: ?string, issueKey: string, comment?: ?string, issueId?: ?string}> $remoteByWorklogId
+     * @param callable(string, ?string=, ?Throwable=, ?int=): void                                                                                    $onNotice
      *
      * @return list<int>
      */
@@ -447,8 +455,11 @@ class SyncWorklogsService extends AbstractSyncRunService
         foreach ($entries as $entry) {
             $worklogId = $entry->getWorklogId();
             if (null === $worklogId || $worklogId <= 0) {
-                // Never synced: create the worklog remotely under the token owner.
+                // Never synced: create the worklog remotely under the token owner. A worklog
+                // this run read and the push took over from a lost create (#1110) is the
+                // entry's: no import candidate.
                 $this->handlePush($context, $entry, (string) $entry->getTicket());
+                $this->forgetWorklogsOfLostCreates($entry, $remoteByWorklogId);
 
                 continue;
             }
@@ -478,10 +489,64 @@ class SyncWorklogsService extends AbstractSyncRunService
     }
 
     /**
+     * The worklogs this run read that carry the pushed entry's marker are the entry's (#1110):
+     * the one its push took over from a lost create, or one the push deleted because the entry
+     * no longer books it. Neither is an import candidate. While a create of the entry stays
+     * open they are left to the import's hold-back, which reports them.
+     *
+     * @param array<int, array{snapshot: WorklogSnapshot, updated: ?string, author: ?string, issueKey: string, comment?: ?string, issueId?: ?string}> $remoteByWorklogId
+     */
+    private function forgetWorklogsOfLostCreates(Entry $entry, array &$remoteByWorklogId): void
+    {
+        $entryId = $entry->getId();
+        unset($remoteByWorklogId[(int) $entry->getWorklogId()]);
+        if (null === $entryId || !$this->worklogCreateAttempts instanceof WorklogCreateAttempts || [] !== $this->worklogCreateAttempts->openFor($entryId)) {
+            return;
+        }
+
+        foreach ($remoteByWorklogId as $worklogId => $record) {
+            if (WorklogCreateAttempts::entryRefInComment($record['comment'] ?? null) === $entryId) {
+                unset($remoteByWorklogId[$worklogId]);
+            }
+        }
+    }
+
+    /**
+     * Decides the open worklog creates of the run's ticket system (#1110), those tried longest
+     * ago first, so creates a person has to resolve do not starve newer ones: creates whose
+     * entry was deleted, and creates no push met since. Each one left open is reported;
+     * lost_push_open counts every open create of the ticket system after the pass.
+     */
+    private function settleLostCreates(SyncRunContext $context, int $triedSince): void
+    {
+        if ($context->dryRun || !$this->worklogCreateReconciler instanceof WorklogCreateReconciler || !$this->worklogCreateAttempts instanceof WorklogCreateAttempts) {
+            return;
+        }
+
+        foreach ($this->worklogCreateReconciler->settleOldest($context->ticketSystem, $triedSince, self::LOST_CREATES_PER_RUN) as [$attempt, $reason]) {
+            $context->syncRun->incrementCounter('lost_push_unresolved');
+            $entry = $this->entryRepository->find($attempt->entryRef);
+            $this->addItem(
+                $context->syncRun,
+                SyncItemKind::ERROR,
+                issueKey: $attempt->issueKey,
+                remoteWorklogId: $attempt->answeredWorklogId,
+                entry: $entry instanceof Entry ? $entry : null,
+                reason: mb_substr(sprintf('worklog create of entry %d may have reached Jira without an answer and is not resolved: %s', $attempt->entryRef, $reason->message()), 0, 255),
+            );
+        }
+
+        $open = $this->worklogCreateAttempts->countOpen((int) $context->ticketSystem->getId());
+        if ($open > 0) {
+            $context->syncRun->setCounters(['lost_push_open' => $open] + $context->syncRun->getCounters());
+        }
+    }
+
+    /**
      * Whatever remains on the remote side has no matching entry — pool it for move-detection
      * (delete-by-absence relink) and unattended import.
      *
-     * @param array<int, array{snapshot: WorklogSnapshot, updated: ?string, author: ?string, issueKey: string}> $remoteByWorklogId
+     * @param array<int, array{snapshot: WorklogSnapshot, updated: ?string, author: ?string, issueKey: string, comment?: ?string, issueId?: ?string}> $remoteByWorklogId
      */
     private function poolUnmatchedRemote(SyncRunContext $context, array $remoteByWorklogId): void
     {
@@ -493,6 +558,17 @@ class SyncWorklogsService extends AbstractSyncRunService
             $linkedEntry = $linkedEntries[$worklogId] ?? null;
             if ($linkedEntry instanceof Entry) {
                 $this->reportLinkedRemoteWorklog($context->syncRun, $linkedEntry, $worklogId, $record['issueKey']);
+
+                continue;
+            }
+
+            // A worklog a create whose answer may have been lost (#1110) may have booked is
+            // that entry's: neither a move target for an entry of this run nor an import
+            // candidate.
+            $holding = $this->worklogCreateAttempts?->holdingAttempt((int) $context->ticketSystem->getId(), $record['issueKey'], $record['issueId'] ?? null, $record['comment'] ?? null);
+            if ($holding instanceof OpenWorklogCreate) {
+                $context->syncRun->incrementCounter('lost_push_held');
+                $this->addItem($context->syncRun, SyncItemKind::REMOTE_ONLY, issueKey: $record['issueKey'], remoteWorklogId: $worklogId, author: $record['author'], reason: $holding->heldReason(), payload: ['remote' => $record['snapshot']->toArray(), 'updated' => $record['updated']]);
 
                 continue;
             }
@@ -543,7 +619,7 @@ class SyncWorklogsService extends AbstractSyncRunService
      * Rebuild a JiraWorkLog from a reader record so the shared handlers (which are worklog-centric)
      * can run without a second remote fetch.
      *
-     * @param array{snapshot: WorklogSnapshot, updated: ?string, author: ?string, issueKey: string} $record
+     * @param array{snapshot: WorklogSnapshot, updated: ?string, author: ?string, issueKey: string, comment?: ?string, issueId?: ?string} $record
      */
     private function synthesizeWorklog(int $worklogId, array $record): JiraWorkLog
     {
@@ -551,12 +627,14 @@ class SyncWorklogsService extends AbstractSyncRunService
 
         return new JiraWorkLog(
             id: $worklogId,
-            comment: $snapshot->comment,
+            // The raw comment keeps the "#<entry id>: " marker the import checks (#1110).
+            comment: $record['comment'] ?? $snapshot->comment,
             started: date('Y-m-d\TH:i:s.000O', $snapshot->startedTimestamp),
             timeSpentSeconds: $snapshot->durationMinutes * 60,
             updated: $record['updated'],
             authorAccountId: $record['author'],
             authorName: $record['author'],
+            issueId: $record['issueId'] ?? null,
         );
     }
 
@@ -701,7 +779,7 @@ class SyncWorklogsService extends AbstractSyncRunService
     private function pushOne(SyncRunContext $context, Entry $entry, string $issueKey, string $successCounter): void
     {
         try {
-            $outcome = $this->worklogWriteService->push($context->api, $entry, $context->ticketSystem);
+            $outcome = $this->worklogWriteService->push($context->api, $entry, $context->ticketSystem, false);
         } catch (JiraApiUnauthorizedException $jiraApiUnauthorizedException) {
             // The run stops for the reconnect; a worklog the push left in Jira is named
             // in the report, which the user reads (the log is for operators).

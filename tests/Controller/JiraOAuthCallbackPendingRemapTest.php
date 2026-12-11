@@ -19,6 +19,7 @@ use App\Exception\Integration\Jira\JiraApiException;
 use App\Service\ClockInterface;
 use App\Service\Integration\Jira\JiraOAuthApiFactory;
 use App\Service\Integration\Jira\JiraOAuthApiService;
+use App\Service\Sync\WorklogCreateReconciler;
 use DateTime;
 use Doctrine\DBAL\Connection;
 use Doctrine\ORM\EntityManagerInterface;
@@ -136,6 +137,33 @@ final class JiraOAuthCallbackPendingRemapTest extends AbstractWebTestCase
         self::assertSame([], $this->booked);
         self::assertSame('INT-5', $this->dbal->fetchOne('SELECT ticket FROM entries WHERE id = ?', [$this->entryId]));
         self::assertSame('TIM-2', $this->dbal->fetchOne('SELECT ticket FROM entries WHERE id = ?', [$this->laterId]));
+    }
+
+    /**
+     * #1110: before its push the callback decides the user's worklog creates whose answer may
+     * have been lost, so such an entry takes its worklog over instead of being refused.
+     */
+    public function testTheCallbackDecidesTheUsersLostCreatesBeforeItsPush(): void
+    {
+        $reconciler = $this->createMock(WorklogCreateReconciler::class);
+        $reconciler->expects(self::once())->method('settleOfAuthor')
+            ->with(
+                self::callback(static fn (User $user): bool => 1 === $user->getId()),
+                self::callback(static fn (TicketSystem $ticketSystem): bool => 1 === $ticketSystem->getId()),
+                10,
+            )
+            ->willReturn([]);
+        self::getContainer()->set(WorklogCreateReconciler::class, $reconciler);
+        $this->client->request(Request::METHOD_GET, '/jira/connect/1');
+        $this->assertStatusCode(302);
+
+        $this->client->request(Request::METHOD_GET, '/jiraoauthcallback', [
+            'tsid' => 1,
+            'oauth_token' => 'issued-token',
+            'oauth_verifier' => 'verifier',
+        ]);
+
+        $this->assertStatusCode(302);
     }
 
     private function jira(string $system): JiraOAuthApiService

@@ -55,7 +55,7 @@ final class RemoteWorklogReaderTest extends TestCase
     }
 
     /**
-     * @return array<int, array{snapshot: \App\ValueObject\Sync\WorklogSnapshot, updated: ?string, author: ?string, issueKey: string}>
+     * @return array<int, array{snapshot: \App\ValueObject\Sync\WorklogSnapshot, updated: ?string, author: ?string, issueKey: string, comment?: ?string, issueId?: ?string}>
      */
     private function read(callable $onNotice): array
     {

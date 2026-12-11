@@ -1,0 +1,665 @@
+<?php
+
+/*
+ * Copyright (c) 2026 Lufox Digital GmbH
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+
+declare(strict_types=1);
+
+namespace App\Service\Sync;
+
+use App\Dto\Jira\JiraUserIdentity;
+use App\Dto\Jira\JiraWorkLog;
+use App\Entity\Entry;
+use App\Entity\Project;
+use App\Entity\TicketSystem;
+use App\Entity\User;
+use App\Entity\UserTicketsystem;
+use App\Enum\DeploymentType;
+use App\Enum\EntrySource;
+use App\Enum\WorklogCreateAttemptReason;
+use App\Enum\WorklogCreateAttemptState;
+use App\Exception\Integration\Jira\JiraApiException;
+use App\Exception\Integration\Jira\JiraApiInvalidResourceException;
+use App\Exception\Integration\Jira\JiraApiUnauthorizedException;
+use App\Repository\EntryRepository;
+use App\Service\Integration\Jira\JiraOAuthApiFactory;
+use App\Service\Integration\Jira\JiraOAuthApiService;
+use DateTimeImmutable;
+use Doctrine\ORM\EntityManagerInterface;
+use JsonException;
+use Psr\Log\LoggerInterface;
+use Throwable;
+
+use function array_filter;
+use function array_map;
+use function array_values;
+use function assert;
+use function count;
+use function in_array;
+use function json_encode;
+use function sha1;
+use function spl_object_id;
+use function strcasecmp;
+
+use const JSON_THROW_ON_ERROR;
+
+/**
+ * Decides every worklog create whose outcome is not known (#1110), from the row
+ * WorklogCreateAttempts wrote before the create was sent. Jira is asked through the attempt's
+ * own ticket system, with the token of the user who sent the create while it is usable, else
+ * the entry's author's:
+ *
+ * - no worklog of the sender carries the entry's marker "#<entry id>: " on the issue: the
+ *   create booked nothing (or its worklog is gone), the row goes;
+ * - one does, and the entry still books it (same issue, booking on, duration, not agent
+ *   walltime, its link unchanged since the create): it takes the worklog over, with its
+ *   current values written to it;
+ * - one does, and the entry does not book it any more (changed, deleted): the worklog is
+ *   deleted;
+ * - anything a person has to decide (several, edited in Jira, linked to another entry, no way
+ *   to tell who wrote it, a refused write, no usable token) stays open as unresolved, and is
+ *   checked again by every later reconcile; a transient failure leaves it pending.
+ *
+ * Every step holds the row's lease (WorklogCreateAttempts::claim()), so two requests never
+ * decide one create, and none decides one whose create may still land.
+ */
+class WorklogCreateReconciler
+{
+    /** @var array<int, int> attempt id => number of the try that last claimed it in this process */
+    private array $triedAt = [];
+
+    /** How many creates this process claimed: a sync run takes it at its start (tries()). */
+    private int $tries = 0;
+
+    public function __construct(
+        private readonly EntityManagerInterface $entityManager,
+        private readonly WorklogCreateAttempts $worklogCreateAttempts,
+        private readonly JiraOAuthApiFactory $jiraOAuthApiFactory,
+        private readonly ?LoggerInterface $logger = null,
+    ) {
+    }
+
+    /**
+     * Decides the open creates of one entry. A save or delete request reads at most one page
+     * of an issue's worklogs and leaves an unresolved create whose inputs did not change to
+     * the sync; a sync run decides everything.
+     *
+     * @throws JiraApiUnauthorizedException when Jira refuses the token used
+     * @throws JiraApiException             when Jira limits the rate (429)
+     *
+     * @return list<array{OpenWorklogCreate, WorklogCreateAttemptReason}> the creates left open
+     */
+    public function settle(int $entryRef, ?Entry $entry, bool $goingAway = false, bool $requestPath = true): array
+    {
+        $open = [];
+        foreach ($this->worklogCreateAttempts->openFor($entryRef) as $attempt) {
+            $reason = $this->settleOne($attempt, $entry, $goingAway, $requestPath);
+            if ($reason instanceof WorklogCreateAttemptReason) {
+                $open[] = [$attempt, $reason];
+            }
+        }
+
+        return $open;
+    }
+
+    /**
+     * Decides the open creates of a user's entries on a ticket system, as a save would: the
+     * push after an authorization runs it first, so an entry whose create lost its answer
+     * takes its worklog over instead of being refused.
+     *
+     * @throws JiraApiUnauthorizedException when Jira refuses the token used
+     * @throws JiraApiException             when Jira limits the rate (429)
+     *
+     * @return list<array{OpenWorklogCreate, WorklogCreateAttemptReason}> the creates left open
+     */
+    public function settleOfAuthor(User $author, TicketSystem $ticketSystem, int $limit): array
+    {
+        $open = [];
+        foreach ($this->worklogCreateAttempts->openOfAuthor((int) $ticketSystem->getId(), (int) $author->getId(), $limit) as $attempt) {
+            $entry = $this->entityManager->find(Entry::class, $attempt->entryRef);
+            $reason = $this->settleOne($attempt, $entry, !$entry instanceof Entry, true);
+            if ($reason instanceof WorklogCreateAttemptReason) {
+                $open[] = [$attempt, $reason];
+            }
+        }
+
+        return $open;
+    }
+
+    /** The number of tries so far, for a sync run to leave out the creates its pushes tried. */
+    public function tries(): int
+    {
+        return $this->tries;
+    }
+
+    /**
+     * Decides the open creates of a ticket system, those tried longest ago first: the sync's
+     * pass over creates whose entry is gone or was not pushed since.
+     *
+     * @throws JiraApiUnauthorizedException when Jira refuses the token used
+     * @throws JiraApiException             when Jira limits the rate (429)
+     *
+     * @return list<array{OpenWorklogCreate, WorklogCreateAttemptReason}> the creates left open
+     */
+    public function settleOldest(TicketSystem $ticketSystem, int $triedSince, int $limit): array
+    {
+        $open = [];
+        foreach ($this->worklogCreateAttempts->oldestTried((int) $ticketSystem->getId(), $limit) as $attempt) {
+            if (($this->triedAt[$attempt->id] ?? 0) > $triedSince) {
+                // Decided by the run's own push already.
+                continue;
+            }
+
+            $entry = $this->entityManager->find(Entry::class, $attempt->entryRef);
+            try {
+                $reason = $this->settleOne($attempt, $entry, !$entry instanceof Entry, false);
+            } catch (JiraApiUnauthorizedException) {
+                // The token of the sender or author, not necessarily the run's: that user has
+                // to reconnect, the run goes on.
+                $reason = WorklogCreateAttemptReason::LOOKUP_FAILED;
+            }
+
+            if ($reason instanceof WorklogCreateAttemptReason) {
+                $open[] = [$attempt, $reason];
+            }
+        }
+
+        return $open;
+    }
+
+    /**
+     * @throws JiraApiUnauthorizedException
+     * @throws JiraApiException
+     *
+     * @return WorklogCreateAttemptReason|null null when the create is decided and its row gone
+     */
+    private function settleOne(OpenWorklogCreate $attempt, ?Entry $entry, bool $goingAway, bool $requestPath): ?WorklogCreateAttemptReason
+    {
+        $ticketSystem = $this->entityManager->find(TicketSystem::class, $attempt->ticketSystemId);
+        if (!$ticketSystem instanceof TicketSystem) {
+            return null;
+        }
+
+        [$user, $bySender] = $this->tokenUser($attempt, $ticketSystem);
+        $decidedFor = $this->decidedFor($entry, $goingAway, $user);
+        if ($requestPath && WorklogCreateAttemptState::UNRESOLVED === $attempt->state && $attempt->decidedFor === $decidedFor) {
+            return $attempt->reason ?? WorklogCreateAttemptReason::BUSY;
+        }
+
+        $token = $this->worklogCreateAttempts->claim($attempt->id);
+        if (null === $token) {
+            return WorklogCreateAttemptReason::BUSY;
+        }
+
+        $this->triedAt[$attempt->id] = ++$this->tries;
+
+        try {
+            $this->decide($attempt, $token, $entry, $goingAway, $requestPath, $ticketSystem, $user, $bySender);
+        } catch (WorklogCreateLeftOpen $leftOpen) {
+            $this->worklogCreateAttempts->release($attempt->id, $token, $leftOpen->state, $leftOpen->reason, $decidedFor);
+            $this->logger?->warning('Worklog create whose answer may have been lost stays open', ['entry' => $attempt->entryRef, 'attempt' => $attempt->id, 'reason' => $leftOpen->reason->value]);
+
+            return $leftOpen->reason;
+        } catch (Throwable $throwable) {
+            $this->worklogCreateAttempts->release($attempt->id, $token, $attempt->state, $attempt->reason, $attempt->decidedFor);
+
+            throw $throwable;
+        }
+
+        $this->worklogCreateAttempts->resolve($attempt->id, $token);
+
+        return null;
+    }
+
+    /**
+     * Decides one create while its lease holds. Returns when nothing of it is left open (the
+     * row is deleted by the caller, or already gone with the link it stored).
+     *
+     * @throws WorklogCreateLeftOpen
+     * @throws JiraApiUnauthorizedException
+     * @throws JiraApiException
+     */
+    private function decide(OpenWorklogCreate $attempt, string $token, ?Entry $entry, bool $goingAway, bool $requestPath, TicketSystem $ticketSystem, ?User $user, bool $bySender): void
+    {
+        if (!$user instanceof User) {
+            throw new WorklogCreateLeftOpen(WorklogCreateAttemptState::UNRESOLVED, WorklogCreateAttemptReason::NO_TOKEN);
+        }
+
+        $api = $this->jiraOAuthApiFactory->create($user, $ticketSystem);
+        $worklogs = $this->readWorklogs($api, $attempt, $bySender, $requestPath);
+        $free = null === $worklogs ? [] : $this->unlinkedMarked($attempt, $worklogs, $ticketSystem);
+        if (null === $free || [] === $free) {
+            return;
+        }
+
+        $senders = $this->sendersWorklogs($attempt, $free, $ticketSystem, $api, $bySender);
+        if ([] === $senders) {
+            return;
+        }
+
+        if (count($senders) > 1) {
+            throw new WorklogCreateLeftOpen(WorklogCreateAttemptState::UNRESOLVED, WorklogCreateAttemptReason::SEVERAL);
+        }
+
+        $worklog = $senders[0];
+        if ($this->wasEditedInJira($worklog)) {
+            throw new WorklogCreateLeftOpen(WorklogCreateAttemptState::UNRESOLVED, WorklogCreateAttemptReason::EDITED);
+        }
+
+        // The lookup may have taken a while: the write that follows needs the lease again.
+        if (!$this->worklogCreateAttempts->renew($attempt->id, $token)) {
+            throw new WorklogCreateLeftOpen($attempt->state, WorklogCreateAttemptReason::BUSY);
+        }
+
+        if ($entry instanceof Entry && !$goingAway && $this->entryBooks($attempt, $entry, $ticketSystem, $api)) {
+            $this->takeOver($attempt, $token, $entry, $worklog, $api);
+
+            return;
+        }
+
+        $this->deleteWorklog($attempt, $worklog, $api);
+    }
+
+    /**
+     * The worklogs on the issue the create named; null when the issue is gone, which removes
+     * its worklogs. Only the sender's token may tell: to another token a 404 may only mean it
+     * cannot see the issue.
+     *
+     * @throws WorklogCreateLeftOpen
+     * @throws JiraApiUnauthorizedException
+     * @throws JiraApiException
+     *
+     * @return list<JiraWorkLog>|null
+     */
+    private function readWorklogs(JiraOAuthApiService $api, OpenWorklogCreate $attempt, bool $bySender, bool $requestPath): ?array
+    {
+        try {
+            $worklogs = $api->readIssueWorklogs($attempt->issueRef(), $requestPath ? 1 : null);
+        } catch (JiraApiUnauthorizedException $jiraApiUnauthorizedException) {
+            throw $jiraApiUnauthorizedException;
+        } catch (JiraApiInvalidResourceException) {
+            if ($bySender) {
+                return null;
+            }
+
+            throw new WorklogCreateLeftOpen(WorklogCreateAttemptState::UNRESOLVED, WorklogCreateAttemptReason::NOT_VISIBLE);
+        } catch (JiraApiException|JsonException $exception) {
+            $this->rethrowRateLimit($exception);
+
+            throw new WorklogCreateLeftOpen($attempt->state, WorklogCreateAttemptReason::LOOKUP_FAILED);
+        }
+
+        if (null === $worklogs) {
+            throw new WorklogCreateLeftOpen($attempt->state, WorklogCreateAttemptReason::LEFT_TO_SYNC);
+        }
+
+        return $worklogs;
+    }
+
+    /**
+     * The worklogs carrying the entry's marker that no entry is linked to. A worklog the
+     * create's answer named is the only one looked at.
+     *
+     * @param list<JiraWorkLog> $worklogs
+     *
+     * @throws WorklogCreateLeftOpen when another entry is linked to one of them
+     *
+     * @return list<JiraWorkLog>|null null when the entry itself is linked to one of them
+     */
+    private function unlinkedMarked(OpenWorklogCreate $attempt, array $worklogs, TicketSystem $ticketSystem): ?array
+    {
+        $marked = array_values(array_filter(
+            $worklogs,
+            static fn (JiraWorkLog $workLog): bool => $workLog->hasValidId()
+                && WorklogCreateAttempts::entryRefInComment($workLog->comment) === $attempt->entryRef
+                && (null === $attempt->answeredWorklogId || $attempt->answeredWorklogId === $workLog->id),
+        ));
+        if ([] === $marked) {
+            return [];
+        }
+
+        $repository = $this->entityManager->getRepository(Entry::class);
+        assert($repository instanceof EntryRepository);
+        $linked = $repository->findByWorklogIdsAndTicketSystem(array_map(static fn (JiraWorkLog $workLog): int => (int) $workLog->id, $marked), $ticketSystem);
+
+        $free = [];
+        foreach ($marked as $workLog) {
+            $linkedEntry = $linked[(int) $workLog->id] ?? null;
+            if (!$linkedEntry instanceof Entry) {
+                $free[] = $workLog;
+            } elseif ($linkedEntry->getId() === $attempt->entryRef) {
+                return null;
+            } else {
+                throw new WorklogCreateLeftOpen(WorklogCreateAttemptState::UNRESOLVED, WorklogCreateAttemptReason::LINKED_ELSEWHERE);
+            }
+        }
+
+        return $free;
+    }
+
+    /**
+     * Those of the worklogs the user who sent the create wrote: a create is booked under its
+     * sender's token. A worklog whose author cannot be told keeps the create open.
+     *
+     * @param list<JiraWorkLog> $worklogs
+     *
+     * @throws WorklogCreateLeftOpen
+     * @throws JiraApiUnauthorizedException
+     * @throws JiraApiException
+     *
+     * @return list<JiraWorkLog>
+     */
+    private function sendersWorklogs(OpenWorklogCreate $attempt, array $worklogs, TicketSystem $ticketSystem, JiraOAuthApiService $api, bool $bySender): array
+    {
+        $sender = null !== $attempt->sentByUserId ? $this->entityManager->find(User::class, $attempt->sentByUserId) : null;
+        if (!$sender instanceof User) {
+            throw new WorklogCreateLeftOpen(WorklogCreateAttemptState::UNRESOLVED, WorklogCreateAttemptReason::UNATTRIBUTABLE);
+        }
+
+        $isSenders = $this->senderMatcher($sender, $ticketSystem, $api, $bySender);
+        $senders = [];
+        foreach ($worklogs as $workLog) {
+            $written = $isSenders($workLog);
+            if (null === $written) {
+                throw new WorklogCreateLeftOpen(WorklogCreateAttemptState::UNRESOLVED, WorklogCreateAttemptReason::UNATTRIBUTABLE);
+            }
+
+            if ($written) {
+                $senders[] = $workLog;
+            }
+        }
+
+        return $senders;
+    }
+
+    /**
+     * Tells whether the sender wrote a worklog: true, false, or null when it cannot be told.
+     * On Jira Cloud a worklog names its author by account id only: the sender's stored one
+     * counts, else the sender's own token asks Jira who it is (any failure, a refusal
+     * included, leaves it unknown). On Jira Server the sender's token asks Jira; another token
+     * compares the author's name with the sender's user name and stored Jira name.
+     *
+     * @throws WorklogCreateLeftOpen
+     * @throws JiraApiUnauthorizedException
+     * @throws JiraApiException
+     *
+     * @return callable(JiraWorkLog): ?bool
+     */
+    private function senderMatcher(User $sender, TicketSystem $ticketSystem, JiraOAuthApiService $api, bool $bySender): callable
+    {
+        $row = $this->entityManager->getRepository(UserTicketsystem::class)->findOneBy(['user' => $sender, 'ticketSystem' => $ticketSystem]);
+        $senderRow = $row instanceof UserTicketsystem ? $row : null;
+        $storedId = $senderRow?->getRemoteAccountId();
+        $cloud = DeploymentType::CLOUD === $ticketSystem->getDeploymentType();
+        if ($cloud && null !== $storedId && '' !== $storedId) {
+            return static fn (JiraWorkLog $workLog): bool => $workLog->authorAccountId === $storedId;
+        }
+
+        if ($bySender) {
+            $myself = $this->myself($api, $cloud);
+            if (!$myself instanceof JiraUserIdentity) {
+                return static fn (JiraWorkLog $workLog): ?bool => null;
+            }
+
+            return $myself->matchesWorklogAuthor(...);
+        }
+
+        if ($cloud) {
+            return static fn (JiraWorkLog $workLog): ?bool => null;
+        }
+
+        return static fn (JiraWorkLog $workLog): bool => self::isWorklogOf($sender, $senderRow, $workLog);
+    }
+
+    /**
+     * The token owner's Jira identity. On Cloud a failure leaves it unknown and a found
+     * account id is stored for later checks; on Server it keeps the create pending.
+     *
+     * @throws WorklogCreateLeftOpen
+     * @throws JiraApiUnauthorizedException
+     * @throws JiraApiException
+     */
+    private function myself(JiraOAuthApiService $api, bool $cloud): ?JiraUserIdentity
+    {
+        try {
+            $myself = $api->getMyself();
+        } catch (Throwable $throwable) {
+            if ($cloud) {
+                return null;
+            }
+
+            if ($throwable instanceof JiraApiUnauthorizedException || !$throwable instanceof JiraApiException && !$throwable instanceof JsonException) {
+                throw $throwable;
+            }
+
+            $this->rethrowRateLimit($throwable);
+
+            throw new WorklogCreateLeftOpen(WorklogCreateAttemptState::PENDING, WorklogCreateAttemptReason::LOOKUP_FAILED);
+        }
+
+        if ($cloud) {
+            if (null === $myself->accountId || '' === $myself->accountId) {
+                return null;
+            }
+
+            $api->rememberOwnAccountId($myself->accountId);
+        }
+
+        return $myself;
+    }
+
+    /**
+     * Whether the user wrote the worklog, by stored account id or user name. On Jira Server a
+     * worklog carries no account id, and JiraAuthorMapper stores the Jira user name as the
+     * remote id where it differs from the TimeTracker username.
+     */
+    private static function isWorklogOf(User $user, ?UserTicketsystem $userTicketSystem, JiraWorkLog $workLog): bool
+    {
+        $storedId = $userTicketSystem?->getRemoteAccountId();
+        $identity = new JiraUserIdentity(accountId: '' === $storedId ? null : $storedId, name: $user->getUsername());
+        if ($identity->matchesWorklogAuthor($workLog)) {
+            return true;
+        }
+
+        return null === $workLog->authorAccountId
+            && null !== $storedId && '' !== $storedId
+            && null !== $workLog->authorName
+            && 0 === strcasecmp($storedId, $workLog->authorName);
+    }
+
+    /**
+     * Whether the entry still books the worklog the create left: it is pushed to the attempt's
+     * ticket system (its project's own or internal Jira, booking on), with a duration, not as
+     * agent walltime, on the same issue, and its link is the one it had when the create was
+     * sent (one stored since names the entry's worklog, the create's is then a duplicate).
+     *
+     * @throws JiraApiException
+     * @throws JsonException    when a response body is not JSON
+     */
+    private function entryBooks(OpenWorklogCreate $attempt, Entry $entry, TicketSystem $ticketSystem, JiraOAuthApiService $api): bool
+    {
+        if (EntrySource::AGENT === $entry->getSource() || in_array($entry->getTicket(), ['', '0'], true) || $entry->getDuration() <= 0) {
+            return false;
+        }
+
+        $project = $entry->getProject();
+        if (!$project instanceof Project || !$ticketSystem->getBookTime()) {
+            return false;
+        }
+
+        // The push books a mirrored project's entries on the internal Jira only, the others
+        // on the project's own ticket system.
+        $target = $this->internalTicketSystem($project) ?? $project->getTicketSystem();
+        if (!$target instanceof TicketSystem || $target->getId() !== $ticketSystem->getId()) {
+            return false;
+        }
+
+        $storedLink = $this->worklogCreateAttempts->storedLink($attempt->entryRef);
+        if (false === $storedLink || $storedLink !== $attempt->linkBefore) {
+            return false;
+        }
+
+        if (0 === strcasecmp($entry->getTicket(), $attempt->issueKey)) {
+            return true;
+        }
+
+        // A moved issue keeps its id: the entry may name it by its new key.
+        return null !== $attempt->issueId && $api->getIssueId($entry->getTicket()) === $attempt->issueId;
+    }
+
+    /**
+     * The internal Jira a project mirrors into, as InternalTicketRemapper::internalTicketSystem()
+     * finds it; the remapper itself depends on the write service, which depends on this.
+     */
+    private function internalTicketSystem(Project $project): ?TicketSystem
+    {
+        if (!$project->hasInternalJiraProjectKey()) {
+            return null;
+        }
+
+        $ticketSystem = $this->entityManager->find(TicketSystem::class, (int) $project->getInternalJiraTicketSystem());
+
+        return $ticketSystem instanceof TicketSystem && InternalTicketRemapper::booksWorklogs($ticketSystem) ? $ticketSystem : null;
+    }
+
+    /**
+     * Writes the entry's current values to the worklog, then links it, both under the lease.
+     *
+     * @throws WorklogCreateLeftOpen
+     * @throws JiraApiUnauthorizedException
+     * @throws JiraApiException
+     */
+    private function takeOver(OpenWorklogCreate $attempt, string $token, Entry $entry, JiraWorkLog $worklog, JiraOAuthApiService $api): void
+    {
+        $worklogId = (int) $worklog->id;
+        try {
+            $api->updateIssueWorklog($entry, $entry->getTicket(), $worklogId);
+        } catch (JiraApiUnauthorizedException $jiraApiUnauthorizedException) {
+            throw $jiraApiUnauthorizedException;
+        } catch (JiraApiException|JsonException $exception) {
+            $this->rethrowRateLimit($exception);
+
+            throw new WorklogCreateLeftOpen(WorklogCreateAttemptState::UNRESOLVED, WorklogCreateAttemptReason::PUT_REFUSED);
+        }
+
+        if (!$this->worklogCreateAttempts->linkAndResolve($attempt, $token, $worklogId)) {
+            throw new WorklogCreateLeftOpen($attempt->state, WorklogCreateAttemptReason::BUSY);
+        }
+
+        $entry->setWorklogId($worklogId);
+        $entry->setSyncedToTicketsystem(true);
+        $unitOfWork = $this->entityManager->getUnitOfWork();
+        if ($unitOfWork->isInIdentityMap($entry)) {
+            $unitOfWork->setOriginalEntityProperty(spl_object_id($entry), 'worklogId', $worklogId);
+            $unitOfWork->setOriginalEntityProperty(spl_object_id($entry), 'syncedToTicketsystem', true);
+        }
+
+        $this->logger?->info('Worklog of a create whose answer was lost taken over', ['entry' => $attempt->entryRef, 'worklog' => $worklogId]);
+    }
+
+    /**
+     * @throws WorklogCreateLeftOpen
+     * @throws JiraApiUnauthorizedException
+     * @throws JiraApiException
+     */
+    private function deleteWorklog(OpenWorklogCreate $attempt, JiraWorkLog $worklog, JiraOAuthApiService $api): void
+    {
+        try {
+            $api->deleteIssueWorklog($attempt->issueRef(), (int) $worklog->id);
+        } catch (JiraApiInvalidResourceException) {
+            // Gone already.
+        } catch (JiraApiUnauthorizedException $jiraApiUnauthorizedException) {
+            throw $jiraApiUnauthorizedException;
+        } catch (JiraApiException|JsonException $exception) {
+            $this->rethrowRateLimit($exception);
+
+            throw new WorklogCreateLeftOpen(WorklogCreateAttemptState::UNRESOLVED, WorklogCreateAttemptReason::DELETE_REFUSED);
+        }
+
+        $this->logger?->info('Worklog of a create whose answer was lost deleted', ['entry' => $attempt->entryRef, 'worklog' => $worklog->id]);
+    }
+
+    /**
+     * Whether someone changed the worklog after it was booked. Jira stamps both created and
+     * updated in milliseconds and gives a new worklog the same value for both (measured on
+     * Jira Server 9.12); a second of difference is allowed in case another Jira stamps them a
+     * moment apart. Without both stamps an edit cannot be ruled out.
+     */
+    private function wasEditedInJira(JiraWorkLog $workLog): bool
+    {
+        $created = $this->parseJiraTimestamp($workLog->created);
+        $updated = $this->parseJiraTimestamp($workLog->updated);
+        if (!$created instanceof DateTimeImmutable || !$updated instanceof DateTimeImmutable) {
+            return true;
+        }
+
+        return (float) $updated->format('U.u') - (float) $created->format('U.u') > 1.0;
+    }
+
+    private function parseJiraTimestamp(?string $timestamp): ?DateTimeImmutable
+    {
+        $parsed = null === $timestamp ? false : DateTimeImmutable::createFromFormat('Y-m-d\TH:i:s.vO', $timestamp);
+
+        return false === $parsed ? null : $parsed;
+    }
+
+    /**
+     * The sender while their connection is usable, else the entry's author while theirs is.
+     *
+     * @return array{?User, bool} the user, and whether it is the sender
+     */
+    private function tokenUser(OpenWorklogCreate $attempt, TicketSystem $ticketSystem): array
+    {
+        foreach ([[$attempt->sentByUserId, true], [$attempt->authorUserId, false]] as [$userId, $isSender]) {
+            $user = null !== $userId ? $this->entityManager->find(User::class, $userId) : null;
+            if ($user instanceof User && $this->hasUsableConnection($user, $ticketSystem)) {
+                return [$user, $isSender];
+            }
+        }
+
+        return [null, false];
+    }
+
+    /**
+     * A connection with a token, not paused. Whether the ticket system books time does not
+     * matter: reading and deleting a create's worklog is no booking.
+     */
+    private function hasUsableConnection(User $user, TicketSystem $ticketSystem): bool
+    {
+        $row = $this->entityManager->getRepository(UserTicketsystem::class)->findOneBy(['user' => $user, 'ticketSystem' => $ticketSystem]);
+
+        return $row instanceof UserTicketsystem && '' !== $row->getAccessToken() && !$row->getAvoidConnection();
+    }
+
+    /**
+     * What a decision about the create depends on besides Jira: a save retries an unresolved
+     * create only when one of these changed.
+     */
+    private function decidedFor(?Entry $entry, bool $goingAway, ?User $user): string
+    {
+        $project = $entry?->getProject();
+
+        return sha1(json_encode([
+            $goingAway || !$entry instanceof Entry,
+            $entry?->getTicket(),
+            ($entry?->getDuration() ?? 0) > 0,
+            $entry?->getSource()->value,
+            $project?->getTicketSystem()?->getId(),
+            $project?->getTicketSystem()?->getBookTime(),
+            $project?->getInternalJiraTicketSystem(),
+            $user?->getId(),
+        ], JSON_THROW_ON_ERROR));
+    }
+
+    /**
+     * @throws JiraApiException when Jira limits the rate, which concerns every later call too
+     */
+    private function rethrowRateLimit(Throwable $throwable): void
+    {
+        if ($throwable instanceof JiraApiException && 429 === $throwable->getCode()) {
+            throw $throwable;
+        }
+    }
+}

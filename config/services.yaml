@@ -15,6 +15,10 @@ parameters:
     env(MCP_ALLOWED_HOSTS): 'localhost,127.0.0.1,[::1]'
     env(APP_THEME_STYLESHEET_URL): ''
     locale: 'en'
+    # Transactions a caller may hold open around a worklog create's outbox row (#1110):
+    # none, or the row is not committed before the create is sent. services_test.yaml
+    # allows the one each database test runs in.
+    app.worklog_create_attempts.allowed_outer_transactions: 0
     secret: '%env(APP_SECRET)%'
     # APP_ENCRYPTION_KEY with fallback to APP_SECRET (via the secret parameter)
     app.encryption_key: '%env(default:secret:APP_ENCRYPTION_KEY)%'
@@ -172,3 +176,7 @@ services:
         tags:
             - { name: kernel.event_subscriber }
             - { name: monolog.logger, channel: exception }
+
+    App\Service\Sync\WorklogCreateAttempts:
+        arguments:
+            $allowedOuterTransactions: '%app.worklog_create_attempts.allowed_outer_transactions%'

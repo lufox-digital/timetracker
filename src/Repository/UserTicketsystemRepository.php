@@ -48,6 +48,20 @@ class UserTicketsystemRepository extends ServiceEntityRepository
     }
 
     /**
+     * Stores the Jira account id of a row that has none, at once and outside the unit of work
+     * (#1110): it is written right before a worklog create that may fail without a flush.
+     * A row that has an id keeps it.
+     */
+    public function recordRemoteAccountId(UserTicketsystem $userTicketsystem, string $remoteAccountId): void
+    {
+        $this->getEntityManager()->createQuery('UPDATE ' . UserTicketsystem::class . " uts SET uts.remoteAccountId = :account WHERE uts.id = :id AND (uts.remoteAccountId IS NULL OR uts.remoteAccountId = '')")
+            ->setParameter('account', $remoteAccountId)
+            ->setParameter('id', $userTicketsystem->getId())
+            ->execute();
+        $userTicketsystem->setRemoteAccountId($remoteAccountId);
+    }
+
+    /**
      * @param string $optInPredicate DQL predicate selecting the opt-in flag
      *
      * @return list<UserTicketsystem>

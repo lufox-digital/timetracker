@@ -14,21 +14,28 @@ use App\Entity\Entry;
 use App\Entity\TicketSystem;
 use App\Entity\User;
 use App\Entity\UserTicketsystem;
+use App\Enum\DeploymentType;
 use App\Exception\Integration\Jira\JiraApiException;
 use App\Repository\EntryRepository;
+use App\Repository\UserTicketsystemRepository;
 use App\Service\Integration\Jira\JiraOAuthApiService;
 use App\Service\Security\TokenEncryptionService;
+use App\Service\Sync\WorklogCreateAttempts;
+use Closure;
 use DateTime;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\EntityRepository;
 use Doctrine\Persistence\ManagerRegistry;
 use GuzzleHttp\Client;
 use GuzzleHttp\Exception\ClientException;
+use GuzzleHttp\Exception\ConnectException;
+use GuzzleHttp\Exception\ServerException;
 use GuzzleHttp\Psr7\Request;
 use GuzzleHttp\Psr7\Response;
 use JsonException;
 use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\MockObject\Stub;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\ResponseInterface;
@@ -632,6 +639,225 @@ final class JiraOAuthApiServiceTest extends TestCase
         self::assertNull($untouched->getWorklogId());
         self::assertFalse($untouched->getSyncedToTicketsystem());
         self::assertSame(['GET issue/GONE-1', 'GET issue/TEST-2', 'POST issue/TEST-2/worklog'], $requests);
+    }
+
+    /**
+     * #1110: a create goes to the outbox before it is sent and is marked answered with the
+     * worklog Jira booked. The client is built first: a Jira Cloud token refresh is a request
+     * of its own and must not run inside the create's lease.
+     */
+    public function testACreateIsOpenedInTheOutboxBeforeItIsSentAndAnsweredAfter(): void
+    {
+        $log = [];
+        $attempts = $this->createMock(WorklogCreateAttempts::class);
+        $attempts->expects(self::once())->method('open')
+            ->with(self::isInstanceOf(Entry::class), 1, 'TEST-2', '10042', 7, null)
+            ->willReturnCallback(static function () use (&$log): array {
+                $log[] = 'open';
+
+                return [5, 'lease'];
+            });
+        $attempts->expects(self::once())->method('answered')->with(5, 'lease', 777)
+            ->willReturnCallback(static function () use (&$log): void {
+                $log[] = 'answered';
+            });
+        $attempts->expects(self::never())->method('answerLost');
+        $attempts->expects(self::never())->method('refused');
+        $entry = $this->pendingEntry(2, 'TEST-2');
+
+        $this->createThroughTheOutbox($entry, $attempts, new Response(201, [], (string) json_encode((object) ['id' => '777'])), $log);
+
+        self::assertSame(777, $entry->getWorklogId());
+        self::assertSame(['client', 'GET issue/TEST-2', 'client', 'open', 'client', 'POST issue/TEST-2/worklog', 'answered'], $log);
+    }
+
+    /**
+     * Whether Jira booked the worklog is unknown after a timeout, a server error, a lost
+     * connection or an answer without an id: the outbox row stays open for the reconciler. A
+     * refusal (a 4xx other than 408) booked nothing and removes the row.
+     *
+     * @return iterable<string, array{ResponseInterface|Throwable, string}>
+     */
+    public static function createOutcomeProvider(): iterable
+    {
+        $request = new Request('POST', 'issue/TEST-2/worklog');
+        yield 'connection lost' => [new ConnectException('reset', $request), 'answerLost'];
+        yield 'server error' => [new ServerException('bad gateway', $request, new Response(502)), 'answerLost'];
+        yield 'request timeout' => [new ClientException('timeout', $request, new Response(408)), 'answerLost'];
+        yield 'answer that is no JSON' => [new Response(201, [], '<html>proxy</html>'), 'answerLost'];
+        yield 'answer without an id' => [new Response(201, [], (string) json_encode((object) [])), 'answerLost'];
+        yield 'refused' => [new ClientException('no', $request, new Response(400)), 'refused'];
+    }
+
+    #[DataProvider('createOutcomeProvider')]
+    public function testACreateWhoseAnswerIsMissingStaysOpenAndARefusedOneIsClosed(ResponseInterface|Throwable $answer, string $outcome): void
+    {
+        $log = [];
+        $attempts = $this->createMock(WorklogCreateAttempts::class);
+        $attempts->expects(self::once())->method('open')->willReturn([5, 'lease']);
+        $attempts->expects(self::never())->method('answered');
+        foreach (['answerLost', 'refused'] as $method) {
+            $attempts->expects($method === $outcome ? self::once() : self::never())->method($method)->with(5, 'lease');
+        }
+
+        try {
+            $this->createThroughTheOutbox($this->pendingEntry(2, 'TEST-2'), $attempts, $answer, $log);
+            self::fail('Expected the create to fail');
+        } catch (JiraApiException|JsonException) {
+        }
+    }
+
+    /**
+     * On Jira Cloud a worklog names its author by account id only, and connecting Jira stores
+     * none. A token whose row holds no account id stores the author of the worklog its create
+     * booked, so a later check under another token can tell that this user booked it.
+     */
+    public function testACloudTokenStoresItsAccountIdFromTheAnswerToItsCreate(): void
+    {
+        $ownRow = new UserTicketsystem();
+        $userTicketSystemRepository = $this->createMock(UserTicketsystemRepository::class);
+        $userTicketSystemRepository->method('findOneBy')->willReturnCallback(
+            static fn (array $criteria): ?UserTicketsystem => isset($criteria['user']) ? $ownRow : null,
+        );
+        $userTicketSystemRepository->expects(self::once())->method('recordRemoteAccountId')->with($ownRow, 'acc-me');
+        $entry = $this->pendingEntry(2, 'TEST-2');
+
+        $requests = $this->createAnswering($entry, 'acc-me', $userTicketSystemRepository, DeploymentType::CLOUD);
+
+        self::assertSame(['GET issue/TEST-2', 'POST issue/TEST-2/worklog'], $requests);
+        self::assertSame(777, $entry->getWorklogId());
+    }
+
+    /**
+     * Nothing is stored where it gains nothing or is wrong: a row that already holds an account
+     * id, Jira Server, whose worklogs name their author by user name, and an answer that names
+     * no author. An account id another row holds already (a shadow user an import created) is
+     * not stored a second time, or the import could no longer tell whose worklogs carry it.
+     *
+     * @return iterable<string, array{DeploymentType, ?string, bool, string}>
+     */
+    public static function noAccountIdToStoreProvider(): iterable
+    {
+        yield 'cloud row with an account id' => [DeploymentType::CLOUD, 'acc-me', false, 'acc-me'];
+        yield 'server' => [DeploymentType::SERVER, null, false, 'acc-me'];
+        yield 'cloud, the id belongs to another row' => [DeploymentType::CLOUD, null, true, 'acc-me'];
+        yield 'cloud, the answer names no author' => [DeploymentType::CLOUD, null, false, ''];
+    }
+
+    #[DataProvider('noAccountIdToStoreProvider')]
+    public function testNoAccountIdIsStoredWhereItGainsNothing(DeploymentType $deploymentType, ?string $storedAccountId, bool $heldByAnotherRow, string $answerAuthor): void
+    {
+        $ownRow = new UserTicketsystem()->setRemoteAccountId($storedAccountId);
+        $userTicketSystemRepository = $this->createMock(UserTicketsystemRepository::class);
+        $userTicketSystemRepository->method('findOneBy')->willReturnCallback(
+            static fn (array $criteria): ?UserTicketsystem => isset($criteria['user']) ? $ownRow : ($heldByAnotherRow ? new UserTicketsystem() : null),
+        );
+        $userTicketSystemRepository->expects(self::never())->method('recordRemoteAccountId');
+        $entry = $this->pendingEntry(2, 'TEST-2');
+
+        $requests = $this->createAnswering($entry, $answerAuthor, $userTicketSystemRepository, $deploymentType);
+
+        self::assertSame(['GET issue/TEST-2', 'POST issue/TEST-2/worklog'], $requests);
+        self::assertSame(777, $entry->getWorklogId());
+    }
+
+    /**
+     * An update answers with the worklog's original author, who may be another user: only a
+     * create's answer names the token owner, so an update stores no account id.
+     */
+    public function testTheAuthorOfAnUpdatedWorklogIsNotStoredAsTheTokenOwnersAccountId(): void
+    {
+        $ownRow = new UserTicketsystem();
+        $userTicketSystemRepository = $this->createMock(UserTicketsystemRepository::class);
+        $userTicketSystemRepository->method('findOneBy')->willReturnCallback(
+            static fn (array $criteria): ?UserTicketsystem => isset($criteria['user']) ? $ownRow : null,
+        );
+        $userTicketSystemRepository->expects(self::never())->method('recordRemoteAccountId');
+        $entry = $this->pendingEntry(2, 'TEST-2')->setWorklogId(555);
+
+        $requests = $this->createAnswering($entry, 'acc-colleague', $userTicketSystemRepository, DeploymentType::CLOUD);
+
+        self::assertSame(['GET issue/TEST-2', 'GET issue/TEST-2/worklog/555', 'PUT issue/TEST-2/worklog/555'], $requests);
+        self::assertSame(555, $entry->getWorklogId());
+    }
+
+    /**
+     * Pushes a new entry through an API whose outbox is $attempts; $log records each client
+     * build, each request and what $attempts logs.
+     *
+     * @param list<string> $log
+     */
+    private function createThroughTheOutbox(Entry $entry, WorklogCreateAttempts $attempts, ResponseInterface|Throwable $answer, array &$log): void
+    {
+        $this->user->method('getId')->willReturn(7);
+        $this->ticketSystem->method('getDeploymentType')->willReturn(DeploymentType::SERVER);
+        $this->user->method('getTicketSystemAccessToken')->willReturn('token');
+        $this->user->method('getTicketSystemAccessTokenSecret')->willReturn('secret');
+        $this->ticketSystem->method('getBookTime')->willReturn(true);
+        $this->ticketSystem->method('getOauthConsumerKey')->willReturn('consumer_key');
+        $this->ticketSystem->method('getOauthConsumerSecret')->willReturn("-----BEGIN PRIVATE KEY-----\ntest");
+        $this->managerRegistry->method('getRepository')->willReturn(self::createStub(UserTicketsystemRepository::class));
+        $client = self::createStub(Client::class);
+        $client->method('request')->willReturnCallback(static function (string $method, string $url) use ($answer, &$log): ResponseInterface {
+            $log[] = $method . ' ' . $url;
+            if ('POST' !== $method) {
+                return new Response(200, [], (string) json_encode((object) ['id' => '10042', 'key' => 'TEST-2']));
+            }
+
+            if ($answer instanceof Throwable) {
+                throw $answer;
+            }
+
+            return $answer;
+        });
+        $onClient = static function () use (&$log): void {
+            $log[] = 'client';
+        };
+        $service = new class($this->user, $this->ticketSystem, $this->managerRegistry, $this->router, $this->tokenEncryptionService, $client, $onClient) extends JiraOAuthApiService {
+            public function __construct(User $user, TicketSystem $ticketSystem, ManagerRegistry $managerRegistry, RouterInterface $router, TokenEncryptionService $tokenEncryptionService, private Client $mockClient, private Closure $onClient)
+            {
+                parent::__construct($user, $ticketSystem, $managerRegistry, $router, $tokenEncryptionService);
+            }
+
+            protected function getClient(string $tokenMode = 'user', ?string $oAuthToken = null): Client
+            {
+                ($this->onClient)();
+
+                return $this->mockClient;
+            }
+        };
+        $service->setWorklogCreateAttempts($attempts);
+
+        $service->updateEntryJiraWorkLog($entry);
+    }
+
+    /**
+     * Pushes an entry against a Jira that answers a create or an update with the worklog,
+     * authored by $author (a create's names none when empty).
+     *
+     * @return list<string> the requests sent
+     */
+    private function createAnswering(Entry $entry, string $author, UserTicketsystemRepository $userTicketSystemRepository, DeploymentType $deploymentType): array
+    {
+        $this->ticketSystem->method('getDeploymentType')->willReturn($deploymentType);
+        $this->ticketSystem->method('getBookTime')->willReturn(true);
+        $this->managerRegistry->method('getRepository')->willReturn($userTicketSystemRepository);
+        $requests = [];
+        $client = self::createStub(Client::class);
+        $client->method('request')->willReturnCallback(static function (string $method, string $url) use ($author, &$requests): ResponseInterface {
+            $requests[] = $method . ' ' . $url;
+
+            // A create and an update answer with the worklog, naming its author.
+            return match ($method) {
+                'POST' => new Response(201, [], (string) json_encode((object) (['id' => '777'] + ('' === $author ? [] : ['author' => (object) ['accountId' => $author]])))),
+                'PUT' => new Response(200, [], (string) json_encode((object) ['id' => '555', 'author' => (object) ['accountId' => $author]])),
+                default => new Response(200, [], (string) json_encode((object) ['id' => '10042', 'key' => 'TEST-2'])),
+            };
+        });
+
+        $this->createServiceWithClient($client)->updateEntryJiraWorkLog($entry);
+
+        return $requests;
     }
 
     private function pendingEntry(int $id, string $ticket): Entry

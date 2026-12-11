@@ -69,6 +69,7 @@ class ImportWorklogsService extends AbstractSyncRunService
         private readonly ProjectImportProposalService $projectImportProposalService,
         private readonly CustomerUpserter $customerUpserter,
         ClockInterface $clock,
+        private readonly ?WorklogCreateAttempts $worklogCreateAttempts = null,
     ) {
         parent::__construct($entityManager, $clock);
     }
@@ -272,6 +273,24 @@ class ImportWorklogsService extends AbstractSyncRunService
 
         if ($this->entryRepository->findOneByWorklogIdAndTicketSystem($jiraWorkLog->id, $importRunContext->ticketSystem) instanceof Entry) {
             $syncRun->incrementCounter('already_linked');
+
+            return;
+        }
+
+        // A create whose answer may have been lost (#1110) may have booked this worklog: it
+        // is that entry's, and importing it would book the time a second time.
+        $holding = $this->worklogCreateAttempts?->holdingAttempt((int) $importRunContext->ticketSystem->getId(), $issueKey, $jiraWorkLog->issueId, $jiraWorkLog->comment);
+        if ($holding instanceof OpenWorklogCreate) {
+            $syncRun->incrementCounter('lost_push_held');
+            $this->addItem(
+                $syncRun,
+                SyncItemKind::REMOTE_ONLY,
+                issueKey: $issueKey,
+                remoteWorklogId: $jiraWorkLog->id,
+                author: $this->jiraAuthorMapper->remoteKey($jiraWorkLog),
+                reason: $holding->heldReason(),
+                payload: ['remote' => $snapshot->toArray(), 'updated' => $jiraWorkLog->updated],
+            );
 
             return;
         }

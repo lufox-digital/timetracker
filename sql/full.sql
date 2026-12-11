@@ -417,6 +417,35 @@ CREATE TABLE `worklog_sync_state` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8;
 
 --
+-- Tabellenstruktur für Tabelle `worklog_create_attempts` (#1110): worklog creates whose outcome is not known yet
+--
+CREATE TABLE `worklog_create_attempts` (
+  `id` int(11) NOT NULL AUTO_INCREMENT,
+  `entry_ref` int(11) NOT NULL,
+  `ticket_system_id` int(11) NOT NULL,
+  `issue_key` varchar(50) NOT NULL,
+  `issue_id` varchar(32) DEFAULT NULL,
+  `sent_by_user_id` int(11) DEFAULT NULL,
+  `author_user_id` int(11) DEFAULT NULL,
+  `state` varchar(16) NOT NULL,
+  `answered_worklog_id` int(11) DEFAULT NULL,
+  `link_before` int(11) DEFAULT NULL,
+  `reason` varchar(32) DEFAULT NULL,
+  `decided_for` varchar(40) DEFAULT NULL,
+  `last_tried_at` datetime DEFAULT NULL COMMENT '(DC2Type:datetime_immutable)',
+  `lease_token` varchar(32) DEFAULT NULL,
+  `lease_until` datetime DEFAULT NULL COMMENT '(DC2Type:datetime_immutable)',
+  PRIMARY KEY (`id`),
+  KEY `idx_wca_ticket_system_entry` (`ticket_system_id`, `entry_ref`),
+  KEY `idx_wca_entry` (`entry_ref`),
+  KEY `idx_wca_sent_by` (`sent_by_user_id`),
+  KEY `idx_wca_author` (`author_user_id`),
+  CONSTRAINT `fk_wca_ticket_system` FOREIGN KEY (`ticket_system_id`) REFERENCES `ticket_systems` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `fk_wca_sent_by` FOREIGN KEY (`sent_by_user_id`) REFERENCES `users` (`id`) ON DELETE SET NULL,
+  CONSTRAINT `fk_wca_author` FOREIGN KEY (`author_user_id`) REFERENCES `users` (`id`) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8;
+
+--
 -- Tabellenstruktur für Tabelle `personio_configs` (ADR-024)
 --
 CREATE TABLE `personio_configs` (
@@ -549,7 +578,8 @@ INSERT INTO `doctrine_migration_versions` (`version`, `executed_at`, `execution_
 ('DoctrineMigrations\\Version20261203_AddWebauthnCredentialRpId', '2026-12-03 00:00:00', 0),
 ('DoctrineMigrations\\Version20261209_WidenSyncRunStatus',     '2026-12-09 00:00:00', 0),
 ('DoctrineMigrations\\Version20261211_EntryVersion',             '2026-12-11 00:00:00', 0),
-('DoctrineMigrations\\Version20261211_HolidaySurrogateKey',     '2026-12-11 00:00:00', 0);
+('DoctrineMigrations\\Version20261211_HolidaySurrogateKey',     '2026-12-11 00:00:00', 0),
+('DoctrineMigrations\\Version20261211_WorklogCreateAttempts',    '2026-12-11 00:00:00', 0);
 
 
 -- EXPORT-VIEWS ---------------------------------------------------------------------------

@@ -1,0 +1,2070 @@
+<?php
+
+/*
+ * Copyright (c) 2026 Lufox Digital GmbH
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+
+declare(strict_types=1);
+
+namespace Tests\Service\Sync;
+
+use App\Controller\Tracking\DeleteEntryAction;
+use App\Entity\Activity;
+use App\Entity\Entry;
+use App\Entity\Project;
+use App\Entity\SyncRun;
+use App\Entity\SyncRunItem;
+use App\Entity\TicketSystem;
+use App\Entity\User;
+use App\Entity\UserTicketsystem;
+use App\Enum\DeploymentType;
+use App\Enum\EntrySource;
+use App\Enum\SyncItemKind;
+use App\Enum\SyncRunStatus;
+use App\Enum\TicketSystemType;
+use App\Enum\WorklogCreateAttemptReason;
+use App\Event\EntryEvent;
+use App\Exception\Integration\Jira\JiraApiException;
+use App\Service\Integration\Jira\JiraOAuthApiFactory;
+use App\Service\Integration\Jira\JiraOAuthApiService;
+use App\Service\Security\TokenEncryptionService;
+use App\Service\Sync\ImportWorklogsService;
+use App\Service\Sync\OpenWorklogCreate;
+use App\Service\Sync\SyncWorklogsService;
+use App\Service\Sync\WorklogCreateAttempts;
+use App\Service\Sync\WorklogCreateReconciler;
+use App\Service\Sync\WorklogWriteService;
+use Closure;
+use DateTime;
+use DateTimeImmutable;
+use Doctrine\Persistence\ManagerRegistry;
+use GuzzleHttp\Client;
+use GuzzleHttp\Exception\ClientException;
+use GuzzleHttp\Exception\ConnectException;
+use GuzzleHttp\Exception\ServerException;
+use GuzzleHttp\Psr7\Request;
+use GuzzleHttp\Psr7\Response;
+use PHPUnit\Framework\Attributes\DataProvider;
+use Psr\Http\Message\ResponseInterface;
+use Symfony\Component\HttpFoundation\Request as HttpRequest;
+use Symfony\Component\HttpFoundation\Response as HttpResponse;
+use Symfony\Component\Routing\RouterInterface;
+use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
+use Tests\AbstractWebTestCase;
+use Tests\Traits\CreatesWorklogSyncFixtures;
+
+use function array_filter;
+use function array_keys;
+use function array_map;
+use function array_slice;
+use function array_values;
+use function count;
+use function implode;
+use function is_string;
+use function json_decode;
+use function json_encode;
+use function preg_match;
+use function sprintf;
+
+use const JSON_THROW_ON_ERROR;
+
+/**
+ * #1110: Jira books a pushed worklog, but its answer never reaches TimeTracker (timeout,
+ * connection reset). The entry stores no worklog id and the run fails; the next run must
+ * not book the entry a second time. The real Jira client runs here against a stateful fake
+ * Jira at the HTTP level, so what run 1 wrote there, run 2 reads back.
+ *
+ * @internal
+ */
+final class SyncLostPushAnswerTest extends AbstractWebTestCase
+{
+    use CreatesWorklogSyncFixtures;
+
+    private const string DAY = '2030-05-14';
+
+    /** @var array<int, array{issueKey: string, author: string, worklog: array<string, mixed>}> the fake Jira's worklogs by id */
+    private array $jiraWorklogs = [];
+
+    private int $nextWorklogId = 9001;
+
+    /** When set, Jira books the next new worklog but the answer to that POST is lost. */
+    private bool $loseNextCreateAnswer = false;
+
+    /** @var array<string, int> issue keys whose worklog list Jira answers without the list (200) or with this status */
+    private array $brokenWorklogLists = [];
+
+    /** When set, Jira answers "myself" with this: an HTTP status, 0 for a lost connection, or 200 for a body that is no JSON */
+    private ?int $brokenMyself = null;
+
+    /** When set, Jira refuses every PUT with 403, as for a worklog the token owner may not edit. */
+    private bool $refuseUpdates = false;
+
+    /** When set, Jira refuses every worklog DELETE with 403. */
+    private bool $refuseDeletes = false;
+
+    /** When set, Jira lets only a worklog's author delete it, as a project's permission scheme may. */
+    private bool $onlyAuthorsDelete = false;
+
+    /** @var list<string> every write request the client sent, as "METHOD url" */
+    private array $writes = [];
+
+    /** When set, Jira answers as Jira Cloud does: users and worklog authors carry an account id but no name. */
+    private bool $cloud = false;
+
+    /** How often a ticket's worklog list was read. */
+    private int $worklogListReads = 0;
+
+    /** @var list<int> the ticket systems an API was built for */
+    private array $apisCreatedFor = [];
+
+    /** Runs once when Jira next answers a worklog list, as a request running meanwhile would. */
+    private ?Closure $onWorklogListRead = null;
+
+    /** Worklogs Jira reports beyond those it lists: a list longer than one page. */
+    private int $extraWorklogTotal = 0;
+
+    /** @var array<string, string> issues Jira moved to another project: old key => new key */
+    private array $movedIssues = [];
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->setUpWorklogSyncFixtures();
+        $this->project->setJiraId('TIM');
+        $this->ticketSystem->setBookTime(true);
+        $this->entityManager->flush();
+
+        $factory = self::createStub(JiraOAuthApiFactory::class);
+        $factory->method('create')->willReturnCallback($this->jiraClient(...));
+        self::getContainer()->set(JiraOAuthApiFactory::class, $factory);
+    }
+
+    public function testASecondRunLinksTheWorklogWhosePushAnswerWasLostInsteadOfBookingItAgain(): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+
+        $first = $this->sync();
+
+        // A write without any HTTP answer fails the run (#1095); Jira holds the worklog all the same.
+        self::assertSame(SyncRunStatus::FAILED, $first->getStatus(), self::describe($first));
+        self::assertCount(1, $this->jiraWorklogs);
+        self::assertNull($this->reloadEntry($entryId)->getWorklogId());
+
+        $second = $this->sync();
+
+        self::assertCount(1, $this->jiraWorklogs, 'Jira must hold one worklog for the entry, not two');
+        self::assertSame(9001, $this->reloadEntry($entryId)->getWorklogId(), self::describe($second));
+        self::assertSame(1, $this->developerEntryCount(), 'the booked worklog must not come back as an imported entry');
+        self::assertSame(SyncRunStatus::COMPLETED, $second->getStatus(), self::describe($second));
+        self::assertSame(1, $second->getCounters()['pushed'] ?? 0, self::describe($second));
+        self::assertArrayNotHasKey('already_linked', $second->getCounters(), self::describe($second));
+        self::assertSame(['POST issue/TIM-1/worklog', 'PUT issue/TIM-1/worklog/9001'], $this->writes);
+    }
+
+    /**
+     * The lost push ran under the author's own token (saving the entry, or a self-sync); a
+     * project owner's sync-all run retries it under the PO's token. The worklog is still the
+     * entry's, by its marker, start and duration, though the PO did not write it.
+     */
+    public function testARunUnderAProjectOwnersTokenLinksTheWorklogTheAuthorsLostPushBooked(): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync();
+
+        $run = $this->sync(asProjectOwner: true);
+
+        self::assertCount(1, $this->jiraWorklogs, self::describe($run));
+        self::assertSame(9001, $this->reloadEntry($entryId)->getWorklogId());
+        self::assertSame(1, $this->developerEntryCount());
+        self::assertSame(['POST issue/TIM-1/worklog', 'PUT issue/TIM-1/worklog/9001'], $this->writes);
+    }
+
+    /**
+     * The lost push ran under a project owner's token in a sync-all run, so Jira names the PO
+     * as the worklog's author; the author's own run retries it. The PO is someone whose token
+     * may push the entry, so the worklog is the entry's.
+     */
+    public function testTheAuthorsRunLinksTheWorklogASyncAllProjectOwnersLostPushBooked(): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->persist(new UserTicketsystem()->setUser($this->admin)->setTicketSystem($this->ticketSystem)->setAccessToken('token')->setTokenSecret('')->setSyncAll(true));
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync(asProjectOwner: true);
+
+        $run = $this->sync();
+
+        self::assertCount(1, $this->jiraWorklogs, self::describe($run));
+        self::assertSame(9001, $this->reloadEntry($entryId)->getWorklogId());
+        self::assertSame(['POST issue/TIM-1/worklog', 'PUT issue/TIM-1/worklog/9001'], $this->writes);
+    }
+
+    /**
+     * Jira refuses the update of the worklog the entry would take over. The entry must stay
+     * unlinked: a stored id would name a worklog TimeTracker never got to write.
+     */
+    public function testARefusedUpdateOfTheTakenOverWorklogLeavesTheEntryUnlinked(): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync();
+        $this->refuseUpdates = true;
+
+        $run = $this->sync();
+
+        self::assertSame(SyncRunStatus::COMPLETED_WITH_ERRORS, $run->getStatus(), self::describe($run));
+        self::assertSame(['POST issue/TIM-1/worklog', 'PUT issue/TIM-1/worklog/9001'], $this->writes);
+        self::assertNull($this->reloadEntry($entryId)->getWorklogId());
+    }
+
+    /**
+     * An earlier sync imported the worklog of the lost push as an entry of its own before
+     * this fix. Taking it over would link two entries to one worklog: the entry stays
+     * unlinked, nothing is written, and the error names both entries.
+     */
+    public function testAWorklogAnotherEntryAlreadyHoldsIsNotTakenOver(): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync();
+        $imported = clone $this->reloadEntry($entryId);
+        $this->entityManager->persist($imported->setWorklogId(9001));
+        $this->entityManager->flush();
+        $importedId = (int) $imported->getId();
+
+        $run = $this->sync();
+
+        self::assertSame(SyncRunStatus::COMPLETED_WITH_ERRORS, $run->getStatus(), self::describe($run));
+        self::assertSame(['POST issue/TIM-1/worklog'], $this->writes);
+        self::assertNull($this->reloadEntry($entryId)->getWorklogId());
+        self::assertSame(9001, $this->reloadEntry($importedId)->getWorklogId());
+        self::assertStringContainsString(WorklogCreateAttemptReason::LINKED_ELSEWHERE->message(), self::describe($run));
+        self::assertStringContainsString('Entry ' . $entryId, self::describe($run));
+    }
+
+    /**
+     * @return iterable<string, array{int}>
+     */
+    public static function brokenWorklogListProvider(): iterable
+    {
+        yield 'an answer without the worklog list' => [200];
+        yield 'a 503' => [503];
+    }
+
+    /**
+     * The read of one ticket's worklogs before a create fails. That entry is an error item
+     * and stays unlinked; the run goes on and books the other entries.
+     */
+    #[DataProvider('brokenWorklogListProvider')]
+    public function testAFailedWorklogListReadFailsOnlyThatEntry(int $answer): void
+    {
+        $broken = $this->sentCreate($this->createSyncEntry($this->developer, self::DAY)->setTicket('TIM-2'), 'TIM-2');
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->flush();
+        $brokenId = (int) $broken->getId();
+        $entryId = (int) $entry->getId();
+        $this->brokenWorklogLists['TIM-2'] = $answer;
+
+        $run = $this->sync();
+
+        self::assertSame(SyncRunStatus::COMPLETED_WITH_ERRORS, $run->getStatus(), self::describe($run));
+        self::assertSame(['POST issue/TIM-1/worklog'], $this->writes);
+        self::assertSame(9001, $this->reloadEntry($entryId)->getWorklogId());
+        self::assertNull($this->reloadEntry($brokenId)->getWorklogId());
+        self::assertStringContainsString('TIM-2', self::describe($run));
+    }
+
+    /**
+     * @return iterable<string, array{int}>
+     */
+    public static function brokenMyselfProvider(): iterable
+    {
+        yield 'a 503' => [503];
+        yield 'a lost connection' => [0];
+        yield 'an answer that is no JSON' => [200];
+    }
+
+    /**
+     * A worklog of the lost push is on the ticket, and the read of the token owner's identity
+     * that decides whether it counts fails. That entry is an error item and stays unlinked, as
+     * for a failed worklog read; the run goes on and nothing is booked.
+     */
+    #[DataProvider('brokenMyselfProvider')]
+    public function testAFailedIdentityReadBeforeACreateFailsOnlyThatEntry(int $answer): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync();
+        $this->brokenMyself = $answer;
+
+        // A project owner's run: it reads the developer's worklogs without asking "myself".
+        $run = $this->sync(asProjectOwner: true);
+
+        self::assertSame(SyncRunStatus::COMPLETED_WITH_ERRORS, $run->getStatus(), self::describe($run));
+        self::assertSame(['POST issue/TIM-1/worklog'], $this->writes);
+        self::assertNull($this->reloadEntry($entryId)->getWorklogId());
+        self::assertStringContainsString('TIM-1', self::describe($run));
+    }
+
+    /**
+     * A third Jira user writes a worklog that carries the entry's marker at its start and
+     * duration. It is neither the token owner's nor the entry author's, so it is not taken
+     * over: the entry gets a worklog of its own.
+     */
+    public function testAWorklogCarryingTheMarkerByAThirdUserIsNotTakenOver(): void
+    {
+        $entry = $this->sentCreate($this->createSyncEntry($this->developer, self::DAY), 'TIM-1');
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->jiraWorklogs[501] = ['issueKey' => 'TIM-1', 'author' => 'mallory', 'worklog' => $this->worklogJson(501, '#' . $entryId . ': Development: work', self::DAY . 'T09:00:00.000+0000', 3600, 'mallory')];
+
+        $this->sync();
+
+        self::assertSame(9001, $this->reloadEntry($entryId)->getWorklogId());
+        self::assertSame(['POST issue/TIM-1/worklog'], $this->writes);
+    }
+
+    /**
+     * The push of a marked entry is refused (here: its worklog was changed in Jira). The run
+     * read that worklog as one without a linked entry; it carries the entry's marker, so it must
+     * not come back as an imported entry of its own, or the time is booked twice in TimeTracker.
+     */
+    public function testAWorklogCarryingTheMarkerOfAnEntryWhosePushWasRefusedIsNotImported(): void
+    {
+        $activity = $this->entityManager->find(Activity::class, 1);
+        self::assertInstanceOf(Activity::class, $activity);
+        $this->ticketSystem->setSyncDefaultActivity($activity);
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        // The import maps the worklog's author to the developer by the stored account id.
+        $this->entityManager->persist(new UserTicketsystem()->setUser($this->developer)->setTicketSystem($this->ticketSystem)->setAccessToken('token')->setTokenSecret('')->setRemoteAccountId('acc-developer'));
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync();
+        // The user shortened the entry since, so the import's duplicate check (same user,
+        // ticket, day and duration) does not catch the worklog either.
+        $this->reloadEntry($entryId)->setEnd('09:30')->setDuration(30);
+        $this->entityManager->flush();
+        $edited = $this->jiraWorklogs[9001]['worklog'];
+        $edited['updated'] = '2030-05-15T08:00:00.000+0000';
+        $this->jiraWorklogs[9001]['worklog'] = $edited;
+
+        $run = $this->sync();
+
+        self::assertSame(1, $this->developerEntryCount(), self::describe($run));
+        self::assertNull($this->reloadEntry($entryId)->getWorklogId());
+        self::assertArrayNotHasKey('imported', $run->getCounters(), self::describe($run));
+        self::assertSame(['lost_push_open' => 1, 'errors' => 1, 'lost_push_held' => 1], array_filter($run->getCounters(), static fn (int $count): bool => 0 !== $count), self::describe($run));
+        $held = array_values(array_filter($run->getItems()->toArray(), static fn (SyncRunItem $item): bool => SyncItemKind::REMOTE_ONLY === $item->getKind()));
+        self::assertCount(1, $held, self::describe($run));
+        self::assertSame(9001, $held[0]->getRemoteWorklogId());
+        self::assertStringContainsString((string) $entryId, $held[0]->getReason());
+    }
+
+    /**
+     * After a lost push the user sets the entry to zero minutes. A worklog without duration is
+     * deleted, and the one the lost push booked is the entry's: it is deleted in Jira, the mark
+     * is cleared, and it does not come back as an imported entry.
+     */
+    public function testTheWorklogOfALostPushIsDeletedWhenTheEntryIsSetToZeroMinutes(): void
+    {
+        $activity = $this->entityManager->find(Activity::class, 1);
+        self::assertInstanceOf(Activity::class, $activity);
+        $this->ticketSystem->setSyncDefaultActivity($activity);
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->persist(new UserTicketsystem()->setUser($this->developer)->setTicketSystem($this->ticketSystem)->setAccessToken('token')->setTokenSecret('')->setRemoteAccountId('acc-developer'));
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync();
+        $this->reloadEntry($entryId)->setEnd('09:00')->setDuration(0);
+        $this->entityManager->flush();
+
+        $run = $this->sync();
+
+        self::assertArrayNotHasKey('lost_push_held', $run->getCounters(), self::describe($run));
+        self::assertSame(['POST issue/TIM-1/worklog', 'DELETE issue/10001/worklog/9001'], $this->writes, self::describe($run));
+        self::assertSame([], $this->jiraWorklogs);
+        $reloaded = $this->reloadEntry($entryId);
+        self::assertNull($reloaded->getWorklogId());
+        self::assertFalse($this->hasOpenCreate((int) $reloaded->getId()));
+        self::assertSame(1, $this->developerEntryCount(), self::describe($run));
+        self::assertSame(SyncRunStatus::COMPLETED, $run->getStatus(), self::describe($run));
+    }
+
+    /**
+     * Jira moved the issue the lost create went to into another project: its key changed, its
+     * id did not. The worklog was also changed in Jira, so the push books nothing; the
+     * worklog, now listed under the new key, is still held back by the issue id.
+     */
+    public function testTheWorklogOfALostPushOnAnIssueMovedInJiraIsHeldBackByTheIssueId(): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync();
+        $this->moveIssue('TIM-1', 'NEW-1');
+        // Changed in Jira after it was booked: the takeover rules refuse it.
+        $edited = $this->jiraWorklogs[9001]['worklog'];
+        $edited['updated'] = '2030-05-15T08:00:00.000+0000';
+        $this->jiraWorklogs[9001]['worklog'] = $edited;
+
+        $run = $this->sync();
+
+        self::assertSame(1, $this->developerEntryCount(), self::describe($run));
+        self::assertSame(['POST issue/TIM-1/worklog'], $this->writes, self::describe($run));
+        self::assertSame(['lost_push_open' => 1, 'errors' => 1, 'lost_push_held' => 1], array_filter($run->getCounters(), static fn (int $count): bool => 0 !== $count), self::describe($run));
+        self::assertNull($this->reloadEntry($entryId)->getWorklogId());
+    }
+
+    public function testAnImportRunHoldsBackTheWorklogOfALostPushOnAnIssueMovedInJira(): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->flush();
+        $this->loseNextCreateAnswer = true;
+        $this->sync();
+        $this->moveIssue('TIM-1', 'NEW-1');
+        $service = self::getContainer()->get(ImportWorklogsService::class);
+        self::assertInstanceOf(ImportWorklogsService::class, $service);
+        [$developer, $ticketSystem] = $this->freshRunArguments();
+
+        $run = $service->import($developer, $ticketSystem, new DateTimeImmutable(self::DAY), new DateTimeImmutable(self::DAY), 1, ['developer']);
+
+        self::assertSame(1, $this->developerEntryCount(), self::describe($run));
+        self::assertSame(['lost_push_held' => 1], array_filter($run->getCounters(), static fn (int $count): bool => 0 !== $count), self::describe($run));
+        self::assertNotNull($entry->getId());
+    }
+
+    /**
+     * The user follows Jira's move and sets the entry to the issue's new key: it is the issue
+     * the create went to, so its worklog is taken over, not deleted and booked again.
+     */
+    public function testAnEntrySetToTheNewKeyOfItsMovedIssueTakesItsLostPushWorklogOver(): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync();
+        $this->moveIssue('TIM-1', 'NEW-1');
+        $this->reloadEntry($entryId)->setTicket('NEW-1');
+        $this->entityManager->flush();
+
+        $run = $this->sync();
+
+        self::assertSame(['POST issue/TIM-1/worklog', 'PUT issue/NEW-1/worklog/9001'], $this->writes, self::describe($run));
+        self::assertSame(9001, $this->reloadEntry($entryId)->getWorklogId());
+        self::assertSame(1, $this->developerEntryCount(), self::describe($run));
+    }
+
+    /**
+     * The worklog sits on the issue the lost create was sent to, also after the entry moved to
+     * another ticket.
+     *
+     * @return iterable<string, array{string}>
+     */
+    public static function ticketAfterTheLostPushProvider(): iterable
+    {
+        yield 'same ticket' => ['TIM-1'];
+        yield 'moved to another ticket' => ['TIM-2'];
+    }
+
+    /**
+     * A standalone import run (tt:import-worklogs) meets the worklog a lost push booked before
+     * any push resolved it. The entry changed since, so the duplicate check (same user, ticket,
+     * day and duration) does not catch it; its marker does: it is reported, not imported.
+     */
+    #[DataProvider('ticketAfterTheLostPushProvider')]
+    public function testAnImportRunDoesNotImportTheWorklogOfAnUnresolvedLostPush(string $ticketAfter): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync();
+        $this->reloadEntry($entryId)->setTicket($ticketAfter)->setEnd('09:30')->setDuration(30);
+        $this->entityManager->flush();
+        $service = self::getContainer()->get(ImportWorklogsService::class);
+        self::assertInstanceOf(ImportWorklogsService::class, $service);
+        [$developer, $ticketSystem] = $this->freshRunArguments();
+
+        $run = $service->import($developer, $ticketSystem, new DateTimeImmutable(self::DAY), new DateTimeImmutable(self::DAY), 1, ['developer']);
+
+        self::assertSame(1, $this->developerEntryCount(), self::describe($run));
+        self::assertSame(['lost_push_held' => 1], array_filter($run->getCounters(), static fn (int $count): bool => 0 !== $count), self::describe($run));
+        $held = array_values(array_filter($run->getItems()->toArray(), static fn (SyncRunItem $item): bool => SyncItemKind::REMOTE_ONLY === $item->getKind()));
+        self::assertCount(1, $held, self::describe($run));
+        self::assertSame(9001, $held[0]->getRemoteWorklogId());
+    }
+
+    /**
+     * The marker alone holds nothing back: a worklog is imported when the entry it names was
+     * never sent, or sits on another ticket.
+     *
+     * @return iterable<string, array{bool, string}>
+     */
+    public static function noUnresolvedLostPushProvider(): iterable
+    {
+        yield 'entry never sent' => [false, 'TIM-1'];
+        yield 'entry on another ticket' => [true, 'TIM-2'];
+    }
+
+    #[DataProvider('noUnresolvedLostPushProvider')]
+    public function testAnImportRunImportsAMarkedWorklogWithoutAnUnresolvedLostPush(bool $sent, string $entryTicket): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY)->setTicket($entryTicket)->setEnd('09:30')->setDuration(30);
+        if ($sent) {
+            $this->sentCreate($entry, $entryTicket);
+        }
+
+        $this->entityManager->flush();
+        $this->jiraWorklogs[501] = ['issueKey' => 'TIM-1', 'author' => 'developer', 'worklog' => $this->worklogJson(501, '#' . $entry->getId() . ': Development: work', self::DAY . 'T09:00:00.000+0000', 3600)];
+        $service = self::getContainer()->get(ImportWorklogsService::class);
+        self::assertInstanceOf(ImportWorklogsService::class, $service);
+        [$developer, $ticketSystem] = $this->freshRunArguments();
+
+        $run = $service->import($developer, $ticketSystem, new DateTimeImmutable(self::DAY), new DateTimeImmutable(self::DAY), 1, ['developer']);
+
+        self::assertSame(2, $this->developerEntryCount(), self::describe($run));
+        self::assertArrayNotHasKey('lost_push_held', $run->getCounters(), self::describe($run));
+    }
+
+    /**
+     * A project owner's sync-all run pushes the developer's entry and loses the answer; the
+     * worklog is the project owner's. The project owner's own run then reads it among their
+     * worklogs with no entry of theirs: it carries the marker of the developer's unresolved
+     * entry and is held back, not imported as the project owner's entry.
+     */
+    public function testAProjectOwnersOwnRunDoesNotImportTheWorklogOfTheirLostPushForAnotherUser(): void
+    {
+        $activity = $this->entityManager->find(Activity::class, 1);
+        self::assertInstanceOf(Activity::class, $activity);
+        $this->ticketSystem->setSyncDefaultActivity($activity);
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        // The import maps the project owner's worklogs to them by the stored account id.
+        $this->entityManager->persist(new UserTicketsystem()->setUser($this->admin)->setTicketSystem($this->ticketSystem)->setAccessToken('token')->setTokenSecret('')->setRemoteAccountId('acc-unittest'));
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync(asProjectOwner: true);
+        $this->reloadEntry($entryId)->setEnd('09:30')->setDuration(30);
+        $this->entityManager->flush();
+        $service = self::getContainer()->get(SyncWorklogsService::class);
+        self::assertInstanceOf(SyncWorklogsService::class, $service);
+        $this->freshRunArguments();
+        $projectOwner = $this->entityManager->find(User::class, $this->admin->getId());
+        $ticketSystem = $this->entityManager->find(TicketSystem::class, $this->ticketSystem->getId());
+        self::assertInstanceOf(User::class, $projectOwner);
+        self::assertInstanceOf(TicketSystem::class, $ticketSystem);
+
+        $countEntries = fn (): int => $this->entityManager->getRepository(Entry::class)->count(['user' => $projectOwner]);
+        $before = $countEntries();
+
+        $run = $service->syncUser($projectOwner, $projectOwner, $ticketSystem, new DateTimeImmutable(self::DAY), new DateTimeImmutable(self::DAY));
+
+        self::assertSame($before, $countEntries(), self::describe($run));
+        self::assertSame(1, $run->getCounters()['lost_push_held'] ?? 0, self::describe($run));
+    }
+
+    /**
+     * After a lost push the entry leaves the push path: it is turned into agent walltime, its
+     * ticket is cleared, or it is deleted. Nothing pushes it again, so saving or deleting it
+     * looks up the worklog the lost push left, deletes it in Jira and clears the mark; no later
+     * run imports or holds that worklog.
+     */
+    #[DataProvider('leavingThePushPathProvider')]
+    public function testAnEntryLeavingThePushPathAfterALostPushHasItsWorklogDeleted(string $change): void
+    {
+        // Saving and deleting an entry write worklogs only to a ticket system of type Jira.
+        $this->ticketSystem->setType(TicketSystemType::JIRA);
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->persist(new UserTicketsystem()->setUser($this->developer)->setTicketSystem($this->ticketSystem)->setAccessToken('token')->setTokenSecret('')->setRemoteAccountId('acc-developer'));
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync();
+        self::assertSame([9001], array_keys($this->jiraWorklogs));
+
+        $entry = $this->reloadEntry($entryId);
+        $previous = clone $entry;
+        $dispatcher = self::getContainer()->get(EventDispatcherInterface::class);
+        self::assertInstanceOf(EventDispatcherInterface::class, $dispatcher);
+        if ('deleted' === $change) {
+            $dispatcher->dispatch(new EntryEvent($entry), EntryEvent::DELETED);
+            $this->entityManager->remove($entry);
+        } else {
+            match ($change) {
+                'agent walltime' => $entry->setSource(EntrySource::AGENT),
+                'ticket cleared' => $entry->setTicket(''),
+                default => $entry->setProject($this->projectWithoutJira()),
+            };
+            $this->entityManager->flush();
+            $dispatcher->dispatch(new EntryEvent($entry, ['previous' => $previous]), EntryEvent::UPDATED);
+        }
+
+        $this->entityManager->flush();
+
+        self::assertSame(['POST issue/TIM-1/worklog', 'DELETE issue/10001/worklog/9001'], $this->writes);
+        self::assertSame([], $this->jiraWorklogs);
+        if ('deleted' !== $change) {
+            self::assertFalse($this->hasOpenCreate($entryId));
+        }
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function leavingThePushPathProvider(): iterable
+    {
+        yield 'agent walltime' => ['agent walltime'];
+        yield 'ticket cleared' => ['ticket cleared'];
+        yield 'moved to a project without a Jira' => ['moved to a project without a Jira'];
+        yield 'deleted' => ['deleted'];
+    }
+
+    /**
+     * Deleting an entry whose lost push's worklog Jira will not let be removed goes through: a
+     * delete never waits for Jira (#1110). The create stays open, the import holds its worklog
+     * back, and the first sync run Jira lets remove it does.
+     */
+    public function testADeleteWhoseLostPushCannotBeWithdrawnLeavesItToTheNextSyncRun(): void
+    {
+        $this->ticketSystem->setType(TicketSystemType::JIRA);
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->connect($this->developer);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync();
+        $this->refuseDeletes = true;
+
+        self::assertSame(200, $this->deleteThroughTheAction($entryId)->getStatusCode());
+        self::assertSame(0, $this->developerEntryCount());
+        self::assertSame([9001], array_keys($this->jiraWorklogs));
+        self::assertTrue($this->hasOpenCreate($entryId));
+
+        $held = $this->sync();
+
+        self::assertSame(1, $held->getCounters()['lost_push_held'] ?? 0, self::describe($held));
+        self::assertSame(1, $held->getCounters()['lost_push_unresolved'] ?? 0, self::describe($held));
+        self::assertStringContainsString('entry ' . $entryId, self::describe($held));
+        self::assertSame(0, $this->developerEntryCount());
+        self::assertTrue($this->hasOpenCreate($entryId));
+
+        $this->refuseDeletes = false;
+        $run = $this->sync();
+
+        self::assertSame([], $this->jiraWorklogs, self::describe($run));
+        self::assertFalse($this->hasOpenCreate($entryId));
+        self::assertSame(0, $this->developerEntryCount());
+        self::assertSame(['DELETE issue/10001/worklog/9001'], array_slice($this->writes, -1));
+    }
+
+    /**
+     * The lost create ran under a project owner's token in a sync-all run, and Jira lets only
+     * a worklog's author delete it: the worklog is withdrawn with the project owner's token,
+     * not the entry author's.
+     */
+    public function testTheWorklogOfASyncAllRunsLostPushIsWithdrawnWithTheTokenThatSentIt(): void
+    {
+        $this->ticketSystem->setType(TicketSystemType::JIRA);
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->connect($this->developer);
+        $this->entityManager->persist(new UserTicketsystem()->setUser($this->admin)->setTicketSystem($this->ticketSystem)->setAccessToken('token')->setTokenSecret('')->setSyncAll(true));
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync(asProjectOwner: true);
+        $this->onlyAuthorsDelete = true;
+
+        $this->saveAsAgentWalltime($entryId);
+
+        self::assertSame(['POST issue/TIM-1/worklog', 'DELETE issue/10001/worklog/9001'], $this->writes);
+        self::assertSame([], $this->jiraWorklogs);
+        self::assertFalse($this->hasOpenCreate($entryId));
+    }
+
+    /**
+     * The project owner whose sync-all run sent the lost create has since paused the
+     * connection: the entry author's token withdraws the worklog instead, and the worklog the
+     * owner wrote is recognised as the entry's by the sender recorded with the mark.
+     */
+    public function testWithoutAUsableTokenOfTheSenderTheAuthorsTokenWithdrawsTheWorklog(): void
+    {
+        $this->ticketSystem->setType(TicketSystemType::JIRA);
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->connect($this->developer);
+        $this->entityManager->persist(new UserTicketsystem()->setUser($this->admin)->setTicketSystem($this->ticketSystem)->setAccessToken('token')->setTokenSecret('')->setSyncAll(true));
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync(asProjectOwner: true);
+        $ownerConnection = $this->entityManager->getRepository(UserTicketsystem::class)->findOneBy(['user' => $this->admin->getId(), 'ticketSystem' => $this->ticketSystem->getId()]);
+        self::assertInstanceOf(UserTicketsystem::class, $ownerConnection);
+        $ownerConnection->setAvoidConnection(true);
+        $this->entityManager->flush();
+
+        $this->saveAsAgentWalltime($entryId);
+
+        self::assertSame(['POST issue/TIM-1/worklog', 'DELETE issue/10001/worklog/9001'], $this->writes);
+        self::assertSame([], $this->jiraWorklogs);
+        self::assertFalse($this->hasOpenCreate($entryId));
+    }
+
+    /**
+     * The user removed the worklog of the lost push in Jira by hand after Jira refused to let
+     * TimeTracker delete it with the entry: the next sync run finds nothing left to withdraw and
+     * closes the create without a write.
+     */
+    public function testAnOpenCreateOfADeletedEntryIsClosedOnceItsWorklogWasDeletedInJiraByHand(): void
+    {
+        $this->ticketSystem->setType(TicketSystemType::JIRA);
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->connect($this->developer);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync();
+        $this->refuseDeletes = true;
+        self::assertSame(200, $this->deleteThroughTheAction($entryId)->getStatusCode());
+        self::assertTrue($this->hasOpenCreate($entryId));
+        $writes = $this->writes;
+
+        unset($this->jiraWorklogs[9001]);
+        $run = $this->sync();
+
+        self::assertFalse($this->hasOpenCreate($entryId), self::describe($run));
+        self::assertSame($writes, $this->writes);
+        self::assertSame(0, $this->developerEntryCount());
+    }
+
+    /**
+     * Booking to Jira is switched off on the ticket system the create went to. That stops new
+     * bookings, not the withdrawal of TimeTracker's own lost create: deleting the entry removes
+     * the worklog with the author's usable token and goes through.
+     */
+    public function testADeleteWithdrawsTheWorklogOfALostPushWhileBookingIsOff(): void
+    {
+        $this->ticketSystem->setType(TicketSystemType::JIRA);
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->connect($this->developer);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync();
+        $this->setBookTime(false);
+
+        self::assertSame(200, $this->deleteThroughTheAction($entryId)->getStatusCode());
+        self::assertSame(['POST issue/TIM-1/worklog', 'DELETE issue/10001/worklog/9001'], $this->writes);
+        self::assertSame(0, $this->developerEntryCount());
+    }
+
+    /**
+     * Two paired entries: the requested one is linked to a worklog, its partner carries a lost
+     * push whose issue cannot be read. The delete removes both and the linked worklog; the
+     * partner's create stays open for the next sync run (#1110: a delete never waits for Jira).
+     */
+    public function testAPairedDeleteLeavesThePartnersLostPushToTheNextSyncRun(): void
+    {
+        $this->ticketSystem->setType(TicketSystemType::JIRA);
+        $linked = $this->createSyncEntry($this->developer, self::DAY);
+        $this->connect($this->developer);
+        $marked = $this->sentCreate($this->createSyncEntry($this->developer, self::DAY)->setTicket('TIM-2')->setStart('10:00:00')->setEnd('11:00:00'), 'TIM-2');
+        $this->entityManager->flush();
+        $linkedId = (int) $linked->getId();
+        $markedId = (int) $marked->getId();
+        $this->brokenWorklogLists['TIM-2'] = 500;
+        $this->sync();
+        self::assertSame(9001, $this->reloadEntry($linkedId)->getWorklogId());
+        $this->entityManager->clear();
+        $linked = $this->entityManager->find(Entry::class, $linkedId);
+        $marked = $this->entityManager->find(Entry::class, $markedId);
+        self::assertInstanceOf(Entry::class, $linked);
+        self::assertInstanceOf(Entry::class, $marked);
+        $linked->pairWith($marked);
+        $this->entityManager->flush();
+
+        self::assertSame(200, $this->deleteThroughTheAction($linkedId)->getStatusCode());
+
+        self::assertSame(['POST issue/TIM-1/worklog', 'DELETE issue/TIM-1/worklog/9001'], $this->writes);
+        self::assertSame([], $this->jiraWorklogs);
+        self::assertSame(0, $this->developerEntryCount());
+        self::assertTrue($this->hasOpenCreate($markedId));
+    }
+
+    /**
+     * The sync-all project owner whose token sent the lost create has paused the connection,
+     * so the author's token withdraws, and Jira answers 404 for the marked issue: to this
+     * token the issue may only be hidden. The delete goes through; the create and the worklog
+     * stay for the sender to resolve.
+     */
+    public function testA404ForTheMarkedIssueUnderAnotherTokenThanTheSendersKeepsTheCreateOpen(): void
+    {
+        $this->ticketSystem->setType(TicketSystemType::JIRA);
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->connect($this->developer);
+        $this->entityManager->persist(new UserTicketsystem()->setUser($this->admin)->setTicketSystem($this->ticketSystem)->setAccessToken('token')->setTokenSecret('')->setSyncAll(true));
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync(asProjectOwner: true);
+        $this->pauseConnectionOf($this->admin);
+        $this->brokenWorklogLists['TIM-1'] = 404;
+
+        self::assertSame(200, $this->deleteThroughTheAction($entryId)->getStatusCode());
+
+        self::assertSame([9001], array_keys($this->jiraWorklogs));
+        self::assertTrue($this->hasOpenCreate($entryId));
+        self::assertSame(['POST issue/TIM-1/worklog'], $this->writes);
+    }
+
+    /**
+     * A worklog on the create's issue carries the entry's marker but another user wrote it. The
+     * create was sent under the developer's token, so Jira would name the developer: the
+     * worklog is not the create's. Deleting the entry leaves it alone and closes the create.
+     */
+    public function testAMarkedWorklogOfAnotherAuthorIsLeftAloneWhenTheEntryIsDeleted(): void
+    {
+        $this->ticketSystem->setType(TicketSystemType::JIRA);
+        $entry = $this->sentCreate($this->createSyncEntry($this->developer, self::DAY), 'TIM-1', null, (int) $this->developer->getId());
+        $this->connect($this->developer);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->jiraWorklogs[501] = ['issueKey' => 'TIM-1', 'author' => 'mallory', 'worklog' => $this->worklogJson(501, '#' . $entryId . ': Development: work', self::DAY . 'T09:00:00.000+0000', 3600, 'mallory')];
+
+        self::assertSame(200, $this->deleteThroughTheAction($entryId)->getStatusCode());
+
+        self::assertSame([], $this->writes);
+        self::assertSame([501], array_keys($this->jiraWorklogs));
+        self::assertFalse($this->hasOpenCreate($entryId));
+    }
+
+    /**
+     * Without any usable Jira connection, of the sender or of the author, nothing can be
+     * withdrawn: the delete goes through and the create stays open until a connection is.
+     */
+    public function testWithoutAnyUsableConnectionTheCreateOfADeletedEntryStaysOpen(): void
+    {
+        $this->ticketSystem->setType(TicketSystemType::JIRA);
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->connect($this->developer);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync();
+        $this->pauseConnectionOf($this->developer);
+
+        self::assertSame(200, $this->deleteThroughTheAction($entryId)->getStatusCode());
+
+        self::assertSame(['POST issue/TIM-1/worklog'], $this->writes);
+        self::assertSame(0, $this->developerEntryCount());
+        self::assertSame([9001], array_keys($this->jiraWorklogs));
+        self::assertTrue($this->hasOpenCreate($entryId));
+    }
+
+    /**
+     * The project owner has a linked entry whose worklog was deleted in Jira, and their sync-all
+     * run booked a worklog for the developer's entry whose answer was lost, with the same start
+     * and duration. The owner's own run must not take that worklog for a move of their entry:
+     * it is held back for the developer's entry.
+     */
+    public function testAProjectOwnersRunDoesNotRelinkTheirEntryToAWorklogHeldForAnotherEntry(): void
+    {
+        $this->entityManager->persist(new UserTicketsystem()->setUser($this->admin)->setTicketSystem($this->ticketSystem)->setAccessToken('token')->setTokenSecret('')->setSyncAll(true)->setRemoteAccountId('acc-unittest'));
+        $ownersEntry = $this->createSyncEntry($this->admin, self::DAY);
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->flush();
+        $ownersEntryId = (int) $ownersEntry->getId();
+        $entryId = (int) $entry->getId();
+        $this->syncOwnRunOfTheProjectOwner();
+        self::assertSame(9001, $this->reloadEntry($ownersEntryId)->getWorklogId());
+        $this->loseNextCreateAnswer = true;
+        $this->sync(asProjectOwner: true);
+        self::assertSame([9001, 9002], array_keys($this->jiraWorklogs));
+        unset($this->jiraWorklogs[9001]);
+
+        $run = $this->syncOwnRunOfTheProjectOwner();
+
+        self::assertNotSame(9002, $this->entityManager->find(Entry::class, $ownersEntryId)?->getWorklogId(), self::describe($run));
+        // The run's pass over open creates then gives the worklog to the developer's entry,
+        // under the owner's token that sent it.
+        self::assertSame(9002, $this->reloadEntry($entryId)->getWorklogId(), self::describe($run));
+        self::assertFalse($this->hasOpenCreate($entryId));
+        self::assertSame(1, $run->getCounters()['lost_push_held'] ?? 0, self::describe($run));
+    }
+
+    /**
+     * Booking is switched off after a lost push: the entry no longer books on the ticket system,
+     * so the run deletes the worklog its lost create booked, and the entry is booked anew once
+     * booking is on again (#1110: one rule for an entry that does not book there).
+     */
+    public function testALostPushWorklogIsWithdrawnWhileBookingIsOff(): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync();
+        $this->setBookTime(false);
+
+        $run = $this->sync();
+
+        self::assertSame(['POST issue/TIM-1/worklog', 'DELETE issue/10001/worklog/9001'], $this->writes, self::describe($run));
+        self::assertFalse($this->hasOpenCreate($entryId));
+        self::assertSame([], $this->jiraWorklogs);
+        self::assertSame(1, $this->developerEntryCount(), self::describe($run));
+    }
+
+    /**
+     * The worklog the lost push left was changed in Jira, so the takeover rules refuse to
+     * delete it when the entry leaves the push path. It stays, and so does the mark: the
+     * import keeps holding the worklog back, and the next save of the entry tries again. A
+     * delete of the entry goes through and leaves the create open.
+     */
+    #[DataProvider('leavingThePushPathProvider')]
+    public function testAnEntryLeavingThePushPathKeepsItsMarkWhileTheDeleteIsRefused(string $change): void
+    {
+        $this->ticketSystem->setType(TicketSystemType::JIRA);
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->connect($this->developer);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync();
+        $edited = $this->jiraWorklogs[9001]['worklog'];
+        $edited['updated'] = '2030-05-15T08:00:00.000+0000';
+        $this->jiraWorklogs[9001]['worklog'] = $edited;
+
+        $entry = $this->reloadEntry($entryId);
+        $previous = clone $entry;
+        $dispatcher = self::getContainer()->get(EventDispatcherInterface::class);
+        self::assertInstanceOf(EventDispatcherInterface::class, $dispatcher);
+        if ('deleted' === $change) {
+            self::assertSame(200, $this->deleteThroughTheAction($entryId)->getStatusCode());
+        } else {
+            match ($change) {
+                'agent walltime' => $entry->setSource(EntrySource::AGENT),
+                'ticket cleared' => $entry->setTicket(''),
+                default => $entry->setProject($this->projectWithoutJira()),
+            };
+            $this->entityManager->flush();
+            $dispatcher->dispatch(new EntryEvent($entry, ['previous' => $previous]), EntryEvent::UPDATED);
+        }
+
+        self::assertSame(['POST issue/TIM-1/worklog'], $this->writes);
+        self::assertSame([9001], array_keys($this->jiraWorklogs));
+        self::assertTrue($this->hasOpenCreate($entryId));
+    }
+
+    /**
+     * After a lost push on TIM-1 the user moves the entry to TIM-2. The next run deletes the
+     * worklog the lost push left on TIM-1, books the entry on TIM-2, and the old worklog does
+     * not come back as an imported entry.
+     */
+    public function testAfterATicketChangeTheWorklogOfALostPushIsDeletedOnTheOldTicket(): void
+    {
+        $activity = $this->entityManager->find(Activity::class, 1);
+        self::assertInstanceOf(Activity::class, $activity);
+        $this->ticketSystem->setSyncDefaultActivity($activity);
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->persist(new UserTicketsystem()->setUser($this->developer)->setTicketSystem($this->ticketSystem)->setAccessToken('token')->setTokenSecret('')->setRemoteAccountId('acc-developer'));
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync();
+        $this->reloadEntry($entryId)->setTicket('TIM-2');
+        $this->entityManager->flush();
+
+        $run = $this->sync();
+
+        self::assertSame(['POST issue/TIM-1/worklog', 'DELETE issue/10001/worklog/9001', 'POST issue/TIM-2/worklog'], $this->writes, self::describe($run));
+        self::assertSame([9002], array_keys($this->jiraWorklogs));
+        self::assertSame('TIM-2', $this->jiraWorklogs[9002]['issueKey']);
+        $reloaded = $this->reloadEntry($entryId);
+        self::assertSame(9002, $reloaded->getWorklogId());
+        self::assertFalse($this->hasOpenCreate((int) $reloaded->getId()));
+        self::assertSame(1, $this->developerEntryCount(), self::describe($run));
+        self::assertSame(SyncRunStatus::COMPLETED, $run->getStatus(), self::describe($run));
+    }
+
+    /**
+     * After a lost push on TIM-1 the issue is deleted in Jira, which deletes its worklogs, and
+     * the user moves the entry to TIM-2. Jira answers 404 for TIM-1: no worklog is left there
+     * to take over or delete, so the entry is booked on TIM-2 instead of failing every run.
+     */
+    public function testAMovedEntryWhoseOldIssueIsGoneIsBookedOnItsNewTicket(): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync();
+        unset($this->jiraWorklogs[9001]);
+        $this->brokenWorklogLists['TIM-1'] = 404;
+        $this->reloadEntry($entryId)->setTicket('TIM-2');
+        $this->entityManager->flush();
+
+        $run = $this->sync();
+
+        self::assertSame(['POST issue/TIM-1/worklog', 'POST issue/TIM-2/worklog'], $this->writes, self::describe($run));
+        $reloaded = $this->reloadEntry($entryId);
+        self::assertSame(9002, $reloaded->getWorklogId());
+        self::assertFalse($this->hasOpenCreate((int) $reloaded->getId()));
+        self::assertSame(SyncRunStatus::COMPLETED, $run->getStatus(), self::describe($run));
+    }
+
+    /**
+     * Two worklogs on the ticket both carry the entry's marker (an earlier duplicate). Neither
+     * is a guess TimeTracker may take, and a third would add to the duplicates: nothing is
+     * written, and the run names the worklogs.
+     */
+    public function testTwoWorklogsCarryingTheEntrysMarkerAreReportedAndNothingIsBooked(): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync();
+        $this->copyWorklog(9001, 9002);
+
+        $run = $this->sync();
+
+        self::assertCount(2, $this->jiraWorklogs);
+        self::assertSame(['POST issue/TIM-1/worklog'], $this->writes);
+        self::assertNull($this->reloadEntry($entryId)->getWorklogId());
+        self::assertSame(1, $this->developerEntryCount());
+        self::assertSame(SyncRunStatus::COMPLETED_WITH_ERRORS, $run->getStatus(), self::describe($run));
+        $errors = array_values(array_filter($run->getItems()->toArray(), static fn (SyncRunItem $item): bool => SyncItemKind::ERROR === $item->getKind()));
+        self::assertCount(1, $errors, self::describe($run));
+        self::assertStringContainsString(WorklogCreateAttemptReason::SEVERAL->message(), $errors[0]->getReason());
+    }
+
+    /**
+     * Someone edited the worklog in Jira after the lost push, so Jira's updated stamp is later
+     * than its created stamp. Taking it over would overwrite the edit, booking another would
+     * duplicate it: the entry is an error item naming the worklog, and nothing is written.
+     */
+    public function testAWorklogEditedInJiraAfterTheLostPushIsReportedAndNothingIsWritten(): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync();
+        $edited = $this->jiraWorklogs[9001]['worklog'];
+        $edited['comment'] = '#' . $entryId . ': edited in Jira';
+        $edited['updated'] = '2030-05-15T08:00:00.000+0000';
+        $this->jiraWorklogs[9001]['worklog'] = $edited;
+
+        $run = $this->sync();
+
+        self::assertSame(['POST issue/TIM-1/worklog'], $this->writes);
+        self::assertSame('#' . $entryId . ': edited in Jira', $this->jiraWorklogs[9001]['worklog']['comment']);
+        self::assertNull($this->reloadEntry($entryId)->getWorklogId());
+        self::assertSame(SyncRunStatus::COMPLETED_WITH_ERRORS, $run->getStatus(), self::describe($run));
+        $errors = array_values(array_filter($run->getItems()->toArray(), static fn (SyncRunItem $item): bool => SyncItemKind::ERROR === $item->getKind()));
+        self::assertCount(1, $errors, self::describe($run));
+        self::assertStringContainsString(WorklogCreateAttemptReason::EDITED->message(), $errors[0]->getReason());
+    }
+
+    /**
+     * A worklog booked by hand at the entry's start and duration, but without the entry's
+     * marker in its comment, is not the entry's: the entry gets its own worklog.
+     */
+    public function testAWorklogBookedByHandWithTheSameStartAndDurationIsNotTakenForTheEntrys(): void
+    {
+        $entry = $this->sentCreate($this->createSyncEntry($this->developer, self::DAY), 'TIM-1');
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->jiraWorklogs[501] = ['issueKey' => 'TIM-1', 'author' => 'developer', 'worklog' => $this->worklogJson(501, 'meeting', self::DAY . 'T09:00:00.000+0000', 3600)];
+
+        $this->sync();
+
+        self::assertSame(9001, $this->reloadEntry($entryId)->getWorklogId());
+        self::assertSame(['POST issue/TIM-1/worklog'], $this->writes);
+    }
+
+    /**
+     * The user changed the entry after the lost push: another start, duration and description.
+     * The worklog is still the entry's, by its marker, and taking it over writes the entry's
+     * current values to it instead of failing every later save.
+     */
+    public function testAChangeToTheEntryAfterALostPushIsWrittenToTheWorklogItTakesOver(): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync();
+        $changed = $this->reloadEntry($entryId);
+        $changed->setStart('09:30')->setEnd('10:00')->setDuration(30)->setDescription('changed after the lost push');
+        $this->entityManager->flush();
+
+        $run = $this->sync();
+
+        self::assertSame(['POST issue/TIM-1/worklog', 'PUT issue/TIM-1/worklog/9001'], $this->writes, self::describe($run));
+        self::assertCount(1, $this->jiraWorklogs);
+        self::assertSame(1800, $this->jiraWorklogs[9001]['worklog']['timeSpentSeconds']);
+        self::assertSame(self::DAY . 'T09:30:00.000+0000', $this->jiraWorklogs[9001]['worklog']['started']);
+        $comment = $this->jiraWorklogs[9001]['worklog']['comment'];
+        self::assertIsString($comment);
+        self::assertStringEndsWith('changed after the lost push', $comment);
+        self::assertSame(9001, $this->reloadEntry($entryId)->getWorklogId());
+        self::assertSame(SyncRunStatus::COMPLETED, $run->getStatus(), self::describe($run));
+    }
+
+    /**
+     * Saving an entry pushes it in the same request, and a failed push there is logged, not
+     * flushed. The mark of a sent create must reach the database all the same, or the next
+     * save books the worklog a second time.
+     */
+    public function testTheMarkOfASentCreateIsStoredEvenWhenNothingIsFlushedAfterTheLostAnswer(): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        [$developer, $ticketSystem] = $this->freshRunArguments();
+        $fresh = $this->entityManager->find(Entry::class, $entryId);
+        self::assertInstanceOf(Entry::class, $fresh);
+
+        try {
+            $this->jiraClient($developer, $ticketSystem)->updateEntryJiraWorkLog($fresh);
+            self::fail('Expected the lost answer to fail the push');
+        } catch (JiraApiException) {
+        }
+
+        self::assertTrue($this->hasOpenCreate($entryId));
+        self::assertSame(['POST issue/TIM-1/worklog'], $this->writes);
+    }
+
+    /**
+     * A new entry, never sent before, is booked with one create; the ticket's worklogs are not
+     * read, however many it holds.
+     */
+    public function testANewEntryIsBookedWithoutReadingTheTicketsWorklogs(): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        [$developer, $ticketSystem] = $this->freshRunArguments();
+        $fresh = $this->entityManager->find(Entry::class, $entryId);
+        self::assertInstanceOf(Entry::class, $fresh);
+
+        $this->jiraClient($developer, $ticketSystem)->updateEntryJiraWorkLog($fresh);
+        $this->entityManager->flush();
+
+        self::assertSame(0, $this->worklogListReads);
+        self::assertSame(['POST issue/TIM-1/worklog'], $this->writes);
+        $linked = $this->reloadEntry($entryId);
+        self::assertSame(9001, $linked->getWorklogId());
+        // The create is answered: a link stored by a caller that does not delete its row is
+        // recognised by the next decision instead of being looked for anew.
+        self::assertEquals(9001, $this->entityManager->getConnection()->fetchOne('SELECT answered_worklog_id FROM worklog_create_attempts WHERE entry_ref = ?', [$entryId]));
+    }
+
+    /**
+     * On Jira Cloud a worklog names its author by account id only, and connecting Jira stores
+     * no account id. The author's own run stores the account id its worklog search read, even
+     * though its create then loses its answer; so the project owner's run that retries the
+     * lost push recognises the author's worklog.
+     */
+    public function testOnJiraCloudAProjectOwnersRunLinksTheWorklogTheAuthorsLostPushBooked(): void
+    {
+        $this->cloud = true;
+        $this->ticketSystem->setDeploymentType(DeploymentType::CLOUD);
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->persist(new UserTicketsystem()->setUser($this->developer)->setTicketSystem($this->ticketSystem)->setAccessToken('token')->setTokenSecret(''));
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync();
+
+        $run = $this->sync(asProjectOwner: true);
+
+        $authorRow = $this->entityManager->getRepository(UserTicketsystem::class)->findOneBy(['user' => $this->developer->getId(), 'ticketSystem' => $this->ticketSystem->getId()]);
+        self::assertInstanceOf(UserTicketsystem::class, $authorRow);
+        self::assertSame('acc-developer', $authorRow->getRemoteAccountId());
+        self::assertSame(['POST issue/TIM-1/worklog', 'PUT issue/TIM-1/worklog/9001'], $this->writes, self::describe($run));
+        self::assertSame(9001, $this->reloadEntry($entryId)->getWorklogId());
+    }
+
+    /**
+     * The push after an authorization (JiraOAuthCallbackAction) decides the user's lost
+     * creates first, then pushes: the entry takes its worklog over instead of being refused
+     * until the next save or sync run.
+     */
+    public function testThePushAfterAnAuthorizationTakesOverTheWorklogWhoseAnswerWasLost(): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync();
+        [$developer, $ticketSystem] = $this->freshRunArguments();
+        $reconciler = self::getContainer()->get(WorklogCreateReconciler::class);
+        self::assertInstanceOf(WorklogCreateReconciler::class, $reconciler);
+
+        $leftOpen = $reconciler->settleOfAuthor($developer, $ticketSystem, 10);
+        $this->jiraClient($developer, $ticketSystem)->updateEntriesJiraWorkLogsLimited(10, 1);
+
+        self::assertSame([], $leftOpen);
+        self::assertSame(['POST issue/TIM-1/worklog', 'PUT issue/TIM-1/worklog/9001'], $this->writes);
+        self::assertSame(9001, $this->reloadEntry($entryId)->getWorklogId());
+        self::assertFalse($this->hasOpenCreate($entryId));
+    }
+
+    /**
+     * Jira stamps created and updated in milliseconds and gives a new worklog the same value
+     * for both (measured on Jira Server 9.12). A difference within the second still counts as
+     * unedited, in case another Jira stamps them a moment apart; no person edits that fast.
+     */
+    public function testAWorklogUpdatedWithinTheSecondOfItsCreationIsTakenOver(): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync();
+        $stored = $this->jiraWorklogs[9001];
+        $stored['worklog']['created'] = '2030-05-14T10:05:00.120+0000';
+        $stored['worklog']['updated'] = '2030-05-14T11:05:00.950+0100';
+        $this->jiraWorklogs[9001] = $stored;
+
+        $run = $this->sync();
+
+        self::assertSame(['POST issue/TIM-1/worklog', 'PUT issue/TIM-1/worklog/9001'], $this->writes, self::describe($run));
+        self::assertSame(9001, $this->reloadEntry($entryId)->getWorklogId());
+    }
+
+    /**
+     * On Jira Server a worklog names its author by Jira user name, and the import stores that
+     * name as the user's remote id where it differs from the TimeTracker username. A check
+     * under the author's token, the sender's (a project owner's) being paused, still
+     * recognises the sender's worklog by it.
+     */
+    public function testAServerWorklogOfTheSenderIsRecognisedByTheJiraUserNameStoredForThem(): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync(asProjectOwner: true);
+        $this->jiraWorklogs[9001]['worklog']['author'] = ['name' => 'sebastian.mendel'];
+        $this->entityManager->clear();
+        $senderRow = $this->entityManager->getRepository(UserTicketsystem::class)->findOneBy(['user' => $this->admin->getId(), 'ticketSystem' => $this->ticketSystem->getId()]);
+        self::assertInstanceOf(UserTicketsystem::class, $senderRow);
+        $senderRow->setRemoteAccountId('sebastian.mendel')->setAvoidConnection(true);
+        $this->entityManager->flush();
+
+        // The sender's connection is paused: the author's token checks the worklog.
+        $run = $this->sync();
+
+        self::assertSame(['POST issue/TIM-1/worklog', 'PUT issue/TIM-1/worklog/9001'], $this->writes, self::describe($run));
+        self::assertSame(9001, $this->reloadEntry($entryId)->getWorklogId());
+    }
+
+    /**
+     * #1110 F2: another request linked the entry to a worklog after this request loaded it (a
+     * grid save, say). A create from the stale state would book a second worklog: it is
+     * refused before anything is sent.
+     */
+    public function testACreateIsRefusedWhenTheEntryWasLinkedAfterTheRequestLoadedIt(): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->entityManager->getConnection()->executeStatement('UPDATE entries SET worklog_id = 8000 WHERE id = ?', [$entryId]);
+
+        try {
+            $this->attempts()->open($entry, (int) $this->ticketSystem->getId(), 'TIM-1', null, $this->developer->getId(), null);
+            self::fail('Expected the create to be refused');
+        } catch (JiraApiException $jiraApiException) {
+            self::assertSame(409, $jiraApiException->getCode());
+            self::assertStringContainsString('linked to worklog 8000 meanwhile', $jiraApiException->getMessage());
+        }
+
+        self::assertFalse($this->hasOpenCreate($entryId));
+        [$id] = $this->attempts()->open($entry, (int) $this->ticketSystem->getId(), 'TIM-1', null, $this->developer->getId(), 8000);
+        self::assertGreaterThan(0, $id);
+    }
+
+    /**
+     * The entry was linked to another worklog since its lost create (a later save booked it
+     * anew): the worklog the lost create booked is a duplicate and is deleted; the link stays.
+     */
+    public function testAnEntryLinkedToAnotherWorklogSinceItsLostCreateHasTheMarkedWorklogDeleted(): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync();
+        $this->copyWorklog(9001, 9002);
+        $this->jiraWorklogs[9002]['worklog']['comment'] = 'booked by the grid';
+        $this->entityManager->getConnection()->executeStatement('UPDATE entries SET worklog_id = 9002, synced_to_ticketsystem = 1 WHERE id = ?', [$entryId]);
+
+        $run = $this->sync();
+
+        self::assertSame(['POST issue/TIM-1/worklog', 'DELETE issue/10001/worklog/9001'], $this->writes, self::describe($run));
+        self::assertSame([9002], array_keys($this->jiraWorklogs));
+        self::assertSame(9002, $this->reloadEntry($entryId)->getWorklogId());
+        self::assertFalse($this->hasOpenCreate($entryId));
+    }
+
+    /**
+     * #1110 F3: every step of a create checks its lease token. A step whose lease another
+     * process took over writes nothing; the holder renews its lease, also when the renewal
+     * changes no column (MariaDB counts changed rows only).
+     */
+    public function testAStepWhoseLeaseWasTakenOverWritesNothing(): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $attempts = $this->attempts();
+        [$id, $token] = $attempts->open($entry, (int) $this->ticketSystem->getId(), 'TIM-1', null, $this->developer->getId(), null);
+
+        self::assertNull($attempts->claim($id), 'a lease that holds cannot be claimed');
+        $attempts->answered($id, 'not-the-lease', 9001);
+        $attempts->answerLost($id, 'not-the-lease');
+        $row = $this->entityManager->getConnection()->fetchAssociative('SELECT state, answered_worklog_id FROM worklog_create_attempts WHERE id = ?', [$id]);
+        self::assertSame(['state' => 'pending', 'answered_worklog_id' => null], $row);
+        self::assertFalse($attempts->renew($id, 'not-the-lease'));
+        self::assertTrue($attempts->renew($id, $token));
+        self::assertTrue($attempts->renew($id, $token), 'a renewal within the same second changes no column');
+        $open = $attempts->openFor($entryId);
+        self::assertCount(1, $open);
+        self::assertFalse($attempts->linkAndResolve($open[0], 'not-the-lease', 9001));
+        self::assertNull($this->reloadEntry($entryId)->getWorklogId());
+        self::assertTrue($this->hasOpenCreate($entryId));
+    }
+
+    /**
+     * #1110 F4: the import looks the hold-back up per worklog, after reading Jira. A create
+     * opened while the import runs (after its worklog list was read) still holds its worklog
+     * back.
+     */
+    public function testACreateOpenedWhileAnImportRunsHoldsItsWorklogBack(): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY)->setEnd('09:30')->setDuration(30);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->jiraWorklogs[501] = ['issueKey' => 'TIM-1', 'author' => 'developer', 'worklog' => $this->worklogJson(501, '#' . $entryId . ': Development: work', self::DAY . 'T09:00:00.000+0000', 1800)];
+        $this->onWorklogListRead = function () use ($entryId): void {
+            $this->entityManager->getConnection()->insert('worklog_create_attempts', [
+                'entry_ref' => $entryId, 'ticket_system_id' => (int) $this->ticketSystem->getId(), 'issue_key' => 'TIM-1',
+                'sent_by_user_id' => $this->developer->getId(), 'author_user_id' => $this->developer->getId(), 'state' => 'pending',
+            ]);
+        };
+        $service = self::getContainer()->get(ImportWorklogsService::class);
+        self::assertInstanceOf(ImportWorklogsService::class, $service);
+        [$developer, $ticketSystem] = $this->freshRunArguments();
+
+        $run = $service->import($developer, $ticketSystem, new DateTimeImmutable(self::DAY), new DateTimeImmutable(self::DAY), 1, ['developer']);
+
+        self::assertSame(1, $this->developerEntryCount(), self::describe($run));
+        self::assertSame(1, $run->getCounters()['lost_push_held'] ?? 0, self::describe($run));
+    }
+
+    /**
+     * #1110 F5: the entry's link names a worklog deleted in Jira by hand. Resolving a sync
+     * conflict by force (ConflictResolutionService) clears it in memory and books a new
+     * worklog, whose answer is lost. The create remembers the link the row held, so the next
+     * forced push links the new worklog over it.
+     */
+    public function testAStaleLinkClearedInMemoryStillLetsTheNextRunLinkTheLostCreatesWorklog(): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY)->setWorklogId(8000)->setSyncedToTicketsystem(true);
+        $this->connect($this->developer);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+
+        try {
+            $this->forcePush($entryId);
+            self::fail('Expected the lost answer to fail the push');
+        } catch (JiraApiException) {
+        }
+
+        self::assertSame(8000, $this->reloadEntry($entryId)->getWorklogId());
+        self::assertSame(['POST issue/TIM-1/worklog'], $this->writes);
+
+        $this->forcePush($entryId);
+
+        self::assertSame(['POST issue/TIM-1/worklog', 'PUT issue/TIM-1/worklog/9001'], $this->writes);
+        self::assertSame(9001, $this->reloadEntry($entryId)->getWorklogId());
+        self::assertCount(1, $this->jiraWorklogs);
+        self::assertFalse($this->hasOpenCreate($entryId));
+    }
+
+    /**
+     * #1110 F6: a save reads one page of the issue's worklogs at most and leaves a longer list
+     * to the sync run, which reads it whole.
+     */
+    public function testASaveLeavesAnIssueWithMoreThanOnePageOfWorklogsToTheSync(): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync();
+        $this->extraWorklogTotal = 1500;
+        $reads = $this->worklogListReads;
+
+        $this->saveUnchanged($entryId);
+
+        self::assertSame($reads + 1, $this->worklogListReads);
+        self::assertSame(['POST issue/TIM-1/worklog'], $this->writes);
+        self::assertSame(WorklogCreateAttemptReason::LEFT_TO_SYNC->value, $this->entityManager->getConnection()->fetchOne('SELECT reason FROM worklog_create_attempts WHERE entry_ref = ?', [$entryId]));
+
+        $run = $this->sync();
+
+        self::assertSame(['POST issue/TIM-1/worklog', 'PUT issue/TIM-1/worklog/9001'], $this->writes, self::describe($run));
+        self::assertSame(9001, $this->reloadEntry($entryId)->getWorklogId());
+    }
+
+    /**
+     * A save does not ask Jira again about an unresolved create while nothing the decision
+     * depends on changed; a changed entry is decided again.
+     */
+    public function testASaveDoesNotRetryAnUnresolvedCreateWhoseInputsDidNotChange(): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync();
+        $this->copyWorklog(9001, 9002);
+        $this->sync();
+        $reads = $this->worklogListReads;
+
+        $this->saveUnchanged($entryId);
+
+        self::assertSame($reads, $this->worklogListReads);
+
+        $this->reloadEntry($entryId)->setTicket('TIM-2');
+        $this->entityManager->flush();
+        $this->saveUnchanged($entryId);
+
+        self::assertSame($reads + 1, $this->worklogListReads);
+    }
+
+    /**
+     * #1110 F7: the sync run decides the open creates least recently tried first (never tried
+     * before all), so creates that stay unresolved do not starve newer ones.
+     */
+    public function testOpenCreatesAreDecidedLeastRecentlyTriedFirst(): void
+    {
+        $entries = [];
+        foreach (['10:00', '11:00', '12:00'] as $start) {
+            $entries[] = $this->createSyncEntry($this->developer, self::DAY)->setStart($start)->setEnd($start);
+        }
+
+        $this->entityManager->flush();
+        foreach ($entries as $entry) {
+            $this->sentCreate($entry, 'TIM-1');
+        }
+
+        $connection = $this->entityManager->getConnection();
+        $connection->executeStatement('UPDATE worklog_create_attempts SET last_tried_at = ? WHERE entry_ref = ?', ['2030-05-14 12:00:00', $entries[0]->getId()]);
+        $connection->executeStatement('UPDATE worklog_create_attempts SET last_tried_at = ? WHERE entry_ref = ?', ['2030-05-14 08:00:00', $entries[1]->getId()]);
+
+        $order = array_map(static fn (OpenWorklogCreate $attempt): int => $attempt->entryRef, $this->attempts()->oldestTried((int) $this->ticketSystem->getId(), 2));
+
+        self::assertSame([(int) $entries[2]->getId(), (int) $entries[1]->getId()], $order);
+    }
+
+    /**
+     * #1110 F8: on Jira Cloud no account id is stored for the sender yet (the answer that would
+     * have named it was lost). The sender's own token asks Jira who it is before the create is
+     * left unattributable, and the worklog is taken over.
+     */
+    public function testOnJiraCloudTheSendersTokenAsksJiraWhoItIsBeforeTheCreateIsLeftUnattributable(): void
+    {
+        $this->cloud = true;
+        $this->ticketSystem->setDeploymentType(DeploymentType::CLOUD);
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync();
+
+        $run = $this->sync();
+
+        self::assertSame(['POST issue/TIM-1/worklog', 'PUT issue/TIM-1/worklog/9001'], $this->writes, self::describe($run));
+        self::assertSame(9001, $this->reloadEntry($entryId)->getWorklogId());
+        $row = $this->entityManager->getRepository(UserTicketsystem::class)->findOneBy(['user' => $this->developer->getId(), 'ticketSystem' => $this->ticketSystem->getId()]);
+        self::assertInstanceOf(UserTicketsystem::class, $row);
+        self::assertSame('acc-developer', $row->getRemoteAccountId());
+    }
+
+    /**
+     * The lost create went to another ticket system than the one the entry books on now: it is
+     * decided through that ticket system's API, its worklog deleted there, and the entry is
+     * booked here.
+     */
+    public function testALostCreateOnAnotherTicketSystemIsDecidedThroughThatSystem(): void
+    {
+        $other = new TicketSystem()->setName('old jira')->setUrl('https://old.example.com')->setType(TicketSystemType::JIRA)->setBookTime(true)
+            ->setTicketUrl('https://old.example.com/browse/{ticket}')->setLogin('old')->setPassword('old');
+        $this->entityManager->persist($other);
+        $this->entityManager->persist(new UserTicketsystem()->setUser($this->developer)->setTicketSystem($other)->setAccessToken('token')->setTokenSecret(''));
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->jiraWorklogs[501] = ['issueKey' => 'TIM-1', 'author' => 'developer', 'worklog' => $this->worklogJson(501, '#' . $entryId . ': Development: work', self::DAY . 'T09:00:00.000+0000', 3600)];
+        $this->entityManager->getConnection()->insert('worklog_create_attempts', [
+            'entry_ref' => $entryId, 'ticket_system_id' => (int) $other->getId(), 'issue_key' => 'TIM-1',
+            'sent_by_user_id' => $this->developer->getId(), 'author_user_id' => $this->developer->getId(), 'state' => 'pending',
+        ]);
+
+        $run = $this->sync();
+
+        self::assertContains((int) $other->getId(), $this->apisCreatedFor, self::describe($run));
+        self::assertSame(['DELETE issue/TIM-1/worklog/501', 'POST issue/TIM-1/worklog'], $this->writes, self::describe($run));
+        self::assertNotNull($this->reloadEntry($entryId)->getWorklogId());
+        self::assertFalse($this->hasOpenCreate($entryId));
+    }
+
+    /**
+     * The project mirrors into an internal Jira (#1118): its entries book there, not on the
+     * project's own Jira. A lost create on the own Jira is withdrawn there.
+     */
+    public function testALostCreateOnTheOwnJiraIsWithdrawnWhenTheEntryBooksOnTheInternalJira(): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync();
+        $internal = new TicketSystem()->setName('internal mirror')->setUrl('https://internal.example.com')->setType(TicketSystemType::JIRA)->setBookTime(true)
+            ->setTicketUrl('https://internal.example.com/browse/{ticket}')->setLogin('internal')->setPassword('internal');
+        $this->entityManager->persist($internal);
+        $this->entityManager->flush();
+        $project = $this->entityManager->find(Project::class, $this->project->getId());
+        self::assertInstanceOf(Project::class, $project);
+        $project->setInternalJiraProjectKey('INT')->setInternalJiraTicketSystem((string) $internal->getId());
+        $this->entityManager->flush();
+        $reconciler = self::getContainer()->get(WorklogCreateReconciler::class);
+        self::assertInstanceOf(WorklogCreateReconciler::class, $reconciler);
+
+        $leftOpen = $reconciler->settle($entryId, $this->reloadEntry($entryId));
+
+        self::assertSame([], $leftOpen);
+        self::assertSame(['POST issue/TIM-1/worklog', 'DELETE issue/10001/worklog/9001'], $this->writes);
+        self::assertFalse($this->hasOpenCreate($entryId));
+    }
+
+    /** The open creates of a ticket system go with it: nothing is left to decide there. */
+    public function testTheOpenCreatesOfADeletedTicketSystemGoWithIt(): void
+    {
+        $other = new TicketSystem()->setName('old jira')->setUrl('https://old.example.com')->setType(TicketSystemType::JIRA)->setBookTime(true)
+            ->setTicketUrl('https://old.example.com/browse/{ticket}')->setLogin('old')->setPassword('old');
+        $this->entityManager->persist($other);
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->entityManager->getConnection()->insert('worklog_create_attempts', [
+            'entry_ref' => $entryId, 'ticket_system_id' => (int) $other->getId(), 'issue_key' => 'TIM-1',
+            'sent_by_user_id' => $this->developer->getId(), 'author_user_id' => $this->developer->getId(), 'state' => 'pending',
+        ]);
+
+        $this->entityManager->remove($other);
+        $this->entityManager->flush();
+
+        self::assertFalse($this->hasOpenCreate($entryId));
+        self::assertSame([], $this->writes);
+    }
+
+    /**
+     * On Jira Cloud a worklog names its author by account id only. The sender (a project owner
+     * in a sync-all run) has none stored, and their connection is paused: the author's token
+     * cannot tell whether the sender wrote the marked worklog, so the create stays open and
+     * nothing is written or booked.
+     */
+    public function testOnJiraCloudAWorklogTheAuthorsTokenCannotAttributeKeepsTheCreateOpen(): void
+    {
+        $this->cloud = true;
+        $this->ticketSystem->setDeploymentType(DeploymentType::CLOUD);
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync(asProjectOwner: true);
+        $this->entityManager->clear();
+        $senderRow = $this->entityManager->getRepository(UserTicketsystem::class)->findOneBy(['user' => $this->admin->getId(), 'ticketSystem' => $this->ticketSystem->getId()]);
+        self::assertInstanceOf(UserTicketsystem::class, $senderRow);
+        $senderRow->setRemoteAccountId(null)->setAvoidConnection(true);
+        $this->entityManager->flush();
+
+        $run = $this->sync();
+
+        self::assertSame(['POST issue/TIM-1/worklog'], $this->writes, self::describe($run));
+        self::assertNull($this->reloadEntry($entryId)->getWorklogId());
+        self::assertSame(WorklogCreateAttemptReason::UNATTRIBUTABLE->value, $this->entityManager->getConnection()->fetchOne('SELECT reason FROM worklog_create_attempts WHERE entry_ref = ?', [$entryId]));
+    }
+
+    /** Pushes the entry as resolving a sync conflict by force does. */
+    private function forcePush(int $entryId): void
+    {
+        $service = self::getContainer()->get(WorklogWriteService::class);
+        self::assertInstanceOf(WorklogWriteService::class, $service);
+        [$developer, $ticketSystem] = $this->freshRunArguments();
+        $entry = $this->entityManager->find(Entry::class, $entryId);
+        self::assertInstanceOf(Entry::class, $entry);
+        $service->forcePush($this->jiraClient($developer, $ticketSystem), $entry, $ticketSystem);
+        $this->entityManager->flush();
+    }
+
+    private function attempts(): WorklogCreateAttempts
+    {
+        $attempts = self::getContainer()->get(WorklogCreateAttempts::class);
+        self::assertInstanceOf(WorklogCreateAttempts::class, $attempts);
+
+        return $attempts;
+    }
+
+    /** Saves the entry as the grid does, with a new description if given: the save request's events run. */
+    private function saveUnchanged(int $entryId, ?string $description = null): void
+    {
+        $entry = $this->reloadEntry($entryId);
+        $previous = clone $entry;
+        if (null !== $description) {
+            $entry->setDescription($description);
+            $this->entityManager->flush();
+        }
+
+        $dispatcher = self::getContainer()->get(EventDispatcherInterface::class);
+        self::assertInstanceOf(EventDispatcherInterface::class, $dispatcher);
+        $dispatcher->dispatch(new EntryEvent($entry, ['previous' => $previous]), EntryEvent::UPDATED);
+        $this->entityManager->flush();
+    }
+
+    /**
+     * The real client, its HTTP replaced by the fake Jira.
+     */
+    private function jiraClient(User $user, TicketSystem $ticketSystem): JiraOAuthApiService
+    {
+        $managerRegistry = self::getContainer()->get('doctrine');
+        $router = self::getContainer()->get('router');
+        $tokenEncryptionService = self::getContainer()->get(TokenEncryptionService::class);
+        self::assertInstanceOf(ManagerRegistry::class, $managerRegistry);
+        self::assertInstanceOf(RouterInterface::class, $router);
+        self::assertInstanceOf(TokenEncryptionService::class, $tokenEncryptionService);
+
+        $this->apisCreatedFor[] = (int) $ticketSystem->getId();
+        $client = self::createStub(Client::class);
+        $tokenOwner = (string) $user->getUsername();
+        $client->method('request')->willReturnCallback(fn (string $method, string $url, array $options = []): ResponseInterface => $this->answer($tokenOwner, $method, $url, $options));
+
+        $worklogCreateAttempts = self::getContainer()->get(WorklogCreateAttempts::class);
+        self::assertInstanceOf(WorklogCreateAttempts::class, $worklogCreateAttempts);
+
+        $api = new class($user, $ticketSystem, $managerRegistry, $router, $tokenEncryptionService, $client) extends JiraOAuthApiService {
+            public function __construct(
+                User $user,
+                TicketSystem $ticketSystem,
+                ManagerRegistry $managerRegistry,
+                RouterInterface $router,
+                TokenEncryptionService $tokenEncryptionService,
+                private readonly Client $fakeJira,
+            ) {
+                parent::__construct($user, $ticketSystem, $managerRegistry, $router, $tokenEncryptionService);
+            }
+
+            protected function getClient(string $tokenMode = 'user', ?string $oAuthToken = null): Client
+            {
+                return $this->fakeJira;
+            }
+        };
+        $api->setWorklogCreateAttempts($worklogCreateAttempts);
+
+        return $api;
+    }
+
+    /**
+     * The fake Jira: the few REST v2 resources a sync run touches, answering $tokenOwner.
+     *
+     * @param array<mixed> $options
+     */
+    private function answer(string $tokenOwner, string $method, string $url, array $options): ResponseInterface
+    {
+        $body = isset($options['body']) && is_string($options['body']) ? json_decode($options['body'], true, 8, JSON_THROW_ON_ERROR) : [];
+        self::assertIsArray($body);
+
+        if ('GET' === $method && 'myself' === $url) {
+            if (0 === $this->brokenMyself) {
+                throw new ConnectException('cURL error 7: Failed to connect', new Request($method, $url));
+            }
+
+            if (200 === $this->brokenMyself) {
+                return new Response(200, ['Content-Type' => 'application/json'], '<html>Service Unavailable</html>');
+            }
+
+            if (null !== $this->brokenMyself) {
+                throw new ServerException('Service Unavailable', new Request($method, $url), new Response($this->brokenMyself));
+            }
+
+            return self::json($this->cloud ? ['accountId' => 'acc-' . $tokenOwner] : ['accountId' => 'acc-' . $tokenOwner, 'name' => $tokenOwner]);
+        }
+
+        if ('POST' === $method && 'search/' === $url) {
+            return self::json(['issues' => array_map(static fn (string $key): array => ['key' => $key], $this->issueKeys()), 'total' => count($this->issueKeys())]);
+        }
+
+        if ('GET' === $method && 1 === preg_match('~^issue/([A-Z]+-\d+|\d+)$~', $url, $match)) {
+            $issueKey = $this->currentIssueKey($match[1]);
+
+            return self::json(['id' => $this->issueIdOf($issueKey), 'key' => $issueKey]);
+        }
+
+        if ('GET' === $method && 1 === preg_match('~^issue/([A-Z]+-\d+|\d+)/worklog\?~', $url, $match)) {
+            ++$this->worklogListReads;
+            if ($this->onWorklogListRead instanceof Closure) {
+                ($this->onWorklogListRead)();
+                $this->onWorklogListRead = null;
+            }
+
+            $issueKey = $this->currentIssueKey($match[1]);
+            $broken = $this->brokenWorklogLists[$issueKey] ?? null;
+            if (200 === $broken) {
+                return self::json(['startAt' => 0, 'maxResults' => 1000, 'total' => 0]);
+            }
+
+            if (null !== $broken) {
+                throw new ServerException('Service Unavailable', new Request($method, $url), new Response($broken));
+            }
+
+            $worklogs = array_values(array_map(
+                static fn (array $stored): array => $stored['worklog'],
+                array_filter($this->jiraWorklogs, static fn (array $stored): bool => $stored['issueKey'] === $issueKey),
+            ));
+
+            // A later page lists nothing more: the fake lists every worklog on the first.
+            if (1 === preg_match('~startAt=([1-9]\d*)~', $url)) {
+                $worklogs = [];
+            }
+
+            return self::json(['startAt' => 0, 'maxResults' => 1000, 'total' => count($worklogs) + $this->extraWorklogTotal, 'worklogs' => $worklogs]);
+        }
+
+        if (1 === preg_match('~^issue/([A-Z]+-\d+|\d+)/worklog/(\d+)$~', $url, $match)) {
+            return $this->worklogItem($tokenOwner, $method, $url, $this->currentIssueKey($match[1]), (int) $match[2], $body);
+        }
+
+        if ('POST' === $method && 1 === preg_match('~^issue/([A-Z]+-\d+)/worklog$~', $url, $match)) {
+            $this->writes[] = $method . ' ' . $url;
+            $worklogId = $this->nextWorklogId++;
+            $this->store($tokenOwner, $this->currentIssueKey($match[1]), $worklogId, $body);
+            if ($this->loseNextCreateAnswer) {
+                $this->loseNextCreateAnswer = false;
+
+                // Booked in Jira; the answer never arrives.
+                throw new ConnectException('cURL error 28: Operation timed out after 30001 milliseconds', new Request($method, $url));
+            }
+
+            return self::json($this->jiraWorklogs[$worklogId]['worklog'], 201);
+        }
+
+        self::fail(sprintf('The fake Jira has no answer for %s %s', $method, $url));
+    }
+
+    /**
+     * @param array<mixed> $body
+     */
+    private function worklogItem(string $tokenOwner, string $method, string $url, string $issueKey, int $worklogId, array $body): ResponseInterface
+    {
+        if (($this->jiraWorklogs[$worklogId]['issueKey'] ?? null) !== $issueKey) {
+            throw new ClientException('Not found', new Request($method, $url), new Response(404));
+        }
+
+        if ('DELETE' === $method) {
+            if ($this->refuseDeletes || ($this->onlyAuthorsDelete && $tokenOwner !== $this->jiraWorklogs[$worklogId]['author'])) {
+                throw new ClientException('Forbidden', new Request($method, $url), new Response(403, [], '{"errorMessages":["You do not have the permission to delete this worklog."],"errors":{}}'));
+            }
+
+            $this->writes[] = $method . ' ' . $url;
+            unset($this->jiraWorklogs[$worklogId]);
+
+            return new Response(204);
+        }
+
+        if ('PUT' === $method) {
+            $this->writes[] = $method . ' ' . $url;
+            if ($this->refuseUpdates) {
+                throw new ClientException('Forbidden', new Request($method, $url), new Response(403, [], '{"errorMessages":["You do not have the permission to edit this worklog."],"errors":{}}'));
+            }
+
+            $this->store($this->jiraWorklogs[$worklogId]['author'], $issueKey, $worklogId, $body);
+        }
+
+        return self::json($this->jiraWorklogs[$worklogId]['worklog']);
+    }
+
+    /**
+     * @param array<mixed> $body the comment, started and timeSpentSeconds TimeTracker sent
+     */
+    private function store(string $author, string $issueKey, int $worklogId, array $body): void
+    {
+        self::assertIsString($body['comment'] ?? null);
+        self::assertIsString($body['started'] ?? null);
+        self::assertIsInt($body['timeSpentSeconds'] ?? null);
+        $this->jiraWorklogs[$worklogId] = ['issueKey' => $issueKey, 'author' => $author, 'worklog' => $this->worklogJson($worklogId, $body['comment'], $body['started'], $body['timeSpentSeconds'], $author, $issueKey)];
+    }
+
+    /**
+     * The key an issue reference (key, old key or id) names now. Issue TIM-<n> has id 10000 + n.
+     */
+    private function currentIssueKey(string $issueRef): string
+    {
+        if (1 === preg_match('~^\d+$~', $issueRef)) {
+            $issueRef = 'TIM-' . ((int) $issueRef - 10000);
+        }
+
+        return $this->movedIssues[$issueRef] ?? $issueRef;
+    }
+
+    private function issueIdOf(string $issueKey): string
+    {
+        $originalKey = array_search($issueKey, $this->movedIssues, true);
+        self::assertSame(1, preg_match('~-(\d+)$~', false === $originalKey ? $issueKey : $originalKey, $match));
+
+        return (string) (10000 + (int) $match[1]);
+    }
+
+    /**
+     * Jira moves the issue to another project: it gets a new key and keeps its id, and the
+     * old key still finds it.
+     */
+    private function moveIssue(string $from, string $to): void
+    {
+        $this->movedIssues[$from] = $to;
+        foreach ($this->jiraWorklogs as $worklogId => $stored) {
+            if ($from === $stored['issueKey']) {
+                $this->jiraWorklogs[$worklogId]['issueKey'] = $to;
+            }
+        }
+    }
+
+    private function copyWorklog(int $from, int $to): void
+    {
+        $copy = $this->jiraWorklogs[$from];
+        $copy['worklog']['id'] = (string) $to;
+        $this->jiraWorklogs[$to] = $copy;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function worklogJson(int $worklogId, string $comment, string $started, int $timeSpentSeconds, string $author = 'developer', string $issueKey = 'TIM-1'): array
+    {
+        return [
+            'id' => (string) $worklogId,
+            'issueId' => $this->issueIdOf($issueKey),
+            'comment' => $comment,
+            'started' => $started,
+            'timeSpentSeconds' => $timeSpentSeconds,
+            'created' => '2030-05-14T18:00:00.000+0000',
+            'updated' => '2030-05-14T18:00:00.000+0000',
+            'author' => $this->cloud ? ['accountId' => 'acc-' . $author] : ['accountId' => 'acc-' . $author, 'name' => $author],
+        ];
+    }
+
+    /**
+     * @param array<mixed> $data
+     */
+    private static function json(array $data, int $status = 200): ResponseInterface
+    {
+        return new Response($status, ['Content-Type' => 'application/json'], json_encode($data, JSON_THROW_ON_ERROR));
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function issueKeys(): array
+    {
+        $keys = [];
+        foreach ($this->jiraWorklogs as $stored) {
+            $keys[$stored['issueKey']] = true;
+        }
+
+        return array_keys($keys);
+    }
+
+    /**
+     * A run for the developer's worklogs, under the developer's token or, with $asProjectOwner,
+     * under the admin's (PO sync-all).
+     */
+    private function sync(bool $asProjectOwner = false): SyncRun
+    {
+        $service = self::getContainer()->get(SyncWorklogsService::class);
+        self::assertInstanceOf(SyncWorklogsService::class, $service);
+        [$developer, $ticketSystem] = $this->freshRunArguments();
+        $tokenOwner = $developer;
+        if ($asProjectOwner) {
+            $tokenOwner = $this->entityManager->find(User::class, $this->admin->getId());
+            self::assertInstanceOf(User::class, $tokenOwner);
+        }
+
+        // A run needs its token owner's connection, as in production (#1110: a lost create is
+        // decided under the token of whoever sent it).
+        if (!$this->entityManager->getRepository(UserTicketsystem::class)->findOneBy(['user' => $tokenOwner, 'ticketSystem' => $ticketSystem]) instanceof UserTicketsystem) {
+            $this->entityManager->persist(new UserTicketsystem()->setUser($tokenOwner)->setTicketSystem($ticketSystem)->setAccessToken('token')->setTokenSecret(''));
+            $this->entityManager->flush();
+        }
+
+        return $service->syncUser($developer, $tokenOwner, $ticketSystem, new DateTimeImmutable(self::DAY), new DateTimeImmutable(self::DAY));
+    }
+
+    /**
+     * Each run starts from what the database holds, as a new request would.
+     *
+     * @return array{User, TicketSystem}
+     */
+    private function freshRunArguments(): array
+    {
+        $this->entityManager->clear();
+        $developer = $this->entityManager->find(User::class, $this->developer->getId());
+        $ticketSystem = $this->entityManager->find(TicketSystem::class, $this->ticketSystem->getId());
+        self::assertInstanceOf(User::class, $developer);
+        self::assertInstanceOf(TicketSystem::class, $ticketSystem);
+
+        return [$developer, $ticketSystem];
+    }
+
+    /**
+     * A create of the entry on the issue that was sent without an answer, as the client leaves it
+     * (#1110): an open row of worklog_create_attempts, by default sent under the entry user's token.
+     */
+    private function sentCreate(Entry $entry, string $issueKey, ?string $issueId = null, ?int $sentByUserId = null): Entry
+    {
+        $this->entityManager->flush();
+        $this->entityManager->getConnection()->insert('worklog_create_attempts', [
+            'entry_ref' => (int) $entry->getId(),
+            'ticket_system_id' => (int) $this->ticketSystem->getId(),
+            'issue_key' => $issueKey,
+            'issue_id' => $issueId,
+            'sent_by_user_id' => $sentByUserId ?? $entry->getUser()?->getId(),
+            'author_user_id' => $entry->getUser()?->getId(),
+            'state' => 'pending',
+            'link_before' => $entry->getWorklogId(),
+        ]);
+
+        return $entry;
+    }
+
+    /** Whether a create of the entry is open in worklog_create_attempts (#1110). */
+    private function hasOpenCreate(int $entryId): bool
+    {
+        return false !== $this->entityManager->getConnection()->fetchOne('SELECT 1 FROM worklog_create_attempts WHERE entry_ref = ? LIMIT 1', [$entryId]);
+    }
+
+    private function reloadEntry(int $entryId): Entry
+    {
+        $this->entityManager->clear();
+        $entry = $this->entityManager->find(Entry::class, $entryId);
+        self::assertInstanceOf(Entry::class, $entry);
+
+        return $entry;
+    }
+
+    private function deleteThroughTheAction(int $entryId): HttpResponse
+    {
+        $action = self::getContainer()->get(DeleteEntryAction::class);
+        self::assertInstanceOf(DeleteEntryAction::class, $action);
+        $developer = $this->entityManager->find(User::class, $this->developer->getId());
+        self::assertInstanceOf(User::class, $developer);
+
+        return $action(new HttpRequest(request: ['id' => (string) $entryId]), $developer);
+    }
+
+    private function connect(User $user): void
+    {
+        $this->entityManager->persist(new UserTicketsystem()->setUser($user)->setTicketSystem($this->ticketSystem)->setAccessToken('token')->setTokenSecret(''));
+    }
+
+    private function pauseConnectionOf(User $user): void
+    {
+        $connection = $this->entityManager->getRepository(UserTicketsystem::class)->findOneBy(['user' => $user->getId(), 'ticketSystem' => $this->ticketSystem->getId()]);
+        self::assertInstanceOf(UserTicketsystem::class, $connection);
+        $connection->setAvoidConnection(true);
+        $this->entityManager->flush();
+    }
+
+    private function syncOwnRunOfTheProjectOwner(): SyncRun
+    {
+        $service = self::getContainer()->get(SyncWorklogsService::class);
+        self::assertInstanceOf(SyncWorklogsService::class, $service);
+        $this->freshRunArguments();
+        $projectOwner = $this->entityManager->find(User::class, $this->admin->getId());
+        $ticketSystem = $this->entityManager->find(TicketSystem::class, $this->ticketSystem->getId());
+        self::assertInstanceOf(User::class, $projectOwner);
+        self::assertInstanceOf(TicketSystem::class, $ticketSystem);
+
+        return $service->syncUser($projectOwner, $projectOwner, $ticketSystem, new DateTimeImmutable(self::DAY), new DateTimeImmutable(self::DAY));
+    }
+
+    private function setBookTime(bool $bookTime): void
+    {
+        $ticketSystem = $this->entityManager->find(TicketSystem::class, $this->ticketSystem->getId());
+        self::assertInstanceOf(TicketSystem::class, $ticketSystem);
+        $ticketSystem->setBookTime($bookTime);
+        $this->entityManager->flush();
+    }
+
+    private function saveAsAgentWalltime(int $entryId): void
+    {
+        $entry = $this->reloadEntry($entryId);
+        $previous = clone $entry;
+        $entry->setSource(EntrySource::AGENT);
+        $this->entityManager->flush();
+        $dispatcher = self::getContainer()->get(EventDispatcherInterface::class);
+        self::assertInstanceOf(EventDispatcherInterface::class, $dispatcher);
+        $dispatcher->dispatch(new EntryEvent($entry, ['previous' => $previous]), EntryEvent::UPDATED);
+        $this->entityManager->flush();
+    }
+
+    /**
+     * Fixture project 3, which books on no ticket system.
+     */
+    private function projectWithoutJira(): Project
+    {
+        $project = $this->entityManager->find(Project::class, 3);
+        self::assertInstanceOf(Project::class, $project);
+        self::assertNull($project->getTicketSystem());
+
+        return $project;
+    }
+
+    private function developerEntryCount(): int
+    {
+        return count($this->entityManager->getRepository(Entry::class)->findBy(['user' => $this->developer->getId(), 'day' => new DateTime(self::DAY)]));
+    }
+
+    private static function describe(SyncRun $syncRun): string
+    {
+        $lines = [json_encode($syncRun->getCounters(), JSON_THROW_ON_ERROR)];
+        foreach ($syncRun->getItems() as $item) {
+            $lines[] = $item->getKind()->value . ' ' . $item->getIssueKey() . ': ' . $item->getReason();
+        }
+
+        return implode("\n", $lines);
+    }
+}

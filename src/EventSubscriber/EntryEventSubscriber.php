@@ -21,6 +21,7 @@ use App\Exception\Integration\Jira\JiraApiException;
 use App\Exception\Integration\Jira\JiraApiUnauthorizedException;
 use App\Service\Integration\Jira\JiraOAuthApiFactory;
 use App\Service\Sync\InternalTicketRemapper;
+use App\Service\Sync\WorklogCreateReconciler;
 use App\Service\Sync\WorklogWriteService;
 use Doctrine\Persistence\ManagerRegistry;
 use Exception;
@@ -54,6 +55,7 @@ class EntryEventSubscriber implements EventSubscriberInterface
         private readonly WorklogWriteService $worklogWriteService,
         private readonly InternalTicketRemapper $internalTicketRemapper,
         private readonly ?LoggerInterface $logger = null,
+        private readonly ?WorklogCreateReconciler $worklogCreateReconciler = null,
     ) {
     }
 
@@ -109,6 +111,10 @@ class EntryEventSubscriber implements EventSubscriberInterface
             }
         }
 
+        // A create whose answer was lost (#1110) is decided first, whether or not the entry is
+        // still pushed: an entry that left the push path has its worklog deleted.
+        $this->settleLostCreates($entry, false);
+
         // Sync on every update (v4 parity): the lease-checked push creates a
         // new worklog or updates the existing one based on the worklog id,
         // so entries that were never synced are caught up on their next save.
@@ -130,6 +136,11 @@ class EntryEventSubscriber implements EventSubscriberInterface
         $entry = $entryEvent->getEntry();
 
         $this->logger?->info('Entry deleted');
+
+        // A create whose answer may have been lost (#1110) has its worklog deleted with the
+        // entry. The delete never waits for it: what stays open is retried by every sync run,
+        // and the import holds the worklog back meanwhile.
+        $this->settleLostCreates($entry, true);
 
         // Delete from JIRA if synced
         if ($entry->getSyncedToTicketsystem() && null !== $entry->getWorklogId()) {
@@ -351,6 +362,26 @@ class EntryEventSubscriber implements EventSubscriberInterface
         }
 
         return array_values($unique);
+    }
+
+    /**
+     * Decides the entry's creates whose answer may have been lost (#1110). Best effort: what
+     * stays open is logged as an error and decided again by the next save or sync run.
+     */
+    private function settleLostCreates(Entry $entry, bool $goingAway): void
+    {
+        $entryId = $entry->getId();
+        if (null === $entryId || !$this->worklogCreateReconciler instanceof WorklogCreateReconciler) {
+            return;
+        }
+
+        try {
+            foreach ($this->worklogCreateReconciler->settle($entryId, $entry, $goingAway) as [$attempt, $reason]) {
+                $this->logger?->error('Worklog create whose answer may have been lost is not resolved', ['entry' => $entryId, 'issue' => $attempt->issueKey, 'reason' => $reason->message()]);
+            }
+        } catch (Exception $exception) {
+            $this->logger?->error('Worklog create whose answer may have been lost could not be checked', ['entry' => $entryId, 'exception' => $exception]);
+        }
     }
 
     private function becameAgentWalltime(Entry $entry, Entry $previousEntry): bool

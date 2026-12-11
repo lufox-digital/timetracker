@@ -48,6 +48,8 @@ class WorklogWriteService
         private readonly RemoteWorklogNormalizer $remoteWorklogNormalizer,
         private readonly ClockInterface $clock,
         private readonly ?LoggerInterface $logger = null,
+        private readonly ?WorklogCreateReconciler $worklogCreateReconciler = null,
+        private readonly ?WorklogCreateAttempts $worklogCreateAttempts = null,
     ) {
     }
 
@@ -56,7 +58,7 @@ class WorklogWriteService
      * @throws JiraApiInvalidResourceException
      * @throws JsonException                   when a response body is not JSON
      */
-    public function push(JiraOAuthApiService $api, Entry $entry, TicketSystem $ticketSystem): WriteOutcome
+    public function push(JiraOAuthApiService $api, Entry $entry, TicketSystem $ticketSystem, bool $requestPath = true): WriteOutcome
     {
         $ticket = $entry->getTicket();
         if ('' === $ticket || '0' === $ticket || $this->isAgentWalltime($entry)) {
@@ -65,7 +67,7 @@ class WorklogWriteService
 
         $worklogId = $entry->getWorklogId();
         if (null === $worklogId || $worklogId <= 0) {
-            return $this->written($api, $entry, $ticketSystem, $this->writeAndStoreId($api, $entry));
+            return $this->written($api, $entry, $ticketSystem, $this->settleLostCreates($entry, $requestPath) || $this->writeAndStoreId($api, $entry));
         }
 
         $state = $this->worklogSyncStateRepository->findOneBy(['entry' => $entry]);
@@ -116,7 +118,36 @@ class WorklogWriteService
             return WriteOutcome::SKIPPED;
         }
 
-        return $this->written($api, $entry, $ticketSystem, $this->writeAndStoreId($api, $entry));
+        return $this->written($api, $entry, $ticketSystem, $this->settleLostCreates($entry, true) || $this->writeAndStoreId($api, $entry));
+    }
+
+    /**
+     * Decides the entry's earlier creates whose answer may have been lost (#1110) before a
+     * create: while one is open, Jira may already hold the entry's worklog, so nothing is
+     * booked.
+     *
+     * @throws JiraApiException when a create stays open (409), or Jira refuses the token
+     * @throws JsonException    when a response body is not JSON
+     *
+     * @return bool whether the entry took over the worklog of such a create, with its current
+     *              values written to it
+     */
+    private function settleLostCreates(Entry $entry, bool $requestPath): bool
+    {
+        $entryId = $entry->getId();
+        if (null === $entryId || !$this->worklogCreateReconciler instanceof WorklogCreateReconciler) {
+            return false;
+        }
+
+        $loadedLink = $entry->getWorklogId();
+        $open = $this->worklogCreateReconciler->settle($entryId, $entry, false, $requestPath);
+        if ([] !== $open) {
+            [$attempt, $reason] = $open[0];
+
+            throw new JiraApiException(sprintf('Entry %d is not booked: an earlier worklog create on %s may have reached Jira without an answer and is not resolved: %s.', $entryId, $attempt->issueKey, $reason->message()), 409);
+        }
+
+        return $entry->getWorklogId() !== $loadedLink && null !== $entry->getWorklogId();
     }
 
     /**
@@ -265,6 +296,10 @@ class WorklogWriteService
             throw new JiraApiException(sprintf('Entry %d was linked to another worklog during the push; worklog %d it booked on %s could not be deleted, remove it in Jira.', (int) $entry->getId(), $worklogId, $ticket), $this->cleanupFailureCode($exception), null, $exception);
         }
 
+        if (null !== $entry->getId()) {
+            $this->worklogCreateAttempts?->deleteAnswered($entry->getId(), $worklogId);
+        }
+
         $this->logger?->warning('Worklog booked for an entry linked elsewhere meanwhile deleted again', ['entry' => $entry->getId(), 'worklog' => $worklogId]);
     }
 
@@ -313,22 +348,45 @@ class WorklogWriteService
         if ($worklogId === $loadedWorklogId && $synced === $loadedSynced) {
             // Nothing to write, but the row may have been linked elsewhere meanwhile:
             // the write then was not the entry's own either.
-            return $this->holdsLink($connection, $entry, $entryId);
+            return $this->holdsLinkResolvingItsCreate($connection, $entry, $entryId);
         }
 
-        $stored = $connection->executeStatement(
-            'UPDATE entries SET worklog_id = ?, synced_to_ticketsystem = ? WHERE id = ? AND worklog_id <=> ?',
-            [$worklogId, $synced, $entryId, $loadedWorklogId],
-            [ParameterType::INTEGER, ParameterType::BOOLEAN, ParameterType::INTEGER, ParameterType::INTEGER],
-        );
+        // The create that booked this worklog is done once its link is stored (#1110): its
+        // outbox row goes in the same transaction.
+        $stored = $connection->transactional(function (Connection $connection) use ($worklogId, $synced, $entryId, $loadedWorklogId): int {
+            $stored = (int) $connection->executeStatement(
+                'UPDATE entries SET worklog_id = ?, synced_to_ticketsystem = ? WHERE id = ? AND worklog_id <=> ?',
+                [$worklogId, $synced, $entryId, $loadedWorklogId],
+                [ParameterType::INTEGER, ParameterType::BOOLEAN, ParameterType::INTEGER, ParameterType::INTEGER],
+            );
+            if ($stored > 0 && null !== $worklogId) {
+                $this->worklogCreateAttempts?->deleteAnswered($entryId, $worklogId);
+            }
+
+            return $stored;
+        });
         // No row matched, or the row held these values already.
-        if (0 === $stored && !$this->holdsLink($connection, $entry, $entryId)) {
+        if (0 === $stored && !$this->holdsLinkResolvingItsCreate($connection, $entry, $entryId)) {
             return false;
         }
 
         $this->markStored($entry, $worklogId, $synced);
 
         return true;
+    }
+
+    /**
+     * holdsLink(), and a create whose worklog the row holds is done (#1110).
+     */
+    private function holdsLinkResolvingItsCreate(Connection $connection, Entry $entry, int $entryId): bool
+    {
+        $worklogId = $entry->getWorklogId();
+        $holds = $this->holdsLink($connection, $entry, $entryId);
+        if (null !== $worklogId && $entry->getWorklogId() === $worklogId) {
+            $this->worklogCreateAttempts?->deleteAnswered($entryId, $worklogId);
+        }
+
+        return $holds;
     }
 
     /**

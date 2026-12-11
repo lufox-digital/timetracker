@@ -135,9 +135,9 @@ class VerifyWorklogsService extends AbstractSyncRunService
      * Reconciles one local entry against its remote worklog and records the outcome; a matched
      * remote worklog is removed from $remoteByWorklogId so only unmatched ones remain.
      *
-     * @param array<int, array{snapshot: WorklogSnapshot, updated: ?string, author: ?string, issueKey: string}> $remoteByWorklogId
-     * @param array<int, WorklogSyncState>                                                                      $syncStates        by entry id
-     * @param callable(string, ?string=, ?Throwable=, ?int=): void                                              $onNotice
+     * @param array<int, array{snapshot: WorklogSnapshot, updated: ?string, author: ?string, issueKey: string, comment?: ?string, issueId?: ?string}> $remoteByWorklogId
+     * @param array<int, WorklogSyncState>                                                                                                            $syncStates        by entry id
+     * @param callable(string, ?string=, ?Throwable=, ?int=): void                                                                                    $onNotice
      */
     private function verifyEntry(SyncRun $syncRun, JiraOAuthApiService $api, Entry $entry, array &$remoteByWorklogId, array $syncStates, RemoteReadGaps $gaps, callable $onNotice): void
     {
@@ -201,7 +201,7 @@ class VerifyWorklogsService extends AbstractSyncRunService
      * entry outside the candidates (e.g. agent walltime synced before ADR-025 §7 was enforced),
      * which is linked, not an import candidate.
      *
-     * @param array<int, array{snapshot: WorklogSnapshot, updated: ?string, author: ?string, issueKey: string}> $remoteByWorklogId
+     * @param array<int, array{snapshot: WorklogSnapshot, updated: ?string, author: ?string, issueKey: string, comment?: ?string, issueId?: ?string}> $remoteByWorklogId
      */
     private function reportRemoteOnly(SyncRun $syncRun, array $remoteByWorklogId, TicketSystem $ticketSystem, RemoteReadGaps $gaps): void
     {

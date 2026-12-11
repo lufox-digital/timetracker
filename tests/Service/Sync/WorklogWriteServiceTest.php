@@ -84,6 +84,8 @@ final class WorklogWriteServiceTest extends TestCase
 
             return 1;
         });
+        // The link and the outbox row of its create are stored in one transaction (#1110).
+        $connection->method('transactional')->willReturnCallback(static fn (callable $work): mixed => $work($connection));
         $this->entityManager->method('getConnection')->willReturn($connection);
     }
 
@@ -457,6 +459,7 @@ final class WorklogWriteServiceTest extends TestCase
     private function pushBookingForAnEntryLinkedElsewhere(WorklogWriteService $service, JiraApiException $deleteFailure): JiraApiException
     {
         $connection = $this->createMock(Connection::class);
+        $connection->method('transactional')->willReturnCallback(static fn (callable $work): mixed => $work($connection));
         $connection->method('executeStatement')->willReturn(0);
         $connection->method('fetchAssociative')->willReturn(['worklog_id' => 777, 'synced_to_ticketsystem' => 1]);
         $this->entityManager->method('getConnection')->willReturn($connection);

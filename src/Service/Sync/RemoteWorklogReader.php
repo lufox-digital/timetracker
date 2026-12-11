@@ -36,7 +36,7 @@ class RemoteWorklogReader
      * @param callable(JiraWorkLog): bool                          $matchesAuthor
      * @param callable(string, ?string=, ?Throwable=, ?int=): void $onNotice
      *
-     * @return array<int, array{snapshot: WorklogSnapshot, updated: ?string, author: ?string, issueKey: string}>
+     * @return array<int, array{snapshot: WorklogSnapshot, updated: ?string, author: ?string, issueKey: string, comment?: ?string, issueId?: ?string}>
      */
     public function readForAuthor(
         JiraOAuthApiService $api,
@@ -92,7 +92,7 @@ class RemoteWorklogReader
      *
      * @param callable(string, ?string=, ?Throwable=, ?int=): void $onNotice
      *
-     * @return array{snapshot: WorklogSnapshot, updated: ?string, author: ?string, issueKey: string}|null
+     * @return array{snapshot: WorklogSnapshot, updated: ?string, author: ?string, issueKey: string, comment?: ?string, issueId?: ?string}|null
      */
     public function readOne(JiraOAuthApiService $api, string $issueKey, int $worklogId, callable $onNotice): ?array
     {
@@ -115,7 +115,7 @@ class RemoteWorklogReader
      * @param callable(JiraWorkLog): bool                          $matchesAuthor
      * @param callable(string, ?string=, ?Throwable=, ?int=): void $onNotice
      *
-     * @return array{snapshot: WorklogSnapshot, updated: ?string, author: ?string, issueKey: string}|null
+     * @return array{snapshot: WorklogSnapshot, updated: ?string, author: ?string, issueKey: string, comment?: ?string, issueId?: ?string}|null
      */
     private function normalizeWorklog(
         JiraWorkLog $jiraWorkLog,
@@ -150,7 +150,7 @@ class RemoteWorklogReader
      *
      * @param callable(string, ?string=, ?Throwable=, ?int=): void $onNotice
      *
-     * @return array{snapshot: WorklogSnapshot, updated: ?string, author: ?string, issueKey: string}|null
+     * @return array{snapshot: WorklogSnapshot, updated: ?string, author: ?string, issueKey: string, comment?: ?string, issueId?: ?string}|null
      */
     private function toRecord(JiraWorkLog $jiraWorkLog, int $worklogId, string $issueKey, callable $onNotice): ?array
     {
@@ -167,6 +167,10 @@ class RemoteWorklogReader
             'updated' => $jiraWorkLog->updated,
             'author' => $jiraWorkLog->authorAccountId ?? $jiraWorkLog->authorName,
             'issueKey' => $issueKey,
+            // The raw comment keeps the "#<entry id>: " marker the snapshot's decoded one drops.
+            'comment' => $jiraWorkLog->comment,
+            // The issue's id names it also after a move to another project (#1110).
+            'issueId' => $jiraWorkLog->issueId,
         ];
     }
 }
