@@ -53,6 +53,7 @@ Events that need the lease token (the answer of a POST, PUT or DELETE, a stored 
 | PUT refused (4xx other than 408) | deciding | open, `unresolved`, `put_refused` | released | no | same |
 | PUT lost (timeout, 5xx, 408, an unreadable body) | deciding | cooling, `pending`, `put_failed` | nobody, 150 s from now | yes: the PUT may still land | **`unresolved`, `put_refused`, lease released** (finding 3) |
 | DELETE ok, or 404 (gone already) | deciding | none | - | no | same |
+| a run's push took W over or deleted it for a create (worklog decided on its ticket system) | - | the run leaves W of that ticket system out of its import; the next run reads it anew and forgets the decision | - | - | **keyed by the worklog id alone and never forgotten**: a worklog with the same id on another Jira (an internal mirror) was left out of that system's import (round 4, finding 2) |
 | DELETE refused (4xx other than 404, 408) | deciding | open, `unresolved`, `delete_refused` | released | no | same |
 | DELETE lost (timeout, 5xx, 408, an unreadable body) | deciding | cooling, `pending`, `delete_failed` | nobody, 150 s from now | yes: the DELETE may still land | **`unresolved`, `delete_refused`, lease released** (finding 3) |
 | database exception or any other exception before a PUT or DELETE was sent | deciding | open, state unchanged | released | no | same |

@@ -2040,6 +2040,39 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
     }
 
     /**
+     * #1110 review 4, cell "worklog decided on another ticket system": worklog ids are unique
+     * per Jira only. A decision on another ticket system marks its worklog as decided there
+     * only, and a run forgets the decisions of earlier runs, so the run of this ticket system
+     * still imports its own worklog with the same id.
+     */
+    public function testAWorklogDecidedOnAnotherTicketSystemCountsAsDecidedThereOnlyAndUntilTheNextRun(): void
+    {
+        $other = new TicketSystem()->setName('old jira')->setUrl('https://old.example.com')->setType(TicketSystemType::JIRA)->setBookTime(true)
+            ->setTicketUrl('https://old.example.com/browse/{ticket}')->setLogin('old')->setPassword('old');
+        $this->entityManager->persist($other);
+        $this->entityManager->persist(new UserTicketsystem()->setUser($this->developer)->setTicketSystem($other)->setAccessToken('token')->setTokenSecret(''));
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->jiraWorklogs[501] = ['issueKey' => 'TIM-1', 'author' => 'developer', 'worklog' => $this->worklogJson(501, '#' . $entryId . ': Development: work', self::DAY . 'T09:00:00.000+0000', 3600)];
+        $this->entityManager->getConnection()->insert('worklog_create_attempts', [
+            'entry_ref' => $entryId, 'ticket_system_id' => (int) $other->getId(), 'issue_key' => 'TIM-1',
+            'sent_by_user_id' => $this->developer->getId(), 'author_user_id' => $this->developer->getId(), 'state' => 'pending',
+        ]);
+        $reconciler = self::getContainer()->get(WorklogCreateReconciler::class);
+        self::assertInstanceOf(WorklogCreateReconciler::class, $reconciler);
+        $reconciler->settle($entryId, null, true, false);
+        self::assertSame(['DELETE issue/TIM-1/worklog/501'], $this->writes);
+
+        self::assertTrue($reconciler->decidedWorklog((int) $other->getId(), 501));
+        self::assertFalse($reconciler->decidedWorklog((int) $this->ticketSystem->getId(), 501));
+
+        $this->sync();
+
+        self::assertFalse($reconciler->decidedWorklog((int) $other->getId(), 501));
+    }
+
+    /**
      * The project mirrors into an internal Jira (#1118): its entries book there, not on the
      * project's own Jira. A lost create on the own Jira is withdrawn there.
      */

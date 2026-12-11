@@ -80,7 +80,10 @@ class WorklogCreateReconciler
     /** How many creates this process claimed: a sync run takes it at its start (tries()). */
     private int $tries = 0;
 
-    /** @var array<int, true> the worklogs this process took over or deleted for a create */
+    /**
+     * @var array<string, true> the worklogs this run took over or deleted for a create, keyed by
+     *                          "<ticket system id>:<worklog id>": a worklog id is unique per Jira only
+     */
     private array $decidedWorklogs = [];
 
     /** Whether the decision under way sent a PUT or DELETE whose answer it has not read. */
@@ -148,12 +151,21 @@ class WorklogCreateReconciler
     }
 
     /**
-     * Whether a create's decision in this process took the worklog over or deleted it: a sync
-     * run then no longer offers it to the import.
+     * Whether a create's decision in this run took the worklog of this ticket system over or
+     * deleted it: the run then no longer offers it to the import.
      */
-    public function decidedWorklog(int $worklogId): bool
+    public function decidedWorklog(int $ticketSystemId, int $worklogId): bool
     {
-        return isset($this->decidedWorklogs[$worklogId]);
+        return isset($this->decidedWorklogs[$ticketSystemId . ':' . $worklogId]);
+    }
+
+    /**
+     * A sync run starts: the worklogs earlier decisions took over or deleted are in what it
+     * reads, or gone from it.
+     */
+    public function forgetDecidedWorklogs(): void
+    {
+        $this->decidedWorklogs = [];
     }
 
     /**
@@ -749,7 +761,7 @@ class WorklogCreateReconciler
             throw new WorklogCreateLeftOpen($attempt->state, WorklogCreateAttemptReason::BUSY);
         }
 
-        $this->decidedWorklogs[$worklogId] = true;
+        $this->decidedWorklogs[$ticketSystem->getId() . ':' . $worklogId] = true;
         $entry->setWorklogId($worklogId);
         $entry->setSyncedToTicketsystem(true);
         $unitOfWork = $this->entityManager->getUnitOfWork();
@@ -833,7 +845,7 @@ class WorklogCreateReconciler
 
         $this->writeInFlight = false;
 
-        $this->decidedWorklogs[(int) $worklog->id] = true;
+        $this->decidedWorklogs[$attempt->ticketSystemId . ':' . (int) $worklog->id] = true;
         $this->logger?->info('Worklog of a create whose answer was lost deleted', ['entry' => $attempt->entryRef, 'worklog' => $worklog->id]);
     }
 

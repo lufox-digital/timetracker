@@ -350,6 +350,7 @@ class SyncWorklogsService extends AbstractSyncRunService
         // deleted (or moved) in Jira.
         $gaps = new RemoteReadGaps();
         $triedSince = $this->worklogCreateReconciler?->tries() ?? 0;
+        $this->worklogCreateReconciler?->forgetDecidedWorklogs();
         $onNotice = function (string $type, ?string $issueKey = null, ?Throwable $throwable = null, ?int $worklogId = null) use ($context, $gaps): void {
             $gaps->record($type, $worklogId);
             $this->onRemoteNotice($context->syncRun, $type, $issueKey, $throwable, $worklogId);
@@ -485,7 +486,7 @@ class SyncWorklogsService extends AbstractSyncRunService
                 // this run read and the push took over from a lost create (#1110) is the
                 // entry's: no import candidate.
                 $this->handlePush($context, $entry, (string) $entry->getTicket());
-                $this->forgetWorklogsOfLostCreates($entry, $remoteByWorklogId);
+                $this->forgetWorklogsOfLostCreates($context, $entry, $remoteByWorklogId);
 
                 continue;
             }
@@ -522,7 +523,7 @@ class SyncWorklogsService extends AbstractSyncRunService
      *
      * @param array<int, array{snapshot: WorklogSnapshot, updated: ?string, author: ?string, issueKey: string, comment?: ?string, issueId?: ?string}> $remoteByWorklogId
      */
-    private function forgetWorklogsOfLostCreates(Entry $entry, array &$remoteByWorklogId): void
+    private function forgetWorklogsOfLostCreates(SyncRunContext $context, Entry $entry, array &$remoteByWorklogId): void
     {
         unset($remoteByWorklogId[(int) $entry->getWorklogId()]);
         if (!$this->worklogCreateReconciler instanceof WorklogCreateReconciler) {
@@ -530,7 +531,7 @@ class SyncWorklogsService extends AbstractSyncRunService
         }
 
         foreach (array_keys($remoteByWorklogId) as $worklogId) {
-            if ($this->worklogCreateReconciler->decidedWorklog($worklogId)) {
+            if ($this->worklogCreateReconciler->decidedWorklog((int) $context->ticketSystem->getId(), $worklogId)) {
                 unset($remoteByWorklogId[$worklogId]);
             }
         }
