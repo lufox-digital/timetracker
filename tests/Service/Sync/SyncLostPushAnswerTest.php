@@ -25,6 +25,7 @@ use App\Enum\SyncItemKind;
 use App\Enum\SyncRunStatus;
 use App\Enum\TicketSystemType;
 use App\Enum\WorklogCreateAttemptReason;
+use App\Enum\WorklogCreateAttemptState;
 use App\Enum\WorklogSyncStatus;
 use App\Event\EntryEvent;
 use App\Exception\Integration\Jira\JiraApiException;
@@ -41,6 +42,7 @@ use App\Service\Sync\WorklogWriteService;
 use Closure;
 use DateTime;
 use DateTimeImmutable;
+use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\Persistence\ManagerRegistry;
 use GuzzleHttp\Client;
 use GuzzleHttp\Exception\ClientException;
@@ -49,6 +51,7 @@ use GuzzleHttp\Exception\ServerException;
 use GuzzleHttp\Psr7\Request;
 use GuzzleHttp\Psr7\Response;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Psr\Clock\ClockInterface;
 use Psr\Http\Message\ResponseInterface;
 use RuntimeException;
 use Symfony\Component\HttpFoundation\Request as HttpRequest;
@@ -2559,6 +2562,69 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         self::assertNotSame([], $runs);
         self::assertTrue($this->hasOpenCreate($failingId));
         self::assertFalse($this->hasOpenCreate($entryId), self::describe($runs[0]));
+    }
+
+    /**
+     * #1110 review 2, the same cell outside the per-create catch: reading the open creates
+     * fails (the database). The cron logs it and its user runs go on.
+     */
+    public function testAFailureReadingTheOpenCreatesLeavesTheCronsUserRunsToRun(): void
+    {
+        $this->connect($this->developer);
+        $this->entityManager->flush();
+        $connection = $this->entityManager->getRepository(UserTicketsystem::class)->findOneBy(['user' => $this->developer->getId(), 'ticketSystem' => $this->ticketSystem->getId()]);
+        self::assertInstanceOf(UserTicketsystem::class, $connection);
+        $connection->setSyncEnabled(true);
+        $this->entityManager->flush();
+        $reconciler = self::createStub(WorklogCreateReconciler::class);
+        $reconciler->method('settleOldest')->willThrowException(new RuntimeException('SQLSTATE[HY000]: General error: 1213 Deadlock found when trying to get lock'));
+        self::getContainer()->set(WorklogCreateReconciler::class, $reconciler);
+        [, $ticketSystem] = $this->freshRunArguments();
+        $service = self::getContainer()->get(SyncWorklogsService::class);
+        self::assertInstanceOf(SyncWorklogsService::class, $service);
+
+        $runs = $service->syncTicketSystem($ticketSystem, new DateTimeImmutable(self::DAY), new DateTimeImmutable(self::DAY));
+
+        self::assertCount(1, $runs);
+        self::assertNotSame(SyncRunStatus::FAILED, $runs[0]->getStatus(), self::describe($runs[0]));
+    }
+
+    /**
+     * #1110 review 2, cell "the release after an exception fails too": deciding the create
+     * fails, and so does releasing it afterwards (the database is gone). The caller learns of the
+     * first failure, the one that says what went wrong; the claim's lease runs out by itself.
+     */
+    public function testAFailingReleaseAfterAFailedDecisionReportsTheFirstFailure(): void
+    {
+        $entityManager = self::getContainer()->get(EntityManagerInterface::class);
+        self::assertInstanceOf(EntityManagerInterface::class, $entityManager);
+        $clock = self::getContainer()->get(ClockInterface::class);
+        self::assertInstanceOf(ClockInterface::class, $clock);
+        $allowed = self::getContainer()->getParameter('app.worklog_create_attempts.allowed_outer_transactions');
+        self::assertIsNumeric($allowed);
+        self::getContainer()->set(WorklogCreateAttempts::class, new class($entityManager, $clock, (int) $allowed) extends WorklogCreateAttempts {
+            public function release(int $id, string $token, WorklogCreateAttemptState $state, ?WorklogCreateAttemptReason $reason, ?string $decidedFor): bool
+            {
+                throw new RuntimeException('the database is gone');
+            }
+        });
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->connect($this->developer);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->entityManager->getConnection()->insert('worklog_create_attempts', ['entry_ref' => $entryId, 'ticket_system_id' => (int) $this->ticketSystem->getId(), 'issue_key' => 'TIM-1', 'sent_by_user_id' => (int) $this->developer->getId(), 'author_user_id' => (int) $this->developer->getId(), 'state' => 'pending']);
+        $this->onWorklogListRead = static function (): never {
+            throw new RuntimeException('SQLSTATE[HY000]: General error: 1205 Lock wait timeout exceeded; try restarting transaction');
+        };
+        $reconciler = self::getContainer()->get(WorklogCreateReconciler::class);
+        self::assertInstanceOf(WorklogCreateReconciler::class, $reconciler);
+
+        try {
+            $reconciler->settle($entryId, $this->reloadEntry($entryId), requestPath: false);
+            self::fail('The failed decision was not reported.');
+        } catch (RuntimeException $runtimeException) {
+            self::assertStringContainsString('1205 Lock wait timeout exceeded', $runtimeException->getMessage());
+        }
     }
 
     /**
