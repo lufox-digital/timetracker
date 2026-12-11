@@ -811,6 +811,12 @@ class WorklogCreateReconciler
             $this->failedWrite($exception, WorklogCreateAttemptReason::PUT_REFUSED, WorklogCreateAttemptReason::PUT_FAILED);
         }
 
+        // An answer that does not name the worklog does not confirm the update, which may still
+        // land: the row cools down as after a lost PUT.
+        if (!$written->hasValidId() || (int) $written->id !== $worklogId) {
+            $this->failedWrite(new JiraApiException('Jira answered the worklog update without the worklog.', 502), WorklogCreateAttemptReason::PUT_REFUSED, WorklogCreateAttemptReason::PUT_FAILED);
+        }
+
         $this->writeInFlight = false;
 
         $state = $this->entityManager->getRepository(WorklogSyncState::class)->findOneBy(['entry' => $entry]);

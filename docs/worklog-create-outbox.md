@@ -57,7 +57,7 @@ Events that need the lease token (the answer of a POST, PUT or DELETE, a stored 
 | PUT ok, link and sync state stored | deciding | none (link, sync state and row deletion in one transaction) | - | no | **sync state changed in the unit of work only**, lost without a later flush (finding 8) |
 | PUT ok, link not stored (linked elsewhere meanwhile, lease lost, or the entry's ticket changed meanwhile) | deciding | open, state unchanged, `busy`; the next decision sees W as our own write by `own_write` | released | no | **W then counted as edited in Jira for ever** (finding 3) |
 | PUT refused (4xx other than 408) | deciding | open, `unresolved`, `put_refused` | released | no | same |
-| PUT lost (timeout, 5xx, 408, an unreadable body) | deciding | cooling, `pending`, `put_failed` | nobody, 150 s from now | yes: the PUT may still land | **`unresolved`, `put_refused`, lease released** (finding 3) |
+| PUT lost (timeout, 5xx, 408, an unreadable body, or an answer that does not name the worklog) | deciding | cooling, `pending`, `put_failed` | nobody, 150 s from now | yes: the PUT may still land | **`unresolved`, `put_refused`, lease released** (finding 3) |
 | DELETE ok, or 404 (gone already) | deciding | none | - | no | same |
 | a run's push took W over or deleted it for a create (worklog decided on its ticket system) | - | the run leaves W of that ticket system out of its import; the next run reads it anew and forgets the decision | - | - | **keyed by the worklog id alone and never forgotten**: a worklog with the same id on another Jira (an internal mirror) was left out of that system's import (round 4, finding 2) |
 | DELETE refused (4xx other than 404, 408) | deciding | open, `unresolved`, `delete_refused` | released | no | same |

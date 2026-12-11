@@ -164,6 +164,9 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
     /** When set, Jira applies the next worklog PUT, but its answer is lost. */
     private bool $losePutAnswer = false;
 
+    /** When set, Jira applies the next worklog PUT and answers it with an empty object. */
+    private bool $emptyPutAnswer = false;
+
     /** When set, the next worklog DELETE gets no answer, and Jira does not delete. */
     private bool $loseDeleteAnswer = false;
 
@@ -2218,6 +2221,36 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
     }
 
     /**
+     * CodeRabbit on #1130: Jira answers the takeover's PUT with 200 but without the worklog. That
+     * answer does not confirm the update, which may still land: the row cools down as after a
+     * lost PUT instead of being resolved, and the next decision takes the worklog over.
+     */
+    public function testATakeOverWhosePutAnswerNamesNoWorklogIsNotResolved(): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync();
+        $this->leaseRunsOut();
+        $this->emptyPutAnswer = true;
+        $reconciler = self::getContainer()->get(WorklogCreateReconciler::class);
+        self::assertInstanceOf(WorklogCreateReconciler::class, $reconciler);
+
+        $reconciler->settle($entryId, $this->reloadEntry($entryId), requestPath: false);
+
+        self::assertNull($this->reloadEntry($entryId)->getWorklogId());
+        self::assertSame(['state' => 'pending', 'reason' => 'put_failed'], $this->openCreateState($entryId));
+        $this->leaseRunsOut();
+
+        $leftOpen = $reconciler->settle($entryId, $this->reloadEntry($entryId), requestPath: false);
+
+        self::assertSame([], $leftOpen);
+        self::assertSame(9001, $this->reloadEntry($entryId)->getWorklogId());
+        self::assertSame(['POST issue/TIM-1/worklog', 'PUT issue/TIM-1/worklog/9001', 'PUT issue/TIM-1/worklog/9001'], $this->writes);
+    }
+
+    /**
      * CodeRabbit on #1130: the create's answer named its worklog, but the link was not stored.
      * Someone then removed the marker from the worklog's comment in Jira. The worklog the answer
      * named is still the create's: it counts as edited, and nothing is booked again.
@@ -3371,6 +3404,11 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
 
         if ('PUT' === $method) {
             $this->updateWorklog($method, $url, $issueKey, $worklogId, $body);
+            if ($this->emptyPutAnswer) {
+                $this->emptyPutAnswer = false;
+
+                return new Response(200, ['Content-Type' => 'application/json'], '{}');
+            }
         }
 
         return self::json($this->jiraWorklogs[$worklogId]['worklog']);
