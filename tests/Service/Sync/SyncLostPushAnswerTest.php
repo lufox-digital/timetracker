@@ -3021,9 +3021,11 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
                 array_filter($this->jiraWorklogs, static fn (array $stored): bool => $stored['issueKey'] === $issueKey),
             ));
 
-            // A later page lists nothing more: the fake lists every worklog on the first.
+            // The fake lists every worklog on the first page. A later page lists nothing more,
+            // and its total says so: the extra worklogs are gone by then, as when they are
+            // deleted between two pages. An empty page short of its total is no answer.
             if (1 === preg_match('~startAt=([1-9]\d*)~', $url)) {
-                $worklogs = [];
+                return self::json(['startAt' => 0, 'maxResults' => 1000, 'total' => count($worklogs), 'worklogs' => []]);
             }
 
             return self::json(['startAt' => 0, 'maxResults' => 1000, 'total' => count($worklogs) + $this->extraWorklogTotal, 'worklogs' => $worklogs]);

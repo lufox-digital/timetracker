@@ -155,6 +155,29 @@ final class JiraOAuthApiServiceReadTest extends TestCase
         self::assertSame([1, 2, 3], array_map(static fn (JiraWorkLog $workLog): ?int => $workLog->id, $workLogs));
     }
 
+    /**
+     * An empty page before the reported total is no answer either: read as the end of the list,
+     * it would drop worklogs a lost create's decision has to see (#1110).
+     */
+    public function testGetIssueWorklogsRejectsAnEmptyPageBeforeTheTotal(): void
+    {
+        $service = $this->serviceWithCannedResponses([
+            'issue/ABC-1/worklog?maxResults=1000&startAt=0' => (object) [
+                'total' => 3,
+                'worklogs' => [
+                    (object) ['id' => '1', 'started' => '2026-07-08T09:00:00.000+0200', 'timeSpentSeconds' => 3600],
+                    (object) ['id' => '2', 'started' => '2026-07-08T11:00:00.000+0200', 'timeSpentSeconds' => 1800],
+                ],
+            ],
+            'issue/ABC-1/worklog?maxResults=1000&startAt=2' => (object) ['total' => 3, 'worklogs' => []],
+        ]);
+
+        $this->expectException(JiraApiException::class);
+        $this->expectExceptionMessageIsOrContains('before its total of 3');
+        $this->expectExceptionCode(502);
+        $service->getIssueWorklogs('ABC-1');
+    }
+
     public function testSearchIssueKeysCollectsKeysAndDetectsTruncation(): void
     {
         // A server that keeps returning a full page (pageCount == limit) and

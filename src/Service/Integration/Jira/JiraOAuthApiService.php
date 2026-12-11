@@ -1000,7 +1000,7 @@ class JiraOAuthApiService
     /**
      * The issue's worklogs, reading at most $maxPages pages of 1000.
      *
-     * @throws JiraApiException
+     * @throws JiraApiException                when a page is no answer (no list, or empty before the total)
      * @throws JiraApiInvalidResourceException when the issue does not exist
      * @throws JsonException                   when a response body is not JSON
      *
@@ -1019,6 +1019,12 @@ class JiraOAuthApiService
 
             ++$pages;
             [$page, $pageSize, $total] = $this->readWorklogPage($issueKey, $startAt);
+            // An empty page short of the total would end the list early, as if worklogs were
+            // gone (#1110): it is no answer, like a page without a list.
+            if (0 === $pageSize && null !== $total && $startAt < $total) {
+                throw new JiraApiException(sprintf('Jira ended the worklogs of %s before its total of %d.', $issueKey, $total), 502);
+            }
+
             array_push($workLogs, ...$page);
             $startAt += $pageSize;
         } while ($pageSize > 0 && null !== $total && $startAt < $total);
