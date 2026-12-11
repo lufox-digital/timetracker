@@ -63,7 +63,7 @@ class EntryPullApplier
             $resolution = $this->ticketProjectResolver->resolve($remote->issueKey, $ticketSystem);
             $project = $resolution->project;
             if (!$project instanceof Project) {
-                return new PullResult(false, 'target project unresolved: ' . $resolution->reason);
+                return new PullResult(false, 'target project unresolved: ' . $resolution->reason, projectUnresolved: true);
             }
         }
 

@@ -495,21 +495,53 @@ final class SyncEntryChangedDuringRunTest extends AbstractWebTestCase
     }
 
     /**
-     * A move to an issue that belongs to no project is refused as well: the entry keeps
-     * its link instead of naming a worklog on an issue it does not carry.
+     * A move to an issue that belongs to no project cannot take the entry along. The
+     * entry is still linked to the moved worklog, which the deleted one's id no longer
+     * names and no later run would report, and the move is an error item naming it. The
+     * next run finds that worklog missing on the entry's issue and parks the entry as
+     * orphaned, without a write to Jira.
      */
-    public function testARelinkToAnIssueOfNoProjectKeepsTheOldLink(): void
+    public function testARelinkToAnIssueOfNoProjectLinksTheMovedWorklogAndReportsTheMove(): void
     {
         $entryId = $this->entryWhoseWorklogMoved('NOPE-9');
 
         $run = $this->sync();
 
-        self::assertSame(501, $this->storedWorklogId($entryId), self::describe($run));
+        self::assertSame(600, $this->storedWorklogId($entryId), self::describe($run));
         self::assertSame('TIM-1', $this->storedTicket($entryId));
-        self::assertArrayNotHasKey('relinked', $run->getCounters(), self::describe($run));
+        self::assertSame('U2', $this->storedBaseUpdatedAt($entryId));
+        self::assertSame(1, $run->getCounters()['relinked'] ?? 0, self::describe($run));
         $errors = $this->errorItems($run);
         self::assertCount(1, $errors, self::describe($run));
         self::assertStringStartsWith('relink issue move failed: target project unresolved', $errors[0]->getReason());
+        self::assertSame(600, $errors[0]->getRemoteWorklogId());
+        self::assertSame('NOPE-9', $errors[0]->getIssueKey());
+
+        $next = $this->sync();
+
+        self::assertSame(['orphaned' => 1], $next->getCounters(), self::describe($next));
+        self::assertSame([600], array_keys($this->jiraWorklogs), 'the moved worklog is neither deleted nor booked again');
+        self::assertSame(600, $this->storedWorklogId($entryId));
+    }
+
+    /**
+     * The link to a worklog moved to an issue of no project is written under the version
+     * check too: a user save during the run refuses it, and the entry keeps its link.
+     */
+    public function testARelinkToAnIssueOfNoProjectIsRefusedWhenTheEntryChangedMeanwhile(): void
+    {
+        $entryId = $this->entryWhoseWorklogMoved('NOPE-9');
+        $this->duringNextWorklogRead = fn () => $this->saveAsUser($entryId, 'changed by the user');
+
+        $run = $this->sync();
+
+        self::assertSame(501, $this->storedWorklogId($entryId), self::describe($run));
+        self::assertSame('U1', $this->storedBaseUpdatedAt($entryId));
+        self::assertArrayNotHasKey('relinked', $run->getCounters(), self::describe($run));
+        $errors = $this->errorItems($run);
+        self::assertCount(1, $errors, self::describe($run));
+        self::assertStringStartsWith('relink issue move failed: the entry was changed', $errors[0]->getReason());
+        self::assertSame('changed by the user', $this->storedDescription($entryId));
     }
 
     /**

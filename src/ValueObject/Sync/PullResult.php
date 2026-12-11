@@ -15,12 +15,14 @@ namespace App\ValueObject\Sync;
 final readonly class PullResult
 {
     /**
-     * @param list<string> $affectedDays Y-m-d days whose totals changed (before/after when the entry moved)
+     * @param list<string> $affectedDays      Y-m-d days whose totals changed (before/after when the entry moved)
+     * @param bool         $projectUnresolved the pulled issue belongs to no project, so nothing was applied
      */
     public function __construct(
         public bool $applied,
         public string $reason = '',
         public array $affectedDays = [],
+        public bool $projectUnresolved = false,
     ) {
     }
 }

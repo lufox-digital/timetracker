@@ -34,6 +34,7 @@ use App\Repository\WorklogSyncStateRepository;
 use App\Service\Integration\Jira\JiraOAuthApiFactory;
 use App\Service\Integration\Jira\JiraOAuthApiService;
 use App\Service\Tracking\DayClassService;
+use App\ValueObject\Sync\PullResult;
 use App\ValueObject\Sync\WorklogSnapshot;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -924,11 +925,10 @@ class SyncWorklogsService extends AbstractSyncRunService
 
         // The link is written under the version guard, with the move when the worklog
         // moved to another issue: a pull of another run that read the entry before
-        // compares the link, and a relink refused (the entry changed meanwhile, or the
-        // issue belongs to no project) leaves the entry with its old link and its base,
-        // and the next run relinks it.
+        // compares the link, and a relink refused because the entry changed meanwhile
+        // leaves the entry with its old link and its base.
         $sameIssue = $entry->getTicket() === $candidate['snapshot']->issueKey;
-        $pullResult = $this->entryPullApplier->apply($entry, $candidate['snapshot'], $sameIssue ? [] : [WorklogField::ISSUE_KEY], $context->ticketSystem, $candidateWorklogId);
+        $pullResult = $this->applyRelink($context, $entry, $candidateWorklogId, $candidate, $sameIssue);
         if (!$pullResult->applied) {
             $context->syncRun->incrementCounter('errors');
             $this->addItem($context->syncRun, SyncItemKind::ERROR, issueKey: $candidate['issueKey'], remoteWorklogId: $candidateWorklogId, entry: $entry, reason: ($sameIssue ? 'relink failed: ' : 'relink issue move failed: ') . $pullResult->reason);
@@ -948,6 +948,29 @@ class SyncWorklogsService extends AbstractSyncRunService
         }
 
         $context->syncRun->incrementCounter('relinked');
+    }
+
+    /**
+     * A worklog moved to an issue of no project cannot take the entry along, and the id of
+     * the deleted worklog names nothing a later run reads: the entry is linked to the moved
+     * worklog on its own ticket, under the same version check, and the move is reported.
+     *
+     * @param array{worklog: JiraWorkLog, snapshot: WorklogSnapshot, issueKey: string} $candidate
+     */
+    private function applyRelink(SyncRunContext $context, Entry $entry, int $candidateWorklogId, array $candidate, bool $sameIssue): PullResult
+    {
+        $pullResult = $this->entryPullApplier->apply($entry, $candidate['snapshot'], $sameIssue ? [] : [WorklogField::ISSUE_KEY], $context->ticketSystem, $candidateWorklogId);
+        if ($sameIssue || !$pullResult->projectUnresolved) {
+            return $pullResult;
+        }
+
+        $linked = $this->entryPullApplier->apply($entry, $candidate['snapshot'], [], $context->ticketSystem, $candidateWorklogId);
+        if ($linked->applied) {
+            $context->syncRun->incrementCounter('errors');
+            $this->addItem($context->syncRun, SyncItemKind::ERROR, issueKey: $candidate['issueKey'], remoteWorklogId: $candidateWorklogId, entry: $entry, reason: 'relink issue move failed: ' . $pullResult->reason);
+        }
+
+        return $linked;
     }
 
     /**
