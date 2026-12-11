@@ -1858,6 +1858,43 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
     }
 
     /**
+     * #1110 review: the project mirrors into an internal Jira, and its entry is already linked
+     * to the worklog its create on the internal Jira booked (the create's answer arrived, the
+     * row is not resolved yet). The pass over the create must see that link and keep the
+     * worklog, not take it for a free one and delete it.
+     */
+    public function testAMirroredEntryLinkedToItsCreatesWorklogKeepsIt(): void
+    {
+        $internal = new TicketSystem()->setName('internal mirror')->setUrl('https://internal.example.com')->setType(TicketSystemType::JIRA)->setBookTime(true)
+            ->setTicketUrl('https://internal.example.com/browse/{ticket}')->setLogin('internal')->setPassword('internal');
+        $this->entityManager->persist($internal);
+        $this->entityManager->persist(new UserTicketsystem()->setUser($this->developer)->setTicketSystem($internal)->setAccessToken('token')->setTokenSecret(''));
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->flush();
+        $project = $this->entityManager->find(Project::class, $this->project->getId());
+        self::assertInstanceOf(Project::class, $project);
+        $project->setInternalJiraProjectKey('INT')->setInternalJiraTicketSystem((string) $internal->getId());
+        $entryId = (int) $entry->getId();
+        $this->entityManager->getConnection()->insert('worklog_create_attempts', [
+            'entry_ref' => $entryId, 'ticket_system_id' => (int) $internal->getId(), 'issue_key' => 'TIM-1',
+            'sent_by_user_id' => $this->developer->getId(), 'author_user_id' => $this->developer->getId(), 'state' => 'pending',
+        ]);
+        $entry->setWorklogId(9001)->setSyncedToTicketsystem(true);
+        $this->entityManager->flush();
+        $this->jiraWorklogs[9001] = ['issueKey' => 'TIM-1', 'author' => 'developer', 'worklog' => $this->worklogJson(9001, '#' . $entryId . ': Development: work', self::DAY . 'T09:00:00.000+0000', 3600)];
+        $reconciler = self::getContainer()->get(WorklogCreateReconciler::class);
+        self::assertInstanceOf(WorklogCreateReconciler::class, $reconciler);
+
+        $leftOpen = $reconciler->settle($entryId, $this->reloadEntry($entryId), requestPath: false);
+
+        self::assertSame([], $leftOpen);
+        self::assertSame([], $this->writes);
+        self::assertArrayHasKey(9001, $this->jiraWorklogs);
+        self::assertSame(9001, $this->reloadEntry($entryId)->getWorklogId());
+        self::assertFalse($this->hasOpenCreate($entryId));
+    }
+
+    /**
      * A deleted entry whose lost create's worklog Jira will not let be deleted: its create
      * stays open.
      */

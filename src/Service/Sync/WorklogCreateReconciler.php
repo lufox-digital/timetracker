@@ -380,7 +380,7 @@ class WorklogCreateReconciler
 
         $repository = $this->entityManager->getRepository(Entry::class);
         assert($repository instanceof EntryRepository);
-        $linked = $repository->findByWorklogIdsAndTicketSystem(array_map(static fn (JiraWorkLog $workLog): int => (int) $workLog->id, $marked), $ticketSystem);
+        $linked = $repository->findByWorklogIdsBookedOn(array_map(static fn (JiraWorkLog $workLog): int => (int) $workLog->id, $marked), $ticketSystem);
 
         $free = [];
         foreach ($marked as $workLog) {

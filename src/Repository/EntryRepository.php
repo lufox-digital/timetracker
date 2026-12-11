@@ -1592,6 +1592,43 @@ class EntryRepository extends ServiceEntityRepository
     }
 
     /**
+     * Entries linked to any of the given worklogs of this Jira, keyed by worklog id: those of
+     * projects on this ticket system and those of projects mirroring into it, whose entries book
+     * here (#1118). A mirrored project's entries may hold a worklog of the internal Jira under
+     * the project's own ticket system too; a match there keeps a create open, never decides it.
+     *
+     * @param list<int> $worklogIds
+     *
+     * @return array<int, Entry>
+     */
+    public function findByWorklogIdsBookedOn(array $worklogIds, TicketSystem $ticketSystem): array
+    {
+        if ([] === $worklogIds) {
+            return [];
+        }
+
+        $result = $this->createQueryBuilder('e')
+            ->join('e.project', 'p')
+            ->where('e.worklogId IN (:worklogIds)')
+            ->andWhere('p.ticketSystem = :ticketSystem OR p.internalJiraTicketSystem = :ticketSystemId')
+            ->setParameter('worklogIds', $worklogIds)
+            ->setParameter('ticketSystem', $ticketSystem)
+            ->setParameter('ticketSystemId', (string) $ticketSystem->getId())
+            ->getQuery()
+            ->getResult();
+
+        assert(is_array($result));
+
+        $byWorklogId = [];
+        foreach ($result as $entry) {
+            assert($entry instanceof Entry);
+            $byWorklogId[(int) $entry->getWorklogId()] = $entry;
+        }
+
+        return $byWorklogId;
+    }
+
+    /**
      * Unlinked entry matching user+ticket+day+duration — the ADR-023 probable-duplicate heuristic.
      */
     public function findUnlinkedDuplicate(User $user, string $ticket, DateTimeInterface $day, int $durationMinutes): ?Entry
