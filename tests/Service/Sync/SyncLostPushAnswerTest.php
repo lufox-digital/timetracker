@@ -2141,6 +2141,45 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
     }
 
     /**
+     * CodeRabbit on #1130: the worklog a forced re-creation booked is held back while its
+     * answer is lost, so a sync run inside the create's lease must not take the absence of the
+     * entry's old worklog for a deletion in Jira: the entry is kept, and the decision after the
+     * lease links it to the new worklog.
+     */
+    public function testASyncRunKeepsAnEntryWhoseForcedRecreationLostItsAnswer(): void
+    {
+        // A description of its own: the stored base then equals the entry, so the old worklog's
+        // absence alone would delete it.
+        $entry = $this->createSyncEntry($this->developer, self::DAY)->setDescription('planning');
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->sync();
+        self::assertSame(9001, $this->reloadEntry($entryId)->getWorklogId());
+        unset($this->jiraWorklogs[9001]);
+        $this->loseNextCreateAnswer = true;
+
+        try {
+            $this->forcePush($entryId);
+            self::fail('Expected the lost answer to fail the push');
+        } catch (JiraApiException) {
+            // The answer was lost: the create stays open.
+        }
+
+        $run = $this->sync();
+
+        self::assertSame(1, $this->developerEntryCount(), self::describe($run));
+        self::assertSame(0, $run->getCounters()['deleted_local'] ?? 0, self::describe($run));
+        self::assertSame(1, $run->getCounters()['absence_lost_push'] ?? 0, self::describe($run));
+        $this->leaseRunsOut();
+
+        $run = $this->sync();
+
+        self::assertSame(1, $this->developerEntryCount(), self::describe($run));
+        self::assertSame(9002, $this->reloadEntry($entryId)->getWorklogId(), self::describe($run));
+        self::assertFalse($this->hasOpenCreate($entryId));
+    }
+
+    /**
      * CodeRabbit on #1130: the create's answer named its worklog, but the link was not stored.
      * Someone then removed the marker from the worklog's comment in Jira. The worklog the answer
      * named is still the create's: it counts as edited, and nothing is booked again.

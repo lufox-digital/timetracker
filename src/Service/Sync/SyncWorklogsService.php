@@ -995,6 +995,15 @@ class SyncWorklogsService extends AbstractSyncRunService
             return; // never knew this worklog
         }
 
+        // A create of this entry whose answer may have been lost (#1110) may have booked the
+        // worklog that replaces this one, which is held back above: until that create is
+        // decided, the old worklog's absence says nothing about the entry.
+        if ([] !== ($this->worklogCreateAttempts?->openFor((int) $entry->getId()) ?? [])) {
+            $context->syncRun->incrementCounter('absence_lost_push');
+
+            return;
+        }
+
         $projection = $this->entryWorklogProjector->project($entry);
         $mayConclude = $gaps->allowsConclusionAbout($deletedWorklogId);
 
