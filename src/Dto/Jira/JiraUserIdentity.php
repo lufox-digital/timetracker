@@ -46,6 +46,15 @@ final readonly class JiraUserIdentity
      */
     public function matchesWorklogAuthor(JiraWorkLog $workLog): bool
     {
+        return $this->authored($workLog) ?? false;
+    }
+
+    /**
+     * Whether this identity authored the given worklog; null when no identity field (account
+     * id, user name, email) is known on both sides, so the answer cannot be told.
+     */
+    public function authored(JiraWorkLog $workLog): ?bool
+    {
         if (null !== $this->accountId && null !== $workLog->authorAccountId) {
             return $this->accountId === $workLog->authorAccountId;
         }
@@ -58,6 +67,6 @@ final readonly class JiraUserIdentity
             return 0 === strcasecmp($this->email, $workLog->authorEmail);
         }
 
-        return false;
+        return null;
     }
 }

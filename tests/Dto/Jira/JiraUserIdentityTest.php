@@ -63,4 +63,13 @@ final class JiraUserIdentityTest extends TestCase
     {
         self::assertFalse(new JiraUserIdentity()->matchesWorklogAuthor(new JiraWorkLog(id: 1)));
     }
+
+    public function testAuthorshipIsUnknownWhenNoFieldIsKnownOnBothSides(): void
+    {
+        $identity = new JiraUserIdentity(accountId: 'abc-123', name: 'jdoe');
+
+        self::assertNull($identity->authored(new JiraWorkLog(id: 1, authorEmail: 'jdoe@example.com')));
+        self::assertFalse($identity->authored(new JiraWorkLog(id: 1, authorAccountId: 'other')));
+        self::assertTrue($identity->authored(new JiraWorkLog(id: 1, authorName: 'JDOE')));
+    }
 }

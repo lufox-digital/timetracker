@@ -1471,6 +1471,56 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
     }
 
     /**
+     * #1110 review 2, cell "author not comparable under the sender's token": the worklog the lost
+     * create booked names its author by display name only (no account id, no user name, no
+     * email), as Jira does for some users. Whether the sender wrote it cannot be told, so the
+     * entry's deletion leaves it alone and keeps the create open instead of closing it as if it
+     * had booked nothing.
+     */
+    public function testAWorklogWhoseAuthorCannotBeComparedKeepsTheCreateOpen(): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->connect($this->developer);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync();
+        $this->leaseRunsOut();
+        $this->jiraWorklogs[9001]['worklog']['author'] = ['displayName' => 'Developer'];
+
+        self::assertSame(200, $this->deleteThroughTheAction($entryId)->getStatusCode());
+
+        self::assertSame(['POST issue/TIM-1/worklog'], $this->writes);
+        self::assertSame([9001], array_keys($this->jiraWorklogs));
+        self::assertSame(['state' => 'unresolved', 'reason' => 'unattributable'], $this->openCreateState($entryId));
+    }
+
+    /**
+     * The same on Jira Cloud, where the sender's account id is stored: a worklog without an
+     * author account id is not one of somebody else's.
+     */
+    public function testACloudWorklogWithoutAnAuthorAccountIdKeepsTheCreateOpen(): void
+    {
+        $this->cloud = true;
+        $this->ticketSystem->setDeploymentType(DeploymentType::CLOUD);
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->connect($this->developer);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync();
+        $this->leaseRunsOut();
+        $this->entityManager->getConnection()->executeStatement('UPDATE users_ticket_systems SET remote_account_id = ? WHERE user_id = ?', ['acc-developer', (int) $this->developer->getId()]);
+        $this->jiraWorklogs[9001]['worklog']['author'] = ['displayName' => 'Developer'];
+
+        self::assertSame(200, $this->deleteThroughTheAction($entryId)->getStatusCode());
+
+        self::assertSame(['POST issue/TIM-1/worklog'], $this->writes);
+        self::assertSame([9001], array_keys($this->jiraWorklogs));
+        self::assertSame(['state' => 'unresolved', 'reason' => 'unattributable'], $this->openCreateState($entryId));
+    }
+
+    /**
      * A new entry, never sent before, is booked with one create; the ticket's worklogs are not
      * read, however many it holds.
      */

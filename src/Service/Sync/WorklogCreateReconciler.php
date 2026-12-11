@@ -541,7 +541,7 @@ class WorklogCreateReconciler
         $storedId = $senderRow?->getRemoteAccountId();
         $cloud = DeploymentType::CLOUD === $ticketSystem->getDeploymentType();
         if ($cloud && null !== $storedId && '' !== $storedId) {
-            return static fn (JiraWorkLog $workLog): bool => $workLog->authorAccountId === $storedId;
+            return static fn (JiraWorkLog $workLog): ?bool => null === $workLog->authorAccountId ? null : $workLog->authorAccountId === $storedId;
         }
 
         if ($bySender) {
@@ -550,7 +550,7 @@ class WorklogCreateReconciler
                 return static fn (JiraWorkLog $workLog): ?bool => null;
             }
 
-            return $myself->matchesWorklogAuthor(...);
+            return $myself->authored(...);
         }
 
         if ($cloud) {
