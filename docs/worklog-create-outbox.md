@@ -79,6 +79,8 @@ Every transaction that locks rows of both `entries` and `worklog_create_attempts
 | `WorklogWriteService`, `holdsLinkResolvingItsCreate()` | `SELECT … FROM entries` (no lock); `DELETE FROM worklog_create_attempts` | none |
 | `answered()`, `answerLost()`, `deleteAnswered()`, `claim()`, `renew()`, `resolve()`, `recordOwnWrite()`, `holdAfterUnknownWrite()`, `release()` | one `UPDATE` or `DELETE` of one outbox row | none |
 
+`WorklogCreateAttemptsDeadlockTest` runs `linkAndResolve()` against MariaDB while another process holds the entry and then deletes the outbox row, as `storeLink()` does: in this order the two wait for each other in turn and both finish; with the outbox row locked first, MariaDB ends one of them with 1213 (deadlock).
+
 The ORM's flush writes `entries` (and `worklog_sync_state`) but no outbox row. `worklog_sync_state` is written after `entries` wherever both are written.
 
 ## What a run reports
