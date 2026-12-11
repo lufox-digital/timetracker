@@ -432,6 +432,7 @@ CREATE TABLE `worklog_create_attempts` (
   `link_before` int(11) DEFAULT NULL,
   `reason` varchar(32) DEFAULT NULL,
   `decided_for` varchar(40) DEFAULT NULL,
+  `own_write` varchar(40) DEFAULT NULL,
   `last_tried_at` datetime DEFAULT NULL COMMENT '(DC2Type:datetime_immutable)',
   `lease_token` varchar(32) DEFAULT NULL,
   `lease_until` datetime DEFAULT NULL COMMENT '(DC2Type:datetime_immutable)',

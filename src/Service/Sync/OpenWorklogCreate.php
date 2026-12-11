@@ -33,6 +33,7 @@ final readonly class OpenWorklogCreate
         public ?int $linkBefore,
         public ?WorklogCreateAttemptReason $reason,
         public ?string $decidedFor,
+        public ?string $ownWrite = null,
     ) {
     }
 

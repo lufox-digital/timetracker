@@ -17,18 +17,24 @@ use DateTimeImmutable;
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\ParameterType;
 use Doctrine\ORM\EntityManagerInterface;
+use Exception;
 use LogicException;
 use Psr\Clock\ClockInterface;
+use Throwable;
 use UnexpectedValueException;
 
 use function array_map;
 use function bin2hex;
 use function is_numeric;
 use function is_string;
+use function json_encode;
 use function ltrim;
 use function preg_match;
 use function random_bytes;
+use function sha1;
 use function sprintf;
+
+use const JSON_THROW_ON_ERROR;
 
 /**
  * The outbox of worklog creates (#1110). A row is committed before a create is sent, so a
@@ -288,6 +294,66 @@ class WorklogCreateAttempts
         );
     }
 
+    /**
+     * Records, while the lease holds, the fingerprint of the values a decision is about to write
+     * to the worklog; false when the lease was lost.
+     */
+    public function recordOwnWrite(int $id, string $token, ?string $fingerprint): bool
+    {
+        $this->connection()->executeStatement(
+            'UPDATE worklog_create_attempts SET own_write = ? WHERE id = ? AND lease_token = ?',
+            [$fingerprint, $id, $token],
+            [ParameterType::STRING, ParameterType::INTEGER, ParameterType::STRING],
+        );
+
+        // MariaDB counts changed rows only: the same fingerprint again counts 0.
+        return false !== $this->connection()->fetchOne('SELECT id FROM worklog_create_attempts WHERE id = ? AND lease_token = ?', [$id, $token], [ParameterType::INTEGER, ParameterType::STRING]);
+    }
+
+    /**
+     * Records what the decision left open while a write it sent got no answer: that write may
+     * still land, so the row stays leased for LEASE_SECONDS, held by nobody.
+     */
+    public function holdAfterUnknownWrite(int $id, string $token, WorklogCreateAttemptState $state, ?WorklogCreateAttemptReason $reason, ?string $decidedFor): bool
+    {
+        return 1 === $this->connection()->executeStatement(
+            'UPDATE worklog_create_attempts SET state = ?, reason = ?, decided_for = ?, lease_token = NULL, lease_until = ? WHERE id = ? AND lease_token = ?',
+            [$state->value, $reason?->value, $decidedFor, $this->leaseEnd(), $id, $token],
+            [ParameterType::STRING, ParameterType::STRING, ParameterType::STRING, ParameterType::STRING, ParameterType::INTEGER, ParameterType::STRING],
+        );
+    }
+
+    /**
+     * Whether Jira refused a write outright (a 4xx other than 408): it changed nothing. Any other
+     * failure (no answer, 408, 5xx, an unreadable answer) may have changed Jira.
+     */
+    public static function isRefusal(Throwable $throwable): bool
+    {
+        $code = $throwable instanceof JiraApiException ? $throwable->getCode() : 0;
+
+        return $code >= 400 && $code < 500 && 408 !== $code;
+    }
+
+    /**
+     * The fingerprint of a worklog's comment, start and duration, the values TimeTracker writes;
+     * null when the start cannot be read. The start counts as an instant, whatever time zone
+     * Jira answers it in.
+     */
+    public static function fingerprint(mixed $comment, mixed $started, mixed $timeSpentSeconds): ?string
+    {
+        if (!is_string($started)) {
+            return null;
+        }
+
+        try {
+            $instant = new DateTimeImmutable($started)->getTimestamp();
+        } catch (Exception) {
+            return null;
+        }
+
+        return sha1(json_encode([is_string($comment) ? $comment : null, $instant, is_numeric($timeSpentSeconds) ? (int) $timeSpentSeconds : null], JSON_THROW_ON_ERROR));
+    }
+
     /** Releases the lease and records what the decision left open. */
     public function release(int $id, string $token, WorklogCreateAttemptState $state, ?WorklogCreateAttemptReason $reason, ?string $decidedFor): bool
     {
@@ -364,6 +430,7 @@ class WorklogCreateAttempts
                 linkBefore: self::intOrNull($row['link_before'] ?? null),
                 reason: is_string($row['reason'] ?? null) ? WorklogCreateAttemptReason::tryFrom($row['reason']) : null,
                 decidedFor: is_string($row['decided_for'] ?? null) ? $row['decided_for'] : null,
+                ownWrite: is_string($row['own_write'] ?? null) ? $row['own_write'] : null,
             ),
             $this->connection()->fetchAllAssociative($sql, $params),
         );

@@ -17,7 +17,9 @@ use Doctrine\Migrations\AbstractMigration;
  * worklog create to Jira and deleted once the create's outcome is known. A row that stays names
  * a create whose answer may have been lost, so Jira may hold a worklog no entry is linked to.
  * entry_ref is the entry id the worklog's comment marker "#<entry id>: " carries; it has no
- * foreign key because the row outlives a deleted entry until its worklog is removed.
+ * foreign key because the row outlives a deleted entry until its worklog is removed. own_write
+ * is the fingerprint of the values a decision last wrote to the worklog, so a later decision
+ * does not take that write for an edit in Jira.
  */
 final class Version20261211_WorklogCreateAttempts extends AbstractMigration
 {
@@ -47,6 +49,7 @@ final class Version20261211_WorklogCreateAttempts extends AbstractMigration
                 link_before INT DEFAULT NULL,
                 reason VARCHAR(32) DEFAULT NULL,
                 decided_for VARCHAR(40) DEFAULT NULL,
+                own_write VARCHAR(40) DEFAULT NULL,
                 last_tried_at DATETIME DEFAULT NULL COMMENT '(DC2Type:datetime_immutable)',
                 lease_token VARCHAR(32) DEFAULT NULL,
                 lease_until DATETIME DEFAULT NULL COMMENT '(DC2Type:datetime_immutable)',

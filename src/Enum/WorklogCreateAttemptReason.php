@@ -38,6 +38,12 @@ enum WorklogCreateAttemptReason: string
     /** Jira refused to delete the worklog the entry does not take over. */
     case DELETE_REFUSED = 'delete_refused';
 
+    /** The update of the worklog the entry takes over got no answer; it may have landed. */
+    case PUT_FAILED = 'put_failed';
+
+    /** The delete of the worklog the entry does not take over got no answer; it may have landed. */
+    case DELETE_FAILED = 'delete_failed';
+
     /** The issue's worklogs could not be read; transient, the attempt stays pending. */
     case LOOKUP_FAILED = 'lookup_failed';
 
@@ -58,6 +64,8 @@ enum WorklogCreateAttemptReason: string
             self::LINKED_ELSEWHERE => 'another entry is linked to the worklog that carries this entry\'s marker',
             self::PUT_REFUSED => 'Jira refused to update the worklog the entry takes over',
             self::DELETE_REFUSED => 'Jira refused to delete the worklog the entry no longer books',
+            self::PUT_FAILED => 'the update of the worklog the entry takes over got no answer; it is tried again',
+            self::DELETE_FAILED => 'the delete of the worklog the entry no longer books got no answer; it is tried again',
             self::LOOKUP_FAILED => 'the issue\'s worklogs could not be read',
             self::LEFT_TO_SYNC => 'the issue holds more worklogs than a save reads; the next sync run checks it',
             self::BUSY => 'another request is checking it, or its create is still in flight',

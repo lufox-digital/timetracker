@@ -69,6 +69,10 @@ class WorklogCreateAttempt
     #[ORM\Column(name: 'decided_for', type: 'string', length: 40, nullable: true)]
     protected ?string $decidedFor = null;
 
+    /** Fingerprint of the values a decision last wrote to the worklog (WorklogCreateAttempts::fingerprint()). */
+    #[ORM\Column(name: 'own_write', type: 'string', length: 40, nullable: true)]
+    protected ?string $ownWrite = null;
+
     #[ORM\Column(name: 'last_tried_at', type: 'datetime_immutable', nullable: true)]
     protected ?DateTimeImmutable $lastTriedAt = null;
 

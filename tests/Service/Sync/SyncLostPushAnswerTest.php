@@ -151,6 +151,18 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
     /** @var array{string, string, int, array<mixed>}|null the lost create Jira has not booked yet */
     private ?array $landing = null;
 
+    /** When set, Jira applies the next worklog PUT, but its answer is lost. */
+    private bool $losePutAnswer = false;
+
+    /** When set, the next worklog DELETE gets no answer, and Jira does not delete. */
+    private bool $loseDeleteAnswer = false;
+
+    /** Runs once Jira applied a worklog PUT, as a request running meanwhile would. */
+    private ?Closure $onWorklogPut = null;
+
+    /** How many worklog PUTs Jira applied: each stamps the worklog's "updated" anew. */
+    private int $appliedPuts = 0;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -1263,6 +1275,97 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
     }
 
     /**
+     * #1110 review 2, cell "PUT lost": the update that takes the worklog over reaches Jira, but
+     * its answer is lost. It may still land, so the row stays leased and pending; once the lease
+     * runs out, the next decision knows the worklog's change for its own update and takes the
+     * worklog over instead of parking it as edited in Jira.
+     */
+    public function testATakeOverWhoseUpdateAnswerWasLostIsTakenOverOnceItsLeaseRunsOut(): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync();
+        $this->leaseRunsOut();
+        $this->losePutAnswer = true;
+        $this->sync();
+
+        $this->sync();
+
+        self::assertSame(['POST issue/TIM-1/worklog', 'PUT issue/TIM-1/worklog/9001'], $this->writes);
+        self::assertSame(['state' => 'pending', 'reason' => 'put_failed'], $this->openCreateState($entryId));
+
+        $this->leaseRunsOut();
+        $run = $this->sync();
+
+        self::assertSame(['POST issue/TIM-1/worklog', 'PUT issue/TIM-1/worklog/9001', 'PUT issue/TIM-1/worklog/9001'], $this->writes, self::describe($run));
+        self::assertSame(9001, $this->reloadEntry($entryId)->getWorklogId());
+        self::assertFalse($this->hasOpenCreate($entryId));
+    }
+
+    /**
+     * #1110 review 2, cell "PUT ok, link not stored": the update that takes the worklog over
+     * succeeds, but another request linked the entry meanwhile. The next decision knows the
+     * worklog's change for its own update, not an edit in Jira, and deletes the worklog the
+     * entry no longer books.
+     */
+    public function testAWorklogTheDecisionsOwnUpdateChangedIsNotTakenForAnEditInJira(): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync();
+        $this->leaseRunsOut();
+        $connection = $this->entityManager->getConnection();
+        $this->onWorklogPut = static function () use ($connection, $entryId): void {
+            $connection->executeStatement('UPDATE entries SET worklog_id = 8000, synced_to_ticketsystem = 1 WHERE id = ?', [$entryId]);
+        };
+        $reconciler = self::getContainer()->get(WorklogCreateReconciler::class);
+        self::assertInstanceOf(WorklogCreateReconciler::class, $reconciler);
+        $reconciler->settle($entryId, $this->reloadEntry($entryId), requestPath: false);
+        self::assertSame(['POST issue/TIM-1/worklog', 'PUT issue/TIM-1/worklog/9001'], $this->writes);
+
+        $leftOpen = $reconciler->settle($entryId, $this->reloadEntry($entryId), requestPath: false);
+
+        self::assertSame([], $leftOpen);
+        self::assertSame(['POST issue/TIM-1/worklog', 'PUT issue/TIM-1/worklog/9001', 'DELETE issue/10001/worklog/9001'], $this->writes);
+        self::assertSame(8000, $this->reloadEntry($entryId)->getWorklogId());
+        self::assertFalse($this->hasOpenCreate($entryId));
+    }
+
+    /**
+     * #1110 review 2, cell "DELETE lost": the delete that withdraws the worklog of a deleted
+     * entry gets no answer. It may still land, so the row stays leased and pending; the delete
+     * is tried again only once the lease runs out.
+     */
+    public function testAWithdrawalWhoseDeleteAnswerWasLostIsRetriedOnlyOnceItsLeaseRunsOut(): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->connect($this->developer);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync();
+        $this->leaseRunsOut();
+        $this->loseDeleteAnswer = true;
+        $this->deleteThroughTheAction($entryId);
+
+        $this->sync();
+
+        self::assertSame(1, $this->deleteAttempts);
+        self::assertSame(['state' => 'pending', 'reason' => 'delete_failed'], $this->openCreateState($entryId));
+
+        $this->leaseRunsOut();
+        $this->sync();
+
+        self::assertSame(2, $this->deleteAttempts);
+        self::assertSame([], $this->jiraWorklogs);
+        self::assertFalse($this->hasOpenCreate($entryId));
+    }
+
+    /**
      * A new entry, never sent before, is booked with one create; the ticket's worklogs are not
      * read, however many it holds.
      */
@@ -2034,7 +2137,8 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         self::assertSame(9001, $this->reloadEntry($entryId)->getWorklogId());
         self::assertFalse($this->hasOpenCreate($entryId));
         $state = $this->entityManager->getConnection()->fetchAssociative('SELECT status, base_updated_at FROM worklog_sync_state WHERE entry_id = ?', [$entryId]);
-        self::assertSame(['status' => WorklogSyncStatus::IN_SYNC->value, 'base_updated_at' => '2030-05-14T18:00:00.000+0000'], $state);
+        // The stamp of the second update, the push's.
+        self::assertSame(['status' => WorklogSyncStatus::IN_SYNC->value, 'base_updated_at' => '2030-05-14T19:02:00.000+0000'], $state);
         $comment = $this->jiraWorklogs[9001]['worklog']['comment'] ?? null;
         self::assertIsString($comment);
         self::assertStringEndsWith('changed again', $comment);
@@ -2382,6 +2486,13 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
 
         if ('DELETE' === $method) {
             ++$this->deleteAttempts;
+            if ($this->loseDeleteAnswer) {
+                $this->loseDeleteAnswer = false;
+                $this->writes[] = $method . ' ' . $url;
+
+                throw new ConnectException('cURL error 28: Operation timed out after 60001 milliseconds', new Request($method, $url));
+            }
+
             if ($this->refuseDeletes || ($this->onlyAuthorsDelete && $tokenOwner !== $this->jiraWorklogs[$worklogId]['author'])) {
                 throw new ClientException('Forbidden', new Request($method, $url), new Response(403, [], '{"errorMessages":["You do not have the permission to delete this worklog."],"errors":{}}'));
             }
@@ -2398,7 +2509,24 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
                 throw new ClientException('Forbidden', new Request($method, $url), new Response(403, [], '{"errorMessages":["You do not have the permission to edit this worklog."],"errors":{}}'));
             }
 
+            $created = $this->jiraWorklogs[$worklogId]['worklog']['created'];
             $this->store($this->jiraWorklogs[$worklogId]['author'], $issueKey, $worklogId, $body);
+            // As Jira does: an update keeps the creation stamp and stamps "updated" anew.
+            $updated = $this->jiraWorklogs[$worklogId];
+            $updated['worklog']['created'] = $created;
+            $updated['worklog']['updated'] = sprintf('2030-05-14T19:%02d:00.000+0000', ++$this->appliedPuts);
+            $this->jiraWorklogs[$worklogId] = $updated;
+            if ($this->onWorklogPut instanceof Closure) {
+                $hook = $this->onWorklogPut;
+                $this->onWorklogPut = null;
+                $hook();
+            }
+
+            if ($this->losePutAnswer) {
+                $this->losePutAnswer = false;
+
+                throw new ConnectException('cURL error 28: Operation timed out after 60001 milliseconds', new Request($method, $url));
+            }
         }
 
         return self::json($this->jiraWorklogs[$worklogId]['worklog']);
@@ -2572,6 +2700,16 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
     private function leaseRunsOut(): void
     {
         $this->entityManager->getConnection()->executeStatement("UPDATE worklog_create_attempts SET lease_token = NULL, lease_until = '2000-01-01 00:00:00' WHERE lease_until IS NOT NULL");
+    }
+
+    /**
+     * The state and reason of the entry's open create.
+     *
+     * @return array<string, mixed>|false
+     */
+    private function openCreateState(int $entryId): array|false
+    {
+        return $this->entityManager->getConnection()->fetchAssociative('SELECT state, reason FROM worklog_create_attempts WHERE entry_ref = ?', [$entryId]);
     }
 
     /** Whether a create of the entry is open in worklog_create_attempts (#1110). */

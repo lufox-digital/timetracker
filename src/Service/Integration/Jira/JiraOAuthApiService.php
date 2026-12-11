@@ -518,8 +518,7 @@ class JiraOAuthApiService
             // Bounded: the create's lease must outlive the request.
             $workLog = JiraWorkLog::fromApiResponse($this->getResponse('POST', $url, $this->worklogPayload($entry), true));
         } catch (JiraApiException $jiraApiException) {
-            $code = $jiraApiException->getCode();
-            if ($code >= 400 && $code < 500 && 408 !== $code) {
+            if (WorklogCreateAttempts::isRefusal($jiraApiException)) {
                 $this->worklogCreateAttempts->refused($attemptId, $leaseToken);
             } else {
                 $this->worklogCreateAttempts->answerLost($attemptId, $leaseToken);
@@ -539,6 +538,17 @@ class JiraOAuthApiService
         }
 
         return $workLog;
+    }
+
+    /**
+     * The fingerprint (WorklogCreateAttempts::fingerprint()) of the values a write of the entry's
+     * worklog sends.
+     */
+    public function worklogFingerprint(Entry $entry): ?string
+    {
+        $payload = $this->worklogPayload($entry);
+
+        return WorklogCreateAttempts::fingerprint($payload['comment'] ?? null, $payload['started'] ?? null, $payload['timeSpentSeconds'] ?? null);
     }
 
     /**

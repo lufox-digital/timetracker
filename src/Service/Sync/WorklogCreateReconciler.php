@@ -79,6 +79,9 @@ class WorklogCreateReconciler
     /** @var array<int, true> the worklogs this process took over or deleted for a create */
     private array $decidedWorklogs = [];
 
+    /** Whether the decision under way sent a PUT or DELETE whose answer it has not read. */
+    private bool $writeInFlight = false;
+
     public function __construct(
         private readonly EntityManagerInterface $entityManager,
         private readonly WorklogCreateAttempts $worklogCreateAttempts,
@@ -212,16 +215,17 @@ class WorklogCreateReconciler
         }
 
         $this->triedAt[$attempt->id] = ++$this->tries;
+        $this->writeInFlight = false;
 
         try {
             $this->decideFallingBack($attempt, $token, $entry, $goingAway, $requestPath, $ticketSystem, $user, $bySender);
         } catch (WorklogCreateLeftOpen $leftOpen) {
-            $this->worklogCreateAttempts->release($attempt->id, $token, $leftOpen->state, $leftOpen->reason, $decidedFor);
+            $this->leaveOpen($attempt, $token, $leftOpen->state, $leftOpen->reason, $decidedFor);
             $this->logger?->warning('Worklog create whose answer may have been lost stays open', ['entry' => $attempt->entryRef, 'attempt' => $attempt->id, 'reason' => $leftOpen->reason->value]);
 
             return $leftOpen->reason;
         } catch (Throwable $throwable) {
-            $this->worklogCreateAttempts->release($attempt->id, $token, $attempt->state, $attempt->reason, $attempt->decidedFor);
+            $this->leaveOpen($attempt, $token, $attempt->state, $attempt->reason, $attempt->decidedFor);
 
             throw $throwable;
         }
@@ -229,6 +233,21 @@ class WorklogCreateReconciler
         $this->worklogCreateAttempts->resolve($attempt->id, $token);
 
         return null;
+    }
+
+    /**
+     * Records what a decision left open. While a write it sent is unanswered, that write may still
+     * land: the row then stays leased, held by nobody, until the write has long timed out.
+     */
+    private function leaveOpen(OpenWorklogCreate $attempt, string $token, WorklogCreateAttemptState $state, ?WorklogCreateAttemptReason $reason, ?string $decidedFor): void
+    {
+        if ($this->writeInFlight) {
+            $this->worklogCreateAttempts->holdAfterUnknownWrite($attempt->id, $token, $state, $reason, $decidedFor);
+
+            return;
+        }
+
+        $this->worklogCreateAttempts->release($attempt->id, $token, $state, $reason, $decidedFor);
     }
 
     /**
@@ -303,7 +322,7 @@ class WorklogCreateReconciler
         }
 
         $worklog = $senders[0];
-        if ($this->wasEditedInJira($worklog)) {
+        if ($this->wasEditedInJira($worklog, $attempt)) {
             throw new WorklogCreateLeftOpen(WorklogCreateAttemptState::UNRESOLVED, WorklogCreateAttemptReason::EDITED);
         }
 
@@ -624,15 +643,19 @@ class WorklogCreateReconciler
     private function takeOver(OpenWorklogCreate $attempt, string $token, Entry $entry, JiraWorkLog $worklog, JiraOAuthApiService $api, TicketSystem $ticketSystem): void
     {
         $worklogId = (int) $worklog->id;
+        // Recorded first: if the update lands unanswered, the next decision knows it for ours.
+        if (!$this->worklogCreateAttempts->recordOwnWrite($attempt->id, $token, $api->worklogFingerprint($entry))) {
+            throw new WorklogCreateLeftOpen($attempt->state, WorklogCreateAttemptReason::BUSY);
+        }
+
+        $this->writeInFlight = true;
         try {
             $written = $api->updateIssueWorklog($entry, $entry->getTicket(), $worklogId);
-        } catch (JiraApiUnauthorizedException $jiraApiUnauthorizedException) {
-            throw $jiraApiUnauthorizedException;
         } catch (JiraApiException|JsonException $exception) {
-            $this->rethrowRateLimit($exception);
-
-            throw new WorklogCreateLeftOpen(WorklogCreateAttemptState::UNRESOLVED, WorklogCreateAttemptReason::PUT_REFUSED);
+            $this->failedWrite($exception, WorklogCreateAttemptReason::PUT_REFUSED, WorklogCreateAttemptReason::PUT_FAILED);
         }
+
+        $this->writeInFlight = false;
 
         if (!$this->worklogCreateAttempts->linkAndResolve($attempt, $token, $worklogId)) {
             throw new WorklogCreateLeftOpen($attempt->state, WorklogCreateAttemptReason::BUSY);
@@ -684,37 +707,61 @@ class WorklogCreateReconciler
      */
     private function deleteWorklog(OpenWorklogCreate $attempt, JiraWorkLog $worklog, JiraOAuthApiService $api): void
     {
+        $this->writeInFlight = true;
         try {
             $api->deleteIssueWorklog($attempt->issueRef(), (int) $worklog->id);
         } catch (JiraApiInvalidResourceException) {
             // Gone already.
-        } catch (JiraApiUnauthorizedException $jiraApiUnauthorizedException) {
-            throw $jiraApiUnauthorizedException;
         } catch (JiraApiException|JsonException $exception) {
-            $this->rethrowRateLimit($exception);
-
-            throw new WorklogCreateLeftOpen(WorklogCreateAttemptState::UNRESOLVED, WorklogCreateAttemptReason::DELETE_REFUSED);
+            $this->failedWrite($exception, WorklogCreateAttemptReason::DELETE_REFUSED, WorklogCreateAttemptReason::DELETE_FAILED);
         }
+
+        $this->writeInFlight = false;
 
         $this->decidedWorklogs[(int) $worklog->id] = true;
         $this->logger?->info('Worklog of a create whose answer was lost deleted', ['entry' => $attempt->entryRef, 'worklog' => $worklog->id]);
     }
 
     /**
+     * A PUT or DELETE failed. A refusal changed nothing in Jira; without an answer that tells,
+     * the write may still land, and the create stays pending while its lease holds.
+     *
+     * @throws WorklogCreateLeftOpen
+     * @throws JiraApiUnauthorizedException
+     * @throws JiraApiException             when Jira limits the rate
+     */
+    private function failedWrite(JiraApiException|JsonException $exception, WorklogCreateAttemptReason $refused, WorklogCreateAttemptReason $failed): never
+    {
+        if (WorklogCreateAttempts::isRefusal($exception)) {
+            $this->writeInFlight = false;
+            if ($exception instanceof JiraApiUnauthorizedException) {
+                throw $exception;
+            }
+
+            $this->rethrowRateLimit($exception);
+
+            throw new WorklogCreateLeftOpen(WorklogCreateAttemptState::UNRESOLVED, $refused);
+        }
+
+        throw new WorklogCreateLeftOpen(WorklogCreateAttemptState::PENDING, $failed);
+    }
+
+    /**
      * Whether someone changed the worklog after it was booked. Jira stamps both created and
      * updated in milliseconds and gives a new worklog the same value for both (measured on
      * Jira Server 9.12); a second of difference is allowed in case another Jira stamps them a
-     * moment apart. Without both stamps an edit cannot be ruled out.
+     * moment apart. Without both stamps an edit cannot be ruled out. A change that left the
+     * values an earlier decision of this create wrote is that decision's own update.
      */
-    private function wasEditedInJira(JiraWorkLog $workLog): bool
+    private function wasEditedInJira(JiraWorkLog $workLog, OpenWorklogCreate $attempt): bool
     {
         $created = $this->parseJiraTimestamp($workLog->created);
         $updated = $this->parseJiraTimestamp($workLog->updated);
-        if (!$created instanceof DateTimeImmutable || !$updated instanceof DateTimeImmutable) {
-            return true;
+        if ($created instanceof DateTimeImmutable && $updated instanceof DateTimeImmutable && (float) $updated->format('U.u') - (float) $created->format('U.u') <= 1.0) {
+            return false;
         }
 
-        return (float) $updated->format('U.u') - (float) $created->format('U.u') > 1.0;
+        return null === $attempt->ownWrite || WorklogCreateAttempts::fingerprint($workLog->comment, $workLog->started, $workLog->timeSpentSeconds) !== $attempt->ownWrite;
     }
 
     private function parseJiraTimestamp(?string $timestamp): ?DateTimeImmutable
