@@ -1690,6 +1690,30 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
     }
 
     /**
+     * #1110 review: a worklog carrying the entry's marker that no open create holds (booked
+     * before the outbox existed, say) is not the push's to forget. Jira then holds it besides
+     * the worklog the push booked, and the run must not hide it: it goes on to the import.
+     */
+    public function testAMarkedWorklogNoCreateHoldsStaysVisibleToTheRun(): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync();
+        // As before the outbox: Jira holds the worklog, no row records its create.
+        $this->entityManager->getConnection()->executeStatement('DELETE FROM worklog_create_attempts WHERE entry_ref = ?', [$entryId]);
+
+        $run = $this->sync();
+
+        self::assertSame(['POST issue/TIM-1/worklog', 'POST issue/TIM-1/worklog'], $this->writes, self::describe($run));
+        self::assertSame(9002, $this->reloadEntry($entryId)->getWorklogId());
+        // Without a default import activity it is reported as a worklog with no matching entry.
+        self::assertSame(1, $run->getCounters()['remote_only'] ?? 0, self::describe($run));
+        self::assertSame(1, $this->developerEntryCount());
+    }
+
+    /**
      * A deleted entry whose lost create's worklog Jira will not let be deleted: its create
      * stays open.
      */

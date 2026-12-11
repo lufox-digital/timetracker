@@ -73,6 +73,9 @@ class WorklogCreateReconciler
     /** How many creates this process claimed: a sync run takes it at its start (tries()). */
     private int $tries = 0;
 
+    /** @var array<int, true> the worklogs this process took over or deleted for a create */
+    private array $decidedWorklogs = [];
+
     public function __construct(
         private readonly EntityManagerInterface $entityManager,
         private readonly WorklogCreateAttempts $worklogCreateAttempts,
@@ -126,6 +129,15 @@ class WorklogCreateReconciler
         }
 
         return $open;
+    }
+
+    /**
+     * Whether a create's decision in this process took the worklog over or deleted it: a sync
+     * run then no longer offers it to the import.
+     */
+    public function decidedWorklog(int $worklogId): bool
+    {
+        return isset($this->decidedWorklogs[$worklogId]);
     }
 
     /** The number of tries so far, for a sync run to leave out the creates its pushes tried. */
@@ -549,6 +561,7 @@ class WorklogCreateReconciler
             throw new WorklogCreateLeftOpen($attempt->state, WorklogCreateAttemptReason::BUSY);
         }
 
+        $this->decidedWorklogs[$worklogId] = true;
         $entry->setWorklogId($worklogId);
         $entry->setSyncedToTicketsystem(true);
         $unitOfWork = $this->entityManager->getUnitOfWork();
@@ -579,6 +592,7 @@ class WorklogCreateReconciler
             throw new WorklogCreateLeftOpen(WorklogCreateAttemptState::UNRESOLVED, WorklogCreateAttemptReason::DELETE_REFUSED);
         }
 
+        $this->decidedWorklogs[(int) $worklog->id] = true;
         $this->logger?->info('Worklog of a create whose answer was lost deleted', ['entry' => $attempt->entryRef, 'worklog' => $worklog->id]);
     }
 

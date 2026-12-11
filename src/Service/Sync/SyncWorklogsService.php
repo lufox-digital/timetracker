@@ -46,6 +46,7 @@ use Psr\Log\LoggerInterface;
 use Symfony\Component\Security\Core\Role\RoleHierarchyInterface;
 use Throwable;
 
+use function array_keys;
 use function array_map;
 use function array_values;
 use function date;
@@ -513,23 +514,22 @@ class SyncWorklogsService extends AbstractSyncRunService
     }
 
     /**
-     * The worklogs this run read that carry the pushed entry's marker are the entry's (#1110):
-     * the one its push took over from a lost create, or one the push deleted because the entry
-     * no longer books it. Neither is an import candidate. While a create of the entry stays
-     * open they are left to the import's hold-back, which reports them.
+     * The worklog the pushed entry is linked to, and those a decision on one of its lost
+     * creates took over or deleted (#1110), are no import candidates. Any other worklog
+     * carrying the entry's marker stays: while a create of the entry stays open the import's
+     * hold-back reports it, else the import sees it as any other worklog.
      *
      * @param array<int, array{snapshot: WorklogSnapshot, updated: ?string, author: ?string, issueKey: string, comment?: ?string, issueId?: ?string}> $remoteByWorklogId
      */
     private function forgetWorklogsOfLostCreates(Entry $entry, array &$remoteByWorklogId): void
     {
-        $entryId = $entry->getId();
         unset($remoteByWorklogId[(int) $entry->getWorklogId()]);
-        if (null === $entryId || !$this->worklogCreateAttempts instanceof WorklogCreateAttempts || [] !== $this->worklogCreateAttempts->openFor($entryId)) {
+        if (!$this->worklogCreateReconciler instanceof WorklogCreateReconciler) {
             return;
         }
 
-        foreach ($remoteByWorklogId as $worklogId => $record) {
-            if (WorklogCreateAttempts::entryRefInComment($record['comment'] ?? null) === $entryId) {
+        foreach (array_keys($remoteByWorklogId) as $worklogId) {
+            if ($this->worklogCreateReconciler->decidedWorklog($worklogId)) {
                 unset($remoteByWorklogId[$worklogId]);
             }
         }
