@@ -11,6 +11,8 @@ namespace Tests\Controller\Tracking;
 
 use App\Entity\Entry;
 use Doctrine\DBAL\Connection;
+use Doctrine\DBAL\DriverManager;
+use Doctrine\DBAL\Tools\DsnParser;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\Event\PostLoadEventArgs;
 use Doctrine\ORM\Events;
@@ -294,6 +296,73 @@ final class SaveEntryVersionTest extends AbstractWebTestCase
         $entry = $this->storedEntry($created['id']);
         self::assertSame('C', $entry->getDescription());
         self::assertSame($first['version'] + 1, $entry->getVersion());
+    }
+
+    /**
+     * A resend of the stored row while another request is still writing the entry
+     * (its transaction holds the row, uncommitted): the replay's version check waits
+     * for that write, as the check of a save does, instead of reading the version
+     * from before it and running the Jira sync for B over the other request's C.
+     */
+    public function testResentSaveWhileAnotherWriterHoldsTheRowIsRefused(): void
+    {
+        $this->assertResendWhileAnotherWriterHoldsTheRow(true, 409);
+    }
+
+    /** The control: the same resend without the other writer is replayed. */
+    public function testResentSaveOfACommittedRowIsReplayed(): void
+    {
+        $this->assertResendWhileAnotherWriterHoldsTheRow(false, 200);
+    }
+
+    /**
+     * A second connection cannot write a row the test's own transaction holds or has
+     * not committed: this leaves that transaction, saves a committed fixture row, and
+     * restores the row at the end.
+     */
+    private function assertResendWhileAnotherWriterHoldsTheRow(bool $otherWriter, int $expectedStatus): void
+    {
+        $connection = $this->entriesTable();
+        $connection->rollBack();
+        $id = 4;
+        $fixture = $connection->fetchAssociative('SELECT * FROM entries WHERE id = ?', [$id]);
+        self::assertIsArray($fixture);
+        $other = $this->otherConnection();
+
+        try {
+            $this->logInSession('unittest');
+            self::assertIsNumeric($fixture['version']);
+            $edit = ['id' => $id, 'version' => (int) $fixture['version'], 'description' => 'B', 'ticket' => ''];
+            $this->saved($edit); // committed; its answer counts as lost
+            if ($otherWriter) {
+                $other->beginTransaction();
+                $other->executeStatement("UPDATE entries SET description = 'C', version = version + 1 WHERE id = ?", [$id]);
+            }
+
+            $connection->executeStatement('SET SESSION innodb_lock_wait_timeout = 1');
+            $this->save($edit);
+            $status = $this->client->getResponse()->getStatusCode();
+        } finally {
+            $connection->executeStatement('SET SESSION innodb_lock_wait_timeout = DEFAULT');
+            if ($other->isTransactionActive()) {
+                $other->rollBack();
+            }
+
+            $other->close();
+            $connection->update('entries', $fixture, ['id' => $id]);
+            $connection->beginTransaction();
+        }
+
+        self::assertSame($expectedStatus, $status);
+    }
+
+    /** A connection of another request: its own session, its own transactions. */
+    private function otherConnection(): Connection
+    {
+        $url = $_SERVER['DATABASE_URL'] ?? $_ENV['DATABASE_URL'] ?? null;
+        self::assertIsString($url);
+
+        return DriverManager::getConnection(new DsnParser(['mysql' => 'pdo_mysql', 'mariadb' => 'pdo_mysql'])->parse($url));
     }
 
     public function testResentSaveWithOtherContentThanStoredIsStillRefused(): void

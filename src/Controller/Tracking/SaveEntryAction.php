@@ -33,6 +33,7 @@ use BadMethodCallException;
 use DateTime;
 use DateTimeInterface;
 use Doctrine\DBAL\Connection;
+use Doctrine\DBAL\Exception\LockWaitTimeoutException;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\OptimisticLockException;
 use InvalidArgumentException;
@@ -617,10 +618,18 @@ final class SaveEntryAction extends BaseTrackingController
 
             // The content is compared with the row as this request loaded it:
             // another writer may have stored newer content since, which the
-            // Jira sync below must not overwrite with this request's.
+            // Jira sync below must not overwrite with this request's. The read
+            // takes the row lock, as the check of a save does, so it waits for
+            // a write still running instead of reading the version before it.
             $entityManager = $this->managerRegistry->getManager();
             assert($entityManager instanceof EntityManagerInterface);
-            $refused = $this->versionError($this->storedVersion($entityManager->getConnection(), (int) $entry->getId(), false), $entry->getVersion());
+            try {
+                $stored = $this->storedVersion($entityManager->getConnection(), (int) $entry->getId(), true);
+            } catch (LockWaitTimeoutException) {
+                return $this->conflictError();
+            }
+
+            $refused = $this->versionError($stored, $entry->getVersion());
             if ($refused instanceof Error) {
                 return $refused;
             }
