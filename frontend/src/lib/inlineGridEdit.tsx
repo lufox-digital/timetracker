@@ -1216,7 +1216,7 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
       clearDraftState(id)
     } else if (unchanged && persisted !== undefined && rekeyed) {
       draftId = followEditorToSaved(id, persisted)
-    } else if (unchanged) {
+    } else if (unchanged && persisted === undefined) {
       setSeed(id, sentJson)
     } else if (rekeyed) {
       draftId = rekeyRetainedDraft(id, persisted, sent)
@@ -1227,9 +1227,9 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
       setSeed(id, sentJson)
     } else if (drafts[id] !== undefined && persisted !== undefined) {
       // The same against the row the save answered with, which can hold values
-      // another write of the app stored meanwhile (Prolong's end): the edit takes
-      // them for the fields it did not change, or its follow-up would send the
-      // old values back. The follow-up starts from that row (its version, #1118),
+      // another write of the app stored meanwhile (Prolong's end): the edit, or the
+      // unchanged draft of an editor left open, takes them for the fields it did
+      // not change, or its follow-up would send the old values back. The follow-up starts from that row (its version, #1118),
       // not from the row as the edit opened it.
       setDrafts(id, rebaseOnPersisted({ ...drafts[id] }, sent, persisted))
       setSeed(id, JSON.stringify(rebaseOnPersisted(sent, sent, persisted)))

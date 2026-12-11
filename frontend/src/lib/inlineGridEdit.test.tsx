@@ -1297,5 +1297,37 @@ describe('an edit made during a save that answered with newer values', () => {
     expect(saveRow).toHaveBeenLastCalledWith({ name: 'c', end: '12:00' }, { id: 1, name: 'b', end: '12:00', version: 6 })
     dispose()
   })
+
+  it('takes the answered values into an editor left open on the row during the save', async () => {
+    type VersionedRow = { id: number; name: string; end: string; version: number }
+    let finishFirst: (row: VersionedRow) => void = () => undefined
+    const saveRow = vi.fn()
+      .mockImplementationOnce(() => new Promise<VersionedRow>((resolve) => { finishFirst = resolve }))
+      .mockImplementation(() => Promise.resolve())
+    const [rows, setRows] = createSignal<VersionedRow[]>([{ id: 1, name: 'a', end: '10:30', version: 4 }])
+    const { edit, dispose } = createRoot((dispose) => ({
+      edit: createInlineGridEdit<VersionedRow>({
+        rows,
+        fieldFor: (key) => ({ name: key, label: () => key, type: 'text' }),
+        isInlineEditable: () => true,
+        seedDraft: (row) => ({ name: row.name, end: row.end }),
+        saveRow,
+        invalidFields: () => [],
+        onSaved: () => setRows([{ id: 1, name: 'b', end: '12:00', version: 6 }]), // the refetch
+      }),
+      dispose,
+    }))
+    edit.beginEdit(1, 'name')
+    edit.commitCell('b') // the save of 'b' starts and is held open
+    edit.beginEdit(1, 'name') // reopened while it runs, nothing changed yet
+    finishFirst({ id: 1, name: 'b', end: '12:00', version: 6 })
+    await settle()
+    edit.commitCell('c')
+    await settle()
+
+    expect(saveRow).toHaveBeenCalledTimes(2)
+    expect(saveRow).toHaveBeenLastCalledWith({ name: 'c', end: '12:00' }, { id: 1, name: 'b', end: '12:00', version: 6 })
+    dispose()
+  })
 })
 
