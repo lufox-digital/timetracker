@@ -28,6 +28,13 @@ use function sprintf;
  * one exists, and repeated days abort the migration with the days named: the
  * unique index cannot be built over them, and which row to keep is the
  * operator's call, not this migration's.
+ *
+ * Installs seeded from sql/full.sql up to v6.3.4 (and from the v4 dump) carry
+ * `name` as varchar(31) NULL: Version20260612_FixHolidaysSchema only adds the
+ * column where it is missing. The entity maps a non-null string of up to 255
+ * characters, so a NULL name would break hydration and a longer name would
+ * not fit. A NULL name becomes '' (the column default every newer schema
+ * declares) and the column is widened to VARCHAR(255) NOT NULL DEFAULT ''.
  */
 final class Version20261211_HolidaySurrogateKey extends AbstractMigration
 {
@@ -38,10 +45,34 @@ final class Version20261211_HolidaySurrogateKey extends AbstractMigration
 
     public function up(Schema $schema): void
     {
-        if (!$schema->hasTable('holidays') || $schema->getTable('holidays')->hasColumn('id')) {
+        if (!$schema->hasTable('holidays')) {
             return;
         }
 
+        $this->alignName($schema);
+        if (!$schema->getTable('holidays')->hasColumn('id')) {
+            $this->addSurrogateKey($schema);
+        }
+    }
+
+    private function alignName(Schema $schema): void
+    {
+        $table = $schema->getTable('holidays');
+        if (!$table->hasColumn('name')) {
+            return;
+        }
+
+        $name = $table->getColumn('name');
+        if ($name->getNotnull() && 255 === $name->getLength() && '' === $name->getDefault()) {
+            return;
+        }
+
+        $this->addSql("UPDATE holidays SET name = '' WHERE name IS NULL");
+        $this->addSql("ALTER TABLE holidays MODIFY name VARCHAR(255) NOT NULL DEFAULT ''");
+    }
+
+    private function addSurrogateKey(Schema $schema): void
+    {
         /** @var list<string> $duplicateDays a DATE column reads back as Y-m-d strings */
         $duplicateDays = $this->connection->fetchFirstColumn('SELECT day FROM holidays GROUP BY day HAVING COUNT(*) > 1 ORDER BY day');
         $this->abortIf(
@@ -53,6 +84,7 @@ final class Version20261211_HolidaySurrogateKey extends AbstractMigration
         $this->addSql('ALTER TABLE holidays ' . $dropPrimaryKey . 'ADD COLUMN id INT(11) NOT NULL AUTO_INCREMENT FIRST, ADD PRIMARY KEY (id), ADD UNIQUE KEY uniq_holidays_day (day)');
     }
 
+    // The widened name column stays: narrowing it again could cut names off.
     public function down(Schema $schema): void
     {
         if ($schema->hasTable('holidays') && $schema->getTable('holidays')->hasColumn('id')) {
