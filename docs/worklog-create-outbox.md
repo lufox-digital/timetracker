@@ -46,6 +46,8 @@ Events that need the lease token (the answer of a POST, PUT or DELETE, a stored 
 | 401 under the sender's token, no usable author | deciding | open, `no_token` | released | no | same |
 | 401 under the token of the user whose push, save or run decides | deciding | open, state unchanged; the caller gets the 401 and asks for a reconnect | released | no | same |
 | 401 under another user's token during a push or save | deciding | open, `no_token`; the push is refused with 409 | released | no | **the 401 failed the caller's run as their own authorization** (finding 4) |
+| marked worklogs: one linked to the entry, one free of the sender's (in any order) | deciding | the free one is deleted, never taken over (it is a duplicate of the linked one); then none | - | no | **the first marked worklog linked to the entry ended the decision**: the row was deleted and the free duplicate stayed in Jira, the time booked twice (round 4, finding 1) |
+| marked worklogs: one linked to the entry, several free of the sender's | deciding | open, `unresolved`, `several` | released | no | the row was deleted, the duplicates stayed (round 4, finding 1) |
 | several, edited, linked elsewhere, unattributable | deciding | open, `unresolved` with that reason | released | no | same, except that our own PUT counted as an edit (finding 3) and an author that cannot be compared counted as not the sender's (finding 7) |
 | PUT sent | deciding | deciding; the row records the fingerprint of the values sent (`own_write`) first | decider | yes: the PUT | not recorded (finding 3) |
 | PUT ok, link and sync state stored | deciding | none (link, sync state and row deletion in one transaction) | - | no | **sync state changed in the unit of work only**, lost without a later flush (finding 8) |

@@ -1821,6 +1821,60 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
     }
 
     /**
+     * #1110 review 4, cell "marked worklogs: one linked to the entry, one free": the entry is
+     * linked to one worklog carrying its marker, listed first; another worklog of the sender
+     * carries the marker too. That one is a duplicate: it is deleted, the entry keeps its link.
+     */
+    public function testAFreeMarkedWorklogBesideTheOneTheEntryIsLinkedToIsDeleted(): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync();
+        $this->leaseRunsOut();
+        $this->copyWorklog(9001, 9002);
+        $this->entityManager->getConnection()->executeStatement('UPDATE entries SET worklog_id = 9001, synced_to_ticketsystem = 1 WHERE id = ?', [$entryId]);
+        $reconciler = self::getContainer()->get(WorklogCreateReconciler::class);
+        self::assertInstanceOf(WorklogCreateReconciler::class, $reconciler);
+
+        $leftOpen = $reconciler->settle($entryId, $this->reloadEntry($entryId), requestPath: false);
+
+        self::assertSame([], $leftOpen);
+        self::assertSame(['POST issue/TIM-1/worklog', 'DELETE issue/10001/worklog/9002'], $this->writes);
+        self::assertSame([9001], array_keys($this->jiraWorklogs));
+        self::assertSame(9001, $this->reloadEntry($entryId)->getWorklogId());
+        self::assertFalse($this->hasOpenCreate($entryId));
+    }
+
+    /**
+     * #1110 review 4, same cell, the entry linked to that worklog already when the create was
+     * sent (link_before): the free worklog is still the duplicate, never taken over in place of
+     * the linked one.
+     */
+    public function testAFreeMarkedWorklogIsNotTakenOverInPlaceOfTheOneTheEntryWasLinkedToBefore(): void
+    {
+        $this->entityManager->persist(new UserTicketsystem()->setUser($this->developer)->setTicketSystem($this->ticketSystem)->setAccessToken('token')->setTokenSecret(''));
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $entry->setWorklogId(9001)->setSyncedToTicketsystem(true);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->jiraWorklogs[9001] = ['issueKey' => 'TIM-1', 'author' => 'developer', 'worklog' => $this->worklogJson(9001, '#' . $entryId . ': Development: work', self::DAY . 'T09:00:00.000+0000', 3600)];
+        $this->copyWorklog(9001, 9002);
+        $this->sentCreate($entry, 'TIM-1');
+        $reconciler = self::getContainer()->get(WorklogCreateReconciler::class);
+        self::assertInstanceOf(WorklogCreateReconciler::class, $reconciler);
+
+        $leftOpen = $reconciler->settle($entryId, $this->reloadEntry($entryId), requestPath: false);
+
+        self::assertSame([], $leftOpen);
+        self::assertSame(['DELETE issue/TIM-1/worklog/9002'], $this->writes);
+        self::assertSame([9001], array_keys($this->jiraWorklogs));
+        self::assertSame(9001, $this->reloadEntry($entryId)->getWorklogId());
+        self::assertFalse($this->hasOpenCreate($entryId));
+    }
+
+    /**
      * #1110 F3: every step of a create checks its lease token. A step whose lease another
      * process took over writes nothing; the holder renews its lease, also when the renewal
      * changes no column (MariaDB counts changed rows only).

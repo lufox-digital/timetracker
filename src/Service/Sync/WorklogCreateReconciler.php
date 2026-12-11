@@ -375,8 +375,8 @@ class WorklogCreateReconciler
         // Bounded: the decision runs under the row's lease.
         $api = $this->jiraOAuthApiFactory->create($user, $ticketSystem)->boundRequests();
         $worklogs = $this->readWorklogs($api, $attempt, $bySender, $requestPath, $ticketSystem);
-        $free = null === $worklogs ? [] : $this->unlinkedMarked($attempt, $worklogs, $ticketSystem);
-        if (null === $free || [] === $free) {
+        [$free, $linkedToEntry] = null === $worklogs ? [[], false] : $this->unlinkedMarked($attempt, $worklogs, $ticketSystem);
+        if ([] === $free) {
             return;
         }
 
@@ -399,7 +399,8 @@ class WorklogCreateReconciler
             throw new WorklogCreateLeftOpen($attempt->state, WorklogCreateAttemptReason::BUSY);
         }
 
-        if ($entry instanceof Entry && !$goingAway && $this->entryBooks($attempt, $entry, $ticketSystem, $api)) {
+        // An entry linked to one of the marked worklogs books that one: a free one is a duplicate.
+        if (!$linkedToEntry && $entry instanceof Entry && !$goingAway && $this->entryBooks($attempt, $entry, $ticketSystem, $api)) {
             $this->takeOver($attempt, $token, $entry, $worklog, $api, $ticketSystem);
 
             return;
@@ -476,16 +477,18 @@ class WorklogCreateReconciler
     }
 
     /**
-     * The worklogs carrying the entry's marker that no entry is linked to. A worklog the
-     * create's answer named is the only one looked at.
+     * The worklogs carrying the entry's marker that no entry is linked to, and whether the
+     * entry itself is linked to one of the marked ones (round 4: every marked worklog is
+     * checked, so a free one beside the entry's own is decided too). A worklog the create's
+     * answer named is the only one looked at.
      *
      * @param list<JiraWorkLog> $worklogs
      *
      * @throws WorklogCreateLeftOpen when another entry is linked to one of them
      *
-     * @return list<JiraWorkLog>|null null when the entry itself is linked to one of them
+     * @return array{list<JiraWorkLog>, bool}
      */
-    private function unlinkedMarked(OpenWorklogCreate $attempt, array $worklogs, TicketSystem $ticketSystem): ?array
+    private function unlinkedMarked(OpenWorklogCreate $attempt, array $worklogs, TicketSystem $ticketSystem): array
     {
         $marked = array_values(array_filter(
             $worklogs,
@@ -494,7 +497,7 @@ class WorklogCreateReconciler
                 && (null === $attempt->answeredWorklogId || $attempt->answeredWorklogId === $workLog->id),
         ));
         if ([] === $marked) {
-            return [];
+            return [[], false];
         }
 
         $repository = $this->entityManager->getRepository(Entry::class);
@@ -502,18 +505,19 @@ class WorklogCreateReconciler
         $linked = $repository->findByWorklogIdsBookedOn(array_map(static fn (JiraWorkLog $workLog): int => (int) $workLog->id, $marked), $ticketSystem);
 
         $free = [];
+        $linkedToEntry = false;
         foreach ($marked as $workLog) {
             $linkedEntry = $linked[(int) $workLog->id] ?? null;
             if (!$linkedEntry instanceof Entry) {
                 $free[] = $workLog;
             } elseif ($linkedEntry->getId() === $attempt->entryRef) {
-                return null;
+                $linkedToEntry = true;
             } else {
                 throw new WorklogCreateLeftOpen(WorklogCreateAttemptState::UNRESOLVED, WorklogCreateAttemptReason::LINKED_ELSEWHERE);
             }
         }
 
-        return $free;
+        return [$free, $linkedToEntry];
     }
 
     /**
