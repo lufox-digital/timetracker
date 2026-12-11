@@ -147,6 +147,11 @@ public function list(EntityManagerInterface $em): JsonResponse
   auto-baselined, so pre-flight `doctrine:migrations:version '<FQCN>' --add`
   any present-but-unrecorded migration before deploying. Use `dbal:run-sql`
   (DoctrineBundle 3.2.4 dropped `doctrine:query:sql`)
+- A new migration also goes into `sql/full.sql`: its schema change in the
+  table definition and its row in the `doctrine_migration_versions` insert.
+  `tests/Config/FullSqlMigrationVersionsTest` fails when the row is missing
+  (#1127); with the row present, the schema-drift CI job compares the dump's
+  schema against the migration
 
 ## Deployment, CI & merge (operational)
 
