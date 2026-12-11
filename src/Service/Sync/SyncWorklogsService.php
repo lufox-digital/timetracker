@@ -903,16 +903,21 @@ class SyncWorklogsService extends AbstractSyncRunService
             return;
         }
 
-        $entry->setWorklogId($candidateWorklogId);
-
-        if ($entry->getTicket() !== $candidate['snapshot']->issueKey) {
-            $pullResult = $this->entryPullApplier->apply($entry, $candidate['snapshot'], [WorklogField::ISSUE_KEY], $context->ticketSystem);
-            if ($pullResult->applied) {
-                $this->queueAffectedDays($context, $entry, $pullResult->affectedDays);
-            } else {
+        if ($entry->getTicket() === $candidate['snapshot']->issueKey) {
+            $entry->setWorklogId($candidateWorklogId);
+        } else {
+            // The link is written with the move, under the version guard: a move that is
+            // refused (the entry changed meanwhile, or the issue belongs to no project)
+            // leaves the entry with its old link and its base, and the next run relinks it.
+            $pullResult = $this->entryPullApplier->apply($entry, $candidate['snapshot'], [WorklogField::ISSUE_KEY], $context->ticketSystem, $candidateWorklogId);
+            if (!$pullResult->applied) {
                 $context->syncRun->incrementCounter('errors');
                 $this->addItem($context->syncRun, SyncItemKind::ERROR, issueKey: $candidate['issueKey'], remoteWorklogId: $candidateWorklogId, entry: $entry, reason: 'relink issue move failed: ' . $pullResult->reason);
+
+                return;
             }
+
+            $this->queueAffectedDays($context, $entry, $pullResult->affectedDays);
         }
 
         $state = $this->worklogSyncStateRepository->findOneBy(['entry' => $entry]);

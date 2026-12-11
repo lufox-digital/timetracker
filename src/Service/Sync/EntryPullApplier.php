@@ -43,9 +43,12 @@ class EntryPullApplier
     }
 
     /**
-     * @param list<WorklogField> $fields remote-changed fields to apply
+     * @param list<WorklogField> $fields        remote-changed fields to apply
+     * @param int|null           $linkWorklogId a worklog id the entry is linked to with the
+     *                                          pulled fields, in the same guarded write
+     *                                          (a relink to a worklog moved to another issue)
      */
-    public function apply(Entry $entry, WorklogSnapshot $remote, array $fields, TicketSystem $ticketSystem): PullResult
+    public function apply(Entry $entry, WorklogSnapshot $remote, array $fields, TicketSystem $ticketSystem, ?int $linkWorklogId = null): PullResult
     {
         $pullIssueKey = in_array(WorklogField::ISSUE_KEY, $fields, true);
         $pullStarted = in_array(WorklogField::STARTED, $fields, true);
@@ -72,7 +75,12 @@ class EntryPullApplier
             return new PullResult(false, 'worklog crosses midnight');
         }
 
-        $mutate = fn () => $this->applyFields($entry, $remote, $project, $pullStarted || $pullDuration, $pullComment, $start, $end, $newDuration);
+        $mutate = function () use ($entry, $remote, $project, $pullStarted, $pullDuration, $pullComment, $start, $end, $newDuration, $linkWorklogId): void {
+            $this->applyFields($entry, $remote, $project, $pullStarted || $pullDuration, $pullComment, $start, $end, $newDuration);
+            if (null !== $linkWorklogId) {
+                $entry->setWorklogId($linkWorklogId);
+            }
+        };
         if (!EntryVersionGuard::applyUnlessChanged($this->entityManager, $entry, $mutate)) {
             return new PullResult(false, 'the entry was changed or held by another write in TimeTracker since it was read; it keeps its stored state, and the next run compares it with Jira again');
         }

@@ -45,6 +45,7 @@ use function count;
 use function date;
 use function implode;
 use function is_numeric;
+use function is_string;
 use function json_encode;
 
 use const JSON_THROW_ON_ERROR;
@@ -80,6 +81,9 @@ final class SyncEntryChangedDuringRunTest extends AbstractWebTestCase
     /** Runs while Jira handles the next write: the user saving an entry meanwhile. */
     private ?Closure $duringNextWrite = null;
 
+    /** Runs while Jira answers the next read of one worklog. */
+    private ?Closure $duringNextWorklogRead = null;
+
     private Connection $dbal;
 
     protected function setUp(): void
@@ -101,10 +105,15 @@ final class SyncEntryChangedDuringRunTest extends AbstractWebTestCase
             fn (): JiraIssueKeySearchResult => new JiraIssueKeySearchResult($this->issueKeys(), false),
         );
         $api->method('getIssueWorklogs')->willReturnCallback($this->issueWorklogs(...));
-        $api->method('getIssueWorklog')->willReturnCallback(
-            fn (string $issueKey, int $worklogId): ?JiraWorkLog => ($this->jiraWorklogs[$worklogId]['issueKey'] ?? null) === $issueKey
-                ? $this->jiraWorklogs[$worklogId]['worklog'] : null,
-        );
+        $api->method('getIssueWorklog')->willReturnCallback(function (string $issueKey, int $worklogId): ?JiraWorkLog {
+            $during = $this->duringNextWorklogRead;
+            $this->duringNextWorklogRead = null;
+            if ($during instanceof Closure) {
+                $during();
+            }
+
+            return ($this->jiraWorklogs[$worklogId]['issueKey'] ?? null) === $issueKey ? $this->jiraWorklogs[$worklogId]['worklog'] : null;
+        });
         $api->method('updateEntryJiraWorkLog')->willReturnCallback(function (Entry $entry): void {
             $worklogId = $entry->getWorklogId();
             if (null === $worklogId) {
@@ -344,6 +353,94 @@ final class SyncEntryChangedDuringRunTest extends AbstractWebTestCase
         self::assertSame(9001, $this->storedWorklogId((int) $entry->getId()));
     }
 
+    /**
+     * The entry's worklog moved to another issue in Jira (a new id there), and the run
+     * relinks the entry to it and moves the entry to that issue. When the user saves the
+     * entry meanwhile, the move is refused, and so is the link: the entry keeps its
+     * worklog id and its sync base, and the run counts no relink but an error item. The
+     * moved worklog stays unmatched, so the next run relinks it as the test below does.
+     */
+    public function testARelinkWhoseIssueMoveIsRefusedKeepsTheOldLink(): void
+    {
+        $entryId = $this->entryWhoseWorklogMoved('TIM-2');
+        $this->duringNextWorklogRead = fn () => $this->saveAsUser($entryId, 'changed by the user');
+
+        $first = $this->sync();
+
+        self::assertSame(501, $this->storedWorklogId($entryId), self::describe($first));
+        self::assertSame('TIM-1', $this->storedTicket($entryId));
+        self::assertSame('U1', $this->storedBaseUpdatedAt($entryId), 'the base stays the one of the linked worklog');
+        self::assertArrayNotHasKey('relinked', $first->getCounters(), self::describe($first));
+        $errors = $this->errorItems($first);
+        self::assertCount(1, $errors, self::describe($first));
+        self::assertStringStartsWith('relink issue move failed: the entry was changed', $errors[0]->getReason());
+        self::assertSame('changed by the user', $this->storedDescription($entryId));
+    }
+
+    /**
+     * Without another write, the run links the entry to the moved worklog and moves it to
+     * that issue, in one guarded write.
+     */
+    public function testARelinkMovesTheEntryToTheIssueOfItsMovedWorklog(): void
+    {
+        $entryId = $this->entryWhoseWorklogMoved('TIM-2');
+
+        $run = $this->sync();
+
+        self::assertSame(600, $this->storedWorklogId($entryId), self::describe($run));
+        self::assertSame('TIM-2', $this->storedTicket($entryId));
+        self::assertSame('U2', $this->storedBaseUpdatedAt($entryId));
+        self::assertSame(1, $run->getCounters()['relinked'] ?? 0, self::describe($run));
+        self::assertSame(0, $run->getCounters()['errors'] ?? 0, self::describe($run));
+    }
+
+    /**
+     * A move to an issue that belongs to no project is refused as well: the entry keeps
+     * its link instead of naming a worklog on an issue it does not carry.
+     */
+    public function testARelinkToAnIssueOfNoProjectKeepsTheOldLink(): void
+    {
+        $entryId = $this->entryWhoseWorklogMoved('NOPE-9');
+
+        $run = $this->sync();
+
+        self::assertSame(501, $this->storedWorklogId($entryId), self::describe($run));
+        self::assertSame('TIM-1', $this->storedTicket($entryId));
+        self::assertArrayNotHasKey('relinked', $run->getCounters(), self::describe($run));
+        $errors = $this->errorItems($run);
+        self::assertCount(1, $errors, self::describe($run));
+        self::assertStringStartsWith('relink issue move failed: target project unresolved', $errors[0]->getReason());
+    }
+
+    /**
+     * A linked entry, in sync with Jira, whose worklog Jira moved to another issue,
+     * where it has a new id (600).
+     */
+    private function entryWhoseWorklogMoved(string $issueKey): int
+    {
+        $entry = $this->linkedEntryInSyncWithJira(501);
+        unset($this->jiraWorklogs[501]);
+        $projection = new EntryWorklogProjector()->project($entry);
+        $this->publish(600, $projection->startedTimestamp, 60, $projection->comment, 'U2', $issueKey);
+
+        return (int) $entry->getId();
+    }
+
+    private function storedTicket(int $entryId): string
+    {
+        $value = $this->dbal->fetchOne('SELECT ticket FROM entries WHERE id = ?', [$entryId]);
+        self::assertIsString($value);
+
+        return $value;
+    }
+
+    private function storedBaseUpdatedAt(int $entryId): ?string
+    {
+        $value = $this->dbal->fetchOne('SELECT base_updated_at FROM worklog_sync_state WHERE entry_id = ?', [$entryId]);
+
+        return is_string($value) ? $value : null;
+    }
+
     private function pushAndFlush(Entry $entry): WriteOutcome
     {
         $service = self::getContainer()->get(WorklogWriteService::class);
@@ -459,10 +556,10 @@ final class SyncEntryChangedDuringRunTest extends AbstractWebTestCase
         return $service->syncUser($developer, $developer, $ticketSystem, new DateTimeImmutable(self::DAY), new DateTimeImmutable(self::DAY));
     }
 
-    private function publish(int $worklogId, int $startedTimestamp, int $minutes, string $comment, string $updated = '2030-05-14T18:00:00.000+0000'): void
+    private function publish(int $worklogId, int $startedTimestamp, int $minutes, string $comment, string $updated = '2030-05-14T18:00:00.000+0000', string $issueKey = 'TIM-1'): void
     {
         $this->jiraWorklogs[$worklogId] = [
-            'issueKey' => 'TIM-1',
+            'issueKey' => $issueKey,
             'worklog' => new JiraWorkLog(
                 id: $worklogId,
                 comment: $comment,
