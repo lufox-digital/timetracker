@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace Tests\Service\Tracking;
 
+use App\Entity\TicketSystem;
 use App\Service\Tracking\DeferredEntryEvents;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
@@ -44,6 +45,31 @@ final class DeferredEntryEventsTest extends TestCase
         self::assertSame('result', $result);
         self::assertSame(['work done', 'dispatch'], $log);
         self::assertFalse($events->defer(static function (): void {}), 'collecting ends with the work');
+    }
+
+    /**
+     * The ticket systems that refused a token come from the dispatches of the last collect(),
+     * each once; a later collect starts afresh.
+     */
+    public function testTheTicketSystemsNeedingAuthorizationAreThoseOfTheLastCollect(): void
+    {
+        $events = new DeferredEntryEvents();
+        $ticketSystem = new TicketSystem();
+        $refuse = static fn (): array => [$ticketSystem];
+
+        $events->collect(static function () use ($events, $refuse): void {
+            $events->defer($refuse);
+            $events->defer($refuse);
+            $events->defer(static function (): void {});
+        });
+
+        self::assertSame([$ticketSystem], $events->ticketSystemsNeedingAuthorization());
+
+        $events->collect(static function () use ($events): void {
+            $events->defer(static fn (): array => []);
+        });
+
+        self::assertSame([], $events->ticketSystemsNeedingAuthorization());
     }
 
     public function testANestedCollectDispatchesWithTheOuterOne(): void

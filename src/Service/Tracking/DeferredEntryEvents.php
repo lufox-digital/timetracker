@@ -9,6 +9,11 @@ declare(strict_types=1);
 
 namespace App\Service\Tracking;
 
+use App\Entity\TicketSystem;
+
+use function in_array;
+use function is_array;
+
 /**
  * Holds back the entry events of writes that run inside an outer transaction until that
  * transaction is committed (#1110). An entry event pushes the entry's worklog to Jira, and a
@@ -18,8 +23,11 @@ namespace App\Service\Tracking;
  */
 class DeferredEntryEvents
 {
-    /** @var list<callable(): void>|null the held-back dispatches while collecting */
+    /** @var list<callable(): mixed>|null the held-back dispatches while collecting */
     private ?array $deferred = null;
+
+    /** @var list<TicketSystem> the Jira ticket systems that refused a token in the last collect() */
+    private array $needingAuthorization = [];
 
     /**
      * Runs the work with entry events held back, then dispatches them once it returned. Work
@@ -38,6 +46,7 @@ class DeferredEntryEvents
         }
 
         $this->deferred = [];
+        $this->needingAuthorization = [];
         try {
             $result = $work();
             $deferred = $this->held();
@@ -46,14 +55,38 @@ class DeferredEntryEvents
         }
 
         foreach ($deferred as $dispatch) {
-            $dispatch();
+            $this->noteNeedingAuthorization($dispatch());
         }
 
         return $result;
     }
 
     /**
-     * @return list<callable(): void> the dispatches held back so far
+     * The Jira ticket systems whose refusal of the user's token the dispatches of the last
+     * collect() reported (#911), each once: the caller tells the user where to connect.
+     *
+     * @return list<TicketSystem>
+     */
+    public function ticketSystemsNeedingAuthorization(): array
+    {
+        return $this->needingAuthorization;
+    }
+
+    private function noteNeedingAuthorization(mixed $ticketSystems): void
+    {
+        if (!is_array($ticketSystems)) {
+            return;
+        }
+
+        foreach ($ticketSystems as $ticketSystem) {
+            if ($ticketSystem instanceof TicketSystem && !in_array($ticketSystem, $this->needingAuthorization, true)) {
+                $this->needingAuthorization[] = $ticketSystem;
+            }
+        }
+    }
+
+    /**
+     * @return list<callable(): mixed> the dispatches held back so far
      */
     private function held(): array
     {
@@ -61,9 +94,10 @@ class DeferredEntryEvents
     }
 
     /**
-     * Holds back one dispatch while collecting.
+     * Holds back one dispatch while collecting. A dispatch may return the ticket systems that
+     * refused the user's token (a list of TicketSystem).
      *
-     * @param callable(): void $dispatch
+     * @param callable(): mixed $dispatch
      *
      * @return bool whether it was held back; false outside collect(), where the caller dispatches
      */

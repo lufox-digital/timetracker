@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace Tests\Mcp\Tool;
 
 use App\Entity\Entry;
+use App\Entity\TicketSystem;
 use App\Entity\User;
 use App\Enum\EntrySource;
 use App\Event\EntryEvent;
@@ -101,6 +102,57 @@ final class LogTimeToolSourceTest extends AbstractWebTestCase
         }
 
         self::assertSame([], $levels->getArrayCopy());
+    }
+
+    /**
+     * #1110 review (#911): Jira refuses the user's token while the pair's held-back entry
+     * events push its worklogs. The tool's answer still says where to connect Jira, once per
+     * ticket system.
+     */
+    public function testADualWriteTellsWhereToConnectAJiraThatRefusedTheToken(): void
+    {
+        $this->useToken(['entries:write', 'reporting:read']);
+        $dispatcher = self::getContainer()->get('event_dispatcher');
+        self::assertInstanceOf(EventDispatcherInterface::class, $dispatcher);
+        $dispatcher->addListener(EntryEvent::CREATED, static function (EntryEvent $entryEvent): void {
+            $ticketSystem = self::getContainer()->get('doctrine')->getRepository(TicketSystem::class)->find(1);
+            self::assertInstanceOf(TicketSystem::class, $ticketSystem);
+            $entryEvent->requireJiraAuthorization($ticketSystem);
+        });
+
+        $result = self::getContainer()->get(LogTimeTool::class)->logTime(
+            project: '1',
+            activity: '1',
+            ticket: 'SA-500',
+            date: '2024-05-25',
+            description: 'refused token',
+            agentWalltimeMinutes: 30,
+            humanMinutes: 20,
+        );
+
+        self::assertSame([[
+            'ticketSystemId' => 1,
+            'ticketSystemName' => 'testSystem',
+            'url' => '/jira/connect/1',
+        ]], $result['jiraAuthorization'] ?? null);
+    }
+
+    /** A dual write Jira took without a refusal carries no connect notice. */
+    public function testADualWriteWithoutARefusalCarriesNoConnectNotice(): void
+    {
+        $this->useToken(['entries:write', 'reporting:read']);
+
+        $result = self::getContainer()->get(LogTimeTool::class)->logTime(
+            project: '1',
+            activity: '1',
+            ticket: 'SA-600',
+            date: '2024-05-26',
+            description: 'no refusal',
+            agentWalltimeMinutes: 30,
+            humanMinutes: 20,
+        );
+
+        self::assertArrayNotHasKey('jiraAuthorization', $result);
     }
 
     /**

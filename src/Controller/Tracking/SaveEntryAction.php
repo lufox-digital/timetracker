@@ -614,9 +614,11 @@ final class SaveEntryAction extends BaseTrackingController
         $eventDispatcher = $this->eventDispatcher;
 
         // Inside a caller's transaction (the MCP log_time pair) the event waits for its
-        // commit (#1110); no reconnect link is offered from there.
-        if ($this->deferredEntryEvents?->defer(static function () use ($eventDispatcher, $entryEvent, $eventName): void {
+        // commit (#1110); the caller offers the reconnect links (jiraAuthorizationLinks()).
+        if ($this->deferredEntryEvents?->defer(static function () use ($eventDispatcher, $entryEvent, $eventName): array {
             $eventDispatcher->dispatch($entryEvent, $eventName);
+
+            return $entryEvent->getTicketSystemsNeedingAuthorization();
         }) ?? false) {
             return [];
         }
@@ -746,17 +748,29 @@ final class SaveEntryAction extends BaseTrackingController
         // refused the user's token (#911): tell the UI where to (re)connect.
         // A sibling of `result`, which the UI writes into its cache as-is.
         if ([] !== $unauthorizedTicketSystems) {
-            $data['jiraAuthorization'] = array_map(
-                fn (TicketSystem $ticketSystem): array => [
-                    'ticketSystemId' => $ticketSystem->getId(),
-                    'ticketSystemName' => $ticketSystem->getName(),
-                    'url' => $this->generateUrl('jiraConnect', ['ticketSystem' => $ticketSystem->getId()]),
-                ],
-                $unauthorizedTicketSystems,
-            );
+            $data['jiraAuthorization'] = $this->jiraAuthorizationLinks($unauthorizedTicketSystems);
         }
 
         return new JsonResponse($data);
+    }
+
+    /**
+     * Where to (re)connect each Jira that refused the user's token (#911).
+     *
+     * @param list<TicketSystem> $ticketSystems
+     *
+     * @return list<array{ticketSystemId: int|null, ticketSystemName: string, url: string}>
+     */
+    public function jiraAuthorizationLinks(array $ticketSystems): array
+    {
+        return array_map(
+            fn (TicketSystem $ticketSystem): array => [
+                'ticketSystemId' => $ticketSystem->getId(),
+                'ticketSystemName' => $ticketSystem->getName(),
+                'url' => $this->generateUrl('jiraConnect', ['ticketSystem' => $ticketSystem->getId()]),
+            ],
+            $ticketSystems,
+        );
     }
 
     /**

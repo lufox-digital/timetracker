@@ -279,6 +279,12 @@ final readonly class LogTimeTool
             $result['ticket_info'] = $this->entrySummaryService->forEntry($humanEntryId, (int) $user->getId())?->jsonSerialize();
         }
 
+        // A Jira that refused the token while the held-back events pushed the pair (#911).
+        $needingAuthorization = $this->deferredEntryEvents?->ticketSystemsNeedingAuthorization() ?? [];
+        if ([] !== $needingAuthorization) {
+            $result['jiraAuthorization'] = $this->saveEntryAction->jiraAuthorizationLinks($needingAuthorization);
+        }
+
         $result['day'] = $this->daySummaryService->forUser($user, $date)->jsonSerialize();
         $result['balance'] = $this->timeBalanceService->forUser($user)->jsonSerialize();
 
