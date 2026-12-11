@@ -194,13 +194,15 @@ test.describe('Worklog CRUD', () => {
     await start.fill('00:05');
     await page.keyboard.press('Tab'); // takes the new start, keeps the row open, saves nothing yet
     await expect(created.locator('td[data-col-key="end"][data-inline-editing] input.inline-editor')).toBeFocused();
+    const refetched = page.waitForResponse(/\/getData\/days\//);
     releaseRefetch();
-    await page.waitForLoadState('networkidle');
+    await refetched;
     await page.keyboard.press('Escape');
-    await page.waitForLoadState('networkidle');
 
+    // The row leaves the editor and saves the edits: a load state does not wait
+    // for that request, as the page reached it before.
+    await expect.poll(() => updates.at(-1)).toMatchObject({ start: '00:05', description: `${stamp}-edited` });
     expect(creates).toHaveLength(1);
-    expect(updates.at(-1)).toMatchObject({ start: '00:05', description: `${stamp}-edited` });
     await page.reload();
     const rows = page.locator('tr.tracking-row').filter({ hasText: stamp });
     await expect(rows).toHaveCount(1, { timeout: 15000 });
