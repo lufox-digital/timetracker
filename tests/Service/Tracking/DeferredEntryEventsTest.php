@@ -11,9 +11,13 @@ namespace Tests\Service\Tracking;
 
 use App\Entity\TicketSystem;
 use App\Service\Tracking\DeferredEntryEvents;
+use Error;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
+use Psr\Log\AbstractLogger;
+use Psr\Log\LogLevel;
 use RuntimeException;
+use Stringable;
 
 /**
  * #1110: entry events of writes inside an outer transaction wait for its commit.
@@ -70,6 +74,45 @@ final class DeferredEntryEventsTest extends TestCase
         });
 
         self::assertSame([], $events->ticketSystemsNeedingAuthorization());
+    }
+
+    /**
+     * #1110 review 3: the work is committed when the dispatches run. One that throws (here an
+     * Error the entry subscriber does not catch) is logged; the others still run, their refused
+     * ticket systems are still collected, and the work's result reaches the caller.
+     */
+    public function testADispatchThatThrowsIsLoggedAndTheOthersStillRun(): void
+    {
+        $logger = new class extends AbstractLogger {
+            /** @var list<array{mixed, string}> */
+            public array $records = [];
+
+            public function log(mixed $level, string|Stringable $message, array $context = []): void
+            {
+                $this->records[] = [$level, (string) $message];
+            }
+        };
+        $events = new DeferredEntryEvents($logger);
+        $ticketSystem = new TicketSystem();
+        $log = [];
+
+        $result = $events->collect(static function () use ($events, $ticketSystem, &$log): string {
+            $events->defer(static function (): never {
+                throw new Error('the subscriber failed');
+            });
+            $events->defer(static function () use ($ticketSystem, &$log): array {
+                $log[] = 'second dispatch';
+
+                return [$ticketSystem];
+            });
+
+            return 'committed';
+        });
+
+        self::assertSame('committed', $result);
+        self::assertSame(['second dispatch'], $log);
+        self::assertSame([$ticketSystem], $events->ticketSystemsNeedingAuthorization());
+        self::assertSame([[LogLevel::ERROR, 'Entry event after a committed write failed']], $logger->records);
     }
 
     public function testANestedCollectDispatchesWithTheOuterOne(): void

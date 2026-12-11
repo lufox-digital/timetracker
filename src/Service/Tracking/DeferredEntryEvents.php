@@ -10,6 +10,8 @@ declare(strict_types=1);
 namespace App\Service\Tracking;
 
 use App\Entity\TicketSystem;
+use Psr\Log\LoggerInterface;
+use Throwable;
 
 use function in_array;
 use function is_array;
@@ -29,9 +31,15 @@ class DeferredEntryEvents
     /** @var list<TicketSystem> the Jira ticket systems that refused a token in the last collect() */
     private array $needingAuthorization = [];
 
+    public function __construct(private readonly ?LoggerInterface $logger = null)
+    {
+    }
+
     /**
      * Runs the work with entry events held back, then dispatches them once it returned. Work
-     * that throws discards them: nothing it wrote was committed, so nothing may be pushed.
+     * that throws discards them: nothing it wrote was committed, so nothing may be pushed. A
+     * dispatch that throws is logged and the next one runs: the work is committed by then, and
+     * its caller must not learn of it as failed.
      *
      * @template T
      *
@@ -55,7 +63,11 @@ class DeferredEntryEvents
         }
 
         foreach ($deferred as $dispatch) {
-            $this->noteNeedingAuthorization($dispatch());
+            try {
+                $this->noteNeedingAuthorization($dispatch());
+            } catch (Throwable $throwable) {
+                $this->logger?->error('Entry event after a committed write failed', ['exception' => $throwable]);
+            }
         }
 
         return $result;
