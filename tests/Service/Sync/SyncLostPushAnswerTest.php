@@ -1854,10 +1854,16 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         $this->refusedTokenOwner = (string) $this->developer->getUsername();
         $reconciler = self::getContainer()->get(WorklogCreateReconciler::class);
         self::assertInstanceOf(WorklogCreateReconciler::class, $reconciler);
+        $this->requestLog = [];
 
-        $this->expectException(JiraApiUnauthorizedException::class);
+        try {
+            $reconciler->settle($entryId, $this->reloadEntry($entryId), requestPath: false);
+            self::fail('Expected the refusal to reach the caller');
+        } catch (JiraApiUnauthorizedException) {
+        }
 
-        $reconciler->settle($entryId, $this->reloadEntry($entryId), requestPath: false);
+        // Asked once: the same token is not tried again as the author's.
+        self::assertCount(1, $this->requestLog);
     }
 
     /**
@@ -2001,6 +2007,43 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         self::assertArrayHasKey('GET issue/10001/worklog?maxResults=1000&startAt=0', $bounded);
         self::assertArrayHasKey('GET issue/TIM-1/worklog?maxResults=1000&startAt=0', $unbounded);
         self::assertArrayHasKey('POST search/', $unbounded);
+    }
+
+    /**
+     * The cron decides the open creates of authors none of its runs is for (their sync is off,
+     * and no project owner syncs all): the developer's deleted entry's lost create is withdrawn
+     * although only the project owner's run takes place.
+     */
+    public function testACronRunDecidesTheLostCreateOfAnAuthorWithoutARun(): void
+    {
+        $this->ticketSystem->setType(TicketSystemType::JIRA);
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->connect($this->developer);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync();
+        $this->pauseConnectionOf($this->developer);
+        self::assertSame(200, $this->deleteThroughTheAction($entryId)->getStatusCode());
+        self::assertTrue($this->hasOpenCreate($entryId));
+        $this->connectAgain($this->admin);
+        $connection = $this->entityManager->getRepository(UserTicketsystem::class)->findOneBy(['user' => $this->admin->getId(), 'ticketSystem' => $this->ticketSystem->getId()]);
+        self::assertInstanceOf(UserTicketsystem::class, $connection);
+        $connection->setSyncEnabled(true);
+        $developersConnection = $this->entityManager->getRepository(UserTicketsystem::class)->findOneBy(['user' => $this->developer->getId(), 'ticketSystem' => $this->ticketSystem->getId()]);
+        self::assertInstanceOf(UserTicketsystem::class, $developersConnection);
+        $developersConnection->setAvoidConnection(false)->setSyncEnabled(false);
+        $this->entityManager->flush();
+        [, $ticketSystem] = $this->freshRunArguments();
+        $service = self::getContainer()->get(SyncWorklogsService::class);
+        self::assertInstanceOf(SyncWorklogsService::class, $service);
+
+        $runs = $service->syncTicketSystem($ticketSystem, new DateTimeImmutable(self::DAY), new DateTimeImmutable(self::DAY));
+
+        self::assertCount(1, $runs);
+        self::assertFalse($this->hasOpenCreate($entryId), self::describe($runs[0]));
+        self::assertSame([], $this->jiraWorklogs);
+        self::assertStringNotContainsString('entry ' . $entryId, self::describe($runs[0]));
     }
 
     /**
