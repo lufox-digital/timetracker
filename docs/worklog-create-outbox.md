@@ -61,6 +61,21 @@ Events that need the lease token (the answer of a POST, PUT or DELETE, a stored 
 | exception in the cron's pass while deciding a row | - | the row stays as above and is reported `lookup_failed`; the pass goes on with the next row and the user runs follow | - | - | **the cron's whole pass, and the user runs after it, aborted on anything but a Jira or JSON error** (finding 6) |
 | 429 in the cron's pass | - | the rows decided so far are reported; the pass ends, the user runs follow | - | - | the rows decided so far went unreported |
 
+## Lock order
+
+Every transaction that locks rows of both `entries` and `worklog_create_attempts` locks the entry first (round 4, finding 3: `linkAndResolve()` locked the outbox row first, while `open()` and `storeLink()` lock the entry first, so two of them could wait for each other). Statements on these tables in the outbox code, in the order they run:
+
+| Where | Statements, in order | Transaction |
+|---|---|---|
+| `WorklogCreateAttempts::open()` | `SELECT … FROM entries … FOR UPDATE`; `SELECT` of an open row (no lock); `INSERT INTO worklog_create_attempts` | one |
+| `WorklogWriteService::storeLink()` | `UPDATE entries SET worklog_id …`; `DELETE FROM worklog_create_attempts` (`deleteAnswered()`) | one |
+| `WorklogCreateAttempts::linkAndResolve()` | `SELECT … FROM entries … FOR UPDATE`; `SELECT … FROM worklog_create_attempts … FOR UPDATE`; `UPDATE entries`; `UPDATE` or `DELETE` of `worklog_sync_state` (the take-over's rebase); `DELETE FROM worklog_create_attempts` | one |
+| `WorklogCreateAttempts::forgetLinked()` | `SELECT worklog_id FROM entries` (no lock); `DELETE FROM worklog_create_attempts` | none (each statement on its own) |
+| `WorklogWriteService`, `holdsLinkResolvingItsCreate()` | `SELECT … FROM entries` (no lock); `DELETE FROM worklog_create_attempts` | none |
+| `answered()`, `answerLost()`, `deleteAnswered()`, `claim()`, `renew()`, `resolve()`, `recordOwnWrite()`, `holdAfterUnknownWrite()`, `release()` | one `UPDATE` or `DELETE` of one outbox row | none |
+
+The ORM's flush writes `entries` (and `worklog_sync_state`) but no outbox row. `worklog_sync_state` is written after `entries` wherever both are written.
+
 ## What a run reports
 
 A row left open is an `error` item of the run of the user whose entry it is, and counts in `errors`. So is a row the run found busy (sending, answered, cooling or deciding), with the reason `busy`: the entry cannot be booked while it is, and the next run decides it.

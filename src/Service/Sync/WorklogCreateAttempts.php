@@ -171,14 +171,16 @@ class WorklogCreateAttempts
         );
     }
 
-    /** Deletes the entry's rows whose answered worklog its stored link names. */
+    /**
+     * Deletes the entry's rows whose answered worklog its stored link names. The link is read
+     * without a lock, so no entry row is locked after an outbox row.
+     */
     public function forgetLinked(int $entryId): void
     {
-        $this->connection()->executeStatement(
-            'DELETE a FROM worklog_create_attempts a INNER JOIN entries e ON e.id = a.entry_ref WHERE a.entry_ref = ? AND a.answered_worklog_id = e.worklog_id',
-            [$entryId],
-            [ParameterType::INTEGER],
-        );
+        $link = self::intOrNull($this->connection()->fetchOne('SELECT worklog_id FROM entries WHERE id = ?', [$entryId], [ParameterType::INTEGER]));
+        if (null !== $link) {
+            $this->deleteAnswered($entryId, $link);
+        }
     }
 
     /**
@@ -378,12 +380,14 @@ class WorklogCreateAttempts
     public function linkAndResolve(OpenWorklogCreate $attempt, string $token, int $worklogId, ?Closure $withTheLink = null): bool
     {
         return $this->connection()->transactional(static function (Connection $connection) use ($attempt, $token, $worklogId, $withTheLink): bool {
-            if (false === $connection->fetchOne('SELECT id FROM worklog_create_attempts WHERE id = ? AND lease_token = ? FOR UPDATE', [$attempt->id, $token], [ParameterType::INTEGER, ParameterType::STRING])) {
+            // The entry first, as open() and WorklogWriteService::storeLink() lock them: two
+            // transactions locking both tables never wait for each other.
+            $row = $connection->fetchAssociative('SELECT worklog_id FROM entries WHERE id = ? FOR UPDATE', [$attempt->entryRef], [ParameterType::INTEGER]);
+            if (false === $row) {
                 return false;
             }
 
-            $row = $connection->fetchAssociative('SELECT worklog_id FROM entries WHERE id = ? FOR UPDATE', [$attempt->entryRef], [ParameterType::INTEGER]);
-            if (false === $row) {
+            if (false === $connection->fetchOne('SELECT id FROM worklog_create_attempts WHERE id = ? AND lease_token = ? FOR UPDATE', [$attempt->id, $token], [ParameterType::INTEGER, ParameterType::STRING])) {
                 return false;
             }
 
