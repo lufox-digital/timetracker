@@ -72,24 +72,7 @@ class EntryPullApplier
             return new PullResult(false, 'worklog crosses midnight');
         }
 
-        $mutate = function () use ($entry, $remote, $project, $pullStarted, $pullDuration, $pullComment, $start, $end, $newDuration): void {
-            if ($project instanceof Project) {
-                $this->applyProject($entry, $remote->issueKey, $project);
-            }
-
-            if ($pullStarted || $pullDuration) {
-                $entry->setDay($start->format('Y-m-d'))
-                    ->setStart($start->format('H:i:s'))
-                    ->setEnd($end->format('H:i:s'))
-                    ->setDuration($newDuration);
-            }
-
-            if ($pullComment) {
-                // $remote->comment is already the decoded description (RemoteWorklogNormalizer).
-                $entry->setDescription(mb_substr($remote->comment, 0, Entry::DESCRIPTION_MAX_LENGTH));
-            }
-        };
-
+        $mutate = fn () => $this->applyFields($entry, $remote, $project, $pullStarted || $pullDuration, $pullComment, $start, $end, $newDuration);
         if (!$this->applyUnlessChangedElsewhere($entry, $mutate)) {
             return new PullResult(false, 'the entry was changed in TimeTracker since it was read; it keeps that change, and the next run compares it with Jira again');
         }
@@ -97,6 +80,25 @@ class EntryPullApplier
         $dayAfter = $entry->getDay()->format('Y-m-d');
 
         return new PullResult(true, '', array_values(array_unique([$dayBefore, $dayAfter])));
+    }
+
+    private function applyFields(Entry $entry, WorklogSnapshot $remote, ?Project $project, bool $pullTimes, bool $pullComment, DateTime $start, DateTime $end, int $newDuration): void
+    {
+        if ($project instanceof Project) {
+            $this->applyProject($entry, $remote->issueKey, $project);
+        }
+
+        if ($pullTimes) {
+            $entry->setDay($start->format('Y-m-d'))
+                ->setStart($start->format('H:i:s'))
+                ->setEnd($end->format('H:i:s'))
+                ->setDuration($newDuration);
+        }
+
+        if ($pullComment) {
+            // $remote->comment is already the decoded description (RemoteWorklogNormalizer).
+            $entry->setDescription(mb_substr($remote->comment, 0, Entry::DESCRIPTION_MAX_LENGTH));
+        }
     }
 
     /**

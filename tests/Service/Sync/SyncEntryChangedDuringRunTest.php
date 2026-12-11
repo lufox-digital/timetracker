@@ -150,6 +150,11 @@ final class SyncEntryChangedDuringRunTest extends AbstractWebTestCase
         self::assertSame(1, $this->createdInJira, 'the second run must not book the entry again');
         self::assertSame(2, $this->developerEntryCount(), 'the booked worklog must not come back as an imported entry');
         self::assertNotSame(SyncRunStatus::FAILED, $second->getStatus(), self::describe($second));
+        // The second run compares the entry again: Jira changed the duration, the user the
+        // description; the entry takes Jira's duration and keeps the user's description.
+        self::assertSame(0, $second->getCounters()['errors'] ?? 0, self::describe($second));
+        self::assertSame(90, $this->storedDuration($pulledId), self::describe($second));
+        self::assertSame('changed by the user', $this->storedDescription($pulledId));
     }
 
     /**
@@ -170,6 +175,8 @@ final class SyncEntryChangedDuringRunTest extends AbstractWebTestCase
         $first = $this->sync();
 
         self::assertNotSame(SyncRunStatus::FAILED, $first->getStatus(), self::describe($first));
+        self::assertSame(1, $first->getCounters()['pulled'] ?? 0, self::describe($first));
+        self::assertSame(90, $this->storedDuration($pulledId), "Jira's duration is stored");
         self::assertSame(9001, $this->storedWorklogId($bookedId));
         self::assertSame('changed by the user', $this->storedDescription($pulledId));
 
