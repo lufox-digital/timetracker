@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace Tests\Controller\Tracking;
 
 use App\Entity\Entry;
+use App\Enum\EntryClass;
 use App\Exception\Integration\Jira\JiraApiException;
 use App\Service\Integration\Jira\JiraOAuthApiFactory;
 use App\Service\Integration\Jira\JiraOAuthApiService;
@@ -20,6 +21,7 @@ use Symfony\Component\HttpFoundation\Request;
 use Tests\AbstractWebTestCase;
 
 use function json_decode;
+use function sprintf;
 
 /**
  * The ticket remap of an internal Jira (#1118) runs after the save committed,
@@ -149,6 +151,78 @@ final class SaveEntryRemapRaceTest extends AbstractWebTestCase
     }
 
     /**
+     * The first save stored the entry and stopped before its Jira step (the
+     * process died, the answer was lost). Its resend names the version it was
+     * made from, with the content now stored: the worklog is booked then.
+     */
+    public function testAResentSaveWhoseFirstAttemptStoppedBeforeItsJiraStepBooksTheWorklog(): void
+    {
+        $this->logInSession('unittest');
+        $this->stubJiraFindingTheMirrorIssue();
+        $this->connection()->executeStatement("UPDATE projects SET jira_id = 'EXT' WHERE id = 1");
+        $created = $this->saved(['ticket' => 'EXT-1', 'description' => 'A']);
+        $this->connection()->executeStatement("UPDATE ticket_systems SET type = 'JIRA', book_time = 1 WHERE id = 1");
+        $this->connection()->executeStatement('UPDATE projects SET ticket_system = 1 WHERE id = 1');
+        $this->storeWithoutItsJiraStep($created['id'], ['description' => 'B']);
+
+        $data = $this->save(['id' => $created['id'], 'version' => $created['version'], 'ticket' => 'EXT-1', 'description' => 'B']);
+
+        $this->assertStatusCode(200);
+        self::assertIsArray($data['result'] ?? null);
+        self::assertSame(1, $this->worklogWrites, 'the resend books the worklog');
+        $entry = $this->storedEntry($created['id']);
+        self::assertSame(42, $entry->getWorklogId());
+        self::assertSame($entry->getVersion(), $data['result']['version'] ?? null);
+    }
+
+    public function testAResentSaveWhoseFirstAttemptStoppedBeforeTheDayClassesStoresThem(): void
+    {
+        $this->logInSession('unittest');
+        $this->stubJiraFindingTheMirrorIssue();
+        $this->saved(['start' => '08:00:00', 'end' => '08:30:00']);
+        $created = $this->saved(['description' => 'A']);
+        $this->storeWithoutItsJiraStep($created['id'], ['start' => '08:15:00', 'duration' => '105']);
+
+        $this->save(['id' => $created['id'], 'version' => $created['version'], 'start' => '08:15:00', 'description' => 'A']);
+
+        $this->assertStatusCode(200);
+        self::assertSame(EntryClass::OVERLAP, $this->storedEntry($created['id'])->getClass());
+    }
+
+    public function testAResentSaveWhoseFirstAttemptStoppedBeforeTheRemapIsRemapped(): void
+    {
+        $this->logInSession('unittest');
+        $this->stubJiraFindingTheMirrorIssue();
+        $created = $this->saved(['description' => 'A']);
+        $this->mirrorProjectOneToAnInternalJira();
+        $this->storeWithoutItsJiraStep($created['id'], ['ticket' => 'EXT-1', 'description' => 'B']);
+
+        $data = $this->save(['id' => $created['id'], 'version' => $created['version'], 'ticket' => 'EXT-1', 'description' => 'B']);
+
+        $this->assertStatusCode(200);
+        self::assertIsArray($data['result'] ?? null);
+        $entry = $this->storedEntry($created['id']);
+        self::assertSame('INT-7', $entry->getTicket(), 'the resend remaps the entry');
+        self::assertSame('EXT-1', $entry->getInternalJiraTicketOriginalKey());
+        self::assertSame(1, $this->worklogWrites);
+        self::assertSame($entry->getVersion(), $data['result']['version'] ?? null);
+    }
+
+    /**
+     * What a save leaves when it commits and stops before the entry event.
+     *
+     * @param array<string, string> $content
+     */
+    private function storeWithoutItsJiraStep(int $id, array $content): void
+    {
+        foreach ($content as $column => $value) {
+            $this->connection()->executeStatement(sprintf('UPDATE entries SET %s = ? WHERE id = ?', $column), [$value, $id]);
+        }
+
+        $this->connection()->executeStatement('UPDATE entries SET version = version + 1 WHERE id = ?', [$id]);
+    }
+
+    /**
      * From now on, project 1 books on the internal Jira (ticket system 1) only.
      */
     private function mirrorProjectOneToAnInternalJira(): void
@@ -180,8 +254,10 @@ final class SaveEntryRemapRaceTest extends AbstractWebTestCase
 
             return $this->mirrorIssueGone ? $none : $found;
         });
-        $api->method('updateEntryJiraWorkLog')->willReturnCallback(function (): void {
+        $api->method('updateEntryJiraWorkLog')->willReturnCallback(function (Entry $entry): void {
             ++$this->worklogWrites;
+            $entry->setWorklogId(42);
+            $entry->setSyncedToTicketsystem(true);
         });
         $api->method('createTicket')->willThrowException(new JiraApiException('Jira refused to create the issue', 400));
         $factory = self::createStub(JiraOAuthApiFactory::class);

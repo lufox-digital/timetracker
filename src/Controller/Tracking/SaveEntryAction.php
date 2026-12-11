@@ -315,16 +315,16 @@ final class SaveEntryAction extends BaseTrackingController
     /**
      * Optimistic locking (#1118): the client edited a version that is no longer
      * stored. When the payload equals the stored content (the client resends an
-     * edit whose answer it lost after the commit), the stored row is the answer;
-     * any other payload must not overwrite the newer content.
+     * edit whose answer it lost after the commit), the stored row is the answer,
+     * once the steps after that commit ran again; any other payload must not
+     * overwrite the newer content.
      */
-    private function answerStaleSave(Entry $entry, EntrySaveDto $entrySaveDto): JsonResponse|Error
+    private function isStoredContent(Entry $entry): bool
     {
         $entityManager = $this->managerRegistry->getManager();
         assert($entityManager instanceof EntityManagerInterface);
-        $unchanged = [] === EntryContent::changedFields($entityManager, $entry);
 
-        return $unchanged ? $this->buildEntryResponse($entry, $entrySaveDto) : $this->conflictError();
+        return [] === EntryContent::changedFields($entityManager, $entry);
     }
 
     private function conflictError(): Error
@@ -531,7 +531,16 @@ final class SaveEntryAction extends BaseTrackingController
             return $this->conflictError();
         }
 
-        // Dispatch entry event for Jira sync
+        return $this->dispatchEntryEvent($entry, $isNewEntry, $previousEntry);
+    }
+
+    /**
+     * Dispatches the entry event for the Jira sync (worklog, internal remap).
+     *
+     * @return list<TicketSystem> the Jira ticket systems that refused the user's token
+     */
+    private function dispatchEntryEvent(Entry $entry, bool $isNewEntry, ?Entry $previousEntry): array
+    {
         if (!$this->eventDispatcher instanceof EventDispatcherInterface) {
             return [];
         }
@@ -548,12 +557,20 @@ final class SaveEntryAction extends BaseTrackingController
     private function saveAndRespond(Entry $entry, bool $isNewEntry, ?Entry $previousEntry, User $user, EntrySaveDto $entrySaveDto): JsonResponse|Error
     {
         if (!$isNewEntry && null !== $entrySaveDto->version && $entrySaveDto->version !== $entry->getVersion()) {
-            return $this->answerStaleSave($entry, $entrySaveDto);
-        }
+            if (!$this->isStoredContent($entry)) {
+                return $this->conflictError();
+            }
 
-        $unauthorizedTicketSystems = $this->persistEntry($entry, $isNewEntry, $previousEntry, $entrySaveDto->version);
-        if ($unauthorizedTicketSystems instanceof Error) {
-            return $unauthorizedTicketSystems;
+            // A resend of the stored content: its first attempt committed, and
+            // may have stopped before the steps after the commit (the Jira
+            // sync, the remap, the day classes). They run again; the sync
+            // updates a booked worklog instead of booking a second one.
+            $unauthorizedTicketSystems = $this->dispatchEntryEvent($entry, false, $previousEntry);
+        } else {
+            $unauthorizedTicketSystems = $this->persistEntry($entry, $isNewEntry, $previousEntry, $entrySaveDto->version);
+            if ($unauthorizedTicketSystems instanceof Error) {
+                return $unauthorizedTicketSystems;
+            }
         }
 
         // v4 parity: recalculate the day-break/pause/overlap rendering
