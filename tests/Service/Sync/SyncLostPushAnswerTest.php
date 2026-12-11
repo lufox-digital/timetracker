@@ -1488,6 +1488,8 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         self::assertSame(['POST issue/TIM-1/worklog', 'POST issue/TIM-2/worklog'], $this->writes, self::describe($run));
         self::assertFalse($this->hasOpenCreate($entryId));
         self::assertSame(SyncRunStatus::COMPLETED, $run->getStatus(), self::describe($run));
+        // The sender's own 404 settles it: the issue is not asked a second time.
+        self::assertSame(1, $this->worklogListReads);
     }
 
     /**
