@@ -3250,19 +3250,7 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         }
 
         if ('GET' === $method && 'myself' === $url) {
-            if (0 === $this->brokenMyself) {
-                throw new ConnectException('cURL error 7: Failed to connect', new Request($method, $url));
-            }
-
-            if (200 === $this->brokenMyself) {
-                return new Response(200, ['Content-Type' => 'application/json'], '<html>Service Unavailable</html>');
-            }
-
-            if (null !== $this->brokenMyself) {
-                throw new ServerException('Service Unavailable', new Request($method, $url), new Response($this->brokenMyself));
-            }
-
-            return self::json($this->cloud ? ['accountId' => 'acc-' . $tokenOwner] : ['accountId' => 'acc-' . $tokenOwner, 'name' => $tokenOwner]);
+            return $this->myself($tokenOwner, $method, $url);
         }
 
         if ('POST' === $method && 'search/' === $url) {
@@ -3270,38 +3258,11 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         }
 
         if ('GET' === $method && 1 === preg_match('~^issue/([A-Z]+-\d+|\d+)$~', $url, $match)) {
-            $status = $this->brokenIssues[$match[1]] ?? null;
-            if (null !== $status) {
-                throw $status >= 500 ? new ServerException('Bad Gateway', new Request($method, $url), new Response($status)) : new ClientException('Forbidden', new Request($method, $url), new Response($status));
-            }
-
-            $issueKey = $this->currentIssueKey($match[1]);
-
-            return self::json(['id' => $this->issueIdOf($issueKey), 'key' => $issueKey]);
+            return $this->issue($method, $url, $match[1]);
         }
 
         if ('GET' === $method && 1 === preg_match('~^issue/([A-Z]+-\d+|\d+)/worklog\?~', $url, $match)) {
-            ++$this->worklogListReads;
-            if ($this->onWorklogListRead instanceof Closure) {
-                ($this->onWorklogListRead)();
-                $this->onWorklogListRead = null;
-            }
-
-            $issueKey = $this->currentIssueKey($match[1]);
-            if (in_array($issueKey, $this->hiddenIssues[$tokenOwner] ?? [], true)) {
-                throw new ClientException('Issue Does Not Exist', new Request($method, $url), new Response(404));
-            }
-
-            $broken = $this->brokenWorklogLists[$issueKey] ?? null;
-            if (200 === $broken) {
-                return self::json(['startAt' => 0, 'maxResults' => 1000, 'total' => 0]);
-            }
-
-            if (null !== $broken) {
-                throw new ServerException('Service Unavailable', new Request($method, $url), new Response($broken));
-            }
-
-            return $this->worklogListPage($issueKey, $url);
+            return $this->worklogList($tokenOwner, $method, $url, $match[1]);
         }
 
         if (1 === preg_match('~^issue/([A-Z]+-\d+|\d+)/worklog/(\d+)$~', $url, $match)) {
@@ -3309,28 +3270,90 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         }
 
         if ('POST' === $method && 1 === preg_match('~^issue/([A-Z]+-\d+)/worklog$~', $url, $match)) {
-            $this->writes[] = $method . ' ' . $url;
-            $worklogId = $this->nextWorklogId++;
-            if ($this->loseNextCreateAnswer && $this->landLater) {
-                $this->loseNextCreateAnswer = false;
-                $this->landing = [$tokenOwner, $this->currentIssueKey($match[1]), $worklogId, $body];
-
-                // Still on its way to Jira; the answer never arrives.
-                throw new ConnectException('cURL error 28: Operation timed out after 30001 milliseconds', new Request($method, $url));
-            }
-
-            $this->store($tokenOwner, $this->currentIssueKey($match[1]), $worklogId, $body);
-            if ($this->loseNextCreateAnswer) {
-                $this->loseNextCreateAnswer = false;
-
-                // Booked in Jira; the answer never arrives.
-                throw new ConnectException('cURL error 28: Operation timed out after 30001 milliseconds', new Request($method, $url));
-            }
-
-            return self::json($this->jiraWorklogs[$worklogId]['worklog'], 201);
+            return $this->createWorklog($tokenOwner, $method, $url, $match[1], $body);
         }
 
         self::fail(sprintf('The fake Jira has no answer for %s %s', $method, $url));
+    }
+
+    private function myself(string $tokenOwner, string $method, string $url): ResponseInterface
+    {
+        if (0 === $this->brokenMyself) {
+            throw new ConnectException('cURL error 7: Failed to connect', new Request($method, $url));
+        }
+
+        if (200 === $this->brokenMyself) {
+            return new Response(200, ['Content-Type' => 'application/json'], '<html>Service Unavailable</html>');
+        }
+
+        if (null !== $this->brokenMyself) {
+            throw new ServerException('Service Unavailable', new Request($method, $url), new Response($this->brokenMyself));
+        }
+
+        return self::json($this->cloud ? ['accountId' => 'acc-' . $tokenOwner] : ['accountId' => 'acc-' . $tokenOwner, 'name' => $tokenOwner]);
+    }
+
+    private function issue(string $method, string $url, string $issueIdOrKey): ResponseInterface
+    {
+        $status = $this->brokenIssues[$issueIdOrKey] ?? null;
+        if (null !== $status) {
+            throw $status >= 500 ? new ServerException('Bad Gateway', new Request($method, $url), new Response($status)) : new ClientException('Forbidden', new Request($method, $url), new Response($status));
+        }
+
+        $issueKey = $this->currentIssueKey($issueIdOrKey);
+
+        return self::json(['id' => $this->issueIdOf($issueKey), 'key' => $issueKey]);
+    }
+
+    private function worklogList(string $tokenOwner, string $method, string $url, string $issueIdOrKey): ResponseInterface
+    {
+        ++$this->worklogListReads;
+        if ($this->onWorklogListRead instanceof Closure) {
+            ($this->onWorklogListRead)();
+            $this->onWorklogListRead = null;
+        }
+
+        $issueKey = $this->currentIssueKey($issueIdOrKey);
+        if (in_array($issueKey, $this->hiddenIssues[$tokenOwner] ?? [], true)) {
+            throw new ClientException('Issue Does Not Exist', new Request($method, $url), new Response(404));
+        }
+
+        $broken = $this->brokenWorklogLists[$issueKey] ?? null;
+        if (200 === $broken) {
+            return self::json(['startAt' => 0, 'maxResults' => 1000, 'total' => 0]);
+        }
+
+        if (null !== $broken) {
+            throw new ServerException('Service Unavailable', new Request($method, $url), new Response($broken));
+        }
+
+        return $this->worklogListPage($issueKey, $url);
+    }
+
+    /**
+     * @param array<mixed> $body
+     */
+    private function createWorklog(string $tokenOwner, string $method, string $url, string $issueKey, array $body): ResponseInterface
+    {
+        $this->writes[] = $method . ' ' . $url;
+        $worklogId = $this->nextWorklogId++;
+        if ($this->loseNextCreateAnswer && $this->landLater) {
+            $this->loseNextCreateAnswer = false;
+            $this->landing = [$tokenOwner, $this->currentIssueKey($issueKey), $worklogId, $body];
+
+            // Still on its way to Jira; the answer never arrives.
+            throw new ConnectException('cURL error 28: Operation timed out after 30001 milliseconds', new Request($method, $url));
+        }
+
+        $this->store($tokenOwner, $this->currentIssueKey($issueKey), $worklogId, $body);
+        if ($this->loseNextCreateAnswer) {
+            $this->loseNextCreateAnswer = false;
+
+            // Booked in Jira; the answer never arrives.
+            throw new ConnectException('cURL error 28: Operation timed out after 30001 milliseconds', new Request($method, $url));
+        }
+
+        return self::json($this->jiraWorklogs[$worklogId]['worklog'], 201);
     }
 
     /**
@@ -3343,58 +3366,71 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         }
 
         if ('DELETE' === $method) {
-            ++$this->deleteAttempts;
-            if ($this->loseDeleteAnswer) {
-                $this->loseDeleteAnswer = false;
-                $this->writes[] = $method . ' ' . $url;
-
-                throw new ConnectException('cURL error 28: Operation timed out after 60001 milliseconds', new Request($method, $url));
-            }
-
-            if ($this->refuseDeletes || ($this->onlyAuthorsDelete && $tokenOwner !== $this->jiraWorklogs[$worklogId]['author'])) {
-                throw new ClientException('Forbidden', new Request($method, $url), new Response(403, [], '{"errorMessages":["You do not have the permission to delete this worklog."],"errors":{}}'));
-            }
-
-            $this->writes[] = $method . ' ' . $url;
-            unset($this->jiraWorklogs[$worklogId]);
-
-            return new Response(204);
+            return $this->deleteWorklog($tokenOwner, $method, $url, $worklogId);
         }
 
         if ('PUT' === $method) {
-            $this->writes[] = $method . ' ' . $url;
-            if (null !== $this->putStatus) {
-                $status = $this->putStatus;
-                $this->putStatus = null;
-
-                throw $status >= 500 ? new ServerException('Service Unavailable', new Request($method, $url), new Response($status)) : new ClientException('Failed', new Request($method, $url), new Response($status, [], '{"errorMessages":["failed"],"errors":{}}'));
-            }
-
-            if ($this->refuseUpdates) {
-                throw new ClientException('Forbidden', new Request($method, $url), new Response(403, [], '{"errorMessages":["You do not have the permission to edit this worklog."],"errors":{}}'));
-            }
-
-            $created = $this->jiraWorklogs[$worklogId]['worklog']['created'];
-            $this->store($this->jiraWorklogs[$worklogId]['author'], $issueKey, $worklogId, $body);
-            // As Jira does: an update keeps the creation stamp and stamps "updated" anew.
-            $updated = $this->jiraWorklogs[$worklogId];
-            $updated['worklog']['created'] = $created;
-            $updated['worklog']['updated'] = sprintf('2030-05-14T19:%02d:00.000+0000', ++$this->appliedPuts);
-            $this->jiraWorklogs[$worklogId] = $updated;
-            if ($this->onWorklogPut instanceof Closure) {
-                $hook = $this->onWorklogPut;
-                $this->onWorklogPut = null;
-                $hook();
-            }
-
-            if ($this->losePutAnswer) {
-                $this->losePutAnswer = false;
-
-                throw new ConnectException('cURL error 28: Operation timed out after 60001 milliseconds', new Request($method, $url));
-            }
+            $this->updateWorklog($method, $url, $issueKey, $worklogId, $body);
         }
 
         return self::json($this->jiraWorklogs[$worklogId]['worklog']);
+    }
+
+    private function deleteWorklog(string $tokenOwner, string $method, string $url, int $worklogId): ResponseInterface
+    {
+        ++$this->deleteAttempts;
+        if ($this->loseDeleteAnswer) {
+            $this->loseDeleteAnswer = false;
+            $this->writes[] = $method . ' ' . $url;
+
+            throw new ConnectException('cURL error 28: Operation timed out after 60001 milliseconds', new Request($method, $url));
+        }
+
+        if ($this->refuseDeletes || ($this->onlyAuthorsDelete && $tokenOwner !== $this->jiraWorklogs[$worklogId]['author'])) {
+            throw new ClientException('Forbidden', new Request($method, $url), new Response(403, [], '{"errorMessages":["You do not have the permission to delete this worklog."],"errors":{}}'));
+        }
+
+        $this->writes[] = $method . ' ' . $url;
+        unset($this->jiraWorklogs[$worklogId]);
+
+        return new Response(204);
+    }
+
+    /**
+     * @param array<mixed> $body
+     */
+    private function updateWorklog(string $method, string $url, string $issueKey, int $worklogId, array $body): void
+    {
+        $this->writes[] = $method . ' ' . $url;
+        if (null !== $this->putStatus) {
+            $status = $this->putStatus;
+            $this->putStatus = null;
+
+            throw $status >= 500 ? new ServerException('Service Unavailable', new Request($method, $url), new Response($status)) : new ClientException('Failed', new Request($method, $url), new Response($status, [], '{"errorMessages":["failed"],"errors":{}}'));
+        }
+
+        if ($this->refuseUpdates) {
+            throw new ClientException('Forbidden', new Request($method, $url), new Response(403, [], '{"errorMessages":["You do not have the permission to edit this worklog."],"errors":{}}'));
+        }
+
+        $created = $this->jiraWorklogs[$worklogId]['worklog']['created'];
+        $this->store($this->jiraWorklogs[$worklogId]['author'], $issueKey, $worklogId, $body);
+        // As Jira does: an update keeps the creation stamp and stamps "updated" anew.
+        $updated = $this->jiraWorklogs[$worklogId];
+        $updated['worklog']['created'] = $created;
+        $updated['worklog']['updated'] = sprintf('2030-05-14T19:%02d:00.000+0000', ++$this->appliedPuts);
+        $this->jiraWorklogs[$worklogId] = $updated;
+        if ($this->onWorklogPut instanceof Closure) {
+            $hook = $this->onWorklogPut;
+            $this->onWorklogPut = null;
+            $hook();
+        }
+
+        if ($this->losePutAnswer) {
+            $this->losePutAnswer = false;
+
+            throw new ConnectException('cURL error 28: Operation timed out after 60001 milliseconds', new Request($method, $url));
+        }
     }
 
     /**
