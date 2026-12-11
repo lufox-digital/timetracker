@@ -1128,6 +1128,11 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
       // measured against that, so one back to the value the row was opened
       // with still counts as a change.
       setSeed(id, sentJson)
+      // The follow-up save starts from the row this save answered with (its
+      // version, #1118), not from the row as the edit opened it.
+      if (persisted !== undefined) {
+        originalRows.set(id, persisted)
+      }
     }
     config.onSaved?.(persistedId)
     if (resume && persistedId !== id) {
@@ -1343,6 +1348,9 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
     fieldInvalid: (id: number, colKey: string): boolean => (fieldHints[id]?.includes(colKey) ?? false),
     seedChar: (): string | undefined => seedChar,
     overlayRow,
+    /** The row a draft was opened from, else the row itself: a save of the
+     *  draft names its version (#1118), not that of a newer refetched row. */
+    editedFrom: (row: R): R => originalRows.get(idOf(row)) ?? row,
     isEditing,
     isDirty,
     draftValue,

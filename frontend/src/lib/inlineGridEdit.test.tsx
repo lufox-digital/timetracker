@@ -743,7 +743,8 @@ describe('createInlineGridEdit save after the grid is left (#1096)', () => {
       await settle()
 
       expect(saveRow).toHaveBeenCalledTimes(2)
-      expect(saveRow).toHaveBeenLastCalledWith({ name: 'a', end: '09:00' }, { id: 1, name: 'a' })
+      // Sent as an update of the row the first save answered with (its version).
+      expect(saveRow).toHaveBeenLastCalledWith({ name: 'a', end: '09:00' }, { id: 1, name: 'b' })
       dispose()
     })
   }
@@ -877,5 +878,92 @@ describe('createInlineGridEdit leave save of text in the open editor', () => {
 
     expect(saveRow).toHaveBeenCalledWith({ factor: 1.5 }, { id: 1, name: 'a', factor: 1 })
     expect(gridLeaveNotices()).toEqual([])
+  })
+})
+
+// A delayed save of an old edit must not overwrite a newer edit of the same
+// entry (#1118): every save names the version of the row it was edited from,
+// and the server refuses one whose version moved on. The fake server below
+// does what /tracking/save does.
+describe('createInlineGridEdit versioned saves after the grid is left', () => {
+  beforeEach(() => dismissGridLeaveNotices())
+
+  interface VersionedRow extends Row { end: string; version: number }
+
+  function fakeServer() {
+    const stored: VersionedRow = { id: 1, name: 'a', end: '09:00', version: 1 }
+    let holdNext = false
+    let release: () => void = () => undefined
+    const saveRow = vi.fn((draft: FormValues, row: VersionedRow): Promise<VersionedRow> => {
+      if (row.version !== stored.version) {
+        return Promise.reject(new Error('changed elsewhere'))
+      }
+      Object.assign(stored, draft, { version: stored.version + 1 })
+      const answer = { ...stored }
+      if (!holdNext) {
+        return Promise.resolve(answer)
+      }
+      holdNext = false
+
+      // The POST succeeded; the save still waits (the page refreshes its totals).
+      return new Promise((resolve) => { release = () => resolve(answer) })
+    })
+
+    return { stored, saveRow, holdNextSave: () => { holdNext = true }, finishHeld: () => release() }
+  }
+
+  function grid(server: ReturnType<typeof fakeServer>) {
+    return createRoot((dispose) => ({
+      edit: createInlineGridEdit<VersionedRow>({
+        rows: () => [{ ...server.stored }],
+        fieldFor: (key) => ({ name: key, label: () => key, type: 'text' }),
+        isInlineEditable: () => true,
+        seedDraft: (row) => ({ name: row.name, end: row.end }),
+        saveRow: server.saveRow,
+        describeRow: (draft) => `row ${String(draft.name)}`,
+        saveErrorMessage: (caught) => (caught as Error).message,
+        invalidFields: () => [],
+      }),
+      dispose,
+    }))
+  }
+
+  // The first grid saves 'b'; while that save still runs, an end time is typed
+  // and the page is left. Its follow-up must name the version 'b' got.
+  function leaveDuringSave(server: ReturnType<typeof fakeServer>): void {
+    const first = grid(server)
+    server.holdNextSave()
+    first.edit.beginEdit(1, 'name')
+    first.edit.commitCell('b')
+    first.edit.beginEdit(1, 'end')
+    first.edit.notePendingInput(true, '10:00')
+    first.dispose()
+  }
+
+  it('sends the follow-up of a running save when nothing else changed the entry', async () => {
+    const server = fakeServer()
+    leaveDuringSave(server)
+    server.finishHeld()
+    await settle()
+
+    expect(server.saveRow).toHaveBeenCalledTimes(2)
+    expect(server.stored).toEqual({ id: 1, name: 'b', end: '10:00', version: 3 })
+    expect(gridLeaveNotices()).toEqual([])
+  })
+
+  it('reports the follow-up as not saved, and keeps the newer edit, when the entry was saved elsewhere meanwhile', async () => {
+    const server = fakeServer()
+    leaveDuringSave(server)
+    const second = grid(server) // the user came back
+    second.edit.beginEdit(1, 'name')
+    second.edit.commitCell('c')
+    await settle()
+    expect(server.stored.name).toBe('c')
+    server.finishHeld()
+    await settle()
+
+    expect(server.stored).toEqual({ id: 1, name: 'c', end: '09:00', version: 3 })
+    expect(gridLeaveNotices()).toEqual([m.grid_leave_not_saved({ entry: 'row b', reason: 'changed elsewhere' })])
+    second.dispose()
   })
 })

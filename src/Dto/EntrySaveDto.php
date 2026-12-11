@@ -78,6 +78,10 @@ final readonly class EntrySaveDto
         public ?string $source = null,
         public ?bool $estimated = null,
         public ?array $touchpoints = null,
+        // The version of the entry the client edited (#1118). A save of an
+        // existing entry whose version moved on since is refused with a 409; a
+        // client that sends none (older SPA tabs, API, MCP) is not checked.
+        public ?int $version = null,
     ) {
     }
 

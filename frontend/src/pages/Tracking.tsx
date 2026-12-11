@@ -7,7 +7,7 @@ import { useQuery, useQueryClient } from '@tanstack/solid-query'
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, type JSX } from 'solid-js'
 import { Portal } from 'solid-js/web'
 
-import { apiErrorMessage, getFile, getJson, postForm, postJson, SessionExpiredError, ValidationError } from '../api/client'
+import { ApiError, apiErrorMessage, getFile, getJson, postForm, postJson, SessionExpiredError, ValidationError } from '../api/client'
 import { activitiesQuery, ENTRIES_KEY, trackingCustomersQuery, trackingEntriesQuery, trackingProjectsQuery, trackingTicketSystemsQuery, upsertSavedEntry, type EntrySummaryResponse, type NamedOption, type JiraAuthorizationNotice as JiraNotice, type SavedEntryResult, type SummaryScope, type TrackingEntry } from '../api/queries'
 import { appConfig, canBulkEnter, hasRole } from '../config'
 import type { FieldDef, OptionLookup, OptionSource } from '../admin/types'
@@ -125,6 +125,7 @@ function savePayload(fields: {
   project: unknown
   activity: unknown
   extTicket: unknown
+  version?: number
 }): Record<string, unknown> {
   const payload: Record<string, unknown> = {
     date: fields.date,
@@ -141,6 +142,11 @@ function savePayload(fields: {
   }
   if (fields.id > 0) {
     payload.id = fields.id
+    // The version the edit started from (#1118): the server refuses the save
+    // once the entry changed since, instead of overwriting the newer state.
+    if (fields.version !== undefined) {
+      payload.version = fields.version
+    }
   }
 
   return payload
@@ -617,6 +623,11 @@ export default function Tracking() {
     ])
   }
 
+  // The server refuses a save whose entry changed elsewhere since the edit
+  // started (409, #1118). The list is fetched again then, so a reset of the row
+  // shows what the server holds now.
+  const isSaveConflict = (caught: unknown): boolean => caught instanceof ApiError && caught.status === 409
+
   // Polite live region: a screen reader gets no other confirmation that a row
   // saved, deleted, or its end time changed (the row just mutates or vanishes).
   const [notice, setNotice] = createSignal('')
@@ -1070,18 +1081,27 @@ export default function Tracking() {
         throw new ValidationError(m.tracking_time_order())
       }
       const isNew = num(entry.id) <= 0
-      const saved = await postJson<SavedEntryResult>('/tracking/save', savePayload({
-        id: num(entry.id),
-        date: str(draft.date),
-        start,
-        end,
-        ticket: draft.ticket,
-        description: draft.description,
-        customer: draft.customer,
-        project: draft.project,
-        activity: draft.activity,
-        extTicket: extTicketFor(draft.ticket, entry),
-      }))
+      let saved: SavedEntryResult
+      try {
+        saved = await postJson<SavedEntryResult>('/tracking/save', savePayload({
+          id: num(entry.id),
+          date: str(draft.date),
+          start,
+          end,
+          ticket: draft.ticket,
+          description: draft.description,
+          customer: draft.customer,
+          project: draft.project,
+          activity: draft.activity,
+          extTicket: extTicketFor(draft.ticket, entry),
+          version: entry.version,
+        }))
+      } catch (caught) {
+        if (isSaveConflict(caught)) {
+          await refreshWorklog()
+        }
+        throw caught
+      }
       // Land the saved entry in the cache from the 200 itself, so it's in the grid
       // BEFORE — and independent of — the reconciling refetch below. A new row drops
       // from newRows here; without the upsert, a refetch that errors (session expiry,
@@ -1486,6 +1506,7 @@ export default function Tracking() {
         project: merged.project,
         activity: merged.activity,
         extTicket: extTicketFor(merged.ticket, base),
+        version: editor.editedFrom(base).version,
       }))
       upsertSavedEntry(queryClient, saved.result) // keep the prolonged row if the refetch fails
       setJiraNotices((shown) => mergeJiraNotices(shown, saved.jiraAuthorization))
@@ -1494,6 +1515,9 @@ export default function Tracking() {
       const refused = jiraNoticeAnnouncement(saved.jiraAuthorization)
       announce(refused !== '' ? `${m.tracking_prolonged()}. ${refused}` : m.tracking_prolonged())
     } catch (caught) {
+      if (isSaveConflict(caught)) {
+        await refreshWorklog()
+      }
       setPageError(apiErrorMessage(caught, m.app_load_error()))
     }
   }

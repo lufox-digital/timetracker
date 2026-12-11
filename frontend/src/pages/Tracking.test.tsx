@@ -460,6 +460,67 @@ describe('Tracking (Worklog grid)', () => {
     unmount()
   })
 
+  // Optimistic locking (#1118): the save names the version of the entry it was
+  // edited from, so the server can refuse it once the entry changed elsewhere.
+  it('sends the version of the listed entry with its save', async () => {
+    mockApiWith([{ entry: { ...DEFAULT_ENTRY, version: 4 } }])
+    postJson.mockResolvedValue({})
+    const { getByRole, container, unmount } = renderTracking()
+    await waitFor(() => expect(getByRole('gridcell', { name: 'ABC-1' })).toBeInTheDocument())
+
+    const editor = editCell(container, 'ticket')
+    fireEvent.input(editor, { target: { value: 'xyz-9' } })
+    fireEvent.keyDown(editor, { key: 'Enter' })
+
+    await waitFor(() => expect(postJson).toHaveBeenCalledWith('/tracking/save', expect.objectContaining({ id: 1, version: 4, ticket: 'XYZ-9' })))
+    unmount()
+  })
+
+  // A save refused as changed elsewhere keeps the edit and shows why; the list
+  // is fetched again, so a reset of the row shows what the server holds now.
+  it('refetches the list when a save is refused as changed elsewhere, and keeps the edit', async () => {
+    mockApiWith([{ entry: { ...DEFAULT_ENTRY, version: 4 } }])
+    const { ApiError } = await import('../api/client')
+    postJson.mockRejectedValue(Object.assign(new ApiError(409, 'Changed elsewhere.'), { status: 409, message: 'Changed elsewhere.' }))
+    const { getByRole, container, unmount } = renderTracking()
+    await waitFor(() => expect(getByRole('gridcell', { name: 'ABC-1' })).toBeInTheDocument())
+    const listFetches = (): number => getJson.mock.calls.filter((args) => String(args[0]).startsWith('/getData/days/')).length
+    const before = listFetches()
+    // Another tab saved the entry meanwhile: the refetch shows its newer version.
+    mockApiWith([{ entry: { ...DEFAULT_ENTRY, version: 5, description: 'Newer' } }])
+
+    const editor = editCell(container, 'ticket')
+    fireEvent.input(editor, { target: { value: 'xyz-9' } })
+    fireEvent.keyDown(editor, { key: 'Enter' })
+
+    await waitFor(() => expect(container.textContent).toContain('Changed elsewhere.'))
+    await waitFor(() => expect(listFetches()).toBeGreaterThan(before))
+    expect(container.querySelector('td[data-row-id="1"][data-col-key="ticket"]')?.textContent?.toUpperCase()).toContain('XYZ-9')
+
+    // Prolong folds the kept edit in, so it still names the version the edit
+    // started from: the newer entry is not overwritten by the old edit.
+    fireEvent.click(getByRole('button', { name: 'Prolong' }))
+    await waitFor(() => expect(postJson).toHaveBeenCalledTimes(2))
+    expect(postJson).toHaveBeenLastCalledWith('/tracking/save', expect.objectContaining({ id: 1, version: 4, ticket: 'XYZ-9' }))
+    unmount()
+  })
+
+  it('refetches the list when a prolong is refused as changed elsewhere', async () => {
+    mockApiWith([{ entry: { ...DEFAULT_ENTRY, version: 4 } }])
+    const { ApiError } = await import('../api/client')
+    postJson.mockRejectedValue(Object.assign(new ApiError(409, 'Changed elsewhere.'), { status: 409, message: 'Changed elsewhere.' }))
+    const { getByRole, container, unmount } = renderTracking()
+    await waitFor(() => expect(getByRole('gridcell', { name: 'ABC-1' })).toBeInTheDocument())
+    const listFetches = (): number => getJson.mock.calls.filter((args) => String(args[0]).startsWith('/getData/days/')).length
+    const before = listFetches()
+
+    fireEvent.click(getByRole('button', { name: 'Prolong' }))
+
+    await waitFor(() => expect(container.textContent).toContain('Changed elsewhere.'))
+    expect(listFetches()).toBeGreaterThan(before)
+    unmount()
+  })
+
   it('scales the duration bars against the longest entry, with an hour as the floor', async () => {
     // A fixed scale drew 01:30, 02:00 and 03:15 as the same full bar. The longest
     // entry is the yardstick; below an hour the hour is, so short days keep the

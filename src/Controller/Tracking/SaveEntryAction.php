@@ -133,9 +133,9 @@ final class SaveEntryAction extends BaseTrackingController
 
         $entry = $this->findExistingEntry($entrySaveDto->id);
 
-        // Check if someone else already owns the entry (if exists)
-        if ($entry instanceof Entry && $entry->getUserId() !== $user->getId()) {
-            return new Error($this->translate('Entry is already owned by a different user.'), Response::HTTP_BAD_REQUEST);
+        $accessError = $this->accessError($entry, $user, $entrySaveDto);
+        if ($accessError instanceof Error) {
+            return $accessError;
         }
 
         $isNewEntry = !$entry instanceof Entry;
@@ -292,6 +292,34 @@ final class SaveEntryAction extends BaseTrackingController
         assert($entryRepo instanceof EntryRepository);
 
         return $entryRepo->findOneById($entryId);
+    }
+
+    /**
+     * Optimistic locking (#1118): the entry changed since the client read it, so
+     * a save of the older edit must not overwrite the newer one. A client that
+     * names no version is not checked.
+     */
+    /**
+     * Refuses a save of an entry someone else owns, or of one that changed
+     * since the client loaded it (#1118).
+     */
+    private function accessError(?Entry $entry, User $user, EntrySaveDto $entrySaveDto): ?Error
+    {
+        // Check if someone else already owns the entry (if exists)
+        if ($entry instanceof Entry && $entry->getUserId() !== $user->getId()) {
+            return new Error($this->translate('Entry is already owned by a different user.'), Response::HTTP_BAD_REQUEST);
+        }
+
+        return $this->versionConflict($entry, $entrySaveDto);
+    }
+
+    private function versionConflict(?Entry $entry, EntrySaveDto $entrySaveDto): ?Error
+    {
+        if (!$entry instanceof Entry || null === $entrySaveDto->version || $entrySaveDto->version === $entry->getVersion()) {
+            return null;
+        }
+
+        return new Error($this->translate('This entry was changed elsewhere in the meantime. Reset the row to load the saved version.'), Response::HTTP_CONFLICT);
     }
 
     /**
@@ -515,6 +543,7 @@ final class SaveEntryAction extends BaseTrackingController
                 'duration' => $durationString,
                 'durationMinutes' => $durationMinutes,
                 'class' => $entry->getClass()->value,
+                'version' => $entry->getVersion(),
             ],
         ];
 

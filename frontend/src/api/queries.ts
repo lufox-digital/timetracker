@@ -191,6 +191,9 @@ export interface TrackingEntry {
   /** ADR-025: id of the other half of an agent/human pair, or null. Deleting
    *  one half deletes both. Optional: rows from older payloads lack it. */
   pairedEntry?: number | null
+  /** Counts the edits of the entry (#1118); a save names it, and the server
+   *  refuses the save once the entry changed since. */
+  version?: number
 }
 
 interface TrackingEntryRow {
@@ -229,6 +232,7 @@ export interface SavedEntryResult {
     duration: string
     durationMinutes: number
     class: number
+    version?: number
     ticket?: string
     description?: string
     extTicket?: string
@@ -269,6 +273,7 @@ function savedEntryToRow(saved: SavedEntryResult['result'], previous?: TrackingE
       duration: saved.duration,
       durationMinutes: saved.durationMinutes,
       class: saved.class,
+      version: saved.version,
       worklog: null,
       extTicket: saved.extTicket ?? null,
       // ADR-025 §4: a web-UI (session) save is a human self-log and never marks

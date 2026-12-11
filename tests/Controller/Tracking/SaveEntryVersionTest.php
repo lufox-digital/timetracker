@@ -1,0 +1,145 @@
+<?php
+
+/*
+ * Copyright (c) 2026 Lufox Digital GmbH
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+
+declare(strict_types=1);
+
+namespace Tests\Controller\Tracking;
+
+use App\Entity\Entry;
+use Symfony\Component\HttpFoundation\Request;
+use Tests\AbstractWebTestCase;
+
+use function json_decode;
+
+/**
+ * Optimistic locking of /tracking/save (#1118): a save that names the version
+ * of the entry it was edited from is refused with a 409 once the entry changed
+ * since, so a delayed save of an old edit cannot overwrite a newer one. A save
+ * without a version (an older client) is not checked.
+ *
+ * @internal
+ *
+ * @coversNothing
+ */
+final class SaveEntryVersionTest extends AbstractWebTestCase
+{
+    /**
+     * @param array<string, string|int> $overrides
+     *
+     * @return array<mixed>
+     */
+    private function save(array $overrides): array
+    {
+        $this->client->request(Request::METHOD_POST, '/tracking/save', $overrides + [
+            'date' => '2024-03-13',
+            'start' => '09:00:00',
+            'end' => '10:00:00',
+            'project_id' => 1,
+            'customer_id' => 1,
+            'activity_id' => 1,
+        ], [], ['HTTP_ACCEPT' => 'application/json']);
+
+        $data = json_decode((string) $this->client->getResponse()->getContent(), true);
+        self::assertIsArray($data);
+
+        return $data;
+    }
+
+    /**
+     * @param array<string, string|int> $overrides
+     *
+     * @return array{id: int, version: int}
+     */
+    private function saved(array $overrides): array
+    {
+        $data = $this->save($overrides);
+        $this->assertStatusCode(200);
+        self::assertIsArray($data['result']);
+        $id = $data['result']['id'];
+        $version = $data['result']['version'];
+        self::assertIsInt($id);
+        self::assertIsInt($version);
+
+        return ['id' => $id, 'version' => $version];
+    }
+
+    private function storedEntry(int $id): Entry
+    {
+        /** @var \Doctrine\Bundle\DoctrineBundle\Registry $doctrine */
+        $doctrine = $this->client->getContainer()->get('doctrine');
+        $manager = $doctrine->getManager();
+        $manager->clear(); // the row as stored, not the unit-of-work copy
+        $entry = $manager->getRepository(Entry::class)->find($id);
+        self::assertInstanceOf(Entry::class, $entry);
+
+        return $entry;
+    }
+
+    public function testSaveWithStaleVersionIsRefusedWith409AndLeavesTheEntryUnchanged(): void
+    {
+        $this->logInSession('unittest');
+        $created = $this->saved(['description' => 'A']);
+        $newer = $this->saved(['id' => $created['id'], 'version' => $created['version'], 'description' => 'C']);
+
+        $data = $this->save(['id' => $created['id'], 'version' => $created['version'], 'description' => 'B', 'end' => '10:30:00']);
+
+        $this->assertStatusCode(409);
+        self::assertIsString($data['message'] ?? null);
+        self::assertNotSame('', $data['message']);
+        $entry = $this->storedEntry($created['id']);
+        self::assertSame('C', $entry->getDescription());
+        self::assertSame('10:00', $entry->getEnd()->format('H:i'));
+        self::assertSame($newer['version'], $entry->getVersion());
+    }
+
+    public function testSaveWithCurrentVersionSucceedsAndReturnsTheNextVersion(): void
+    {
+        $this->logInSession('unittest');
+        $created = $this->saved(['description' => 'A']);
+
+        $updated = $this->saved(['id' => $created['id'], 'version' => $created['version'], 'description' => 'B']);
+
+        self::assertSame($created['id'], $updated['id']);
+        self::assertGreaterThan($created['version'], $updated['version']);
+        $entry = $this->storedEntry($created['id']);
+        self::assertSame('B', $entry->getDescription());
+        self::assertSame($updated['version'], $entry->getVersion());
+    }
+
+    public function testSaveWithoutVersionIsNotChecked(): void
+    {
+        $this->logInSession('unittest');
+        $created = $this->saved(['description' => 'A']);
+        $this->saved(['id' => $created['id'], 'version' => $created['version'], 'description' => 'B']);
+
+        $this->saved(['id' => $created['id'], 'description' => 'C']);
+
+        self::assertSame('C', $this->storedEntry($created['id'])->getDescription());
+    }
+
+    public function testDayClassChangeOfANeighbourKeepsItsVersion(): void
+    {
+        $this->logInSession('unittest');
+        $first = $this->saved(['start' => '09:00:00', 'end' => '10:00:00']);
+        $second = $this->saved(['start' => '10:00:00', 'end' => '11:00:00']);
+
+        // The first entry now ends after the second starts: the second becomes
+        // an overlap, which is no edit of the second entry.
+        $this->saved(['id' => $first['id'], 'version' => $first['version'], 'end' => '10:30:00']);
+
+        $this->saved(['id' => $second['id'], 'version' => $second['version'], 'start' => '10:00:00', 'end' => '11:00:00', 'description' => 'still mine']);
+        self::assertSame('still mine', $this->storedEntry($second['id'])->getDescription());
+    }
+
+    public function testListedEntryCarriesItsVersion(): void
+    {
+        $this->logInSession('unittest');
+        $created = $this->saved(['description' => 'A']);
+
+        self::assertSame($created['version'], $this->storedEntry($created['id'])->toArray()['version']);
+    }
+}
