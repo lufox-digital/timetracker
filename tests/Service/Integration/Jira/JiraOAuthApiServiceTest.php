@@ -704,6 +704,7 @@ final class JiraOAuthApiServiceTest extends TestCase
             $this->createThroughTheOutbox($this->pendingEntry(2, 'TEST-2'), $attempts, $answer, $log);
             self::fail('Expected the create to fail');
         } catch (JiraApiException|JsonException) {
+            // Expected: the mocks above assert what the failed create did to the outbox row.
         }
     }
 

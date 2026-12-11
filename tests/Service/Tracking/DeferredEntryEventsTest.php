@@ -29,7 +29,9 @@ final class DeferredEntryEventsTest extends TestCase
 {
     public function testOutsideCollectNothingIsHeldBack(): void
     {
-        self::assertFalse(new DeferredEntryEvents()->defer(static function (): void {}));
+        self::assertFalse(new DeferredEntryEvents()->defer(static function (): void {
+            // A dispatch that reports no ticket system.
+        }));
     }
 
     public function testHeldBackDispatchesRunAfterTheWorkReturned(): void
@@ -48,7 +50,9 @@ final class DeferredEntryEventsTest extends TestCase
 
         self::assertSame('result', $result);
         self::assertSame(['work done', 'dispatch'], $log);
-        self::assertFalse($events->defer(static function (): void {}), 'collecting ends with the work');
+        self::assertFalse($events->defer(static function (): void {
+            // A dispatch that reports no ticket system.
+        }), 'collecting ends with the work');
     }
 
     /**
@@ -64,7 +68,9 @@ final class DeferredEntryEventsTest extends TestCase
         $events->collect(static function () use ($events, $refuse): void {
             $events->defer($refuse);
             $events->defer($refuse);
-            $events->defer(static function (): void {});
+            $events->defer(static function (): void {
+                // A dispatch that reports no ticket system.
+            });
         });
 
         self::assertSame([$ticketSystem], $events->ticketSystemsNeedingAuthorization());
@@ -148,7 +154,9 @@ final class DeferredEntryEventsTest extends TestCase
 
         self::assertTrue($thrown, 'The work must throw');
         self::assertSame([], $log);
-        self::assertFalse($events->defer(static function (): void {}));
+        self::assertFalse($events->defer(static function (): void {
+            // A dispatch that reports no ticket system.
+        }));
     }
 
     /**

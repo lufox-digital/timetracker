@@ -1302,6 +1302,7 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
             $this->jiraClient($developer, $ticketSystem)->updateEntryJiraWorkLog($fresh);
             self::fail('Expected the lost answer to fail the push');
         } catch (JiraApiException) {
+            // The answer was lost: the create stays open.
         }
 
         self::assertTrue($this->hasOpenCreate($entryId));
@@ -2126,6 +2127,7 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
             $this->forcePush($entryId);
             self::fail('Expected the lost answer to fail the push');
         } catch (JiraApiException) {
+            // The answer was lost: the create stays open.
         }
 
         self::assertSame(8000, $this->reloadEntry($entryId)->getWorklogId());
@@ -2716,6 +2718,7 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
             $reconciler->settle($entryId, $this->reloadEntry($entryId), requestPath: false);
             self::fail('Expected the refusal to reach the caller');
         } catch (JiraApiUnauthorizedException) {
+            // Expected: the caller asks for a reconnect; what follows counts the requests.
         }
 
         // Asked once: the same token is not tried again as the author's.

@@ -99,6 +99,7 @@ final class LogTimeToolSourceTest extends AbstractWebTestCase
             );
             self::fail('expected the overrunning human write to raise a ToolCallException');
         } catch (ToolCallException) {
+            // Expected: what follows asserts that nothing was logged.
         }
 
         self::assertSame([], $levels->getArrayCopy());
