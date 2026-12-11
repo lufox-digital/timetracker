@@ -29,12 +29,15 @@ use App\Service\Integration\Jira\JiraOAuthApiFactory;
 use App\Service\Integration\Jira\JiraOAuthApiService;
 use App\Service\Sync\EntryWorklogProjector;
 use App\Service\Sync\SyncWorklogsService;
+use App\Service\Sync\WorklogCreateAttempts;
 use App\Service\Sync\WorklogWriteService;
 use Closure;
 use DateTime;
 use DateTimeImmutable;
 use Doctrine\DBAL\Connection;
+use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\OptimisticLockException;
+use Psr\Clock\ClockInterface;
 use Tests\AbstractWebTestCase;
 use Tests\Traits\CreatesWorklogSyncFixtures;
 use Tests\Traits\KeepsFakeJiraWorklogs;
@@ -49,6 +52,7 @@ use function implode;
 use function is_numeric;
 use function is_string;
 use function json_encode;
+use function strtotime;
 
 use const JSON_THROW_ON_ERROR;
 
@@ -535,6 +539,123 @@ final class SyncEntryChangedDuringRunTest extends AbstractWebTestCase
      * A linked entry, in sync with Jira, whose worklog Jira moved to another issue,
      * where it has a new id (600).
      */
+    /**
+     * The worklog of a linked entry in sync with Jira is gone from Jira: the run deletes the
+     * entry and completes, and its report names the deletion.
+     */
+    public function testAnEntryWhoseWorklogIsGoneIsDeletedAndTheRunCompletes(): void
+    {
+        $entryId = $this->entryWhoseWorklogIsGone();
+
+        $run = $this->sync();
+
+        self::assertSame(SyncRunStatus::COMPLETED, $run->getStatus(), self::describe($run));
+        self::assertSame(1, $run->getCounters()['deleted_local'] ?? 0, self::describe($run));
+        self::assertFalse($this->dbal->fetchOne('SELECT id FROM entries WHERE id = ?', [$entryId]));
+        self::assertStringContainsString('local_only TIM-1: remote worklog absent; local entry removed', self::describe($run));
+    }
+
+    /**
+     * CodeRabbit on #1130: the user saves the entry after the run read it, before the run deletes
+     * it for its worklog's absence. The entry is not deleted: the save is newer than the absence.
+     */
+    public function testAnEntryTheUserChangedDuringTheRunIsNotDeletedForItsGoneWorklog(): void
+    {
+        $entryId = $this->entryWhoseWorklogIsGone();
+        $this->afterTheRunFoundTheEntry(fn () => $this->saveAsUser($entryId, 'changed by the user'));
+
+        $run = $this->sync();
+
+        self::assertNotSame(SyncRunStatus::FAILED, $run->getStatus(), self::describe($run));
+        self::assertSame(0, $run->getCounters()['deleted_local'] ?? 0, self::describe($run));
+        self::assertSame('changed by the user', $this->storedDescription($entryId));
+        self::assertSame(1, $run->getCounters()['errors'] ?? 0, self::describe($run));
+        self::assertStringContainsString('delete failed: the entry was changed', self::describe($run));
+    }
+
+    /**
+     * CodeRabbit on #1130: a decision on a lost create links the entry to the worklog the create
+     * booked after the run read the entry, before the run deletes it for its old worklog's
+     * absence. The entry keeps the new link.
+     */
+    public function testAnEntryLinkedElsewhereDuringTheRunIsNotDeletedForItsOldWorklog(): void
+    {
+        $entryId = $this->entryWhoseWorklogIsGone();
+        $this->afterTheRunFoundTheEntry(fn () => $this->linkAsUser($entryId, 9005));
+
+        $run = $this->sync();
+
+        self::assertNotSame(SyncRunStatus::FAILED, $run->getStatus(), self::describe($run));
+        self::assertSame(0, $run->getCounters()['deleted_local'] ?? 0, self::describe($run));
+        self::assertSame(9005, $this->storedWorklogId($entryId));
+        self::assertStringContainsString('delete failed: the entry was changed', self::describe($run));
+    }
+
+    /**
+     * CodeRabbit on #1130: a save opens a create of the entry after the run found none open, and
+     * the create's answer may get lost. The run does not delete the entry for its old worklog's
+     * absence: the create may have booked the worklog that replaces it.
+     */
+    public function testAnEntryWhoseCreateOpenedDuringTheRunIsNotDeletedForItsOldWorklog(): void
+    {
+        $entryId = $this->entryWhoseWorklogIsGone();
+        $ticketSystemId = (int) $this->ticketSystem->getId();
+        $userId = (int) $this->developer->getId();
+        $this->afterTheRunFoundTheEntry(fn () => $this->dbal->insert('worklog_create_attempts', ['entry_ref' => $entryId, 'ticket_system_id' => $ticketSystemId, 'issue_key' => 'TIM-1', 'sent_by_user_id' => $userId, 'author_user_id' => $userId, 'state' => 'pending', 'link_before' => 501]));
+
+        $run = $this->sync();
+
+        self::assertNotSame(SyncRunStatus::FAILED, $run->getStatus(), self::describe($run));
+        self::assertSame(0, $run->getCounters()['deleted_local'] ?? 0, self::describe($run));
+        self::assertSame(1, $run->getCounters()['absence_lost_push'] ?? 0, self::describe($run));
+        self::assertSame(501, $this->storedWorklogId($entryId));
+    }
+
+    /**
+     * Runs $then once, after the run found the entry whose worklog is gone and looked at its
+     * open creates: between that look and the deletion.
+     */
+    private function afterTheRunFoundTheEntry(Closure $then): void
+    {
+        $entityManager = self::getContainer()->get(EntityManagerInterface::class);
+        self::assertInstanceOf(EntityManagerInterface::class, $entityManager);
+        $clock = self::getContainer()->get(ClockInterface::class);
+        self::assertInstanceOf(ClockInterface::class, $clock);
+        $allowed = self::getContainer()->getParameter('app.worklog_create_attempts.allowed_outer_transactions');
+        self::assertIsNumeric($allowed);
+        self::getContainer()->set(WorklogCreateAttempts::class, new class($entityManager, $clock, (int) $allowed, $then) extends WorklogCreateAttempts {
+            public function __construct(EntityManagerInterface $entityManager, ClockInterface $clock, int $allowed, private ?Closure $then)
+            {
+                parent::__construct($entityManager, $clock, $allowed);
+            }
+
+            public function openFor(int $entryRef): array
+            {
+                $open = parent::openFor($entryRef);
+                $then = $this->then;
+                $this->then = null;
+                if ($then instanceof Closure) {
+                    $then();
+                }
+
+                return $open;
+            }
+        });
+    }
+
+    /**
+     * A linked entry in sync with Jira whose worklog (501) Jira no longer has; another worklog
+     * keeps its issue in the run's search.
+     */
+    private function entryWhoseWorklogIsGone(): int
+    {
+        $entryId = (int) $this->linkedEntryInSyncWithJira(501)->getId();
+        $this->publish(777, (int) strtotime('2030-05-14 13:00:00 UTC'), 30, 'keeps TIM-1 in the search');
+        unset($this->jiraWorklogs[501]);
+
+        return $entryId;
+    }
+
     private function entryWhoseWorklogMoved(string $issueKey): int
     {
         $entry = $this->linkedEntryInSyncWithJira(501);

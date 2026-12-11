@@ -35,6 +35,7 @@ use App\Repository\WorklogSyncStateRepository;
 use App\Service\Integration\Jira\JiraOAuthApiFactory;
 use App\Service\Integration\Jira\JiraOAuthApiService;
 use App\Service\Tracking\DayClassService;
+use App\Service\Tracking\EntryVersionGuard;
 use App\ValueObject\Sync\PullResult;
 use App\ValueObject\Sync\WorklogSnapshot;
 use DateTimeImmutable;
@@ -1041,7 +1042,7 @@ class SyncWorklogsService extends AbstractSyncRunService
         $base = $state instanceof WorklogSyncState ? WorklogSnapshot::fromArray($state->getBasePayload()) : null;
 
         if ($base instanceof WorklogSnapshot && $projection->equals($base)) {
-            $this->deleteLocalEntry($context, $entry, $deletedWorklogId);
+            $this->deleteLocalEntry($context, $entry, $state, $deletedWorklogId);
 
             return;
         }
@@ -1071,7 +1072,7 @@ class SyncWorklogsService extends AbstractSyncRunService
         return [] !== ($this->worklogCreateAttempts?->openFor((int) $entry->getId()) ?? []);
     }
 
-    private function deleteLocalEntry(SyncRunContext $context, Entry $entry, int $deletedWorklogId): void
+    private function deleteLocalEntry(SyncRunContext $context, Entry $entry, WorklogSyncState $state, int $deletedWorklogId): void
     {
         if ($context->dryRun) {
             $context->syncRun->incrementCounter('would_delete_local');
@@ -1080,13 +1081,41 @@ class SyncWorklogsService extends AbstractSyncRunService
         }
 
         $user = $entry->getUser();
+        $day = $entry->getDay()->format('Y-m-d');
+        $ticket = $entry->getTicket();
+        // Removed under the entry's row lock, and only while the entry is as the run read it: a
+        // save or a decision on a lost create that linked it since keeps it. A create opened
+        // since keeps it too: open() locks the same row before it writes its outbox row.
+        $openCreate = false;
+        $removed = EntryVersionGuard::applyUnlessChanged($this->entityManager, $entry, function () use ($entry, $state, &$openCreate): void {
+            $openCreate = $this->worklogCreateAttempts?->hasOpenLocked((int) $entry->getId()) ?? false;
+            if ($openCreate) {
+                return;
+            }
+
+            // The state too, which the database deletes with the entry: a managed object that
+            // names a removed entry fails the run's next flush, and so would the item with it.
+            $this->entityManager->remove($state);
+            $this->entityManager->remove($entry);
+        });
+        if (!$removed) {
+            $context->syncRun->incrementCounter('errors');
+            $this->addItem($context->syncRun, SyncItemKind::ERROR, issueKey: $ticket, remoteWorklogId: $deletedWorklogId, entry: $entry, reason: 'delete failed: ' . EntryPullApplier::CHANGED_MEANWHILE);
+
+            return;
+        }
+
+        if ($openCreate) {
+            $context->syncRun->incrementCounter('absence_lost_push');
+
+            return;
+        }
+
         if ($user instanceof User) {
-            $day = $entry->getDay()->format('Y-m-d');
             $context->affectedDays[spl_object_id($user) . '|' . $day] = ['user' => $user, 'day' => $day];
         }
 
-        $this->addItem($context->syncRun, SyncItemKind::LOCAL_ONLY, issueKey: $entry->getTicket(), remoteWorklogId: $deletedWorklogId, entry: $entry, reason: 'remote worklog absent; local entry removed');
-        $this->entityManager->remove($entry); // sync state cascades on delete
+        $this->addItem($context->syncRun, SyncItemKind::LOCAL_ONLY, issueKey: $ticket, remoteWorklogId: $deletedWorklogId, reason: 'remote worklog absent; local entry removed');
         $context->syncRun->incrementCounter('deleted_local');
     }
 

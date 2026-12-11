@@ -188,6 +188,16 @@ class WorklogCreateAttempts
     }
 
     /**
+     * Whether the entry has an open row, read under a shared lock, which sees a row committed
+     * since the transaction's first read. For a caller that holds the entry's row lock: open()
+     * takes that lock before it writes its row, so no row can be opened until it commits.
+     */
+    public function hasOpenLocked(int $entryRef): bool
+    {
+        return false !== $this->connection()->fetchOne('SELECT id FROM worklog_create_attempts WHERE entry_ref = ? LIMIT 1 LOCK IN SHARE MODE', [$entryRef], [ParameterType::INTEGER]);
+    }
+
+    /**
      * @return list<OpenWorklogCreate>
      */
     public function openFor(int $entryRef): array

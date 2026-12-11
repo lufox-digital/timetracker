@@ -62,6 +62,7 @@ use Symfony\Component\Clock\MockClock;
 use Symfony\Component\Security\Core\Role\RoleHierarchyInterface;
 
 use function array_map;
+use function array_shift;
 use function array_values;
 use function in_array;
 
@@ -216,6 +217,15 @@ final class SyncWorklogsServiceTest extends TestCase
         $this->candidates[] = $entry;
 
         return $entry;
+    }
+
+    /** The run removes the entry and its sync state, the state first, and nothing else. */
+    private function expectRemoved(WorklogSyncState $state, Entry $entry): void
+    {
+        $expected = [$state, $entry];
+        $this->entityManager->expects(self::exactly(2))->method('remove')->willReturnCallback(static function (object $removed) use (&$expected): void {
+            self::assertSame(array_shift($expected), $removed);
+        });
     }
 
     private function stateFor(Entry $entry, WorklogSnapshot $base, string $baseUpdatedAt = 'U1'): WorklogSyncState
@@ -540,10 +550,10 @@ final class SyncWorklogsServiceTest extends TestCase
     public function testAbsentRemoteRemovesCleanEntry(): void
     {
         $entry = $this->linkedEntry(11);
-        $this->stateFor($entry, $this->projector->project($entry));
+        $state = $this->stateFor($entry, $this->projector->project($entry));
         // No remote worklog published => the linked worklog is absent.
 
-        $this->entityManager->expects(self::once())->method('remove')->with(self::identicalTo($entry));
+        $this->expectRemoved($state, $entry);
 
         $syncRun = $this->syncSelf();
 
@@ -772,10 +782,10 @@ final class SyncWorklogsServiceTest extends TestCase
         $blocked = $this->linkedEntry(11);
         $this->stateFor($blocked, $this->projector->project($blocked));
         $deleted = $this->linkedEntry(12);
-        $this->stateFor($deleted, $this->projector->project($deleted));
+        $deletedState = $this->stateFor($deleted, $this->projector->project($deleted));
         $this->publish('TIM-1', new JiraWorkLog(id: 11, started: null, timeSpentSeconds: 3600, authorAccountId: 'acc-x'));
 
-        $this->entityManager->expects(self::once())->method('remove')->with(self::identicalTo($deleted));
+        $this->expectRemoved($deletedState, $deleted);
 
         $syncRun = $this->syncSelf();
 
@@ -889,7 +899,7 @@ final class SyncWorklogsServiceTest extends TestCase
         // Worklog 99 is unreadable but belongs to an entry from another month, so it sits where
         // that entry says and is no move target. Entry 12's absence is still a deletion.
         $deleted = $this->linkedEntry(12);
-        $this->stateFor($deleted, $this->projector->project($deleted));
+        $deletedState = $this->stateFor($deleted, $this->projector->project($deleted));
         $outsideWindow = new Entry()
             ->setUser($this->targetUser)
             ->setTicket('TIM-1')
@@ -902,7 +912,7 @@ final class SyncWorklogsServiceTest extends TestCase
         $this->entriesByWorklogId[99] = $outsideWindow; // owned locally, but not a candidate
         $this->publish('TIM-1', new JiraWorkLog(id: 99, started: null, timeSpentSeconds: 3600, authorAccountId: 'acc-x'));
 
-        $this->entityManager->expects(self::once())->method('remove')->with(self::identicalTo($deleted));
+        $this->expectRemoved($deletedState, $deleted);
 
         $syncRun = $this->syncSelf();
 
