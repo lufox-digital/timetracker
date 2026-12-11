@@ -44,6 +44,8 @@ Events that need the lease token (the answer of a POST, PUT or DELETE, a stored 
 | issue read 404 under the token of a sender who is not the author, and the author has no usable token, or the author's token sees the issue or fails | deciding | open, `unresolved`, `not_visible` | released | no | resolved (finding 5) |
 | issue read 404 under the author's token | deciding | open, `unresolved`, `not_visible` | released | no | same |
 | issue read fails otherwise (5xx, timeout, unreadable) | deciding | open, `pending`, `lookup_failed` | released | no (nothing was written) | same |
+| issue lists fewer worklogs than its total (Jira's list ends before it; worklogs the token may not see may be counted) | deciding | open, `pending`, `lookup_failed` | released | no | **a shorter list counted as complete**: the create's worklog, if hidden, was missed, the row closed as "booked nothing" and the entry booked twice (round 6, finding 2; round 5 had failed every reader of the issue instead) |
+| Jira Server, the sender has no stored Jira id, a marked worklog's author is not the sender's username and not stored for another user | deciding | open, `unresolved`, `unattributable` | released | no | **taken for someone else's**: the sender's own worklog under a Jira name that differs from the username was missed, and the entry booked twice (round 6, finding 1) |
 | 401 under the sender's token, author differs and is usable | deciding | deciding under the author's token | decider | - | same |
 | 401 under the sender's token, no usable author | deciding | open, `no_token` | released | no | same |
 | 401 under the token of the user whose push, save or run decides | deciding | open, state unchanged; the caller gets the 401 and asks for a reconnect | released | no | same |
