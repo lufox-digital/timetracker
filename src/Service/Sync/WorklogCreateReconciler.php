@@ -138,7 +138,7 @@ class WorklogCreateReconciler
         $open = [];
         foreach ($this->worklogCreateAttempts->openOfAuthor((int) $ticketSystem->getId(), (int) $author->getId(), $limit) as $attempt) {
             $entry = $this->entityManager->find(Entry::class, $attempt->entryRef);
-            $reason = $this->settleOne($attempt, $entry, !$entry instanceof Entry, true, (int) $author->getId());
+            $reason = $this->settleOne($attempt, $entry, !$entry instanceof Entry, true);
             if ($reason instanceof WorklogCreateAttemptReason) {
                 $open[] = [$attempt, $reason];
             }
