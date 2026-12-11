@@ -48,6 +48,7 @@ use Symfony\Component\Routing\RouterInterface;
 use Throwable;
 use UnexpectedValueException;
 
+use function array_push;
 use function assert;
 use function count;
 use function in_array;
@@ -1017,28 +1018,45 @@ class JiraOAuthApiService
             }
 
             ++$pages;
-            $response = $this->get(sprintf('issue/%s/worklog?maxResults=1000&startAt=%d', $issueKey, $startAt));
-
-            // A page without `worklogs` is no answer; read as "no worklogs" it
-            // would make the issue's worklogs look deleted to sync and verify.
-            // Its code is 502, an invalid answer from upstream, never a transport error.
-            if (!is_object($response) || !isset($response->worklogs) || !is_array($response->worklogs)) {
-                throw new JiraApiException(sprintf('Jira returned the worklogs of %s without a worklog list.', $issueKey), 502);
-            }
-
-            $pageSize = 0;
-            foreach ($response->worklogs as $workLog) {
-                ++$pageSize;
-                if (is_object($workLog)) {
-                    $workLogs[] = JiraWorkLog::fromApiResponse($workLog);
-                }
-            }
-
-            $total = isset($response->total) && is_numeric($response->total) ? (int) $response->total : null;
+            [$page, $pageSize, $total] = $this->readWorklogPage($issueKey, $startAt);
+            array_push($workLogs, ...$page);
             $startAt += $pageSize;
         } while ($pageSize > 0 && null !== $total && $startAt < $total);
 
         return $workLogs;
+    }
+
+    /**
+     * One page of an issue's worklogs: the worklogs, the number of items the page listed, and
+     * the total Jira reports (null when it reports none).
+     *
+     * @throws JiraApiException
+     * @throws JiraApiInvalidResourceException
+     * @throws JsonException
+     *
+     * @return array{list<JiraWorkLog>, int, ?int}
+     */
+    private function readWorklogPage(string $issueKey, int $startAt): array
+    {
+        $response = $this->get(sprintf('issue/%s/worklog?maxResults=1000&startAt=%d', $issueKey, $startAt));
+
+        // A page without `worklogs` is no answer; read as "no worklogs" it
+        // would make the issue's worklogs look deleted to sync and verify.
+        // Its code is 502, an invalid answer from upstream, never a transport error.
+        if (!is_object($response) || !isset($response->worklogs) || !is_array($response->worklogs)) {
+            throw new JiraApiException(sprintf('Jira returned the worklogs of %s without a worklog list.', $issueKey), 502);
+        }
+
+        $workLogs = [];
+        foreach ($response->worklogs as $workLog) {
+            if (is_object($workLog)) {
+                $workLogs[] = JiraWorkLog::fromApiResponse($workLog);
+            }
+        }
+
+        $total = isset($response->total) && is_numeric($response->total) ? (int) $response->total : null;
+
+        return [$workLogs, count($response->worklogs), $total];
     }
 
     /**
