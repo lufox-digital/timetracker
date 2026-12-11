@@ -2185,6 +2185,46 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
     }
 
     /**
+     * CodeRabbit on #1130: as above, but the entry was changed locally since its last sync, so
+     * the old worklog's absence would park it as orphaned rather than delete it. It is neither
+     * parked nor deleted while the re-creation is open, and the decision after the lease links
+     * it to the new worklog.
+     */
+    public function testASyncRunDoesNotParkAChangedEntryWhoseForcedRecreationLostItsAnswer(): void
+    {
+        $entryId = $this->entryWhoseForcedRecreationLostItsAnswer();
+        $this->reloadEntry($entryId)->setDescription('planning, changed since the sync');
+        $this->entityManager->flush();
+
+        $run = $this->sync();
+
+        self::assertSame(0, $run->getCounters()['orphaned'] ?? 0, self::describe($run));
+        self::assertSame(1, $run->getCounters()['absence_lost_push'] ?? 0, self::describe($run));
+        self::assertNotSame(WorklogSyncStatus::ORPHANED->value, $this->entityManager->getConnection()->fetchOne('SELECT status FROM worklog_sync_state WHERE entry_id = ?', [$entryId]));
+        $this->leaseRunsOut();
+
+        $run = $this->sync();
+
+        self::assertSame(9002, $this->reloadEntry($entryId)->getWorklogId(), self::describe($run));
+        self::assertFalse($this->hasOpenCreate($entryId));
+    }
+
+    /**
+     * CodeRabbit on #1130: a dry run in the create's lease counts the unchanged entry of a lost
+     * re-creation as held, not as an entry it would delete.
+     */
+    public function testADryRunDoesNotCountAnEntryWhoseForcedRecreationLostItsAnswerAsDeleted(): void
+    {
+        $entryId = $this->entryWhoseForcedRecreationLostItsAnswer();
+
+        $run = $this->sync(dryRun: true);
+
+        self::assertSame(0, $run->getCounters()['would_delete_local'] ?? 0, self::describe($run));
+        self::assertSame(1, $run->getCounters()['absence_lost_push'] ?? 0, self::describe($run));
+        self::assertSame(9001, $this->reloadEntry($entryId)->getWorklogId());
+    }
+
+    /**
      * CodeRabbit on #1130: a save changes the entry's ticket while a decision takes the worklog
      * of its lost create over on the old ticket. The link is not stored for an entry that no
      * longer names that ticket; the next decision deletes the worklog, which the entry does not
@@ -3583,7 +3623,7 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
      * A run for the developer's worklogs, under the developer's token or, with $asProjectOwner,
      * under the admin's (PO sync-all).
      */
-    private function sync(bool $asProjectOwner = false): SyncRun
+    private function sync(bool $asProjectOwner = false, bool $dryRun = false): SyncRun
     {
         $service = self::getContainer()->get(SyncWorklogsService::class);
         self::assertInstanceOf(SyncWorklogsService::class, $service);
@@ -3601,7 +3641,7 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
             $this->entityManager->flush();
         }
 
-        return $service->syncUser($developer, $tokenOwner, $ticketSystem, new DateTimeImmutable(self::DAY), new DateTimeImmutable(self::DAY));
+        return $service->syncUser($developer, $tokenOwner, $ticketSystem, new DateTimeImmutable(self::DAY), new DateTimeImmutable(self::DAY), $dryRun);
     }
 
     /**
@@ -3667,6 +3707,33 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
     private function openCreateState(int $entryId): array|false
     {
         return $this->entityManager->getConnection()->fetchAssociative('SELECT state, reason FROM worklog_create_attempts WHERE entry_ref = ?', [$entryId]);
+    }
+
+    /**
+     * An entry synced to worklog 9001, whose worklog was deleted in Jira, and whose forced
+     * re-creation reached Jira (as 9002) but lost its answer: the create stays open.
+     */
+    private function entryWhoseForcedRecreationLostItsAnswer(): int
+    {
+        // A description of its own: the stored base then equals the entry.
+        $entry = $this->createSyncEntry($this->developer, self::DAY)->setDescription('planning');
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->sync();
+        self::assertSame(9001, $this->reloadEntry($entryId)->getWorklogId());
+        unset($this->jiraWorklogs[9001]);
+        $this->loseNextCreateAnswer = true;
+
+        try {
+            $this->forcePush($entryId);
+            self::fail('Expected the lost answer to fail the push');
+        } catch (JiraApiException) {
+            // The answer was lost: the create stays open.
+        }
+
+        self::assertTrue($this->hasOpenCreate($entryId));
+
+        return $entryId;
     }
 
     /** Whether a create of the entry is open in worklog_create_attempts (#1110). */
