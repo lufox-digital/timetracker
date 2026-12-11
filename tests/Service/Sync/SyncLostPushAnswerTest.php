@@ -145,6 +145,12 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
     /** DELETE requests for a worklog, refused ones included. */
     private int $deleteAttempts = 0;
 
+    /** When set with loseNextCreateAnswer, Jira books the lost create only on landTheLostCreate(). */
+    private bool $landLater = false;
+
+    /** @var array{string, string, int, array<mixed>}|null the lost create Jira has not booked yet */
+    private ?array $landing = null;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -159,6 +165,28 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         self::getContainer()->set(JiraOAuthApiFactory::class, $factory);
     }
 
+    /**
+     * #1110 review 2, cell "claim | cooling": Jira had not booked the lost create yet when the
+     * next run looked, and books it afterwards. The row stays leased after the lost answer, so
+     * that run neither decides it nor books the entry a second time.
+     */
+    public function testACreateWhoseAnswerWasJustLostIsNotDecidedWhileItMayStillLand(): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->landLater = true;
+        $this->sync();
+
+        $second = $this->sync();
+        $this->landTheLostCreate();
+
+        self::assertSame(['POST issue/TIM-1/worklog'], $this->writes, self::describe($second));
+        self::assertCount(1, $this->jiraWorklogs);
+        self::assertTrue($this->hasOpenCreate($entryId));
+    }
+
     public function testASecondRunLinksTheWorklogWhosePushAnswerWasLostInsteadOfBookingItAgain(): void
     {
         $entry = $this->createSyncEntry($this->developer, self::DAY);
@@ -167,6 +195,7 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         $this->loseNextCreateAnswer = true;
 
         $first = $this->sync();
+        $this->leaseRunsOut();
 
         // A write without any HTTP answer fails the run (#1095); Jira holds the worklog all the same.
         self::assertSame(SyncRunStatus::FAILED, $first->getStatus(), self::describe($first));
@@ -196,6 +225,7 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         $entryId = (int) $entry->getId();
         $this->loseNextCreateAnswer = true;
         $this->sync();
+        $this->leaseRunsOut();
 
         $run = $this->sync(asProjectOwner: true);
 
@@ -218,6 +248,7 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         $entryId = (int) $entry->getId();
         $this->loseNextCreateAnswer = true;
         $this->sync(asProjectOwner: true);
+        $this->leaseRunsOut();
 
         $run = $this->sync();
 
@@ -237,6 +268,7 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         $entryId = (int) $entry->getId();
         $this->loseNextCreateAnswer = true;
         $this->sync();
+        $this->leaseRunsOut();
         $this->refuseUpdates = true;
 
         $run = $this->sync();
@@ -258,6 +290,7 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         $entryId = (int) $entry->getId();
         $this->loseNextCreateAnswer = true;
         $this->sync();
+        $this->leaseRunsOut();
         $imported = clone $this->reloadEntry($entryId);
         $this->entityManager->persist($imported->setWorklogId(9001));
         $this->entityManager->flush();
@@ -328,6 +361,7 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         $entryId = (int) $entry->getId();
         $this->loseNextCreateAnswer = true;
         $this->sync();
+        $this->leaseRunsOut();
         $this->brokenMyself = $answer;
 
         // A project owner's run: it reads the developer's worklogs without asking "myself".
@@ -374,6 +408,7 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         $entryId = (int) $entry->getId();
         $this->loseNextCreateAnswer = true;
         $this->sync();
+        $this->leaseRunsOut();
         // The user shortened the entry since, so the import's duplicate check (same user,
         // ticket, day and duration) does not catch the worklog either.
         $this->reloadEntry($entryId)->setEnd('09:30')->setDuration(30);
@@ -410,6 +445,7 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         $entryId = (int) $entry->getId();
         $this->loseNextCreateAnswer = true;
         $this->sync();
+        $this->leaseRunsOut();
         $this->reloadEntry($entryId)->setEnd('09:00')->setDuration(0);
         $this->entityManager->flush();
 
@@ -437,6 +473,7 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         $entryId = (int) $entry->getId();
         $this->loseNextCreateAnswer = true;
         $this->sync();
+        $this->leaseRunsOut();
         $this->moveIssue('TIM-1', 'NEW-1');
         // Changed in Jira after it was booked: the takeover rules refuse it.
         $edited = $this->jiraWorklogs[9001]['worklog'];
@@ -457,6 +494,7 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         $this->entityManager->flush();
         $this->loseNextCreateAnswer = true;
         $this->sync();
+        $this->leaseRunsOut();
         $this->moveIssue('TIM-1', 'NEW-1');
         $service = self::getContainer()->get(ImportWorklogsService::class);
         self::assertInstanceOf(ImportWorklogsService::class, $service);
@@ -480,6 +518,7 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         $entryId = (int) $entry->getId();
         $this->loseNextCreateAnswer = true;
         $this->sync();
+        $this->leaseRunsOut();
         $this->moveIssue('TIM-1', 'NEW-1');
         $this->reloadEntry($entryId)->setTicket('NEW-1');
         $this->entityManager->flush();
@@ -516,6 +555,7 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         $entryId = (int) $entry->getId();
         $this->loseNextCreateAnswer = true;
         $this->sync();
+        $this->leaseRunsOut();
         $this->reloadEntry($entryId)->setTicket($ticketAfter)->setEnd('09:30')->setDuration(30);
         $this->entityManager->flush();
         $service = self::getContainer()->get(ImportWorklogsService::class);
@@ -581,6 +621,7 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         $entryId = (int) $entry->getId();
         $this->loseNextCreateAnswer = true;
         $this->sync(asProjectOwner: true);
+        $this->leaseRunsOut();
         $this->reloadEntry($entryId)->setEnd('09:30')->setDuration(30);
         $this->entityManager->flush();
         $service = self::getContainer()->get(SyncWorklogsService::class);
@@ -617,6 +658,7 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         $entryId = (int) $entry->getId();
         $this->loseNextCreateAnswer = true;
         $this->sync();
+        $this->leaseRunsOut();
         self::assertSame([9001], array_keys($this->jiraWorklogs));
 
         $entry = $this->reloadEntry($entryId);
@@ -670,6 +712,7 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         $entryId = (int) $entry->getId();
         $this->loseNextCreateAnswer = true;
         $this->sync();
+        $this->leaseRunsOut();
         $this->refuseDeletes = true;
 
         self::assertSame(200, $this->deleteThroughTheAction($entryId)->getStatusCode());
@@ -712,6 +755,7 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         $entryId = (int) $entry->getId();
         $this->loseNextCreateAnswer = true;
         $this->sync(asProjectOwner: true);
+        $this->leaseRunsOut();
         $this->onlyAuthorsDelete = true;
 
         $this->saveAsAgentWalltime($entryId);
@@ -736,6 +780,7 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         $entryId = (int) $entry->getId();
         $this->loseNextCreateAnswer = true;
         $this->sync(asProjectOwner: true);
+        $this->leaseRunsOut();
         $ownerConnection = $this->entityManager->getRepository(UserTicketsystem::class)->findOneBy(['user' => $this->admin->getId(), 'ticketSystem' => $this->ticketSystem->getId()]);
         self::assertInstanceOf(UserTicketsystem::class, $ownerConnection);
         $ownerConnection->setAvoidConnection(true);
@@ -762,6 +807,7 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         $entryId = (int) $entry->getId();
         $this->loseNextCreateAnswer = true;
         $this->sync();
+        $this->leaseRunsOut();
         $this->refuseDeletes = true;
         self::assertSame(200, $this->deleteThroughTheAction($entryId)->getStatusCode());
         self::assertTrue($this->hasOpenCreate($entryId));
@@ -789,6 +835,7 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         $entryId = (int) $entry->getId();
         $this->loseNextCreateAnswer = true;
         $this->sync();
+        $this->leaseRunsOut();
         $this->setBookTime(false);
 
         self::assertSame(200, $this->deleteThroughTheAction($entryId)->getStatusCode());
@@ -845,6 +892,7 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         $entryId = (int) $entry->getId();
         $this->loseNextCreateAnswer = true;
         $this->sync(asProjectOwner: true);
+        $this->leaseRunsOut();
         $this->pauseConnectionOf($this->admin);
         $this->brokenWorklogLists['TIM-1'] = 404;
 
@@ -889,6 +937,7 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         $entryId = (int) $entry->getId();
         $this->loseNextCreateAnswer = true;
         $this->sync();
+        $this->leaseRunsOut();
         $this->pauseConnectionOf($this->developer);
 
         self::assertSame(200, $this->deleteThroughTheAction($entryId)->getStatusCode());
@@ -917,6 +966,7 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         self::assertSame(9001, $this->reloadEntry($ownersEntryId)->getWorklogId());
         $this->loseNextCreateAnswer = true;
         $this->sync(asProjectOwner: true);
+        $this->leaseRunsOut();
         self::assertSame([9001, 9002], array_keys($this->jiraWorklogs));
         unset($this->jiraWorklogs[9001]);
 
@@ -945,6 +995,7 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         $entryId = (int) $entry->getId();
         $this->loseNextCreateAnswer = true;
         $this->sync();
+        $this->leaseRunsOut();
         $this->setBookTime(false);
 
         $run = $this->sync();
@@ -971,6 +1022,7 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         $entryId = (int) $entry->getId();
         $this->loseNextCreateAnswer = true;
         $this->sync();
+        $this->leaseRunsOut();
         $edited = $this->jiraWorklogs[9001]['worklog'];
         $edited['updated'] = '2030-05-15T08:00:00.000+0000';
         $this->jiraWorklogs[9001]['worklog'] = $edited;
@@ -1012,6 +1064,7 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         $entryId = (int) $entry->getId();
         $this->loseNextCreateAnswer = true;
         $this->sync();
+        $this->leaseRunsOut();
         $this->reloadEntry($entryId)->setTicket('TIM-2');
         $this->entityManager->flush();
 
@@ -1039,6 +1092,7 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         $entryId = (int) $entry->getId();
         $this->loseNextCreateAnswer = true;
         $this->sync();
+        $this->leaseRunsOut();
         unset($this->jiraWorklogs[9001]);
         $this->brokenWorklogLists['TIM-1'] = 404;
         $this->reloadEntry($entryId)->setTicket('TIM-2');
@@ -1065,6 +1119,7 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         $entryId = (int) $entry->getId();
         $this->loseNextCreateAnswer = true;
         $this->sync();
+        $this->leaseRunsOut();
         $this->copyWorklog(9001, 9002);
 
         $run = $this->sync();
@@ -1091,6 +1146,7 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         $entryId = (int) $entry->getId();
         $this->loseNextCreateAnswer = true;
         $this->sync();
+        $this->leaseRunsOut();
         $edited = $this->jiraWorklogs[9001]['worklog'];
         $edited['comment'] = '#' . $entryId . ': edited in Jira';
         $edited['updated'] = '2030-05-15T08:00:00.000+0000';
@@ -1136,6 +1192,7 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         $entryId = (int) $entry->getId();
         $this->loseNextCreateAnswer = true;
         $this->sync();
+        $this->leaseRunsOut();
         $changed = $this->reloadEntry($entryId);
         $changed->setStart('09:30')->setEnd('10:00')->setDuration(30)->setDescription('changed after the lost push');
         $this->entityManager->flush();
@@ -1219,6 +1276,7 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         $entryId = (int) $entry->getId();
         $this->loseNextCreateAnswer = true;
         $this->sync();
+        $this->leaseRunsOut();
 
         $run = $this->sync(asProjectOwner: true);
 
@@ -1241,6 +1299,7 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         $entryId = (int) $entry->getId();
         $this->loseNextCreateAnswer = true;
         $this->sync();
+        $this->leaseRunsOut();
         [$developer, $ticketSystem] = $this->freshRunArguments();
         $reconciler = self::getContainer()->get(WorklogCreateReconciler::class);
         self::assertInstanceOf(WorklogCreateReconciler::class, $reconciler);
@@ -1266,6 +1325,7 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         $entryId = (int) $entry->getId();
         $this->loseNextCreateAnswer = true;
         $this->sync();
+        $this->leaseRunsOut();
         $stored = $this->jiraWorklogs[9001];
         $stored['worklog']['created'] = '2030-05-14T10:05:00.120+0000';
         $stored['worklog']['updated'] = '2030-05-14T11:05:00.950+0100';
@@ -1290,6 +1350,7 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         $entryId = (int) $entry->getId();
         $this->loseNextCreateAnswer = true;
         $this->sync(asProjectOwner: true);
+        $this->leaseRunsOut();
         $this->jiraWorklogs[9001]['worklog']['author'] = ['name' => 'sebastian.mendel'];
         $this->entityManager->clear();
         $senderRow = $this->entityManager->getRepository(UserTicketsystem::class)->findOneBy(['user' => $this->admin->getId(), 'ticketSystem' => $this->ticketSystem->getId()]);
@@ -1317,6 +1378,7 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         $entryId = (int) $entry->getId();
         $this->loseNextCreateAnswer = true;
         $this->sync(asProjectOwner: true);
+        $this->leaseRunsOut();
         $this->jiraWorklogs[9001]['worklog']['author'] = ['name' => (string) $this->admin->getUsername()];
         $this->entityManager->clear();
         $senderRow = $this->entityManager->getRepository(UserTicketsystem::class)->findOneBy(['user' => $this->admin->getId(), 'ticketSystem' => $this->ticketSystem->getId()]);
@@ -1346,6 +1408,7 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         $entryId = (int) $entry->getId();
         $this->loseNextCreateAnswer = true;
         $this->sync(asProjectOwner: true);
+        $this->leaseRunsOut();
         $adminName = (string) $this->admin->getUsername();
         $this->jiraWorklogs[9001]['worklog']['author'] = ['name' => strtoupper($adminName)];
         $this->entityManager->clear();
@@ -1409,6 +1472,7 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         $entryId = (int) $entry->getId();
         $this->loseNextCreateAnswer = true;
         $this->sync();
+        $this->leaseRunsOut();
         $this->copyWorklog(9001, 9002);
         $this->jiraWorklogs[9002]['worklog']['comment'] = 'booked by the grid';
         $this->entityManager->getConnection()->executeStatement('UPDATE entries SET worklog_id = 9002, synced_to_ticketsystem = 1 WHERE id = ?', [$entryId]);
@@ -1498,6 +1562,7 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
 
         self::assertSame(8000, $this->reloadEntry($entryId)->getWorklogId());
         self::assertSame(['POST issue/TIM-1/worklog'], $this->writes);
+        $this->leaseRunsOut();
 
         $this->forcePush($entryId);
 
@@ -1518,6 +1583,7 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         $entryId = (int) $entry->getId();
         $this->loseNextCreateAnswer = true;
         $this->sync();
+        $this->leaseRunsOut();
         $this->extraWorklogTotal = 1500;
         $reads = $this->worklogListReads;
 
@@ -1544,6 +1610,7 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         $entryId = (int) $entry->getId();
         $this->loseNextCreateAnswer = true;
         $this->sync();
+        $this->leaseRunsOut();
         $this->copyWorklog(9001, 9002);
         $this->sync();
         $reads = $this->worklogListReads;
@@ -1598,6 +1665,7 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         $entryId = (int) $entry->getId();
         $this->loseNextCreateAnswer = true;
         $this->sync();
+        $this->leaseRunsOut();
 
         $run = $this->sync();
 
@@ -1647,6 +1715,7 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         $entryId = (int) $entry->getId();
         $this->loseNextCreateAnswer = true;
         $this->sync();
+        $this->leaseRunsOut();
         $internal = new TicketSystem()->setName('internal mirror')->setUrl('https://internal.example.com')->setType(TicketSystemType::JIRA)->setBookTime(true)
             ->setTicketUrl('https://internal.example.com/browse/{ticket}')->setLogin('internal')->setPassword('internal');
         $this->entityManager->persist($internal);
@@ -1701,6 +1770,7 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         $entryId = (int) $entry->getId();
         $this->loseNextCreateAnswer = true;
         $this->sync(asProjectOwner: true);
+        $this->leaseRunsOut();
         $this->entityManager->clear();
         $senderRow = $this->entityManager->getRepository(UserTicketsystem::class)->findOneBy(['user' => $this->admin->getId(), 'ticketSystem' => $this->ticketSystem->getId()]);
         self::assertInstanceOf(UserTicketsystem::class, $senderRow);
@@ -1784,6 +1854,7 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         $entryId = (int) $entry->getId();
         $this->loseNextCreateAnswer = true;
         $this->sync();
+        $this->leaseRunsOut();
         // As before the outbox: Jira holds the worklog, no row records its create.
         $this->entityManager->getConnection()->executeStatement('DELETE FROM worklog_create_attempts WHERE entry_ref = ?', [$entryId]);
 
@@ -1809,6 +1880,7 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         $entryId = (int) $entry->getId();
         $this->loseNextCreateAnswer = true;
         $this->sync(asProjectOwner: true);
+        $this->leaseRunsOut();
         $this->refusedTokenOwner = (string) $this->admin->getUsername();
 
         $this->saveUnchanged($entryId, 'changed after the lost answer');
@@ -1829,6 +1901,7 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         $entryId = (int) $entry->getId();
         $this->loseNextCreateAnswer = true;
         $this->sync(asProjectOwner: true);
+        $this->leaseRunsOut();
         $this->refusedTokenOwner = (string) $this->admin->getUsername();
         $reconciler = self::getContainer()->get(WorklogCreateReconciler::class);
         self::assertInstanceOf(WorklogCreateReconciler::class, $reconciler);
@@ -1851,6 +1924,7 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         $entryId = (int) $entry->getId();
         $this->loseNextCreateAnswer = true;
         $this->sync();
+        $this->leaseRunsOut();
         $this->refusedTokenOwner = (string) $this->developer->getUsername();
         $reconciler = self::getContainer()->get(WorklogCreateReconciler::class);
         self::assertInstanceOf(WorklogCreateReconciler::class, $reconciler);
@@ -1880,6 +1954,7 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         $entryId = (int) $entry->getId();
         $this->loseNextCreateAnswer = true;
         $this->sync();
+        $this->leaseRunsOut();
         $this->reloadEntry($entryId)->setTicket('TIM-2');
         $this->entityManager->flush();
         $this->brokenIssues['TIM-2'] = $status;
@@ -1916,6 +1991,7 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         $entryId = (int) $entry->getId();
         $this->loseNextCreateAnswer = true;
         $this->sync();
+        $this->leaseRunsOut();
         $linked = $this->reloadEntry($entryId);
         $ticketSystem = $this->entityManager->find(TicketSystem::class, $this->ticketSystem->getId());
         self::assertInstanceOf(TicketSystem::class, $ticketSystem);
@@ -1986,6 +2062,7 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         $entryId = (int) $entry->getId();
         $this->loseNextCreateAnswer = true;
         $this->sync();
+        $this->leaseRunsOut();
         $this->reloadEntry($entryId)->setDescription('changed after the lost answer');
         $this->entityManager->flush();
         $this->saveUnchanged($entryId);
@@ -2023,6 +2100,7 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         $entryId = (int) $entry->getId();
         $this->loseNextCreateAnswer = true;
         $this->sync();
+        $this->leaseRunsOut();
         $this->pauseConnectionOf($this->developer);
         self::assertSame(200, $this->deleteThroughTheAction($entryId)->getStatusCode());
         self::assertTrue($this->hasOpenCreate($entryId));
@@ -2059,6 +2137,7 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         $entryId = (int) $entry->getId();
         $this->loseNextCreateAnswer = true;
         $this->sync();
+        $this->leaseRunsOut();
         $this->refuseDeletes = true;
         self::assertSame(200, $this->deleteThroughTheAction($entryId)->getStatusCode());
         self::assertTrue($this->hasOpenCreate($entryId));
@@ -2243,6 +2322,14 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         if ('POST' === $method && 1 === preg_match('~^issue/([A-Z]+-\d+)/worklog$~', $url, $match)) {
             $this->writes[] = $method . ' ' . $url;
             $worklogId = $this->nextWorklogId++;
+            if ($this->loseNextCreateAnswer && $this->landLater) {
+                $this->loseNextCreateAnswer = false;
+                $this->landing = [$tokenOwner, $this->currentIssueKey($match[1]), $worklogId, $body];
+
+                // Still on its way to Jira; the answer never arrives.
+                throw new ConnectException('cURL error 28: Operation timed out after 30001 milliseconds', new Request($method, $url));
+            }
+
             $this->store($tokenOwner, $this->currentIssueKey($match[1]), $worklogId, $body);
             if ($this->loseNextCreateAnswer) {
                 $this->loseNextCreateAnswer = false;
@@ -2440,6 +2527,24 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         ]);
 
         return $entry;
+    }
+
+    /** Jira books the create whose answer was lost, after the request that sent it gave up. */
+    private function landTheLostCreate(): void
+    {
+        self::assertNotNull($this->landing);
+        [$tokenOwner, $issueKey, $worklogId, $body] = $this->landing;
+        $this->landing = null;
+        $this->store($tokenOwner, $issueKey, $worklogId, $body);
+    }
+
+    /**
+     * The lease of every open create runs out, as it does LEASE_SECONDS after a create or a
+     * decision whose request may still land (#1110): the next decision may claim it.
+     */
+    private function leaseRunsOut(): void
+    {
+        $this->entityManager->getConnection()->executeStatement("UPDATE worklog_create_attempts SET lease_token = NULL, lease_until = '2000-01-01 00:00:00' WHERE lease_until IS NOT NULL");
     }
 
     /** Whether a create of the entry is open in worklog_create_attempts (#1110). */

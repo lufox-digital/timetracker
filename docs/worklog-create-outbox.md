@@ -60,7 +60,7 @@ Events that need the lease token (the answer of a POST, PUT or DELETE, a stored 
 
 ## What a run reports
 
-A row left open is an `error` item of the run of the user whose entry it is, and counts in `errors`. A row the run found busy (sending, answered, cooling or deciding) is in flight, not failed: it counts in `lost_push_open` only, and the next run decides it.
+A row left open is an `error` item of the run of the user whose entry it is, and counts in `errors`. So is a row the run found busy (sending, answered, cooling or deciding), with the reason `busy`: the entry cannot be booked while it is, and the next run decides it.
 
 ## Known limits
 

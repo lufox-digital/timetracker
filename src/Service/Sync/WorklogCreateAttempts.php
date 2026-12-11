@@ -132,13 +132,17 @@ class WorklogCreateAttempts
         );
     }
 
-    /** The create got no usable answer: Jira may have booked it, the reconciler finds out. */
+    /**
+     * The create got no usable answer: Jira may have booked it, the reconciler finds out. The
+     * request may still reach Jira after the client gave up, so no decision may claim the row
+     * before LEASE_SECONDS have passed.
+     */
     public function answerLost(int $id, string $token): void
     {
         $this->connection()->executeStatement(
-            'UPDATE worklog_create_attempts SET lease_token = NULL, lease_until = NULL WHERE id = ? AND lease_token = ?',
-            [$id, $token],
-            [ParameterType::INTEGER, ParameterType::STRING],
+            'UPDATE worklog_create_attempts SET lease_token = NULL, lease_until = ? WHERE id = ? AND lease_token = ?',
+            [$this->leaseEnd(), $id, $token],
+            [ParameterType::STRING, ParameterType::INTEGER, ParameterType::STRING],
         );
     }
 
