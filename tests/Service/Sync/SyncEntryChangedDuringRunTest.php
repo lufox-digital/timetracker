@@ -218,6 +218,88 @@ final class SyncEntryChangedDuringRunTest extends AbstractWebTestCase
     }
 
     /**
+     * The run updates the entry's worklog in Jira, which keeps its id, while another
+     * request links the entry to a new worklog (a save that moved it). The run's link
+     * is the one it loaded: it must not be stored over the newer one, neither right
+     * after the write nor by the flush that follows.
+     */
+    public function testAWriteThatKeepsTheLinkDoesNotStoreTheLoadedLinkOverANewerOne(): void
+    {
+        $entry = $this->linkedEntryInSyncWithJira(501);
+        $entryId = (int) $entry->getId();
+        $entry->setDescription('changed locally');
+        $this->duringNextWrite = fn () => $this->linkAsUser($entryId, 777);
+
+        $this->pushAndFlush($entry);
+
+        self::assertSame(777, $this->storedWorklogId($entryId));
+    }
+
+    /**
+     * The run books a new worklog for the entry while another request links the entry
+     * to a worklog of its own: the newer link stays, the run's is not stored over it.
+     */
+    public function testANewLinkIsNotStoredOverOneStoredMeanwhile(): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY)->setStart('08:00:00')->setEnd('09:00:00');
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->duringNextWrite = fn () => $this->linkAsUser($entryId, 777);
+
+        $this->pushAndFlush($entry);
+
+        self::assertSame(1, $this->createdInJira);
+        self::assertSame(777, $this->storedWorklogId($entryId));
+    }
+
+    /**
+     * Without another request, the run stores the link Jira returned.
+     */
+    public function testANewLinkIsStored(): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY)->setStart('08:00:00')->setEnd('09:00:00');
+        $this->entityManager->flush();
+
+        $this->pushAndFlush($entry);
+
+        self::assertSame(9001, $this->storedWorklogId((int) $entry->getId()));
+    }
+
+    private function pushAndFlush(Entry $entry): void
+    {
+        $service = self::getContainer()->get(WorklogWriteService::class);
+        self::assertInstanceOf(WorklogWriteService::class, $service);
+        $api = self::getContainer()->get(JiraOAuthApiFactory::class)->create($this->developer, $this->ticketSystem);
+
+        $service->push($api, $entry, $this->ticketSystem);
+        $this->entityManager->flush();
+    }
+
+    /**
+     * A linked entry as the last sync left it: its worklog in Jira holds what the entry
+     * holds, so the run writes it when the entry changes.
+     */
+    private function linkedEntryInSyncWithJira(int $worklogId): Entry
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY)->setStart('08:00:00')->setEnd('09:00:00')->setDescription('planning');
+        $entry->setWorklogId($worklogId)->setSyncedToTicketsystem(true);
+        $base = new EntryWorklogProjector()->project($entry);
+        $this->createSyncState($entry, WorklogSyncStatus::IN_SYNC)->setBasePayload($base->toArray())->setBaseUpdatedAt('U1');
+        $this->entityManager->flush();
+        $this->publish($worklogId, $base->startedTimestamp, 60, $base->comment, 'U1');
+
+        return $entry;
+    }
+
+    /**
+     * Another request links the entry to a worklog, as a save that moved it does.
+     */
+    private function linkAsUser(int $entryId, int $worklogId): void
+    {
+        $this->dbal->executeStatement('UPDATE entries SET worklog_id = ?, synced_to_ticketsystem = 1 WHERE id = ?', [$worklogId, $entryId]);
+    }
+
+    /**
      * A linked entry whose worklog was changed in Jira (90 instead of 60 minutes) since
      * the last sync: the run pulls the duration.
      */

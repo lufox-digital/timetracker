@@ -28,6 +28,8 @@ use JsonException;
 use Psr\Clock\ClockInterface;
 use Psr\Log\LoggerInterface;
 
+use function spl_object_id;
+
 /**
  * Lease-checked (read-compare-write) Jira worklog writes (ADR-023 §1). Wraps the legacy
  * write (which owns payload format, guards and id storage) with the CAS protocol and
@@ -171,9 +173,10 @@ class WorklogWriteService
         // Store what is pending first: a failing flush must surface while the old id
         // still names a worklog, not between the delete and the new write.
         $this->entityManager->flush();
+        $synced = $entry->getSyncedToTicketsystem();
         $api->deleteIssueWorklog((string) $found->issueId, $worklogId);
         $entry->setWorklogId(null);
-        $this->storeLink($entry);
+        $this->storeLink($entry, $worklogId, $synced);
         $this->entityManager->flush();
         $this->writeAndStoreId($api, $entry);
         $this->logger?->info('Worklog moved to the entry\'s ticket', ['entry' => $entry->getId(), 'worklog' => $worklogId, 'fromIssueId' => $found->issueId]);
@@ -204,8 +207,10 @@ class WorklogWriteService
      */
     private function writeWorklog(JiraOAuthApiService $api, Entry $entry): void
     {
+        $worklogId = $entry->getWorklogId();
+        $synced = $entry->getSyncedToTicketsystem();
         $api->updateEntryJiraWorkLog($entry);
-        $this->storeLink($entry);
+        $this->storeLink($entry, $worklogId, $synced);
     }
 
     /**
@@ -215,19 +220,35 @@ class WorklogWriteService
      * now exists in Jira down with it, or the next sync books the entry a second time
      * and imports the first worklog as a new entry. The link is no entry content, so no
      * version check applies to it.
+     *
+     * Only a link the Jira call changed is stored, and only over the link this request
+     * loaded (#1118): another request may have linked the entry to a newer worklog
+     * meanwhile, which a loaded link must not replace. The flush does not write the link
+     * either, for the same reason.
      */
-    private function storeLink(Entry $entry): void
+    private function storeLink(Entry $entry, ?int $loadedWorklogId, bool $loadedSynced): void
     {
         $entryId = $entry->getId();
-        if (null === $entryId) {
+        $worklogId = $entry->getWorklogId();
+        $synced = $entry->getSyncedToTicketsystem();
+        if (null === $entryId || ($worklogId === $loadedWorklogId && $synced === $loadedSynced)) {
             return;
         }
 
-        $this->entityManager->getConnection()->executeStatement(
-            'UPDATE entries SET worklog_id = ?, synced_to_ticketsystem = ? WHERE id = ?',
-            [$entry->getWorklogId(), $entry->getSyncedToTicketsystem(), $entryId],
-            [ParameterType::INTEGER, ParameterType::BOOLEAN, ParameterType::INTEGER],
+        $stored = $this->entityManager->getConnection()->executeStatement(
+            'UPDATE entries SET worklog_id = ?, synced_to_ticketsystem = ? WHERE id = ? AND worklog_id <=> ?',
+            [$worklogId, $synced, $entryId, $loadedWorklogId],
+            [ParameterType::INTEGER, ParameterType::BOOLEAN, ParameterType::INTEGER, ParameterType::INTEGER],
         );
+        $unitOfWork = $this->entityManager->getUnitOfWork();
+        if ($unitOfWork->isInIdentityMap($entry)) {
+            $unitOfWork->setOriginalEntityProperty(spl_object_id($entry), 'worklogId', $worklogId);
+            $unitOfWork->setOriginalEntityProperty(spl_object_id($entry), 'syncedToTicketsystem', $synced);
+        }
+
+        if (0 === $stored) {
+            $this->logger?->warning('Worklog link not stored: the entry was linked elsewhere meanwhile', ['entry' => $entryId, 'worklog' => $worklogId]);
+        }
     }
 
     /**
