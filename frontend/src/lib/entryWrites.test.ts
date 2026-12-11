@@ -6,7 +6,7 @@
 import { QueryClient } from '@tanstack/solid-query'
 import { describe, expect, it } from 'vitest'
 
-import { noteStoredRow, queueEntryWrite, rebaseContent, storedSince, type EntryContent } from './entryWrites'
+import { holdsContent, noteStoredRow, queueEntryWrite, rebaseContent, storedSince, type EntryContent } from './entryWrites'
 
 const ROW: EntryContent = {
   date: '16/06/2026', start: '09:00', end: '10:30', ticket: 'ABC-1', description: 'Work',
@@ -50,5 +50,16 @@ describe('entryWrites', () => {
     const stored = { ...ROW, end: '12:00', description: 'Left' }
 
     expect(rebaseContent(edited, ROW, stored)).toEqual({ ...ROW, date: '2026-06-16', ticket: 'xyz-9 ', end: '12:00', description: 'Left' })
+  })
+
+  it('tells whether a stored row holds the content a save sent', () => {
+    const sent: EntryContent = { ...ROW, date: '2026-06-16', ticket: 'abc-1', customer: '1' }
+
+    expect(holdsContent(ROW, sent)).toBe(true)
+    expect(holdsContent({ ...ROW, description: 'Other' }, sent)).toBe(false)
+    expect(holdsContent({ ...ROW, end: '11:00' }, sent)).toBe(false)
+    // A mirrored project stores the internal ticket and keeps the typed one.
+    expect(holdsContent({ ...ROW, ticket: 'INT-7', extTicket: 'ABC-1' }, sent)).toBe(true)
+    expect(holdsContent({ ...ROW, ticket: 'INT-7', extTicket: 'XYZ-9' }, sent)).toBe(false)
   })
 })

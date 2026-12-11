@@ -33,7 +33,7 @@ import { PageDialog } from '../components/PageDialog'
 import { sessionExpired } from '../lib/session'
 import { updateWorktime } from '../header'
 import { dmyToIso, parseTime, toIsoDate } from '../lib/timeParse'
-import { noteStoredRow, queueEntryWrite, rebaseContent, storedSince, type EntryContent } from '../lib/entryWrites'
+import { holdsContent, noteStoredRow, queueEntryWrite, rebaseContent, storedSince, type EntryContent } from '../lib/entryWrites'
 import { m } from '../paraglide/messages.js'
 
 const DAYS_OPTIONS = [1, 3, 7, 35] as const
@@ -1579,10 +1579,37 @@ export default function Tracking() {
     const stored = storedSince<SavedEntryResult['result']>(queryClient, id, from.version)
     const sent = stored === undefined ? content : rebaseContent(content, contentOf(from), contentOf(stored))
     const version = stored?.version ?? from.version
-    const saved = await postJson<SavedEntryResult>('/tracking/save', savePayload({ id, ...sent, version }))
+    let saved: SavedEntryResult
+    try {
+      saved = await postJson<SavedEntryResult>('/tracking/save', savePayload({ id, ...sent, version }))
+    } catch (caught) {
+      if (answerLost(caught)) {
+        await adoptCommittedSave(id, version, sent)
+      }
+      throw caught
+    }
     noteStoredRow(queryClient, id, version, saved.result)
 
     return saved
+  }
+
+  // A save without an answer, or with a 5xx, may have committed: a proxy gives up
+  // during the Jira sync after the commit, or the connection drops on the way back.
+  const answerLost = (caught: unknown): boolean => caught instanceof TypeError || (caught instanceof ApiError && caught.status >= 500)
+
+  // Reads the entry back after a save whose answer was lost, still in the entry's
+  // write queue. When it holds what the save sent, the save committed: the next
+  // write names the version it stored instead of being refused as a change made
+  // elsewhere (#1118). Other content, or no answer again, leaves the row as it is.
+  async function adoptCommittedSave(id: number, version: number | undefined, sent: EntryContent): Promise<void> {
+    try {
+      const { data } = await getJson<{ data: SavedEntryResult['result'] }>(`/tracking/entry/${id}`)
+      if (holdsContent(contentOf(data), sent)) {
+        noteStoredRow(queryClient, id, version, data)
+      }
+    } catch {
+      // Whether the save committed stays unknown; the next save is checked as before.
+    }
   }
 
   // Change the day range and persist the choice (so it survives a remount/login).

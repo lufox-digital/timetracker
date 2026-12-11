@@ -535,6 +535,73 @@ describe('Tracking (Worklog grid)', () => {
     unmount()
   })
 
+  // The server committed a save, and its answer was lost on the way back (a proxy
+  // timing out during the Jira sync, a dropped connection). The row still holds the
+  // version the save replaced: the grid reads the entry back, and when it holds what
+  // was sent, the next save names the stored version instead of being refused.
+  async function saveWhoseAnswerIsLost(failure: unknown, stored: Record<string, unknown>) {
+    mockApiWith([{ entry: { ...DEFAULT_ENTRY, version: 3 } }])
+    const list = getJson.getMockImplementation()
+    getJson.mockImplementation((path: string, ...rest: unknown[]) =>
+      path === '/tracking/entry/1' ? Promise.resolve({ data: { ...DEFAULT_ENTRY, ...stored } }) : list?.(path, ...rest))
+    postJson.mockRejectedValueOnce(failure)
+    postJson.mockResolvedValue({ result: { ...DEFAULT_ENTRY, ticket: 'XYZ-9', description: 'Later', version: 5 } })
+    const view = renderTracking()
+    await waitFor(() => expect(view.getByRole('gridcell', { name: 'ABC-1' })).toBeInTheDocument())
+
+    const ticket = editCell(view.container, 'ticket')
+    fireEvent.input(ticket, { target: { value: 'xyz-9' } })
+    fireEvent.keyDown(ticket, { key: 'Enter' })
+    await waitFor(() => expect(postJson).toHaveBeenCalledTimes(1))
+    // The save still counts as failed: whether it committed is not what the user saw.
+    await waitFor(() => expect(view.container.textContent).toContain((failure as Error).message))
+
+    const description = editCell(view.container, 'description')
+    fireEvent.input(description, { target: { value: 'Later' } })
+    fireEvent.keyDown(description, { key: 'Enter' })
+    await waitFor(() => expect(postJson).toHaveBeenCalledTimes(2))
+
+    return view
+  }
+
+  it.each([
+    ['a 504 from a proxy', 504],
+    ['a 502', 502],
+  ])('sends the next save with the stored version after %s answered a committed save', async (_name, status) => {
+    const { ApiError } = await import('../api/client')
+    const view = await saveWhoseAnswerIsLost(Object.assign(new ApiError(status, 'Gateway Timeout'), { status, message: 'Gateway Timeout' }), { ticket: 'XYZ-9', version: 4 })
+
+    expect(postJson).toHaveBeenLastCalledWith('/tracking/save', expect.objectContaining({ id: 1, version: 4, ticket: 'XYZ-9', description: 'Later' }))
+    view.unmount()
+  })
+
+  it('sends the next save with the stored version after a committed save lost its connection', async () => {
+    const view = await saveWhoseAnswerIsLost(new TypeError('Failed to fetch'), { ticket: 'XYZ-9', version: 4 })
+
+    expect(postJson).toHaveBeenLastCalledWith('/tracking/save', expect.objectContaining({ id: 1, version: 4, ticket: 'XYZ-9', description: 'Later' }))
+    view.unmount()
+  })
+
+  // Stored content other than what was sent is another writer's: the version that
+  // replaced it is not adopted, and the server refuses the next save as before.
+  it('keeps the loaded version when the entry read back after a lost answer holds other content', async () => {
+    const { ApiError } = await import('../api/client')
+    const view = await saveWhoseAnswerIsLost(Object.assign(new ApiError(504, 'Gateway Timeout'), { status: 504, message: 'Gateway Timeout' }), { ticket: 'OTHER-2', version: 4 })
+
+    expect(postJson).toHaveBeenLastCalledWith('/tracking/save', expect.objectContaining({ id: 1, version: 3 }))
+    view.unmount()
+  })
+
+  // A refusal is an answer: the save did not commit, and nothing is read back.
+  it('reads nothing back after a save the server refused', async () => {
+    const { ApiError } = await import('../api/client')
+    const view = await saveWhoseAnswerIsLost(Object.assign(new ApiError(422, 'Invalid'), { status: 422, message: 'Invalid' }), { ticket: 'XYZ-9', version: 4 })
+
+    expect(getJson.mock.calls.some((args) => args[0] === '/tracking/entry/1')).toBe(false)
+    expect(postJson).toHaveBeenLastCalledWith('/tracking/save', expect.objectContaining({ id: 1, version: 3 }))
+    view.unmount()
+  })
+
   // Every write of an entry waits for the one before it and names the version
   // that one returned (#1118). A save started while a Prolong of the row runs
   // goes out after it, onto the prolonged row: the end it never touched is the

@@ -112,6 +112,22 @@ function isoDay(value: unknown): string {
   return text.includes('-') ? text : (dmyToIso(text) ?? text)
 }
 
+/** Whether `stored` holds the content `sent`: what the server keeps of a save that
+ *  committed. On a project mirrored to an internal Jira the server stores the
+ *  internal ticket and keeps the typed one as the original key. */
+export function holdsContent(stored: EntryContent, sent: EntryContent): boolean {
+  const ticket = SAME_AS.ticket(sent.ticket)
+  const remapped = ticket !== '' && ticket === SAME_AS.ticket(stored.extTicket)
+
+  return (Object.keys(SAME_AS) as (keyof EntryContent)[]).every((key) => {
+    if (remapped && (key === 'ticket' || key === 'extTicket')) {
+      return true
+    }
+
+    return SAME_AS[key](stored[key]) === SAME_AS[key](sent[key])
+  })
+}
+
 /** The content a write made from `from` sends once the app's own writes stored
  *  `onto`: what it changed against `from`, over `onto` for everything else.
  *  The edits of both reach the server, and neither undoes the other. */
