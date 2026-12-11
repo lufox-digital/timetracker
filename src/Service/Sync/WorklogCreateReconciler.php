@@ -74,6 +74,24 @@ use const JSON_THROW_ON_ERROR;
  */
 class WorklogCreateReconciler
 {
+    /**
+     * How long a save waits after the last check before it checks an unresolved create whose
+     * reason depends on Jira only again: a person may have fixed it in Jira meanwhile, and a
+     * burst of saves does not ask Jira each time.
+     */
+    public const int SAVE_RECHECK_SECONDS = 60;
+
+    /** The reasons for which only what Jira holds keeps a create unresolved. */
+    private const array REASONS_OF_JIRA = [
+        WorklogCreateAttemptReason::SEVERAL,
+        WorklogCreateAttemptReason::EDITED,
+        WorklogCreateAttemptReason::LINKED_ELSEWHERE,
+        WorklogCreateAttemptReason::UNATTRIBUTABLE,
+        WorklogCreateAttemptReason::NOT_VISIBLE,
+        WorklogCreateAttemptReason::PUT_REFUSED,
+        WorklogCreateAttemptReason::DELETE_REFUSED,
+    ];
+
     /** @var array<int, int> attempt id => number of the try that last claimed it in this process */
     private array $triedAt = [];
 
@@ -102,7 +120,8 @@ class WorklogCreateReconciler
     /**
      * Decides the open creates of one entry. A save or delete request reads at most one page
      * of an issue's worklogs and leaves an unresolved create whose inputs did not change to
-     * the sync; a sync run decides everything.
+     * the sync, unless its reason depends on Jira only and SAVE_RECHECK_SECONDS have passed
+     * since it was last checked; a sync run decides everything.
      *
      * @param int|null $actingUserId the user whose request decides: Jira refusing another
      *                               user's token leaves the create open for want of a token
@@ -244,7 +263,7 @@ class WorklogCreateReconciler
 
         [$user, $bySender] = $this->tokenUser($attempt, $ticketSystem);
         $decidedFor = $this->decidedFor($entry, $goingAway, $user);
-        if ($requestPath && WorklogCreateAttemptState::UNRESOLVED === $attempt->state && $attempt->decidedFor === $decidedFor) {
+        if ($requestPath && WorklogCreateAttemptState::UNRESOLVED === $attempt->state && $attempt->decidedFor === $decidedFor && !$this->dueForRecheck($attempt)) {
             return $attempt->reason ?? WorklogCreateAttemptReason::BUSY;
         }
 
@@ -277,6 +296,16 @@ class WorklogCreateReconciler
         $this->worklogCreateAttempts->resolve($attempt->id, $token);
 
         return null;
+    }
+
+    /**
+     * Whether a save checks an unresolved create again although its inputs did not change: its
+     * reason depends on Jira only, which a person may have fixed, and the last check lies
+     * SAVE_RECHECK_SECONDS back.
+     */
+    private function dueForRecheck(OpenWorklogCreate $attempt): bool
+    {
+        return in_array($attempt->reason, self::REASONS_OF_JIRA, true) && $this->worklogCreateAttempts->triedBefore($attempt, self::SAVE_RECHECK_SECONDS);
     }
 
     /**
@@ -932,7 +961,7 @@ class WorklogCreateReconciler
 
     /**
      * What a decision about the create depends on besides Jira: a save retries an unresolved
-     * create only when one of these changed.
+     * create when one of these changed, or as dueForRecheck() allows.
      */
     private function decidedFor(?Entry $entry, bool $goingAway, ?User $user): string
     {

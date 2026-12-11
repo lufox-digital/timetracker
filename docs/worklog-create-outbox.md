@@ -36,6 +36,8 @@ Events that need the lease token (the answer of a POST, PUT or DELETE, a stored 
 | link not stored: the entry was linked elsewhere; W deleted again | answered | none | - | no | same |
 | link not stored, and the delete of W fails, or the process dies or its flush fails | answered | stays answered until the lease runs out, then open | creator until it runs out | no after the lease | lease released at the answer (finding 2) |
 | claim | open | deciding | decider, 150 s | - | same |
+| save of an `unresolved` row whose inputs (`decided_for`) did not change, its reason depending on Jira only (`several`, `edited`, `linked_elsewhere`, `unattributable`, `not_visible`, `put_refused`, `delete_refused`), last tried 60 s ago or longer | open | claim, then decided as any claim | decider, 150 s | - | **left to the sync**: the documented recovery (fix it in Jira, then save) got the same 409 until a sync run (round 4, finding 4) |
+| the same save within 60 s of the last try, or with any other reason (`no_token` among them) | open | unchanged; the save is refused with the stored reason, Jira is not asked | unchanged | - | same |
 | claim | sending, answered, cooling, deciding | unchanged; the decision reports `busy` | unchanged | yes | **cooling did not exist**: a lost POST was claimable (finding 1) |
 | issue read 404 under the token of a sender who is the entry's author | deciding | none (taken as gone: a sender who cannot see the issue cannot book there either) | - | no | same (kept by decision; see Known limits) |
 | issue read 404 under the token of a sender who is not the author, and the author's usable token also gets 404 | deciding | none (the issue is gone, its worklogs with it) | - | no | resolved on the sender's 404 alone (finding 5) |

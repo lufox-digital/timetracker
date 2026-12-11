@@ -2016,6 +2016,63 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
     }
 
     /**
+     * #1110 review 4, cell "save of an unresolved create whose reason depends on Jira only":
+     * the documented recovery (fix the duplicates in Jira, then save) books on that save once
+     * the cool-down since the last check is over; within it the save reads nothing.
+     */
+    public function testASaveAfterTheDuplicateWasRemovedInJiraTakesTheWorklogOverOnceTheCoolDownIsOver(): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync();
+        $this->leaseRunsOut();
+        $this->copyWorklog(9001, 9002);
+        $this->sync();
+        self::assertSame(['state' => 'unresolved', 'reason' => 'several'], $this->openCreateState($entryId));
+        unset($this->jiraWorklogs[9002]);
+        $reads = $this->worklogListReads;
+
+        $this->saveUnchanged($entryId);
+
+        self::assertSame($reads, $this->worklogListReads);
+        self::assertTrue($this->hasOpenCreate($entryId));
+
+        $this->entityManager->getConnection()->executeStatement("UPDATE worklog_create_attempts SET last_tried_at = '2000-01-01 00:00:00' WHERE entry_ref = ?", [$entryId]);
+        $this->saveUnchanged($entryId);
+
+        self::assertSame($reads + 1, $this->worklogListReads);
+        self::assertFalse($this->hasOpenCreate($entryId));
+        self::assertSame(9001, $this->reloadEntry($entryId)->getWorklogId());
+        self::assertSame([9001], array_keys($this->jiraWorklogs));
+    }
+
+    /**
+     * #1110 review 4, same cell: a create left open for want of a token does not depend on Jira;
+     * a save does not try it again, however long ago it was tried.
+     */
+    public function testASaveDoesNotRetryACreateLeftOpenForWantOfAToken(): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync();
+        $this->leaseRunsOut();
+        $this->entityManager->getConnection()->executeStatement('UPDATE users_ticket_systems SET avoidconnection = 1 WHERE user_id = ?', [$this->developer->getId()]);
+        $reconciler = self::getContainer()->get(WorklogCreateReconciler::class);
+        self::assertInstanceOf(WorklogCreateReconciler::class, $reconciler);
+        $reconciler->settle($entryId, $this->reloadEntry($entryId), requestPath: false);
+        self::assertSame(['state' => 'unresolved', 'reason' => 'no_token'], $this->openCreateState($entryId));
+        $this->entityManager->getConnection()->executeStatement("UPDATE worklog_create_attempts SET last_tried_at = '2000-01-01 00:00:00' WHERE entry_ref = ?", [$entryId]);
+
+        $reconciler->settle($entryId, $this->reloadEntry($entryId));
+
+        self::assertSame('2000-01-01 00:00:00', $this->entityManager->getConnection()->fetchOne('SELECT last_tried_at FROM worklog_create_attempts WHERE entry_ref = ?', [$entryId]));
+    }
+
+    /**
      * #1110 F7: the sync run decides the open creates least recently tried first (never tried
      * before all), so creates that stay unresolved do not starve newer ones.
      */

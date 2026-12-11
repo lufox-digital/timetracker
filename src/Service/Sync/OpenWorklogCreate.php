@@ -34,6 +34,7 @@ final readonly class OpenWorklogCreate
         public ?WorklogCreateAttemptReason $reason,
         public ?string $decidedFor,
         public ?string $ownWrite = null,
+        public ?string $lastTriedAt = null,
     ) {
     }
 

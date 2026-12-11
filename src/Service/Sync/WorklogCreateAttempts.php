@@ -273,6 +273,15 @@ class WorklogCreateAttempts
         return 1 === $claimed ? $token : null;
     }
 
+    /**
+     * Whether the row was last tried (claimed) before the given number of seconds ago, or never:
+     * the moment is the one claim() wrote, read the way it wrote it.
+     */
+    public function triedBefore(OpenWorklogCreate $attempt, int $seconds): bool
+    {
+        return null === $attempt->lastTriedAt || $attempt->lastTriedAt <= $this->now()->modify(sprintf('-%d seconds', $seconds))->format('Y-m-d H:i:s');
+    }
+
     /** Extends a held lease before the next Jira call; false when it was lost meanwhile. */
     public function renew(int $id, string $token): bool
     {
@@ -444,6 +453,7 @@ class WorklogCreateAttempts
                 reason: is_string($row['reason'] ?? null) ? WorklogCreateAttemptReason::tryFrom($row['reason']) : null,
                 decidedFor: is_string($row['decided_for'] ?? null) ? $row['decided_for'] : null,
                 ownWrite: is_string($row['own_write'] ?? null) ? $row['own_write'] : null,
+                lastTriedAt: is_string($row['last_tried_at'] ?? null) ? $row['last_tried_at'] : null,
             ),
             $this->connection()->fetchAllAssociative($sql, $params),
         );
