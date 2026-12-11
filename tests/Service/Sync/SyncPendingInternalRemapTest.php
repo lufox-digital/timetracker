@@ -361,46 +361,56 @@ final class SyncPendingInternalRemapTest extends AbstractWebTestCase
         $api->method('getIssueWorklog')->willReturnCallback(
             fn (string $issueKey, int $worklogId): ?JiraWorkLog => 'own' === $system && $this->ownWorklog?->id === $worklogId ? $this->ownWorklog : null,
         );
-        $api->method('searchTicket')->willReturnCallback(function () use ($system): stdClass {
-            if ('internal' === $system && $this->internalUnauthorized) {
-                throw new JiraApiUnauthorizedException('401 - Unauthorized. Please authorize: https://jira.example.com/authorize?oauth_token=secret', 401, 'https://jira.example.com/authorize?oauth_token=secret');
-            }
-
-            if ('internal' === $system && $this->savedDuringRemap) {
-                $this->dbal->executeStatement("UPDATE entries SET description = 'changed by the user', version = version + 1");
-            }
-
-            $issue = new stdClass();
-            $issue->key = self::MIRROR_ISSUE;
-            $result = new stdClass();
-            $result->issues = [$issue];
-
-            return $result;
-        });
+        $api->method('searchTicket')->willReturnCallback(fn (): stdClass => $this->searchTicketOn($system));
         $api->method('updateEntryJiraWorkLog')->willReturnCallback(function (Entry $entry) use ($system): void {
-            if ('internal' === $system && $this->internalPushUnauthorizedWrapped) {
-                $refusal = new JiraApiUnauthorizedException('401 - Unauthorized. Please authorize: https://jira.example.com/authorize?oauth_token=secret', 401, 'https://jira.example.com/authorize?oauth_token=secret');
-
-                throw new JiraApiException('Booking failed: ' . $refusal->getMessage(), 401, null, $refusal);
-            }
-
-            if ('internal' === $system && $this->internalPushUnauthorized) {
-                throw new JiraApiUnauthorizedException('401 - Unauthorized. Please authorize: https://jira.example.com/authorize?oauth_token=secret', 401, 'https://jira.example.com/authorize?oauth_token=secret');
-            }
-
-            if ('internal' === $system && $this->internalPushRefused) {
-                throw new JiraApiException('Jira refused the worklog', 400);
-            }
-
-            $this->booked[] = $system . ':' . $entry->getTicket();
-            $entry->setWorklogId($entry->getWorklogId() ?? 9001);
-            $entry->setSyncedToTicketsystem(true);
-            if ($this->linkedDuringBooking) {
-                $this->dbal->executeStatement('UPDATE entries SET worklog_id = 777, synced_to_ticketsystem = 1 WHERE id = ?', [$entry->getId()]);
-            }
+            $this->bookOn($system, $entry);
         });
 
         return $api;
+    }
+
+    /** The issue search of the stub Jira `$system`, which finds the mirror issue. */
+    private function searchTicketOn(string $system): stdClass
+    {
+        if ('internal' === $system && $this->internalUnauthorized) {
+            throw new JiraApiUnauthorizedException('401 - Unauthorized. Please authorize: https://jira.example.com/authorize?oauth_token=secret', 401, 'https://jira.example.com/authorize?oauth_token=secret');
+        }
+
+        if ('internal' === $system && $this->savedDuringRemap) {
+            $this->dbal->executeStatement("UPDATE entries SET description = 'changed by the user', version = version + 1");
+        }
+
+        $issue = new stdClass();
+        $issue->key = self::MIRROR_ISSUE;
+        $result = new stdClass();
+        $result->issues = [$issue];
+
+        return $result;
+    }
+
+    /** A worklog booking on the stub Jira `$system`. */
+    private function bookOn(string $system, Entry $entry): void
+    {
+        if ('internal' === $system && $this->internalPushUnauthorizedWrapped) {
+            $refusal = new JiraApiUnauthorizedException('401 - Unauthorized. Please authorize: https://jira.example.com/authorize?oauth_token=secret', 401, 'https://jira.example.com/authorize?oauth_token=secret');
+
+            throw new JiraApiException('Booking failed: ' . $refusal->getMessage(), 401, null, $refusal);
+        }
+
+        if ('internal' === $system && $this->internalPushUnauthorized) {
+            throw new JiraApiUnauthorizedException('401 - Unauthorized. Please authorize: https://jira.example.com/authorize?oauth_token=secret', 401, 'https://jira.example.com/authorize?oauth_token=secret');
+        }
+
+        if ('internal' === $system && $this->internalPushRefused) {
+            throw new JiraApiException('Jira refused the worklog', 400);
+        }
+
+        $this->booked[] = $system . ':' . $entry->getTicket();
+        $entry->setWorklogId($entry->getWorklogId() ?? 9001);
+        $entry->setSyncedToTicketsystem(true);
+        if ($this->linkedDuringBooking) {
+            $this->dbal->executeStatement('UPDATE entries SET worklog_id = 777, synced_to_ticketsystem = 1 WHERE id = ?', [$entry->getId()]);
+        }
     }
 
     /**

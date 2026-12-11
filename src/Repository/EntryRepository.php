@@ -60,6 +60,8 @@ class EntryRepository extends ServiceEntityRepository
 
     private const string WHERE_SOURCE = 'e.source = :source';
 
+    private const string WHERE_HUMAN_SOURCE = 'e.source = :humanSource';
+
     private const string WHERE_DAY_UNTIL_END_OF_MONTH = 'e.day <= :endOfMonth';
 
     private const string WHERE_FIELD_TEMPLATE = 'e.%s = :%s';
@@ -1287,7 +1289,7 @@ class EntryRepository extends ServiceEntityRepository
             ->andWhere('p.ticketSystem = :ticketSystemId')
             ->andWhere('e.internalJiraTicketOriginalKey IS NULL OR e.internalJiraTicketOriginalKey = :emptyString')
             // ADR-025 §7: agent walltime is never booked as a worklog.
-            ->andWhere('e.source = :humanSource')
+            ->andWhere(self::WHERE_HUMAN_SOURCE)
             ->andWhere('e.syncedToTicketsystem = false OR e.syncedToTicketsystem IS NULL')
             ->andWhere('e.duration > 0')
             ->andWhere('e.day >= :syncFromDay')
@@ -1332,7 +1334,7 @@ class EntryRepository extends ServiceEntityRepository
             ->andWhere('e.day >= :fromDay')
             ->andWhere('e.day <= :toDay')
             // ADR-025 §7: agent walltime is never pushed or reconciled as a worklog.
-            ->andWhere('e.source = :humanSource')
+            ->andWhere(self::WHERE_HUMAN_SOURCE)
             ->setParameter('user', $user)
             ->setParameter('ticketSystem', $ticketSystem)
             ->setParameter('emptyString', '')
@@ -1465,7 +1467,7 @@ class EntryRepository extends ServiceEntityRepository
             ->andWhere('e.day >= :fromDay')
             ->andWhere('e.day <= :toDay')
             ->andWhere('e.internalJiraTicketOriginalKey IS NULL OR e.internalJiraTicketOriginalKey = :emptyString')
-            ->andWhere('e.source = :humanSource')
+            ->andWhere(self::WHERE_HUMAN_SOURCE)
             ->andWhere('e.worklogId IS NULL')
             ->setParameter('user', $user)
             ->setParameter('fromDay', $from->format('Y-m-d'))

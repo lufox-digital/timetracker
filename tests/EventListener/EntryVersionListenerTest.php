@@ -94,7 +94,8 @@ final class EntryVersionListenerTest extends AbstractWebTestCase
         try {
             $this->entityManager->flush();
             self::fail('A flush over a newer version must fail.');
-        } catch (OptimisticLockException) {
+        } catch (OptimisticLockException $optimisticLockException) {
+            self::assertSame($entry, $optimisticLockException->getEntity());
         }
 
         $row = $this->storedRow($entry);
