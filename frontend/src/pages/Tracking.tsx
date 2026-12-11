@@ -1469,10 +1469,14 @@ export default function Tracking() {
 
   // Prolong-last (Alt+P): set the latest entry's end to now and save it.
   async function prolongLast(entry?: TrackingEntry): Promise<void> {
-    const base = entry ?? humanEntries()[0]
-    if (base === undefined) {
+    const chosen = entry ?? humanEntries()[0]
+    if (chosen === undefined) {
       return
     }
+    // A save of the row still running answers with a new version: wait for it,
+    // then take the row as it stands now (#1118).
+    await editor.whenSaved(num(chosen.id))
+    const base = humanEntries().find((row) => row.id === chosen.id) ?? chosen
     setPageError('')
     // Fold in any pending in-cell edit on this row so Prolong doesn't save stale
     // server values or silently discard the draft (the draft's date is already

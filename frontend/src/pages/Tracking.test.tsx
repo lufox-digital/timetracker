@@ -505,6 +505,36 @@ describe('Tracking (Worklog grid)', () => {
     unmount()
   })
 
+  // A Prolong while the auto-save of the same row runs would name the version
+  // that save is about to replace, and one of the two would be refused as
+  // changed elsewhere: Prolong waits for the save and names its version.
+  it('sends a prolong after the running save of the row, with the version that save returned', async () => {
+    mockApiWith([{ entry: { ...DEFAULT_ENTRY, version: 4 } }])
+    let finishSave: () => void = () => undefined
+    postJson.mockImplementationOnce(() => new Promise((resolve) => {
+      finishSave = () => {
+        mockApiWith([{ entry: { ...DEFAULT_ENTRY, ticket: 'XYZ-9', version: 5 } }])
+        resolve({ result: { ...DEFAULT_ENTRY, date: '2026-06-16', ticket: 'XYZ-9', version: 5 } })
+      }
+    }))
+    postJson.mockResolvedValue({ result: { ...DEFAULT_ENTRY, date: '2026-06-16', ticket: 'XYZ-9', end: '12:00', version: 6 } })
+    const { getByRole, container, unmount } = renderTracking()
+    await waitFor(() => expect(getByRole('gridcell', { name: 'ABC-1' })).toBeInTheDocument())
+
+    const editor = editCell(container, 'ticket')
+    fireEvent.input(editor, { target: { value: 'xyz-9' } })
+    fireEvent.keyDown(editor, { key: 'Enter' })
+    await waitFor(() => expect(postJson).toHaveBeenCalledTimes(1))
+    fireEvent.click(getByRole('button', { name: 'Prolong' }))
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(postJson).toHaveBeenCalledTimes(1)
+
+    finishSave()
+    await waitFor(() => expect(postJson).toHaveBeenCalledTimes(2))
+    expect(postJson).toHaveBeenLastCalledWith('/tracking/save', expect.objectContaining({ id: 1, version: 5, ticket: 'XYZ-9', end: '12:00' }))
+    unmount()
+  })
+
   it('refetches the list when a prolong is refused as changed elsewhere', async () => {
     mockApiWith([{ entry: { ...DEFAULT_ENTRY, version: 4 } }])
     const { ApiError } = await import('../api/client')
