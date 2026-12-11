@@ -161,6 +161,9 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
     /** Runs once Jira applied a worklog PUT, as a request running meanwhile would. */
     private ?Closure $onWorklogPut = null;
 
+    /** The status Jira answers the next worklog PUT with, without applying it. */
+    private ?int $putStatus = null;
+
     /** How many worklog PUTs Jira applied: each stamps the worklog's "updated" anew. */
     private int $appliedPuts = 0;
 
@@ -1312,6 +1315,41 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
     }
 
     /**
+     * #1110 review 2, cells "PUT lost" and "PUT refused" by Jira's status: a 5xx or a 408 tells
+     * nothing about whether the update landed, so the row stays leased and pending; any other
+     * 4xx is a refusal that changed nothing, and the create is left for a person.
+     *
+     * @param array{state: string, reason: string} $expected
+     */
+    #[DataProvider('updateFailureProvider')]
+    public function testATakeOverUpdateFailingWithAStatusIsKeptByWhatTheStatusTells(int $status, array $expected, bool $leased): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync();
+        $this->leaseRunsOut();
+        $this->putStatus = $status;
+
+        $this->sync();
+
+        self::assertSame(['POST issue/TIM-1/worklog', 'PUT issue/TIM-1/worklog/9001'], $this->writes);
+        self::assertSame($expected, $this->openCreateState($entryId));
+        self::assertSame($leased, false !== $this->entityManager->getConnection()->fetchOne('SELECT id FROM worklog_create_attempts WHERE entry_ref = ? AND lease_until > NOW()', [$entryId]));
+    }
+
+    /**
+     * @return iterable<string, array{int, array{state: string, reason: string}, bool}>
+     */
+    public static function updateFailureProvider(): iterable
+    {
+        yield 'service unavailable' => [503, ['state' => 'pending', 'reason' => 'put_failed'], true];
+        yield 'request timeout' => [408, ['state' => 'pending', 'reason' => 'put_failed'], true];
+        yield 'bad request' => [400, ['state' => 'unresolved', 'reason' => 'put_refused'], false];
+    }
+
+    /**
      * #1110 review 2, cell "PUT ok, link not stored": the update that takes the worklog over
      * succeeds, but another request linked the entry meanwhile. The next decision knows the
      * worklog's change for its own update, not an edit in Jira, and deletes the worklog the
@@ -1510,7 +1548,11 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         $this->loseNextCreateAnswer = true;
         $this->sync();
         $this->leaseRunsOut();
-        $this->entityManager->getConnection()->executeStatement('UPDATE users_ticket_systems SET remote_account_id = ? WHERE user_id = ?', ['acc-developer', (int) $this->developer->getId()]);
+        $connection = $this->entityManager->getRepository(UserTicketsystem::class)->findOneBy(['user' => $this->developer->getId(), 'ticketSystem' => $this->ticketSystem->getId()]);
+        self::assertInstanceOf(UserTicketsystem::class, $connection);
+        $connection->setRemoteAccountId('acc-developer');
+        $this->entityManager->flush();
+        $this->brokenMyself = 503;
         $this->jiraWorklogs[9001]['worklog']['author'] = ['displayName' => 'Developer'];
 
         self::assertSame(200, $this->deleteThroughTheAction($entryId)->getStatusCode());
@@ -2490,19 +2532,23 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         $this->loseNextCreateAnswer = true;
         $this->sync();
         $this->leaseRunsOut();
+        // The developer's connection is paused, so the delete cannot withdraw the worklog itself.
+        $this->pauseConnectionOf($this->developer);
         self::assertSame(200, $this->deleteThroughTheAction($entryId)->getStatusCode());
-        // Withdrawn by nobody yet: the delete above left it to the run (the lease of its try).
-        $this->leaseRunsOut();
+        self::assertTrue($this->hasOpenCreate($entryId));
         $this->entityManager->getConnection()->executeStatement("UPDATE worklog_create_attempts SET last_tried_at = '2030-01-02 00:00:00' WHERE entry_ref = ?", [$entryId]);
         // The open create of an entry deleted long ago, never tried: decided first.
         $failingId = 999_999;
         $this->entityManager->getConnection()->insert('worklog_create_attempts', ['entry_ref' => $failingId, 'ticket_system_id' => (int) $this->ticketSystem->getId(), 'issue_key' => 'TIM-1', 'sent_by_user_id' => (int) $this->developer->getId(), 'author_user_id' => (int) $this->developer->getId(), 'state' => 'pending']);
-        $this->onWorklogListRead = static function (): never {
+        // Only the first read fails: the hook clears itself before it throws.
+        $this->onWorklogListRead = function (): never {
+            $this->onWorklogListRead = null;
+
             throw new RuntimeException('SQLSTATE[HY000]: General error: 1205 Lock wait timeout exceeded; try restarting transaction');
         };
         $developersConnection = $this->entityManager->getRepository(UserTicketsystem::class)->findOneBy(['user' => $this->developer->getId(), 'ticketSystem' => $this->ticketSystem->getId()]);
         self::assertInstanceOf(UserTicketsystem::class, $developersConnection);
-        $developersConnection->setSyncEnabled(true);
+        $developersConnection->setAvoidConnection(false)->setSyncEnabled(true);
         $this->entityManager->flush();
         [, $ticketSystem] = $this->freshRunArguments();
         $service = self::getContainer()->get(SyncWorklogsService::class);
@@ -2769,6 +2815,13 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
 
         if ('PUT' === $method) {
             $this->writes[] = $method . ' ' . $url;
+            if (null !== $this->putStatus) {
+                $status = $this->putStatus;
+                $this->putStatus = null;
+
+                throw $status >= 500 ? new ServerException('Service Unavailable', new Request($method, $url), new Response($status)) : new ClientException('Failed', new Request($method, $url), new Response($status, [], '{"errorMessages":["failed"],"errors":{}}'));
+            }
+
             if ($this->refuseUpdates) {
                 throw new ClientException('Forbidden', new Request($method, $url), new Response(403, [], '{"errorMessages":["You do not have the permission to edit this worklog."],"errors":{}}'));
             }
