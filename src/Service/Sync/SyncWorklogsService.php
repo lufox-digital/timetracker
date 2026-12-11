@@ -22,6 +22,7 @@ use App\Enum\SyncAction;
 use App\Enum\SyncItemKind;
 use App\Enum\SyncRunStatus;
 use App\Enum\SyncRunType;
+use App\Enum\WorklogCreateAttemptReason;
 use App\Enum\WorklogField;
 use App\Enum\WorklogSyncStatus;
 use App\Enum\WriteOutcome;
@@ -74,6 +75,14 @@ class SyncWorklogsService extends AbstractSyncRunService
 {
     /** Open worklog creates (#1110) a run decides besides those of its own pushes. */
     private const int LOST_CREATES_PER_RUN = 50;
+
+    /**
+     * The open creates the cron decided once for its ticket system, by the user whose entries
+     * they are; null outside the cron (#1110).
+     *
+     * @var array<int, list<array{OpenWorklogCreate, WorklogCreateAttemptReason}>>|null
+     */
+    private ?array $lostCreatesByAuthor = null;
 
     public function __construct(
         EntityManagerInterface $entityManager,
@@ -134,6 +143,21 @@ class SyncWorklogsService extends AbstractSyncRunService
      * @return list<SyncRun>
      */
     public function syncTicketSystem(TicketSystem $ticketSystem, DateTimeImmutable $from, DateTimeImmutable $to, bool $dryRun = false): array
+    {
+        // The open creates are decided once for the ticket system, not once per user run;
+        // each user run reports those of its own user's entries (#1110).
+        $this->lostCreatesByAuthor = $dryRun ? null : $this->decideLostCreates($ticketSystem);
+        try {
+            return $this->syncTicketSystemUsers($ticketSystem, $from, $to, $dryRun);
+        } finally {
+            $this->lostCreatesByAuthor = null;
+        }
+    }
+
+    /**
+     * @return list<SyncRun>
+     */
+    private function syncTicketSystemUsers(TicketSystem $ticketSystem, DateTimeImmutable $from, DateTimeImmutable $to, bool $dryRun): array
     {
         $runs = [];
 
@@ -353,7 +377,7 @@ class SyncWorklogsService extends AbstractSyncRunService
         $this->handleUnmatched($context, $targetUser);
         $this->remapPendingEntries($context, $targetUser, $from, $to);
 
-        $this->settleLostCreates($context, $triedSince);
+        $this->settleLostCreates($context, $targetUser, $triedSince);
 
         $this->entityManager->flush();
 
@@ -512,18 +536,52 @@ class SyncWorklogsService extends AbstractSyncRunService
     }
 
     /**
-     * Decides the open worklog creates of the run's ticket system (#1110), those tried longest
-     * ago first, so creates a person has to resolve do not starve newer ones: creates whose
-     * entry was deleted, and creates no push met since. Each one left open is reported;
-     * lost_push_open counts every open create of the ticket system after the pass.
+     * The cron's one pass over the open worklog creates of a ticket system (#1110), those tried
+     * longest ago first, grouped by the user whose entries they are. A failure ends the pass
+     * only: each user run still goes on.
+     *
+     * @return array<int, list<array{OpenWorklogCreate, WorklogCreateAttemptReason}>>
      */
-    private function settleLostCreates(SyncRunContext $context, int $triedSince): void
+    private function decideLostCreates(TicketSystem $ticketSystem): array
+    {
+        $byAuthor = [];
+        if (!$this->worklogCreateReconciler instanceof WorklogCreateReconciler) {
+            return $byAuthor;
+        }
+
+        try {
+            foreach ($this->worklogCreateReconciler->settleOldest($ticketSystem, $this->worklogCreateReconciler->tries(), self::LOST_CREATES_PER_RUN) as $left) {
+                $byAuthor[$left[0]->authorUserId ?? 0][] = $left;
+            }
+        } catch (JiraApiException|JsonException $exception) {
+            $this->logger?->error('Deciding the worklog creates whose answer may have been lost failed', ['ticket_system' => $ticketSystem->getId(), 'exception' => $exception]);
+        }
+
+        return $byAuthor;
+    }
+
+    /**
+     * Reports the open worklog creates of the target user's entries (#1110): the ones the cron
+     * decided for the ticket system, or outside the cron those this run decides, tried longest
+     * ago first, so creates a person has to resolve do not starve newer ones. Each one left
+     * open is an error item; lost_push_open counts every open create of the ticket system.
+     * A run reports only its own user's entries: whoever may read the run may see those.
+     */
+    private function settleLostCreates(SyncRunContext $context, User $targetUser, int $triedSince): void
     {
         if ($context->dryRun || !$this->worklogCreateReconciler instanceof WorklogCreateReconciler || !$this->worklogCreateAttempts instanceof WorklogCreateAttempts) {
             return;
         }
 
-        foreach ($this->worklogCreateReconciler->settleOldest($context->ticketSystem, $triedSince, self::LOST_CREATES_PER_RUN) as [$attempt, $reason]) {
+        $targetId = (int) $targetUser->getId();
+        if (null !== $this->lostCreatesByAuthor) {
+            $leftOpen = $this->lostCreatesByAuthor[$targetId] ?? [];
+            unset($this->lostCreatesByAuthor[$targetId]);
+        } else {
+            $leftOpen = $this->worklogCreateReconciler->settleOldest($context->ticketSystem, $triedSince, self::LOST_CREATES_PER_RUN, $targetId);
+        }
+
+        foreach ($leftOpen as [$attempt, $reason]) {
             $context->syncRun->incrementCounter('lost_push_unresolved');
             $context->syncRun->incrementCounter('errors');
             $entry = $this->entryRepository->find($attempt->entryRef);

@@ -66,6 +66,7 @@ use function json_decode;
 use function json_encode;
 use function preg_match;
 use function sprintf;
+use function str_contains;
 
 use const JSON_THROW_ON_ERROR;
 
@@ -126,6 +127,9 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
 
     /** @var array<string, string> issues Jira moved to another project: old key => new key */
     private array $movedIssues = [];
+
+    /** DELETE requests for a worklog, refused ones included. */
+    private int $deleteAttempts = 0;
 
     protected function setUp(): void
     {
@@ -905,11 +909,14 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         $run = $this->syncOwnRunOfTheProjectOwner();
 
         self::assertNotSame(9002, $this->entityManager->find(Entry::class, $ownersEntryId)?->getWorklogId(), self::describe($run));
-        // The run's pass over open creates then gives the worklog to the developer's entry,
-        // under the owner's token that sent it.
-        self::assertSame(9002, $this->reloadEntry($entryId)->getWorklogId(), self::describe($run));
-        self::assertFalse($this->hasOpenCreate($entryId));
         self::assertSame(1, $run->getCounters()['lost_push_held'] ?? 0, self::describe($run));
+
+        // The developer's next run gives the worklog to the developer's entry, under the
+        // owner's token that sent it; the owner's own run leaves other users' creates alone.
+        $developersRun = $this->sync();
+
+        self::assertSame(9002, $this->reloadEntry($entryId)->getWorklogId(), self::describe($developersRun));
+        self::assertFalse($this->hasOpenCreate($entryId));
     }
 
     /**
@@ -1624,6 +1631,100 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         self::assertSame(WorklogCreateAttemptReason::UNATTRIBUTABLE->value, $this->entityManager->getConnection()->fetchOne('SELECT reason FROM worklog_create_attempts WHERE entry_ref = ?', [$entryId]));
     }
 
+    /**
+     * #1110: a user's own sync run decides and reports only the open creates of that user's
+     * entries. Another user's run neither tries the developer's lost create nor lists it.
+     */
+    public function testAnotherUsersRunNeitherDecidesNorReportsTheDevelopersLostCreate(): void
+    {
+        $entryId = $this->deletedEntryWithAnUndeletableLostCreate();
+        $this->connectAgain($this->admin);
+        $triedAt = $this->lastTriedAt($entryId);
+
+        $run = $this->syncOwnRunOfTheProjectOwner();
+
+        self::assertSame($triedAt, $this->lastTriedAt($entryId), self::describe($run));
+        self::assertStringNotContainsString('entry ' . $entryId, self::describe($run));
+        self::assertArrayNotHasKey('lost_push_unresolved', $run->getCounters(), self::describe($run));
+
+        $own = $this->sync();
+
+        self::assertSame(1, $own->getCounters()['lost_push_unresolved'] ?? 0, self::describe($own));
+        self::assertStringContainsString('entry ' . $entryId, self::describe($own));
+    }
+
+    /**
+     * #1110: the cron decides each open create of a ticket system once, not once per user
+     * run, and lists one left open only in the run of the user whose entry it is.
+     */
+    public function testACronRunDecidesEachLostCreateOnceAndReportsItOnlyInItsAuthorsRun(): void
+    {
+        $entryId = $this->deletedEntryWithAnUndeletableLostCreate();
+        $this->connectAgain($this->admin);
+        foreach ([$this->developer, $this->admin] as $user) {
+            $connection = $this->entityManager->getRepository(UserTicketsystem::class)->findOneBy(['user' => $user->getId(), 'ticketSystem' => $this->ticketSystem->getId()]);
+            self::assertInstanceOf(UserTicketsystem::class, $connection);
+            $connection->setSyncEnabled(true);
+        }
+
+        $this->entityManager->flush();
+        [, $ticketSystem] = $this->freshRunArguments();
+        $this->deleteAttempts = 0;
+        $service = self::getContainer()->get(SyncWorklogsService::class);
+        self::assertInstanceOf(SyncWorklogsService::class, $service);
+
+        $runs = $service->syncTicketSystem($ticketSystem, new DateTimeImmutable(self::DAY), new DateTimeImmutable(self::DAY));
+
+        self::assertSame(1, $this->deleteAttempts);
+        $reporting = [];
+        foreach ($runs as $run) {
+            if (str_contains(self::describe($run), 'entry ' . $entryId . ' may have reached Jira')) {
+                $reporting[] = $run->getScope()['target'] ?? null;
+                self::assertSame(1, $run->getCounters()['errors'] ?? 0, self::describe($run));
+            }
+        }
+
+        self::assertCount(2, $runs);
+        self::assertSame([$this->developer->getUsername()], $reporting);
+        self::assertTrue($this->hasOpenCreate($entryId));
+    }
+
+    /**
+     * A deleted entry whose lost create's worklog Jira will not let be deleted: its create
+     * stays open.
+     */
+    private function deletedEntryWithAnUndeletableLostCreate(): int
+    {
+        $this->ticketSystem->setType(TicketSystemType::JIRA);
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->connect($this->developer);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync();
+        $this->refuseDeletes = true;
+        self::assertSame(200, $this->deleteThroughTheAction($entryId)->getStatusCode());
+        self::assertTrue($this->hasOpenCreate($entryId));
+
+        return $entryId;
+    }
+
+    /** Connects the user to the ticket system after the entity manager was cleared. */
+    private function connectAgain(User $user): void
+    {
+        $fresh = $this->entityManager->find(User::class, $user->getId());
+        $ticketSystem = $this->entityManager->find(TicketSystem::class, $this->ticketSystem->getId());
+        self::assertInstanceOf(User::class, $fresh);
+        self::assertInstanceOf(TicketSystem::class, $ticketSystem);
+        $this->entityManager->persist(new UserTicketsystem()->setUser($fresh)->setTicketSystem($ticketSystem)->setAccessToken('token')->setTokenSecret(''));
+        $this->entityManager->flush();
+    }
+
+    private function lastTriedAt(int $entryId): mixed
+    {
+        return $this->entityManager->getConnection()->fetchOne('SELECT last_tried_at FROM worklog_create_attempts WHERE entry_ref = ?', [$entryId]);
+    }
+
     /** Pushes the entry as resolving a sync conflict by force does. */
     private function forcePush(int $entryId): void
     {
@@ -1799,6 +1900,7 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         }
 
         if ('DELETE' === $method) {
+            ++$this->deleteAttempts;
             if ($this->refuseDeletes || ($this->onlyAuthorsDelete && $tokenOwner !== $this->jiraWorklogs[$worklogId]['author'])) {
                 throw new ClientException('Forbidden', new Request($method, $url), new Response(403, [], '{"errorMessages":["You do not have the permission to delete this worklog."],"errors":{}}'));
             }

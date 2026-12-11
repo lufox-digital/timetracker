@@ -178,12 +178,17 @@ class WorklogCreateAttempts
 
     /**
      * Open rows of a ticket system for a sync run, those tried longest ago (or never) first, so
-     * rows a person has to resolve do not starve newer ones.
+     * rows a person has to resolve do not starve newer ones; with $authorUserId only those of
+     * that user's entries.
      *
      * @return list<OpenWorklogCreate>
      */
-    public function oldestTried(int $ticketSystemId, int $limit): array
+    public function oldestTried(int $ticketSystemId, int $limit, ?int $authorUserId = null): array
     {
+        if (null !== $authorUserId) {
+            return $this->rows(sprintf('SELECT * FROM worklog_create_attempts WHERE ticket_system_id = ? AND author_user_id = ? ORDER BY last_tried_at IS NOT NULL, last_tried_at, id LIMIT %d', $limit), [$ticketSystemId, $authorUserId]);
+        }
+
         return $this->rows(sprintf('SELECT * FROM worklog_create_attempts WHERE ticket_system_id = ? ORDER BY last_tried_at IS NOT NULL, last_tried_at, id LIMIT %d', $limit), [$ticketSystemId]);
     }
 

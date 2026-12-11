@@ -135,18 +135,19 @@ class WorklogCreateReconciler
     }
 
     /**
-     * Decides the open creates of a ticket system, those tried longest ago first: the sync's
-     * pass over creates whose entry is gone or was not pushed since.
+     * Decides the open creates of a ticket system (with $authorUserId those of that user's
+     * entries), those tried longest ago first: the sync's pass over creates whose entry is gone
+     * or was not pushed since.
      *
      * @throws JiraApiUnauthorizedException when Jira refuses the token used
      * @throws JiraApiException             when Jira limits the rate (429)
      *
      * @return list<array{OpenWorklogCreate, WorklogCreateAttemptReason}> the creates left open
      */
-    public function settleOldest(TicketSystem $ticketSystem, int $triedSince, int $limit): array
+    public function settleOldest(TicketSystem $ticketSystem, int $triedSince, int $limit, ?int $authorUserId = null): array
     {
         $open = [];
-        foreach ($this->worklogCreateAttempts->oldestTried((int) $ticketSystem->getId(), $limit) as $attempt) {
+        foreach ($this->worklogCreateAttempts->oldestTried((int) $ticketSystem->getId(), $limit, $authorUserId) as $attempt) {
             if (($this->triedAt[$attempt->id] ?? 0) > $triedSince) {
                 // Decided by the run's own push already.
                 continue;
