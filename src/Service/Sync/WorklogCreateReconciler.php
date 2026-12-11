@@ -163,8 +163,8 @@ class WorklogCreateReconciler
      * entries), those tried longest ago first: the sync's pass over creates whose entry is gone
      * or was not pushed since.
      *
-     * @throws JiraApiUnauthorizedException when Jira refuses the token used
-     * @throws JiraApiException             when Jira limits the rate (429)
+     * A failure deciding one create leaves that create open and the pass goes on; Jira limiting
+     * the rate ends the pass with the creates it decided so far.
      *
      * @return list<array{OpenWorklogCreate, WorklogCreateAttemptReason}> the creates left open
      */
@@ -177,12 +177,22 @@ class WorklogCreateReconciler
                 continue;
             }
 
-            $entry = $this->entityManager->find(Entry::class, $attempt->entryRef);
             try {
+                $entry = $this->entityManager->find(Entry::class, $attempt->entryRef);
                 $reason = $this->settleOne($attempt, $entry, !$entry instanceof Entry, false);
             } catch (JiraApiUnauthorizedException) {
                 // The token of the sender or author, not necessarily the run's: that user has
                 // to reconnect, the run goes on.
+                $reason = WorklogCreateAttemptReason::LOOKUP_FAILED;
+            } catch (Throwable $throwable) {
+                if ($throwable instanceof JiraApiException && 429 === $throwable->getCode()) {
+                    // Every later call would be limited too: the pass ends with what it decided.
+                    break;
+                }
+
+                // One create's failure (a lock wait, an unreadable answer) is that create's: the
+                // pass goes on with the next.
+                $this->logger?->error('Deciding a worklog create whose answer may have been lost failed', ['entry' => $attempt->entryRef, 'attempt' => $attempt->id, 'exception' => $throwable]);
                 $reason = WorklogCreateAttemptReason::LOOKUP_FAILED;
             }
 
@@ -229,7 +239,12 @@ class WorklogCreateReconciler
 
             return $leftOpen->reason;
         } catch (Throwable $throwable) {
-            $this->leaveOpen($attempt, $token, $attempt->state, $attempt->reason, $attempt->decidedFor);
+            try {
+                $this->leaveOpen($attempt, $token, $attempt->state, $attempt->reason, $attempt->decidedFor);
+            } catch (Throwable $releaseFailed) {
+                // The claim's lease runs out by itself; the failure that matters is the first.
+                $this->logger?->error('Releasing a worklog create after a failed decision failed', ['attempt' => $attempt->id, 'exception' => $releaseFailed]);
+            }
 
             throw $throwable;
         }

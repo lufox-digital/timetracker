@@ -50,6 +50,7 @@ use GuzzleHttp\Psr7\Request;
 use GuzzleHttp\Psr7\Response;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psr\Http\Message\ResponseInterface;
+use RuntimeException;
 use Symfony\Component\HttpFoundation\Request as HttpRequest;
 use Symfony\Component\HttpFoundation\Response as HttpResponse;
 use Symfony\Component\Routing\RouterInterface;
@@ -2357,6 +2358,46 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         self::assertFalse($this->hasOpenCreate($entryId), self::describe($runs[0]));
         self::assertSame([], $this->jiraWorklogs);
         self::assertStringNotContainsString('entry ' . $entryId, self::describe($runs[0]));
+    }
+
+    /**
+     * #1110 review 2, cell "exception in the cron's pass": deciding one open create fails with
+     * something other than a Jira error (here a lock wait timeout of the database). The cron's
+     * pass goes on with the next create, and the user runs follow.
+     */
+    public function testAFailureDecidingOneLostCreateLeavesTheCronsOtherDecisionsAndRunsToRun(): void
+    {
+        $this->ticketSystem->setType(TicketSystemType::JIRA);
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->connect($this->developer);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync();
+        $this->leaseRunsOut();
+        self::assertSame(200, $this->deleteThroughTheAction($entryId)->getStatusCode());
+        // Withdrawn by nobody yet: the delete above left it to the run (the lease of its try).
+        $this->leaseRunsOut();
+        $this->entityManager->getConnection()->executeStatement("UPDATE worklog_create_attempts SET last_tried_at = '2030-01-02 00:00:00' WHERE entry_ref = ?", [$entryId]);
+        // The open create of an entry deleted long ago, never tried: decided first.
+        $failingId = 999_999;
+        $this->entityManager->getConnection()->insert('worklog_create_attempts', ['entry_ref' => $failingId, 'ticket_system_id' => (int) $this->ticketSystem->getId(), 'issue_key' => 'TIM-1', 'sent_by_user_id' => (int) $this->developer->getId(), 'author_user_id' => (int) $this->developer->getId(), 'state' => 'pending']);
+        $this->onWorklogListRead = static function (): never {
+            throw new RuntimeException('SQLSTATE[HY000]: General error: 1205 Lock wait timeout exceeded; try restarting transaction');
+        };
+        $developersConnection = $this->entityManager->getRepository(UserTicketsystem::class)->findOneBy(['user' => $this->developer->getId(), 'ticketSystem' => $this->ticketSystem->getId()]);
+        self::assertInstanceOf(UserTicketsystem::class, $developersConnection);
+        $developersConnection->setSyncEnabled(true);
+        $this->entityManager->flush();
+        [, $ticketSystem] = $this->freshRunArguments();
+        $service = self::getContainer()->get(SyncWorklogsService::class);
+        self::assertInstanceOf(SyncWorklogsService::class, $service);
+
+        $runs = $service->syncTicketSystem($ticketSystem, new DateTimeImmutable(self::DAY), new DateTimeImmutable(self::DAY));
+
+        self::assertNotSame([], $runs);
+        self::assertTrue($this->hasOpenCreate($failingId));
+        self::assertFalse($this->hasOpenCreate($entryId), self::describe($runs[0]));
     }
 
     /**

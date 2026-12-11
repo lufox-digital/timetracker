@@ -553,8 +553,10 @@ class SyncWorklogsService extends AbstractSyncRunService
             foreach ($this->worklogCreateReconciler->settleOldest($ticketSystem, $this->worklogCreateReconciler->tries(), self::LOST_CREATES_PER_RUN) as $left) {
                 $byAuthor[$left[0]->authorUserId ?? 0][] = $left;
             }
-        } catch (JiraApiException|JsonException $exception) {
-            $this->logger?->error('Deciding the worklog creates whose answer may have been lost failed', ['ticket_system' => $ticketSystem->getId(), 'exception' => $exception]);
+        } catch (Throwable $throwable) {
+            // Reading the creates to decide failed (the database, most likely): the user runs
+            // still go on.
+            $this->logger?->error('Deciding the worklog creates whose answer may have been lost failed', ['ticket_system' => $ticketSystem->getId(), 'exception' => $throwable]);
         }
 
         return $byAuthor;
