@@ -764,6 +764,7 @@
   "worklogsync_reason_fetch_failed": "Impossible de lire les worklogs du ticket : {detail}",
   "worklogsync_reason_pull_failed": "Impossible de reprendre la modification de Jira : {detail}",
   "worklogsync_reason_move_failed": "Impossible de reprendre le changement de ticket de Jira : {detail}",
+  "worklogsync_reason_relink_failed": "Impossible de lier l'entrée à son nouveau worklog dans Jira : {detail}",
   "worklogsync_reason_remap_failed": "Impossible d'enregistrer l'entrée dans le Jira interne : {detail}",
   "worklogsync_reason_push_skipped": "Non transféré : l'entrée n'a pas de ticket transférable ou c'est du temps d'agent.",
   "worklogsync_next_step_connect_other": "Et maintenant : {user} doit se connecter à Jira ; relancez ensuite l'exécution.",

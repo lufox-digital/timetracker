@@ -764,6 +764,7 @@
   "worklogsync_reason_fetch_failed": "No se pudieron leer los registros del ticket: {detail}",
   "worklogsync_reason_pull_failed": "No se pudo aplicar el cambio de Jira: {detail}",
   "worklogsync_reason_move_failed": "No se pudo aplicar el cambio de ticket de Jira: {detail}",
+  "worklogsync_reason_relink_failed": "No se pudo vincular la entrada con su nuevo registro en Jira: {detail}",
   "worklogsync_reason_remap_failed": "No se pudo registrar la entrada en el Jira interno: {detail}",
   "worklogsync_reason_push_skipped": "No transferido: la entrada no tiene un ticket transferible o es tiempo de agente.",
   "worklogsync_next_step_connect_other": "Qué hacer ahora: {user} debe conectarse a Jira; después, vuelva a iniciar la ejecución.",

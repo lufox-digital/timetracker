@@ -60,6 +60,23 @@ final class EntryVersionGuardTest extends AbstractWebTestCase
     }
 
     /**
+     * Another writer linked the entry to another worklog (a sync run's relink), which
+     * leaves the version as it is: a change read for the old worklog is not made.
+     */
+    public function testAWorklogLinkChangedMeanwhileWritesNothing(): void
+    {
+        $entry = $this->entry(1);
+        $loaded = $entry->getDescription();
+        $this->connection()->executeStatement('UPDATE entries SET worklog_id = 777 WHERE id = 1');
+
+        $applied = EntryVersionGuard::applyUnlessChanged($this->entityManager(), $entry, $this->mutate($entry));
+
+        self::assertFalse($applied);
+        self::assertFalse($this->mutated);
+        self::assertSame($loaded, $this->storedDescription(1));
+    }
+
+    /**
      * Another transaction holds the entry's row past the lock wait: the change is left
      * for later, and the entity manager stays usable for the rest of the request.
      */

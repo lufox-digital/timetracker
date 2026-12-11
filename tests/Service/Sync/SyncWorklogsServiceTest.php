@@ -512,6 +512,7 @@ final class SyncWorklogsServiceTest extends TestCase
 
         $this->entityManager->expects(self::never())->method('remove');
         $this->importWorklogsService->expects(self::never())->method('processWorklog');
+        $this->expectGuardedRelink($entry, 22);
 
         $syncRun = $this->syncSelf();
 
@@ -521,6 +522,21 @@ final class SyncWorklogsServiceTest extends TestCase
         self::assertSame('U5', $state->getBaseUpdatedAt());
         self::assertSame($local->toArray(), $state->getBasePayload());
         self::assertSame(0, $syncRun->getCounters()['remote_only'] ?? 0);
+    }
+
+    /**
+     * A relink on the same issue links the entry through the guarded pull applier, with
+     * no field to pull, so a concurrent pull compares the link (#1118).
+     */
+    private function expectGuardedRelink(Entry $entry, int $worklogId): void
+    {
+        $this->entryPullApplier->expects(self::once())->method('apply')
+            ->with(self::identicalTo($entry), self::anything(), [], self::anything(), $worklogId)
+            ->willReturnCallback(static function (Entry $entry, WorklogSnapshot $remote, array $fields, TicketSystem $ticketSystem, ?int $linkWorklogId): PullResult {
+                $entry->setWorklogId($linkWorklogId);
+
+                return new PullResult(true, '', []);
+            });
     }
 
     public function testUnreadableIssueNeverDeletesItsLinkedEntries(): void
@@ -607,6 +623,7 @@ final class SyncWorklogsServiceTest extends TestCase
         $this->remoteWorklog($local, 22, 'U5');
 
         $this->entityManager->expects(self::never())->method('remove');
+        $this->expectGuardedRelink($moved, 22);
 
         $syncRun = $this->syncSelf();
 

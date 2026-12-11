@@ -27,7 +27,8 @@ final class EntryVersionGuard
 {
     /**
      * Runs $mutate and stores the result, unless the entry's stored version is no
-     * longer the one it was loaded with. The version is read under a row lock and
+     * longer the one it was loaded with, or its worklog link is no longer the one it
+     * was read with (a relink, which leaves the version as it is). The version is read under a row lock and
      * the change is flushed in the same transaction, so no write can come between
      * the check and the write. An entry not stored yet has no version to compare and
      * is mutated without a check, for its writer to persist.
@@ -59,8 +60,12 @@ final class EntryVersionGuard
 
         assert($objectManager instanceof EntityManagerInterface);
 
-        return $objectManager->getConnection()->transactional(static function (Connection $connection) use ($objectManager, $entry, $entryId, $mutate): bool {
-            if (self::storedVersion($connection, $entryId) !== $entry->getVersion()) {
+        // The link as this writer read it: a relink changes it without a new version.
+        $loadedWorklogId = $objectManager->getUnitOfWork()->getOriginalEntityData($entry)['worklogId'] ?? null;
+
+        return $objectManager->getConnection()->transactional(static function (Connection $connection) use ($objectManager, $entry, $entryId, $loadedWorklogId, $mutate): bool {
+            $stored = self::storedRow($connection, $entryId);
+            if (null === $stored || $stored['version'] !== $entry->getVersion() || $stored['worklogId'] !== $loadedWorklogId) {
                 return false;
             }
 
@@ -71,21 +76,30 @@ final class EntryVersionGuard
         });
     }
 
-    /** The entry's stored version under a row lock; null when the lock is not had. */
-    private static function storedVersion(Connection $connection, int $entryId): ?int
+    /**
+     * The entry's stored version and worklog link under a row lock; null when the
+     * lock is not had or the row is gone.
+     *
+     * @return array{version: int, worklogId: int|null}|null
+     */
+    private static function storedRow(Connection $connection, int $entryId): ?array
     {
         try {
             $stored = $connection->createQueryBuilder()
-                ->select('version')
+                ->select('version', 'worklog_id')
                 ->from('entries')
                 ->where('id = :id')
                 ->setParameter('id', $entryId)
                 ->forUpdate()
-                ->fetchOne();
+                ->fetchAssociative();
         } catch (LockWaitTimeoutException) {
             return null;
         }
 
-        return is_numeric($stored) ? (int) $stored : null;
+        if (false === $stored || !is_numeric($stored['version'])) {
+            return null;
+        }
+
+        return ['version' => (int) $stored['version'], 'worklogId' => is_numeric($stored['worklog_id']) ? (int) $stored['worklog_id'] : null];
     }
 }

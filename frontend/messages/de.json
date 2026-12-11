@@ -764,6 +764,7 @@
   "worklogsync_reason_fetch_failed": "Die Worklogs des Tickets konnten nicht gelesen werden: {detail}",
   "worklogsync_reason_pull_failed": "Die Änderung aus Jira konnte nicht übernommen werden: {detail}",
   "worklogsync_reason_move_failed": "Der Ticketwechsel aus Jira konnte nicht übernommen werden: {detail}",
+  "worklogsync_reason_relink_failed": "Der Eintrag konnte nicht mit seinem neuen Worklog in Jira verknüpft werden: {detail}",
   "worklogsync_reason_remap_failed": "Der Eintrag konnte nicht im internen Jira gebucht werden: {detail}",
   "worklogsync_reason_push_skipped": "Nicht übertragen: Der Eintrag hat kein übertragbares Ticket oder ist Agentenzeit.",
   "worklogsync_next_step_connect_other": "So geht es weiter: {user} muss die Verbindung zu Jira herstellen; starten Sie den Lauf danach erneut.",

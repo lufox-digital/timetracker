@@ -903,20 +903,21 @@ class SyncWorklogsService extends AbstractSyncRunService
             return;
         }
 
-        if ($entry->getTicket() === $candidate['snapshot']->issueKey) {
-            $entry->setWorklogId($candidateWorklogId);
-        } else {
-            // The link is written with the move, under the version guard: a move that is
-            // refused (the entry changed meanwhile, or the issue belongs to no project)
-            // leaves the entry with its old link and its base, and the next run relinks it.
-            $pullResult = $this->entryPullApplier->apply($entry, $candidate['snapshot'], [WorklogField::ISSUE_KEY], $context->ticketSystem, $candidateWorklogId);
-            if (!$pullResult->applied) {
-                $context->syncRun->incrementCounter('errors');
-                $this->addItem($context->syncRun, SyncItemKind::ERROR, issueKey: $candidate['issueKey'], remoteWorklogId: $candidateWorklogId, entry: $entry, reason: 'relink issue move failed: ' . $pullResult->reason);
+        // The link is written under the version guard, with the move when the worklog
+        // moved to another issue: a pull of another run that read the entry before
+        // compares the link, and a relink refused (the entry changed meanwhile, or the
+        // issue belongs to no project) leaves the entry with its old link and its base,
+        // and the next run relinks it.
+        $sameIssue = $entry->getTicket() === $candidate['snapshot']->issueKey;
+        $pullResult = $this->entryPullApplier->apply($entry, $candidate['snapshot'], $sameIssue ? [] : [WorklogField::ISSUE_KEY], $context->ticketSystem, $candidateWorklogId);
+        if (!$pullResult->applied) {
+            $context->syncRun->incrementCounter('errors');
+            $this->addItem($context->syncRun, SyncItemKind::ERROR, issueKey: $candidate['issueKey'], remoteWorklogId: $candidateWorklogId, entry: $entry, reason: ($sameIssue ? 'relink failed: ' : 'relink issue move failed: ') . $pullResult->reason);
 
-                return;
-            }
+            return;
+        }
 
+        if (!$sameIssue) {
             $this->queueAffectedDays($context, $entry, $pullResult->affectedDays);
         }
 

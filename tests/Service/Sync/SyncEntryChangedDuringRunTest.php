@@ -430,6 +430,41 @@ final class SyncEntryChangedDuringRunTest extends AbstractWebTestCase
     }
 
     /**
+     * The entry's worklog was replaced by another one on the same issue, and the run
+     * relinks the entry to it. When the user saves the entry meanwhile, the relink is
+     * refused like a move: a pull of another run that read the entry before cannot
+     * tell a relinked entry from the one it read, so the link goes through the same
+     * version check.
+     */
+    public function testARelinkOnTheSameIssueIsRefusedWhenTheEntryChangedMeanwhile(): void
+    {
+        $entryId = $this->entryWhoseWorklogMoved('TIM-1');
+        $this->duringNextWorklogRead = fn () => $this->saveAsUser($entryId, 'changed by the user');
+
+        $run = $this->sync();
+
+        self::assertSame(501, $this->storedWorklogId($entryId), self::describe($run));
+        self::assertSame('U1', $this->storedBaseUpdatedAt($entryId));
+        self::assertArrayNotHasKey('relinked', $run->getCounters(), self::describe($run));
+        $errors = $this->errorItems($run);
+        self::assertCount(1, $errors, self::describe($run));
+        self::assertStringStartsWith('relink failed: the entry was changed', $errors[0]->getReason());
+        self::assertSame('changed by the user', $this->storedDescription($entryId));
+    }
+
+    public function testARelinkOnTheSameIssueLinksTheEntryToTheNewWorklog(): void
+    {
+        $entryId = $this->entryWhoseWorklogMoved('TIM-1');
+
+        $run = $this->sync();
+
+        self::assertSame(600, $this->storedWorklogId($entryId), self::describe($run));
+        self::assertSame('TIM-1', $this->storedTicket($entryId));
+        self::assertSame('U2', $this->storedBaseUpdatedAt($entryId));
+        self::assertSame(1, $run->getCounters()['relinked'] ?? 0, self::describe($run));
+    }
+
+    /**
      * A move to an issue that belongs to no project is refused as well: the entry keeps
      * its link instead of naming a worklog on an issue it does not carry.
      */

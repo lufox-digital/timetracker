@@ -764,6 +764,7 @@
   "worklogsync_reason_fetch_failed": "Не удалось прочитать записи тикета: {detail}",
   "worklogsync_reason_pull_failed": "Не удалось применить изменение из Jira: {detail}",
   "worklogsync_reason_move_failed": "Не удалось применить перенос тикета из Jira: {detail}",
+  "worklogsync_reason_relink_failed": "Не удалось связать запись с её новой записью работы в Jira: {detail}",
   "worklogsync_reason_remap_failed": "Не удалось записать запись во внутреннюю Jira: {detail}",
   "worklogsync_reason_push_skipped": "Не передано: у записи нет передаваемого тикета, или это время агента.",
   "worklogsync_next_step_connect_other": "Что делать: {user} должен подключиться к Jira; затем запустите снова.",
