@@ -29,7 +29,9 @@ use Psr\Clock\ClockInterface;
 use Psr\Log\LoggerInterface;
 
 use function is_int;
+use function is_numeric;
 use function spl_object_id;
+use function sprintf;
 
 /**
  * Lease-checked (read-compare-write) Jira worklog writes (ADR-023 §1). Wraps the legacy
@@ -61,20 +63,16 @@ class WorklogWriteService
 
         $worklogId = $entry->getWorklogId();
         if (null === $worklogId || $worklogId <= 0) {
-            $this->writeAndStoreId($api, $entry);
-            $this->refreshBase($api, $entry, $ticketSystem);
-
-            return WriteOutcome::WRITTEN;
+            return $this->written($api, $entry, $ticketSystem, $this->writeAndStoreId($api, $entry));
         }
 
         $state = $this->worklogSyncStateRepository->findOneBy(['entry' => $entry]);
         $remote = $api->getIssueWorklog($ticket, $worklogId);
 
         if (!$remote instanceof JiraWorkLog) {
-            if ($this->moveToTicket($api, $entry, $state)) {
-                $this->refreshBase($api, $entry, $ticketSystem);
-
-                return WriteOutcome::WRITTEN;
+            $moved = $this->moveToTicket($api, $entry, $state);
+            if (null !== $moved) {
+                return $this->written($api, $entry, $ticketSystem, $moved);
             }
 
             if ($state instanceof WorklogSyncState) {
@@ -97,10 +95,7 @@ class WorklogWriteService
         }
 
         // State missing = pre-ADR entry: bootstrap the base with this first lease-era write.
-        $this->writeWorklog($api, $entry);
-        $this->refreshBase($api, $entry, $ticketSystem);
-
-        return WriteOutcome::WRITTEN;
+        return $this->written($api, $entry, $ticketSystem, $this->writeWorklog($api, $entry));
     }
 
     /**
@@ -119,7 +114,22 @@ class WorklogWriteService
             return WriteOutcome::SKIPPED;
         }
 
-        $this->writeAndStoreId($api, $entry);
+        return $this->written($api, $entry, $ticketSystem, $this->writeAndStoreId($api, $entry));
+    }
+
+    /**
+     * The outcome of a write: the base is refreshed for the worklog the entry names,
+     * never for one another request unlinked it from meanwhile.
+     *
+     * @throws JiraApiException
+     * @throws JsonException    when a response body is not JSON
+     */
+    private function written(JiraOAuthApiService $api, Entry $entry, TicketSystem $ticketSystem, bool $linked): WriteOutcome
+    {
+        if (!$linked) {
+            return WriteOutcome::LINKED_ELSEWHERE;
+        }
+
         $this->refreshBase($api, $entry, $ticketSystem);
 
         return WriteOutcome::WRITTEN;
@@ -144,13 +154,13 @@ class WorklogWriteService
      * @throws JiraApiInvalidResourceException
      * @throws JsonException                   when a response body is not JSON
      *
-     * @return bool whether the worklog was moved
+     * @return bool|null null when the worklog was not moved; otherwise whether the entry names the new one
      */
-    private function moveToTicket(JiraOAuthApiService $api, Entry $entry, ?WorklogSyncState $state): bool
+    private function moveToTicket(JiraOAuthApiService $api, Entry $entry, ?WorklogSyncState $state): ?bool
     {
         $worklogId = (int) $entry->getWorklogId();
         if (!$api->canWriteWorklogs()) {
-            return false;
+            return null;
         }
 
         try {
@@ -161,14 +171,14 @@ class WorklogWriteService
         } catch (JiraApiException|JsonException $exception) {
             $this->logger?->error('Worklog lookup failed; worklog stays parked as missing', ['entry' => $entry->getId(), 'worklog' => $worklogId, 'exception' => $exception]);
 
-            return false;
+            return null;
         }
 
         if (!$found instanceof JiraWorkLog
             || ($state instanceof WorklogSyncState && ($found->updated ?? '') !== $state->getBaseUpdatedAt())
             || !$api->doesTicketExist($entry->getTicket())
         ) {
-            return false;
+            return null;
         }
 
         // Store what is pending first: a failing flush must surface while the old id
@@ -177,12 +187,13 @@ class WorklogWriteService
         $synced = $entry->getSyncedToTicketsystem();
         $api->deleteIssueWorklog((string) $found->issueId, $worklogId);
         $entry->setWorklogId(null);
-        $this->storeLink($entry, $worklogId, $synced);
+        $cleared = $this->storeLink($entry, $worklogId, $synced);
         $this->entityManager->flush();
-        $this->writeAndStoreId($api, $entry);
+        // Linked elsewhere meanwhile: the entry names that worklog, none is booked.
+        $linked = $cleared && $this->writeAndStoreId($api, $entry);
         $this->logger?->info('Worklog moved to the entry\'s ticket', ['entry' => $entry->getId(), 'worklog' => $worklogId, 'fromIssueId' => $found->issueId]);
 
-        return true;
+        return $linked;
     }
 
     /**
@@ -192,26 +203,62 @@ class WorklogWriteService
      *
      * @throws JiraApiException
      * @throws JsonException    when a response body is not JSON
+     *
+     * @return bool whether the entry names the written worklog (see writeWorklog)
      */
-    private function writeAndStoreId(JiraOAuthApiService $api, Entry $entry): void
+    private function writeAndStoreId(JiraOAuthApiService $api, Entry $entry): bool
     {
-        $this->writeWorklog($api, $entry);
+        $linked = $this->writeWorklog($api, $entry);
         $this->entityManager->flush();
+
+        return $linked;
     }
 
     /**
      * The legacy write sets the worklog id Jira returned, which can be a new one: it books
      * anew when the stored id names a worklog Jira no longer has.
      *
-     * @throws JiraApiException
+     * When another request linked the entry meanwhile, the entry keeps that link, and a
+     * worklog this write booked is deleted again, or Jira holds the time twice.
+     *
+     * @throws JiraApiException when the write fails, or a worklog it booked for an entry
+     *                          linked elsewhere cannot be deleted again
      * @throws JsonException    when a response body is not JSON
+     *
+     * @return bool whether the entry names the written worklog
      */
-    private function writeWorklog(JiraOAuthApiService $api, Entry $entry): void
+    private function writeWorklog(JiraOAuthApiService $api, Entry $entry): bool
     {
         $worklogId = $entry->getWorklogId();
         $synced = $entry->getSyncedToTicketsystem();
+        $ticket = $entry->getTicket();
         $api->updateEntryJiraWorkLog($entry);
-        $this->storeLink($entry, $worklogId, $synced);
+        $writtenId = $entry->getWorklogId();
+        if ($this->storeLink($entry, $worklogId, $synced)) {
+            return true;
+        }
+
+        if (null !== $writtenId && $writtenId !== $worklogId) {
+            $this->deleteUnlinked($api, $entry, $ticket, $writtenId);
+        }
+
+        return false;
+    }
+
+    /**
+     * @throws JiraApiException when Jira does not delete the worklog
+     */
+    private function deleteUnlinked(JiraOAuthApiService $api, Entry $entry, string $ticket, int $worklogId): void
+    {
+        try {
+            $api->deleteIssueWorklog($ticket, $worklogId);
+        } catch (JiraApiUnauthorizedException $jiraApiUnauthorizedException) {
+            throw $jiraApiUnauthorizedException;
+        } catch (JiraApiException|JsonException $exception) {
+            throw new JiraApiException(sprintf('Entry %d was linked to another worklog during the push; worklog %d it booked on %s could not be deleted, remove it in Jira.', (int) $entry->getId(), $worklogId, $ticket), 409, null, $exception);
+        }
+
+        $this->logger?->warning('Worklog booked for an entry linked elsewhere meanwhile deleted again', ['entry' => $entry->getId(), 'worklog' => $worklogId]);
     }
 
     /**
@@ -224,32 +271,55 @@ class WorklogWriteService
      *
      * Only a link the Jira call changed is stored, and only over the link this request
      * loaded (#1118): another request may have linked the entry to a newer worklog
-     * meanwhile, which a loaded link must not replace. The flush does not write the link
-     * either, for the same reason.
+     * meanwhile, which a loaded link must not replace. The entry then takes the stored
+     * link. The flush does not write the link either, for the same reason.
+     *
+     * @return bool whether the row holds the entry's link; false when the entry was
+     *              linked elsewhere and now carries that link
      */
-    private function storeLink(Entry $entry, ?int $capturedWorklogId, bool $capturedSynced): void
+    private function storeLink(Entry $entry, ?int $capturedWorklogId, bool $capturedSynced): bool
     {
         $entryId = $entry->getId();
         $worklogId = $entry->getWorklogId();
         $synced = $entry->getSyncedToTicketsystem();
         [$loadedWorklogId, $loadedSynced] = $this->loadedLink($entry, $capturedWorklogId, $capturedSynced);
         if (null === $entryId || ($worklogId === $loadedWorklogId && $synced === $loadedSynced)) {
-            return;
+            return true;
         }
 
-        $stored = $this->entityManager->getConnection()->executeStatement(
+        $connection = $this->entityManager->getConnection();
+        $stored = $connection->executeStatement(
             'UPDATE entries SET worklog_id = ?, synced_to_ticketsystem = ? WHERE id = ? AND worklog_id <=> ?',
             [$worklogId, $synced, $entryId, $loadedWorklogId],
             [ParameterType::INTEGER, ParameterType::BOOLEAN, ParameterType::INTEGER, ParameterType::INTEGER],
         );
+        if (0 === $stored) {
+            // No row matched, or the row held these values already.
+            $row = $connection->fetchAssociative('SELECT worklog_id, synced_to_ticketsystem FROM entries WHERE id = ?', [$entryId]);
+            $storedId = is_numeric($row['worklog_id'] ?? null) ? (int) $row['worklog_id'] : null;
+            $storedSynced = (bool) ($row['synced_to_ticketsystem'] ?? false);
+            if ($storedId !== $worklogId || $storedSynced !== $synced) {
+                $this->logger?->warning('Worklog link not stored: the entry was linked elsewhere meanwhile', ['entry' => $entryId, 'worklog' => $worklogId, 'stored' => $storedId]);
+                $entry->setWorklogId($storedId);
+                $entry->setSyncedToTicketsystem($storedSynced);
+                $this->markStored($entry, $storedId, $storedSynced);
+
+                return false;
+            }
+        }
+
+        $this->markStored($entry, $worklogId, $synced);
+
+        return true;
+    }
+
+    /** The unit of work takes the link as the row's state, so the flush does not write it. */
+    private function markStored(Entry $entry, ?int $worklogId, bool $synced): void
+    {
         $unitOfWork = $this->entityManager->getUnitOfWork();
         if ($unitOfWork->isInIdentityMap($entry)) {
             $unitOfWork->setOriginalEntityProperty(spl_object_id($entry), 'worklogId', $worklogId);
             $unitOfWork->setOriginalEntityProperty(spl_object_id($entry), 'syncedToTicketsystem', $synced);
-        }
-
-        if (0 === $stored) {
-            $this->logger?->warning('Worklog link not stored: the entry was linked elsewhere meanwhile', ['entry' => $entryId, 'worklog' => $worklogId]);
         }
     }
 

@@ -696,6 +696,7 @@ class SyncWorklogsService extends AbstractSyncRunService
             WriteOutcome::LEASE_LOST => $this->parkWriteOutcome($syncRun, 'conflicts', SyncItemKind::CONFLICT, $issueKey, $entry, $entry->getWorklogId(), 'push lease lost: remote changed since base; parked as conflict'),
             WriteOutcome::REMOTE_MISSING => $this->parkWriteOutcome($syncRun, 'orphaned', SyncItemKind::LOCAL_ONLY, $issueKey, $entry, $entry->getWorklogId(), 'remote worklog missing during push; parked as orphaned'),
             WriteOutcome::SKIPPED => $this->parkWriteOutcome($syncRun, 'errors', SyncItemKind::ERROR, $issueKey, $entry, null, 'push skipped: entry has no pushable ticket or is agent walltime'),
+            WriteOutcome::LINKED_ELSEWHERE => $this->parkWriteOutcome($syncRun, 'errors', SyncItemKind::ERROR, $issueKey, $entry, $entry->getWorklogId(), 'entry linked to another worklog during the push; compared again on the next run'),
         };
     }
 

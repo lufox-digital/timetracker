@@ -766,6 +766,7 @@
   "worklogsync_reason_agent_walltime": "Время агента записано как worklog в Jira (ADR-025 §7); удалите эту запись в Jira.",
   "worklogsync_reason_lease_lost": "Не передано: запись изменилась в Jira после последней синхронизации; отложено как конфликт.",
   "worklogsync_reason_remote_missing": "Запись отсутствовала в Jira при передаче; отложена как потерянная.",
+  "worklogsync_reason_linked_elsewhere": "Во время передачи запись связали с другой записью Jira; следующая синхронизация снова сравнит её с Jira.",
   "worklogsync_reason_both_changed": "Обе стороны изменили одни и те же поля; отложено.",
   "worklogsync_reason_remote_absent_modified": "Записи больше нет в Jira, но запись здесь изменена; отложено.",
   "worklogsync_reason_remote_absent_removed": "Записи больше нет в Jira; запись здесь удалена.",

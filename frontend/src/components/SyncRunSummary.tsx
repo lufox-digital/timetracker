@@ -51,6 +51,7 @@ const exactReasons: Record<string, () => string> = {
   'agent walltime is booked as a Jira worklog (ADR-025 §7); remove the worklog in Jira': m.worklogsync_reason_agent_walltime,
   'push lease lost: remote changed since base; parked as conflict': m.worklogsync_reason_lease_lost,
   'remote worklog missing during push; parked as orphaned': m.worklogsync_reason_remote_missing,
+  'entry linked to another worklog during the push; compared again on the next run': m.worklogsync_reason_linked_elsewhere,
   'both sides changed the same field(s); parked': m.worklogsync_reason_both_changed,
   'remote worklog absent; local entry modified — parked': m.worklogsync_reason_remote_absent_modified,
   'remote worklog absent; local entry removed': m.worklogsync_reason_remote_absent_removed,

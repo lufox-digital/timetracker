@@ -584,6 +584,8 @@ class EntryEventSubscriber implements EventSubscriberInterface
             $this->logger?->info('Worklog push parked as conflict: remote changed since last sync', ['entry' => $entry->getId()]);
         } elseif (WriteOutcome::REMOTE_MISSING === $outcome) {
             $this->logger?->info('Worklog push parked: remote worklog gone (orphaned)', ['entry' => $entry->getId()]);
+        } elseif (WriteOutcome::LINKED_ELSEWHERE === $outcome) {
+            $this->logger?->info('Worklog push left: the entry was linked to another worklog meanwhile', ['entry' => $entry->getId()]);
         }
 
         // The push sets the worklog id and the synced flag on the

@@ -766,6 +766,7 @@
   "worklogsync_reason_agent_walltime": "Le temps d'agent est enregistré comme worklog Jira (ADR-025 §7) ; supprimez le worklog dans Jira.",
   "worklogsync_reason_lease_lost": "Non transféré : le worklog a changé dans Jira depuis la dernière synchronisation ; mis de côté comme conflit.",
   "worklogsync_reason_remote_missing": "Le worklog manquait dans Jira lors du transfert ; mis de côté comme orphelin.",
+  "worklogsync_reason_linked_elsewhere": "L'entrée a été liée à un autre worklog pendant le transfert ; la prochaine synchronisation la compare à nouveau avec Jira.",
   "worklogsync_reason_both_changed": "Les deux côtés ont modifié les mêmes champs ; mis de côté.",
   "worklogsync_reason_remote_absent_modified": "Le worklog n'existe plus dans Jira, mais l'entrée a été modifiée ici ; mis de côté.",
   "worklogsync_reason_remote_absent_removed": "Le worklog n'existe plus dans Jira ; l'entrée a été supprimée ici.",

@@ -766,6 +766,7 @@
   "worklogsync_reason_agent_walltime": "Agentenzeit ist als Jira-Worklog gebucht (ADR-025 §7); bitte den Worklog in Jira entfernen.",
   "worklogsync_reason_lease_lost": "Nicht übertragen: Der Worklog wurde seit dem letzten Abgleich in Jira geändert; als Konflikt zurückgestellt.",
   "worklogsync_reason_remote_missing": "Der Worklog fehlte beim Übertragen in Jira; als verwaist zurückgestellt.",
+  "worklogsync_reason_linked_elsewhere": "Der Eintrag wurde während der Übertragung mit einem anderen Worklog verknüpft; der nächste Abgleich vergleicht ihn erneut mit Jira.",
   "worklogsync_reason_both_changed": "Beide Seiten haben dieselben Felder geändert; zurückgestellt.",
   "worklogsync_reason_remote_absent_modified": "Der Worklog fehlt in Jira, der Eintrag wurde hier aber geändert; zurückgestellt.",
   "worklogsync_reason_remote_absent_removed": "Der Worklog fehlt in Jira; der Eintrag wurde hier entfernt.",

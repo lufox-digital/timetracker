@@ -339,6 +339,10 @@ describe('SyncRunSummary', () => {
     ['both sides changed the same field(s)', 'Changed here and in Jira since the last sync, in the same field.'],
     ['differs but no base to attribute the change', 'Differs from Jira, and no earlier sync shows which side changed.'],
     ['linked remote worklog not found', 'The linked Jira worklog was not found.'],
+    [
+      'entry linked to another worklog during the push; compared again on the next run',
+      'The entry was linked to another worklog during the transfer; the next sync compares it with Jira again.',
+    ],
   ])('translates the stored reason %j', (stored, shown) => {
     expect(reasonText(stored)).toBe(shown)
   })

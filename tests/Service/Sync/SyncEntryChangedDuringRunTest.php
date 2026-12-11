@@ -18,9 +18,12 @@ use App\Entity\SyncRun;
 use App\Entity\SyncRunItem;
 use App\Entity\TicketSystem;
 use App\Entity\User;
+use App\Entity\WorklogSyncState;
 use App\Enum\SyncItemKind;
 use App\Enum\SyncRunStatus;
 use App\Enum\WorklogSyncStatus;
+use App\Enum\WriteOutcome;
+use App\Exception\Integration\Jira\JiraApiException;
 use App\Service\Integration\Jira\JiraOAuthApiFactory;
 use App\Service\Integration\Jira\JiraOAuthApiService;
 use App\Service\Sync\EntryWorklogProjector;
@@ -71,6 +74,9 @@ final class SyncEntryChangedDuringRunTest extends AbstractWebTestCase
     /** Worklogs the app created in Jira (POST), across both runs. */
     private int $createdInJira = 0;
 
+    /** Jira refuses to delete a worklog. */
+    private bool $deleteRefused = false;
+
     /** Runs while Jira handles the next write: the user saving an entry meanwhile. */
     private ?Closure $duringNextWrite = null;
 
@@ -115,6 +121,13 @@ final class SyncEntryChangedDuringRunTest extends AbstractWebTestCase
             if ($during instanceof Closure) {
                 $during();
             }
+        });
+        $api->method('deleteIssueWorklog')->willReturnCallback(function (string $issueKey, int $worklogId): void {
+            if ($this->deleteRefused) {
+                throw new JiraApiException('Jira refused the delete', 400);
+            }
+
+            unset($this->jiraWorklogs[$worklogId]);
         });
         $factory = self::createStub(JiraOAuthApiFactory::class);
         $factory->method('create')->willReturn($api);
@@ -238,6 +251,8 @@ final class SyncEntryChangedDuringRunTest extends AbstractWebTestCase
     /**
      * The run books a new worklog for the entry while another request links the entry
      * to a worklog of its own: the newer link stays, the run's is not stored over it.
+     * The worklog the run booked is deleted again, or Jira holds the time twice, and
+     * the entry carries the stored link, with no base for the run's worklog.
      */
     public function testANewLinkIsNotStoredOverOneStoredMeanwhile(): void
     {
@@ -246,9 +261,73 @@ final class SyncEntryChangedDuringRunTest extends AbstractWebTestCase
         $entryId = (int) $entry->getId();
         $this->duringNextWrite = fn () => $this->linkAsUser($entryId, 777);
 
-        $this->pushAndFlush($entry);
+        $outcome = $this->pushAndFlush($entry);
 
         self::assertSame(1, $this->createdInJira);
+        self::assertSame(777, $this->storedWorklogId($entryId));
+        self::assertSame(WriteOutcome::LINKED_ELSEWHERE, $outcome);
+        self::assertArrayNotHasKey(9001, $this->jiraWorklogs, 'the worklog the run booked is deleted again');
+        self::assertSame(777, $entry->getWorklogId());
+        self::assertNull($this->entityManager->getRepository(WorklogSyncState::class)->findOneBy(['entry' => $entryId]), 'no base for a worklog the entry does not name');
+    }
+
+    /**
+     * Another request stored the very link the write produced meanwhile: MariaDB counts
+     * no changed row, and the write is still the entry's own.
+     */
+    public function testALinkStoredMeanwhileWithTheSameValuesCountsAsStored(): void
+    {
+        $entry = $this->linkedEntryInSyncWithJira(501);
+        $entry->setSyncedToTicketsystem(false);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $entry->setDescription('changed locally');
+        $this->duringNextWrite = fn () => $this->linkAsUser($entryId, 501);
+
+        self::assertSame(WriteOutcome::WRITTEN, $this->pushAndFlush($entry));
+        self::assertSame(501, $this->storedWorklogId($entryId));
+    }
+
+    public function testABookedWorklogThatCannotBeDeletedAgainIsReported(): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY)->setStart('08:00:00')->setEnd('09:00:00');
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->duringNextWrite = fn () => $this->linkAsUser($entryId, 777);
+        $this->deleteRefused = true;
+
+        $refused = null;
+        try {
+            $this->pushAndFlush($entry);
+        } catch (JiraApiException $jiraApiException) {
+            $refused = $jiraApiException;
+        }
+
+        self::assertInstanceOf(JiraApiException::class, $refused, 'a worklog left twice in Jira is reported');
+        self::assertStringContainsString('9001', $refused->getMessage());
+        self::assertArrayHasKey(9001, $this->jiraWorklogs);
+        self::assertSame(777, $this->storedWorklogId($entryId));
+    }
+
+    /**
+     * In a run, an entry linked elsewhere while the run booked it is an error item
+     * that names the worklog left in Jira.
+     */
+    public function testAWorklogLeftByAnEntryLinkedElsewhereDuringTheRunIsAnErrorItem(): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY)->setStart('08:00:00')->setEnd('09:00:00');
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->duringNextWrite = fn () => $this->linkAsUser($entryId, 777);
+        $this->deleteRefused = true;
+
+        $run = $this->sync();
+
+        self::assertNotSame(SyncRunStatus::FAILED, $run->getStatus(), self::describe($run));
+        $errors = $this->errorItems($run);
+        self::assertCount(1, $errors, self::describe($run));
+        self::assertSame($entryId, $errors[0]->getEntry()?->getId());
+        self::assertStringContainsString('9001', $errors[0]->getReason());
         self::assertSame(777, $this->storedWorklogId($entryId));
     }
 
@@ -265,14 +344,16 @@ final class SyncEntryChangedDuringRunTest extends AbstractWebTestCase
         self::assertSame(9001, $this->storedWorklogId((int) $entry->getId()));
     }
 
-    private function pushAndFlush(Entry $entry): void
+    private function pushAndFlush(Entry $entry): WriteOutcome
     {
         $service = self::getContainer()->get(WorklogWriteService::class);
         self::assertInstanceOf(WorklogWriteService::class, $service);
         $api = self::getContainer()->get(JiraOAuthApiFactory::class)->create($this->developer, $this->ticketSystem);
 
-        $service->push($api, $entry, $this->ticketSystem);
+        $outcome = $service->push($api, $entry, $this->ticketSystem);
         $this->entityManager->flush();
+
+        return $outcome;
     }
 
     /**
