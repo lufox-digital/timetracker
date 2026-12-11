@@ -84,6 +84,7 @@
 "Project is no longer active.": "Das Projekt ist nicht mehr aktiv."
 "Project \"%project%\" does not belong to customer \"%customer%\".": "Das Projekt \"%project%\" gehört nicht zum Kunden \"%customer%\"."
 "This entry was changed elsewhere in the meantime. Reset the row to load the saved version.": "Dieser Eintrag wurde inzwischen an anderer Stelle geändert. Die Zeile zurücksetzen, um den gespeicherten Stand zu laden."
+"This entry no longer exists. Reload the list to see the saved entries.": "Dieser Eintrag existiert nicht mehr. Die Liste neu laden, um die gespeicherten Einträge zu sehen."
 "Could not save the entry. Please try again.": "Der Eintrag konnte nicht gespeichert werden. Bitte versuche es erneut."
 "Given customer does not exist.": "Der angegebene Kunde existiert nicht."
 "Given project does not exist.": "Das angegebene Projekt existiert nicht."

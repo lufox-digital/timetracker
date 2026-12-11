@@ -297,8 +297,14 @@ final class SaveEntryAction extends BaseTrackingController
      */
     private function accessError(?Entry $entry, User $user, EntrySaveDto $entrySaveDto): ?Error
     {
-        // Check if someone else already owns the entry (if exists)
-        if ($entry instanceof Entry && $entry->getUserId() !== $user->getId()) {
+        // A save naming an entry deleted elsewhere must not come back as a new
+        // entry built from the stale draft. A row not saved yet sends no id, or 0.
+        if (!$entry instanceof Entry) {
+            return ($entrySaveDto->id ?? 0) > 0 ? new Error($this->translate('This entry no longer exists. Reload the list to see the saved entries.'), Response::HTTP_NOT_FOUND) : null;
+        }
+
+        // Check if someone else already owns the entry
+        if ($entry->getUserId() !== $user->getId()) {
             return new Error($this->translate('Entry is already owned by a different user.'), Response::HTTP_BAD_REQUEST);
         }
 

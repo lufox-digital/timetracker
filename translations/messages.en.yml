@@ -88,6 +88,7 @@
 "Project is no longer active.": "Project is no longer active."
 "Project \"%project%\" does not belong to customer \"%customer%\".": "Project \"%project%\" does not belong to customer \"%customer%\"."
 "This entry was changed elsewhere in the meantime. Reset the row to load the saved version.": "This entry was changed elsewhere in the meantime. Reset the row to load the saved version."
+"This entry no longer exists. Reload the list to see the saved entries.": "This entry no longer exists. Reload the list to see the saved entries."
 "Could not save the entry. Please try again.": "Could not save the entry. Please try again."
 "Given customer does not exist.": "Given customer does not exist."
 "Given project does not exist.": "Given project does not exist."

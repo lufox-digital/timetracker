@@ -84,6 +84,7 @@
 "Project is no longer active.": "Проект больше не активен."
 "Project \"%project%\" does not belong to customer \"%customer%\".": "Проект \"%project%\" не относится к клиенту \"%customer%\"."
 "This entry was changed elsewhere in the meantime. Reset the row to load the saved version.": "Эта запись тем временем была изменена в другом месте. Сбросьте строку, чтобы загрузить сохранённую версию."
+"This entry no longer exists. Reload the list to see the saved entries.": "Этой записи больше нет. Обновите список, чтобы увидеть сохранённые записи."
 "Could not save the entry. Please try again.": "Не удалось сохранить запись. Попробуйте ещё раз."
 "Given customer does not exist.": "Указанный клиент не существует."
 "Given project does not exist.": "Указанный проект не существует."

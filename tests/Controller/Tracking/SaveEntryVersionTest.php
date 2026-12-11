@@ -173,6 +173,45 @@ final class SaveEntryVersionTest extends AbstractWebTestCase
         self::assertSame($created['version'] + 1, $entry->getVersion());
     }
 
+    /**
+     * A row deleted elsewhere (another tab, the Jira pull) while the grid still
+     * held it: its save must not come back as a new entry.
+     */
+    public function testSaveOfAnEntryDeletedElsewhereIsRefusedWith404AndCreatesNothing(): void
+    {
+        $this->logInSession('unittest');
+        $created = $this->saved(['description' => 'gone']);
+        $this->entriesTable()->executeStatement('DELETE FROM entries WHERE id = ?', [$created['id']]);
+
+        $data = $this->save(['id' => $created['id'], 'version' => $created['version'], 'description' => 'stale draft']);
+
+        $this->assertStatusCode(404);
+        self::assertIsString($data['message'] ?? null);
+        self::assertNotSame('', $data['message']);
+        self::assertEquals(0, $this->entriesTable()->fetchOne("SELECT COUNT(*) FROM entries WHERE description = 'stale draft'"));
+    }
+
+    /** Clients send no id, or 0, for a row that is not saved yet. */
+    public function testSaveWithIdZeroCreatesAnEntry(): void
+    {
+        $this->logInSession('unittest');
+
+        $created = $this->saved(['id' => 0, 'description' => 'new']);
+
+        self::assertGreaterThan(0, $created['id']);
+        self::assertSame('new', $this->storedEntry($created['id'])->getDescription());
+    }
+
+    private function entriesTable(): Connection
+    {
+        /** @var \Doctrine\Bundle\DoctrineBundle\Registry $doctrine */
+        $doctrine = $this->client->getContainer()->get('doctrine');
+        $connection = $doctrine->getConnection();
+        self::assertInstanceOf(Connection::class, $connection);
+
+        return $connection;
+    }
+
     public function testSaveWithCurrentVersionSucceedsAndReturnsTheNextVersion(): void
     {
         $this->logInSession('unittest');
