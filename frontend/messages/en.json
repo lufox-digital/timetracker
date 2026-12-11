@@ -765,6 +765,7 @@
   "worklogsync_reason_pull_failed": "Could not take over the change from Jira: {detail}",
   "worklogsync_reason_move_failed": "Could not take over the ticket move from Jira: {detail}",
   "worklogsync_reason_relink_failed": "Could not link the entry to its new worklog in Jira: {detail}",
+  "worklogsync_reason_worklog_left": "A worklog booked for an entry linked to another worklog meanwhile was left in Jira; remove it there: {detail}",
   "worklogsync_reason_remap_failed": "Could not book the entry in the internal Jira: {detail}",
   "worklogsync_reason_push_skipped": "Not transferred: the entry has no ticket that can be transferred, or it is agent time.",
   "worklogsync_next_step_connect_other": "What now: {user} has to connect to Jira; then start the run again.",

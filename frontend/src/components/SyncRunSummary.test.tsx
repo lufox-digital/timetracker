@@ -378,6 +378,10 @@ describe('SyncRunSummary', () => {
       'Could not book the entry in the internal Jira: The entry was changed or held by another write in TimeTracker since it was read; it keeps its saved state, and the next sync compares it with Jira again.',
     ],
     [
+      'worklog left in Jira, remove it there: TIM-1, worklog 9001',
+      'A worklog booked for an entry linked to another worklog meanwhile was left in Jira; remove it there: TIM-1, worklog 9001',
+    ],
+    [
       'relink failed: the entry was changed or held by another write in TimeTracker since it was read; it keeps its stored state, and the next run compares it with Jira again',
       'Could not link the entry to its new worklog in Jira: The entry was changed or held by another write in TimeTracker since it was read; it keeps its saved state, and the next sync compares it with Jira again.',
     ],

@@ -27,6 +27,7 @@ use App\Enum\WorklogSyncStatus;
 use App\Enum\WriteOutcome;
 use App\Exception\Integration\Jira\JiraApiException;
 use App\Exception\Integration\Jira\JiraApiUnauthorizedException;
+use App\Exception\Integration\Jira\JiraWorklogLeftUnauthorizedException;
 use App\Repository\EntryRepository;
 use App\Repository\UserTicketsystemRepository;
 use App\Repository\WorklogSyncStateRepository;
@@ -695,6 +696,13 @@ class SyncWorklogsService extends AbstractSyncRunService
         try {
             $outcome = $this->worklogWriteService->push($context->api, $entry, $context->ticketSystem);
         } catch (JiraApiUnauthorizedException $jiraApiUnauthorizedException) {
+            // The run stops for the reconnect; a worklog the push left in Jira is named
+            // in the report, which the user reads (the log is for operators).
+            if ($jiraApiUnauthorizedException instanceof JiraWorklogLeftUnauthorizedException) {
+                $context->syncRun->incrementCounter('errors');
+                $this->addItem($context->syncRun, SyncItemKind::ERROR, issueKey: $jiraApiUnauthorizedException->issueKey, remoteWorklogId: $jiraApiUnauthorizedException->worklogId, entry: $entry, reason: 'worklog left in Jira, remove it there: ' . $jiraApiUnauthorizedException->issueKey . ', worklog ' . $jiraApiUnauthorizedException->worklogId);
+            }
+
             throw $jiraApiUnauthorizedException;
         } catch (JiraApiException $jiraApiException) {
             $code = $jiraApiException->getCode();

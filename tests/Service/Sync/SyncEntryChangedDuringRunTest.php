@@ -24,6 +24,7 @@ use App\Enum\SyncRunStatus;
 use App\Enum\WorklogSyncStatus;
 use App\Enum\WriteOutcome;
 use App\Exception\Integration\Jira\JiraApiException;
+use App\Exception\Integration\Jira\JiraApiUnauthorizedException;
 use App\Service\Integration\Jira\JiraOAuthApiFactory;
 use App\Service\Integration\Jira\JiraOAuthApiService;
 use App\Service\Sync\EntryWorklogProjector;
@@ -372,6 +373,35 @@ final class SyncEntryChangedDuringRunTest extends AbstractWebTestCase
         $errors = $this->errorItems($run);
         self::assertNotSame([], $errors, self::describe($run));
         self::assertStringContainsString('9001', $errors[count($errors) - 1]->getReason());
+        self::assertSame(777, $this->storedWorklogId($entryId));
+    }
+
+    /**
+     * Jira refuses the token for the delete of the worklog the run booked for an entry
+     * linked elsewhere: the run stops for the reconnect, and its report names the
+     * worklog left in Jira with an item of the entry, its issue and the worklog id,
+     * since the user cannot read the log. The item holds no authorize URL.
+     */
+    public function testARefusedTokenForTheCleanupDeleteNamesTheWorklogLeftInTheRunReport(): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY)->setStart('08:00:00')->setEnd('09:00:00');
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->duringNextWrite = fn () => $this->linkAsUser($entryId, 777);
+        $this->deleteFailure = new JiraApiUnauthorizedException('Unauthorized, authorize at https://jira.example.com/plugins/servlet/oauth/authorize?oauth_token=secret', 401);
+
+        $run = $this->sync();
+
+        self::assertSame(SyncRunStatus::FAILED, $run->getStatus(), self::describe($run));
+        $left = array_values(array_filter($this->errorItems($run), static fn (SyncRunItem $item): bool => 9001 === $item->getRemoteWorklogId()));
+        self::assertCount(1, $left, self::describe($run));
+        self::assertSame($entryId, $left[0]->getEntry()?->getId());
+        self::assertSame('TIM-1', $left[0]->getIssueKey());
+        self::assertSame('worklog left in Jira, remove it there: TIM-1, worklog 9001', $left[0]->getReason());
+        foreach ($this->errorItems($run) as $item) {
+            self::assertStringNotContainsString('oauth_token', $item->getReason() . json_encode($item->getPayload(), JSON_THROW_ON_ERROR));
+        }
+
         self::assertSame(777, $this->storedWorklogId($entryId));
     }
 
