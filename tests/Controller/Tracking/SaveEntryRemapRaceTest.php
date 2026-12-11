@@ -62,6 +62,27 @@ final class SaveEntryRemapRaceTest extends AbstractWebTestCase
     }
 
     /**
+     * A remap left for the next save books nowhere: not on the internal Jira,
+     * and not on the project's own Jira either, where the external key would
+     * book the time a second time once the entry is mirrored (#937).
+     */
+    public function testAnEntryChangedDuringTheRemapIsNotBookedOnTheOwnJiraEither(): void
+    {
+        $this->logInSession('unittest');
+        $this->stubJiraFindingTheMirrorIssue();
+        $created = $this->saved(['description' => 'A']);
+        $this->mirrorProjectOneToAnInternalJira();
+        $this->connection()->executeStatement('UPDATE projects SET ticket_system = 1 WHERE id = 1');
+        $this->changeDuringSearch = $created['id'];
+
+        $this->save(['id' => $created['id'], 'version' => $created['version'], 'ticket' => 'EXT-1', 'description' => 'B']);
+
+        $this->assertStatusCode(200);
+        self::assertSame('EXT-1', $this->storedEntry($created['id'])->getTicket());
+        self::assertSame(0, $this->worklogWrites, 'no worklog is booked on the own Jira under the external key');
+    }
+
+    /**
      * The earlier entry makes the save move the day classes: they are stored
      * after the remap, and must still find a working entity manager.
      */

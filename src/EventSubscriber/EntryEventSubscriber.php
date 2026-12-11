@@ -192,13 +192,16 @@ class EntryEventSubscriber implements EventSubscriberInterface
 
         // v4 "internal ticket system": mirror the external ticket into the
         // internal Jira and book the worklog there.
+        $remapLeft = false;
         if ($project->hasInternalJiraProjectKey()) {
             $internalTicketSystem = $this->findInternalTicketSystem($project);
             if ($internalTicketSystem instanceof TicketSystem && $this->canBookOn($internalTicketSystem)) {
-                $this->noticeUnauthorized($entryEvent, $internalTicketSystem, function () use ($entry, $previousEntry, $project, $user, $internalTicketSystem): void {
+                $this->noticeUnauthorized($entryEvent, $internalTicketSystem, function () use ($entry, $previousEntry, $project, $user, $internalTicketSystem, &$remapLeft): void {
                     // An entry changed elsewhere during the remap is not remapped:
                     // its worklog is not booked under the external key either.
                     if (!$this->remapEntryToInternalTicket($entry, $project, $user, $internalTicketSystem)) {
+                        $remapLeft = true;
+
                         return;
                     }
 
@@ -214,9 +217,10 @@ class EntryEventSubscriber implements EventSubscriberInterface
         // book_time/type flags. v4 ran both paths, so a ticket of a separate
         // internal Jira was also pushed to the own Jira, with an internal key
         // and the internal worklog id; it belongs to the internal system only
-        // (#937).
+        // (#937). An entry whose remap was left for its next save is still
+        // to be mirrored: its external key books nowhere until then.
         $ownTicketSystem = $project->getTicketSystem();
-        if (!$ownTicketSystem instanceof TicketSystem || !$this->canBookOn($ownTicketSystem)) {
+        if ($remapLeft || !$ownTicketSystem instanceof TicketSystem || !$this->canBookOn($ownTicketSystem)) {
             return;
         }
 
