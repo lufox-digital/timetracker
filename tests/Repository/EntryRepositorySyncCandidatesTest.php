@@ -23,6 +23,7 @@ use Doctrine\ORM\EntityManagerInterface;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\AbstractWebTestCase;
 
+use function array_keys;
 use function in_array;
 use function sprintf;
 
@@ -370,6 +371,39 @@ final class EntryRepositorySyncCandidatesTest extends AbstractWebTestCase
         yield 'external ticket, internal system books no worklogs' => [true, false, 'EXT-1', null, true];
         yield 'external ticket, internal system is the own one' => [false, true, 'EXT-1', null, false];
         yield 'internal ticket, internal system is the own one' => [false, true, 'INT-11', null, true];
+    }
+
+    /**
+     * #1118: a mirrored entry whose worklog was never booked in the internal Jira (the
+     * booking after its remap failed) is a candidate of the internal ticket system's
+     * run, which books it then; the own system's run and a linked mirror stay as before.
+     */
+    #[DataProvider('unbookedMirrorProvider')]
+    public function testTheInternalSystemsRunTakesAMirroredEntryWithoutAWorklogId(bool $separateSystem, bool $internalBooks, ?int $worklogId, bool $onInternalRun, int $expectedCount): void
+    {
+        $this->ticketSystem->setType(TicketSystemType::JIRA)->setBookTime(true);
+        $internal = $separateSystem ? $this->persistTicketSystem($internalBooks) : $this->ticketSystem;
+        $this->project->setInternalJiraProjectKey('INT')->setInternalJiraTicketSystem((string) $internal->getId());
+
+        $day = $this->daysAgo(1);
+        $entry = $this->persistEntry('INT-5', $day, self::NINE, self::TEN)->setInternalJiraTicketOriginalKey('EXT-1')->setWorklogId($worklogId);
+        $this->entityManager->flush();
+
+        $candidates = self::idsOf($this->entryRepository->findJiraSyncCandidates($this->user, $onInternalRun ? $internal : $this->ticketSystem, new DateTime($day), new DateTime($day)));
+
+        self::assertCount($expectedCount, array_keys($candidates, $entry->getId(), true));
+    }
+
+    /**
+     * @return iterable<string, array{bool, bool, ?int, bool, int}>
+     */
+    public static function unbookedMirrorProvider(): iterable
+    {
+        yield 'separate internal system, its run' => [true, true, null, true, 1];
+        yield 'separate internal system, the own run' => [true, true, null, false, 0];
+        yield 'linked mirror' => [true, true, 42, true, 0];
+        yield 'internal system books no worklogs' => [true, false, null, true, 0];
+        yield 'internal system is the own one' => [false, true, null, true, 1];
     }
 
     /**

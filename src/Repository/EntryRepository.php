@@ -1318,7 +1318,9 @@ class EntryRepository extends ServiceEntityRepository
      * day range whose project books on the given ticket system, with a ticket set
      * (neither empty nor "0").
      * Entries booked on a separate internal Jira are excluded: internal-mirror
-     * remaps and tickets of the internal project (ADR-023 §7, #937).
+     * remaps and tickets of the internal project (ADR-023 §7, #937). The run of an
+     * internal ticket system takes the mirrored entries whose worklog was never booked
+     * there (#1118).
      *
      * @return list<Entry>
      */
@@ -1327,10 +1329,8 @@ class EntryRepository extends ServiceEntityRepository
         $queryBuilder = $this->createQueryBuilder('e')
             ->join('e.project', 'p')
             ->where(self::WHERE_USER)
-            ->andWhere(self::WHERE_TICKET_SYSTEM)
             ->andWhere('e.day >= :fromDay')
             ->andWhere('e.day <= :toDay')
-            ->andWhere('e.internalJiraTicketOriginalKey IS NULL OR e.internalJiraTicketOriginalKey = :emptyString')
             // ADR-025 §7: agent walltime is never pushed or reconciled as a worklog.
             ->andWhere('e.source = :humanSource')
             ->setParameter('user', $user)
@@ -1341,6 +1341,7 @@ class EntryRepository extends ServiceEntityRepository
             ->setParameter('toDay', $to->format('Y-m-d'))
             ->orderBy('e.day', 'ASC')
             ->addOrderBy('e.start', 'ASC');
+        $this->ownEntriesOrUnbookedMirrors($queryBuilder, (int) $ticketSystem->getId());
         $this->excludeEntriesWithoutTicket($queryBuilder);
         $this->excludeSeparateInternalJiraTickets($queryBuilder, (int) $ticketSystem->getId());
         $this->excludePendingInternalRemaps($queryBuilder, (int) $ticketSystem->getId());
@@ -1350,6 +1351,30 @@ class EntryRepository extends ServiceEntityRepository
         /** @var list<Entry> $result */
 
         return $result;
+    }
+
+    /**
+     * The entries of the projects that book on the ticket system, without the mirrored
+     * ones (ADR-023 §7), and the mirrored entries of the projects that mirror into it
+     * whose worklog was never booked there (#1118): their remap is stored before their
+     * booking, so a booking that failed leaves them without a worklog id, and this run
+     * books them. A mirrored entry with a worklog id is not compared with Jira.
+     */
+    private function ownEntriesOrUnbookedMirrors(QueryBuilder $queryBuilder, int $ticketSystemId): void
+    {
+        $own = '(' . self::WHERE_TICKET_SYSTEM . ' AND (e.internalJiraTicketOriginalKey IS NULL OR e.internalJiraTicketOriginalKey = :emptyString))';
+        // Of the projects that book on this ticket system and mirror into another one,
+        // the mirrored entries are left out by excludeSeparateInternalJiraTickets().
+        $mirroringInto = $this->mirroringProjects($ticketSystemId, true);
+        if ([] === $mirroringInto) {
+            $queryBuilder->andWhere($own);
+
+            return;
+        }
+
+        $queryBuilder
+            ->andWhere($own . ' OR (e.project IN (:unbookedMirrorProjects) AND e.internalJiraTicketOriginalKey IS NOT NULL AND e.internalJiraTicketOriginalKey != :emptyString AND e.worklogId IS NULL)')
+            ->setParameter('unbookedMirrorProjects', $mirroringInto);
     }
 
     /**

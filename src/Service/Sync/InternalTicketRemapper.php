@@ -99,17 +99,22 @@ class InternalTicketRemapper
     }
 
     /**
-     * Runs the remap the entry waits for and books its worklog in the internal Jira,
-     * as its save would have. An entry that holds a worklog id is left to its next
-     * save: only the save knows the ticket that worklog was booked on, so a push from
-     * here could book the time a second time.
+     * Runs the remap the entry waits for; bookRemapped() then books its worklog in the
+     * internal Jira, as its save would have. An entry that holds a worklog id is left to
+     * its next save: only the save knows the ticket that worklog was booked on, so a push
+     * from here could book the time a second time.
      *
-     * @throws JiraApiException when Jira fails the lookup, the mirror issue or the worklog
+     * The remap is stored before the worklog is booked. A booking that fails leaves a
+     * mirrored entry without a worklog id; the internal ticket system's sync run books
+     * it (EntryRepository::findJiraSyncCandidates()).
+     *
+     * @throws JiraApiException when Jira fails the lookup or the mirror issue
      * @throws JsonException    when a response body is not JSON
      *
-     * @return WriteOutcome|null the push's outcome; null when the entry was not remapped
+     * @return TicketSystem|null the internal ticket system to book the remapped entry on;
+     *                           null when the entry was not remapped
      */
-    public function remapPending(Entry $entry): ?WriteOutcome
+    public function remapPending(Entry $entry): ?TicketSystem
     {
         $user = $entry->getUser();
         $project = $entry->getProject();
@@ -122,6 +127,23 @@ class InternalTicketRemapper
             return null;
         }
 
+        return $internalTicketSystem;
+    }
+
+    /**
+     * Books the worklog of an entry remapPending() remapped in the internal Jira, under
+     * the entry user's token, as the save does.
+     *
+     * @throws JiraApiException when Jira fails the worklog
+     * @throws JsonException    when a response body is not JSON
+     */
+    public function bookRemapped(Entry $entry, TicketSystem $internalTicketSystem): WriteOutcome
+    {
+        $user = $entry->getUser();
+        if (!$user instanceof User) {
+            return WriteOutcome::SKIPPED;
+        }
+
         $outcome = $this->worklogWriteService->push($this->jiraOAuthApiFactory->create($user, $internalTicketSystem), $entry, $internalTicketSystem);
         $this->managerRegistry->getManager()->flush();
 
@@ -132,8 +154,9 @@ class InternalTicketRemapper
      * The pending push after an authorization (#1097), for the entries that wait for
      * their remap on a project that books on, or mirrors into, the ticket system just
      * connected: like the push, it transfers one entry. It tries up to $candidates of
-     * them, oldest first, and stops after the first one remapped; a failure is logged
-     * and the next candidate is tried.
+     * them, oldest first, and stops after the first one remapped, whether its booking
+     * succeeds or not. A failed remap is logged and the next candidate is tried; a
+     * failed booking is logged, and the internal ticket system's sync run books it.
      *
      * @return bool whether an entry was remapped
      */
@@ -146,15 +169,30 @@ class InternalTicketRemapper
 
         foreach ($entryRepository->findPendingInternalRemapsToSync($user, $ticketSystem, $candidates) as $entry) {
             try {
-                if ($this->remapPending($entry) instanceof WriteOutcome) {
-                    return true;
-                }
+                $internalTicketSystem = $this->remapPending($entry);
             } catch (JiraApiException|JsonException $exception) {
                 $this->logger?->warning('Internal ticket remap of a pending entry failed; its next save or sync run tries again', ['entry' => $entry->getId(), 'exception' => $exception]);
+
+                continue;
+            }
+
+            if ($internalTicketSystem instanceof TicketSystem) {
+                $this->bookRemappedLogged($entry, $internalTicketSystem);
+
+                return true;
             }
         }
 
         return false;
+    }
+
+    private function bookRemappedLogged(Entry $entry, TicketSystem $internalTicketSystem): void
+    {
+        try {
+            $this->bookRemapped($entry, $internalTicketSystem);
+        } catch (JiraApiException|JsonException $exception) {
+            $this->logger?->warning('Booking of a remapped entry in the internal Jira failed; the sync run of the internal ticket system books it', ['entry' => $entry->getId(), 'exception' => $exception]);
+        }
     }
 
     /**

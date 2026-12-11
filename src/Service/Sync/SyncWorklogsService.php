@@ -369,16 +369,51 @@ class SyncWorklogsService extends AbstractSyncRunService
                 continue;
             }
 
-            try {
-                if ($this->internalTicketRemapper->remapPending($entry) instanceof WriteOutcome) {
-                    $context->syncRun->incrementCounter('remapped');
-                }
-            } catch (JiraApiException|JsonException $exception) {
-                $context->syncRun->incrementCounter('errors');
-                $reason = $exception instanceof JiraApiException ? $this->refusalReason($exception) : $exception->getMessage();
-                $this->addItem($context->syncRun, SyncItemKind::ERROR, issueKey: $entry->getTicket(), entry: $entry, reason: mb_substr('internal ticket remap failed: ' . $reason, 0, 255));
+            $internalTicketSystem = $this->remapPendingEntry($context, $entry);
+            if ($internalTicketSystem instanceof TicketSystem) {
+                $this->bookRemappedEntry($context, $entry, $internalTicketSystem);
             }
         }
+    }
+
+    /**
+     * @return TicketSystem|null the internal ticket system to book the remapped entry on
+     */
+    private function remapPendingEntry(SyncRunContext $context, Entry $entry): ?TicketSystem
+    {
+        try {
+            return $this->internalTicketRemapper->remapPending($entry);
+        } catch (JiraApiException|JsonException $exception) {
+            $context->syncRun->incrementCounter('errors');
+            $this->addItem($context->syncRun, SyncItemKind::ERROR, issueKey: $entry->getTicket(), entry: $entry, reason: mb_substr('internal ticket remap failed: ' . $this->exceptionReason($exception), 0, 255));
+
+            return null;
+        }
+    }
+
+    /**
+     * Books a remapped entry in the internal Jira. The remap is stored by then: a
+     * booking that fails is a push error item, and the run of the internal ticket
+     * system books the mirrored entry. Unlike pushOne(), no answer of the internal
+     * Jira ends this run of another ticket system.
+     */
+    private function bookRemappedEntry(SyncRunContext $context, Entry $entry, TicketSystem $internalTicketSystem): void
+    {
+        try {
+            $outcome = $this->internalTicketRemapper->bookRemapped($entry, $internalTicketSystem);
+        } catch (JiraApiException|JsonException $exception) {
+            $context->syncRun->incrementCounter('errors');
+            $this->addItem($context->syncRun, SyncItemKind::ERROR, issueKey: $entry->getTicket(), entry: $entry, reason: $this->exceptionReason($exception));
+
+            return;
+        }
+
+        $this->handleWriteOutcome($context, $entry, $entry->getTicket(), $outcome, 'remapped');
+    }
+
+    private function exceptionReason(JiraApiException|JsonException $exception): string
+    {
+        return $exception instanceof JiraApiException ? $this->refusalReason($exception) : mb_substr($exception->getMessage(), 0, 255);
     }
 
     /**

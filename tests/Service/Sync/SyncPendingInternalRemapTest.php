@@ -19,6 +19,7 @@ use App\Entity\User;
 use App\Enum\SyncItemKind;
 use App\Enum\SyncRunStatus;
 use App\Enum\TicketSystemType;
+use App\Exception\Integration\Jira\JiraApiException;
 use App\Exception\Integration\Jira\JiraApiUnauthorizedException;
 use App\Service\Integration\Jira\JiraOAuthApiFactory;
 use App\Service\Integration\Jira\JiraOAuthApiService;
@@ -57,6 +58,12 @@ final class SyncPendingInternalRemapTest extends AbstractWebTestCase
 
     /** The internal Jira refuses the user's token. */
     private bool $internalUnauthorized = false;
+
+    /** The internal Jira refuses the worklog: a closed issue, say. */
+    private bool $internalPushRefused = false;
+
+    /** Another request links the entry to a worklog while the internal Jira books it. */
+    private bool $linkedDuringBooking = false;
 
     private TicketSystem $internalTicketSystem;
 
@@ -136,6 +143,55 @@ final class SyncPendingInternalRemapTest extends AbstractWebTestCase
     }
 
     /**
+     * The remap is stored before the worklog is booked. When the internal Jira then
+     * refuses the worklog, that is a push error item, not a failed remap, and the run of
+     * the internal ticket system books the mirrored entry.
+     */
+    public function testABookingTheInternalJiraRefusesAfterTheRemapIsAPushErrorAndTheInternalRunBooksIt(): void
+    {
+        $entryId = $this->pendingEntry();
+        $this->internalPushRefused = true;
+
+        $run = $this->sync();
+
+        self::assertSame([], $this->booked);
+        self::assertSame(self::MIRROR_ISSUE, $this->stored($entryId, 'ticket'));
+        self::assertNull($this->stored($entryId, 'worklog_id'));
+        self::assertArrayNotHasKey('remapped', $run->getCounters());
+        self::assertSame(SyncRunStatus::COMPLETED_WITH_ERRORS, $run->getStatus());
+        $errors = array_values($this->entityManager->getRepository(SyncRunItem::class)->findBy(['syncRun' => $run->getId(), 'kind' => SyncItemKind::ERROR]));
+        self::assertCount(1, $errors);
+        self::assertSame($entryId, $errors[0]->getEntry()?->getId());
+        self::assertSame('Jira: Jira refused the worklog', $errors[0]->getReason());
+
+        $this->internalPushRefused = false;
+        $internalRun = $this->sync(onInternalTicketSystem: true);
+
+        self::assertSame(['internal:' . self::MIRROR_ISSUE], $this->booked);
+        self::assertSame(9001, $this->stored($entryId, 'worklog_id'));
+        self::assertSame(1, $internalRun->getCounters()['pushed'] ?? null);
+        self::assertSame(SyncRunStatus::COMPLETED, $internalRun->getStatus());
+    }
+
+    /**
+     * Another request links the entry to a worklog of its own while the internal Jira
+     * books it: the entry keeps that link, and the run counts no remap but an error item.
+     */
+    public function testABookingLinkedElsewhereMeanwhileIsNotCountedAsRemapped(): void
+    {
+        $entryId = $this->pendingEntry();
+        $this->linkedDuringBooking = true;
+
+        $run = $this->sync();
+
+        self::assertSame(777, $this->stored($entryId, 'worklog_id'));
+        self::assertArrayNotHasKey('remapped', $run->getCounters());
+        $errors = array_values($this->entityManager->getRepository(SyncRunItem::class)->findBy(['syncRun' => $run->getId(), 'kind' => SyncItemKind::ERROR]));
+        self::assertCount(1, $errors);
+        self::assertStringStartsWith('entry linked to another worklog during the push', $errors[0]->getReason());
+    }
+
+    /**
      * Only the save knows the ticket a carried worklog id was booked on; the run
      * neither books such an entry on the own Jira nor remaps it.
      */
@@ -178,21 +234,28 @@ final class SyncPendingInternalRemapTest extends AbstractWebTestCase
             return $result;
         });
         $api->method('updateEntryJiraWorkLog')->willReturnCallback(function (Entry $entry) use ($system): void {
+            if ('internal' === $system && $this->internalPushRefused) {
+                throw new JiraApiException('Jira refused the worklog', 400);
+            }
+
             $this->booked[] = $system . ':' . $entry->getTicket();
             $entry->setWorklogId(9001);
             $entry->setSyncedToTicketsystem(true);
+            if ($this->linkedDuringBooking) {
+                $this->dbal->executeStatement('UPDATE entries SET worklog_id = 777, synced_to_ticketsystem = 1 WHERE id = ?', [$entry->getId()]);
+            }
         });
 
         return $api;
     }
 
-    private function sync(bool $dryRun = false): SyncRun
+    private function sync(bool $dryRun = false, bool $onInternalTicketSystem = false): SyncRun
     {
         $service = self::getContainer()->get(SyncWorklogsService::class);
         self::assertInstanceOf(SyncWorklogsService::class, $service);
         $this->entityManager->clear();
         $developer = $this->entityManager->find(User::class, $this->developer->getId());
-        $ticketSystem = $this->entityManager->find(TicketSystem::class, $this->ticketSystem->getId());
+        $ticketSystem = $this->entityManager->find(TicketSystem::class, ($onInternalTicketSystem ? $this->internalTicketSystem : $this->ticketSystem)->getId());
         self::assertInstanceOf(User::class, $developer);
         self::assertInstanceOf(TicketSystem::class, $ticketSystem);
 

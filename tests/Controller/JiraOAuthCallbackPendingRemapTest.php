@@ -15,6 +15,7 @@ use App\Entity\Project;
 use App\Entity\TicketSystem;
 use App\Entity\User;
 use App\Enum\TicketSystemType;
+use App\Exception\Integration\Jira\JiraApiException;
 use App\Service\ClockInterface;
 use App\Service\Integration\Jira\JiraOAuthApiFactory;
 use App\Service\Integration\Jira\JiraOAuthApiService;
@@ -40,6 +41,11 @@ final class JiraOAuthCallbackPendingRemapTest extends AbstractWebTestCase
     private array $booked = [];
 
     private Connection $dbal;
+
+    /** The internal Jira refuses the worklog: a closed issue, say. */
+    private bool $internalPushRefused = false;
+
+    private int $laterId;
 
     private int $entryId;
 
@@ -78,6 +84,7 @@ final class JiraOAuthCallbackPendingRemapTest extends AbstractWebTestCase
         $entityManager->persist($later);
         $entityManager->flush();
         $this->entryId = (int) $entry->getId();
+        $this->laterId = (int) $later->getId();
         $this->dbal = $entityManager->getConnection();
 
         $own = $this->jira('own');
@@ -108,6 +115,29 @@ final class JiraOAuthCallbackPendingRemapTest extends AbstractWebTestCase
         self::assertSame('TIM-1', $this->dbal->fetchOne('SELECT internal_jira_ticket_original_key FROM entries WHERE id = ?', [$this->entryId]));
     }
 
+    /**
+     * The remap of the oldest entry is stored before its worklog is booked. A booking
+     * the internal Jira refuses ends the callback's transfer all the same: it remaps
+     * no further entry, and the internal ticket system's sync run books the mirror.
+     */
+    public function testABookingRefusedAfterTheRemapEndsTheTransfer(): void
+    {
+        $this->internalPushRefused = true;
+        $this->client->request(Request::METHOD_GET, '/jira/connect/1');
+        $this->assertStatusCode(302);
+
+        $this->client->request(Request::METHOD_GET, '/jiraoauthcallback', [
+            'tsid' => 1,
+            'oauth_token' => 'issued-token',
+            'oauth_verifier' => 'verifier',
+        ]);
+
+        $this->assertStatusCode(302);
+        self::assertSame([], $this->booked);
+        self::assertSame('INT-5', $this->dbal->fetchOne('SELECT ticket FROM entries WHERE id = ?', [$this->entryId]));
+        self::assertSame('TIM-2', $this->dbal->fetchOne('SELECT ticket FROM entries WHERE id = ?', [$this->laterId]));
+    }
+
     private function jira(string $system): JiraOAuthApiService
     {
         $api = self::createStub(JiraOAuthApiService::class);
@@ -123,6 +153,10 @@ final class JiraOAuthCallbackPendingRemapTest extends AbstractWebTestCase
             return $result;
         });
         $api->method('updateEntryJiraWorkLog')->willReturnCallback(function (Entry $entry) use ($system): void {
+            if ('internal' === $system && $this->internalPushRefused) {
+                throw new JiraApiException('Jira refused the worklog', 400);
+            }
+
             $this->booked[] = $system . ':' . $entry->getTicket();
             $entry->setWorklogId(9001);
             $entry->setSyncedToTicketsystem(true);
