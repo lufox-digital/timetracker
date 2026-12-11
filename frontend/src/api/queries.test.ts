@@ -71,6 +71,14 @@ describe('upsertSavedEntry (ADR-025 attribution in the cached row)', () => {
     expect(entry?.estimated).toBe(false)
   })
 
+  it('takes the version the save returned, not the cached one (#1118)', () => {
+    const queryClient = new QueryClient()
+    queryClient.setQueryData([ENTRIES_KEY, 7], [cachedRow({ version: 2 })])
+    upsertSavedEntry(queryClient, { ...saved, version: 3 })
+
+    expect(queryClient.getQueryData<{ entry: TrackingEntry }[]>([ENTRIES_KEY, 7])?.find((row) => row.entry.id === 7)?.entry.version).toBe(3)
+  })
+
   it('carries row fields the save response does not return', () => {
     const entry = upsertInto([{ entry: { ...cachedRow({}).entry, ...({ pairedEntry: 8 } as Partial<TrackingEntry>) } }])
     expect((entry as unknown as Record<string, unknown>)?.pairedEntry).toBe(8)

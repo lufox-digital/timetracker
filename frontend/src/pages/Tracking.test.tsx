@@ -14,6 +14,7 @@ import Tracking from './Tracking'
 const getJson = vi.fn()
 const postJson = vi.fn()
 const postForm = vi.fn()
+const getFile = vi.fn()
 
 vi.mock('../api/client', () => ({
   SessionExpiredError: class extends Error {},
@@ -23,6 +24,7 @@ vi.mock('../api/client', () => ({
   getJson: (...args: unknown[]) => getJson(...args),
   postJson: (...args: unknown[]) => postJson(...args),
   postForm: (...args: unknown[]) => postForm(...args),
+  getFile: (...args: unknown[]) => getFile(...args),
 }))
 
 // Single source for the grid's GET endpoints; each test supplies only the data
@@ -189,6 +191,27 @@ function editCell(container: HTMLElement, colKey: string): HTMLInputElement {
   }
 
   return control
+}
+
+// Renders entry 1 at version 4, whose saves are refused as changed elsewhere,
+// and counts the fetches of the list from then on.
+async function renderRefusedAsChangedElsewhere() {
+  mockApiWith([{ entry: { ...DEFAULT_ENTRY, version: 4 } }])
+  const { ApiError } = await import('../api/client')
+  postJson.mockRejectedValue(Object.assign(new ApiError(409, 'Changed elsewhere.'), { status: 409, message: 'Changed elsewhere.' }))
+  const view = renderTracking()
+  await waitFor(() => expect(view.getByRole('gridcell', { name: 'ABC-1' })).toBeInTheDocument())
+  const listFetches = (): number => getJson.mock.calls.filter((args) => String(args[0]).startsWith('/getData/days/')).length
+
+  return { ...view, listFetches, before: listFetches() }
+}
+
+// Changes the ticket of entry 1 to XYZ-9 and waits until its save is sent.
+async function saveTicketEdit(container: HTMLElement): Promise<void> {
+  const editor = editCell(container, 'ticket')
+  fireEvent.input(editor, { target: { value: 'xyz-9' } })
+  fireEvent.keyDown(editor, { key: 'Enter' })
+  await waitFor(() => expect(postJson).toHaveBeenCalledTimes(1))
 }
 
 describe('Tracking (Worklog grid)', () => {
@@ -455,6 +478,342 @@ describe('Tracking (Worklog grid)', () => {
       })),
     )
 
+    unmount()
+  })
+
+  // Optimistic locking (#1118): the save names the version of the entry it was
+  // edited from, so the server can refuse it once the entry changed elsewhere.
+  it('sends the version of the listed entry with its save', async () => {
+    mockApiWith([{ entry: { ...DEFAULT_ENTRY, version: 4 } }])
+    postJson.mockResolvedValue({})
+    const { getByRole, container, unmount } = renderTracking()
+    await waitFor(() => expect(getByRole('gridcell', { name: 'ABC-1' })).toBeInTheDocument())
+
+    const editor = editCell(container, 'ticket')
+    fireEvent.input(editor, { target: { value: 'xyz-9' } })
+    fireEvent.keyDown(editor, { key: 'Enter' })
+
+    await waitFor(() => expect(postJson).toHaveBeenCalledWith('/tracking/save', expect.objectContaining({ id: 1, version: 4, ticket: 'XYZ-9' })))
+    unmount()
+  })
+
+  // A save refused as changed elsewhere keeps the edit and shows why; the list
+  // is fetched again, so a reset of the row shows what the server holds now.
+  it('refetches the list when a save is refused as changed elsewhere, and keeps the edit', async () => {
+    const { getByRole, container, unmount, listFetches, before } = await renderRefusedAsChangedElsewhere()
+    // Another tab saved the entry meanwhile: the refetch shows its newer version.
+    mockApiWith([{ entry: { ...DEFAULT_ENTRY, version: 5, description: 'Newer' } }])
+
+    const editor = editCell(container, 'ticket')
+    fireEvent.input(editor, { target: { value: 'xyz-9' } })
+    fireEvent.keyDown(editor, { key: 'Enter' })
+
+    await waitFor(() => expect(container.textContent).toContain('Changed elsewhere.'))
+    await waitFor(() => expect(listFetches()).toBeGreaterThan(before))
+    expect(container.querySelector('td[data-row-id="1"][data-col-key="ticket"]')?.textContent?.toUpperCase()).toContain('XYZ-9')
+
+    // Prolong folds the kept edit in, so it still names the version the edit
+    // started from: the newer entry is not overwritten by the old edit.
+    fireEvent.click(getByRole('button', { name: 'Prolong' }))
+    await waitFor(() => expect(postJson).toHaveBeenCalledTimes(2))
+    expect(postJson).toHaveBeenLastCalledWith('/tracking/save', expect.objectContaining({ id: 1, version: 4, ticket: 'XYZ-9' }))
+    unmount()
+  })
+
+  // A Prolong while the auto-save of the same row runs would name the version
+  // that save is about to replace, and one of the two would be refused as
+  // changed elsewhere: Prolong waits for the save and names its version.
+  it('sends a prolong after the running save of the row, with the version that save returned', async () => {
+    mockApiWith([{ entry: { ...DEFAULT_ENTRY, version: 4 } }])
+    let finishSave: () => void = () => undefined
+    postJson.mockImplementationOnce(() => new Promise((resolve) => {
+      finishSave = () => {
+        mockApiWith([{ entry: { ...DEFAULT_ENTRY, ticket: 'XYZ-9', version: 5 } }])
+        resolve({ result: { ...DEFAULT_ENTRY, date: '2026-06-16', ticket: 'XYZ-9', version: 5 } })
+      }
+    }))
+    postJson.mockResolvedValue({ result: { ...DEFAULT_ENTRY, date: '2026-06-16', ticket: 'XYZ-9', end: '12:00', version: 6 } })
+    const { getByRole, container, unmount } = renderTracking()
+    await waitFor(() => expect(getByRole('gridcell', { name: 'ABC-1' })).toBeInTheDocument())
+
+    await saveTicketEdit(container)
+    fireEvent.click(getByRole('button', { name: 'Prolong' }))
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(postJson).toHaveBeenCalledTimes(1)
+
+    finishSave()
+    await waitFor(() => expect(postJson).toHaveBeenCalledTimes(2))
+    expect(postJson).toHaveBeenLastCalledWith('/tracking/save', expect.objectContaining({ id: 1, version: 5, ticket: 'XYZ-9', end: '12:00' }))
+    unmount()
+  })
+
+  // Alt+P prolongs the entry that is latest. When the running save of that row
+  // moves it below another entry (an older date), Prolong would set today's time
+  // as the end of an older entry: it says so and leaves the row as it is.
+  it('stops an Alt+P whose entry is no longer the latest once the save of the row it waited for is done', async () => {
+    const other = { entry: { ...DEFAULT_ENTRY, id: 2, date: '15/06/2026', ticket: 'DEF-2', description: 'Other' } }
+    mockApiWith([{ entry: { ...DEFAULT_ENTRY, version: 4 } }, other])
+    let finishSave: () => void = () => undefined
+    postJson.mockImplementationOnce(() => new Promise((resolve) => {
+      finishSave = () => {
+        mockApiWith([other, { entry: { ...DEFAULT_ENTRY, date: '14/06/2026', ticket: 'XYZ-9', version: 5 } }])
+        resolve({ result: { ...DEFAULT_ENTRY, date: '2026-06-14', ticket: 'XYZ-9', version: 5 } })
+      }
+    }))
+    postJson.mockResolvedValue({ result: { ...DEFAULT_ENTRY, date: '2026-06-14', ticket: 'XYZ-9', end: '12:00', version: 6 } })
+    const { getByRole, container, unmount } = renderTracking()
+    await waitFor(() => expect(getByRole('gridcell', { name: 'ABC-1' })).toBeInTheDocument())
+
+    await saveTicketEdit(container)
+    fireEvent.keyDown(document, { key: 'p', altKey: true })
+    finishSave()
+
+    await waitFor(() => expect(getByRole('alert')).toHaveTextContent('The latest entry changed while Prolong waited'))
+    expect(postJson).toHaveBeenCalledTimes(1)
+    unmount()
+  })
+
+  // The save of XYZ-9 committed and its answer was lost, while the ticket was set
+  // back to ABC-1: the edit back is sent, onto the version the lost save stored.
+  it('sends an edit back to the listed value made during a save whose answer was lost', async () => {
+    mockApiWith([{ entry: { ...DEFAULT_ENTRY, version: 3 } }])
+    const list = getJson.getMockImplementation()
+    getJson.mockImplementation((path: string, ...rest: unknown[]) =>
+      path === '/tracking/entry/1' ? Promise.resolve({ data: { ...DEFAULT_ENTRY, ticket: 'XYZ-9', version: 4 } }) : list?.(path, ...rest))
+    let loseAnswer: () => void = () => undefined
+    postJson.mockImplementationOnce(() => new Promise((_resolve, reject) => { loseAnswer = () => reject(new TypeError('Failed to fetch')) }))
+    postJson.mockResolvedValue({ result: { ...DEFAULT_ENTRY, version: 5 } })
+    const view = renderTracking()
+    await waitFor(() => expect(view.getByRole('gridcell', { name: 'ABC-1' })).toBeInTheDocument())
+
+    let ticket = editCell(view.container, 'ticket')
+    fireEvent.input(ticket, { target: { value: 'xyz-9' } })
+    fireEvent.keyDown(ticket, { key: 'Enter' })
+    await waitFor(() => expect(postJson).toHaveBeenCalledTimes(1))
+    ticket = editCell(view.container, 'ticket')
+    fireEvent.input(ticket, { target: { value: 'abc-1' } })
+    fireEvent.keyDown(ticket, { key: 'Enter' })
+    loseAnswer()
+
+    await waitFor(() => expect(postJson).toHaveBeenCalledTimes(2))
+    expect(postJson).toHaveBeenLastCalledWith('/tracking/save', expect.objectContaining({ id: 1, ticket: 'ABC-1', version: 4 }))
+    view.unmount()
+  })
+
+  // The server committed a save, and its answer was lost on the way back (a proxy
+  // timing out during the Jira sync, a dropped connection). The row still holds the
+  // version the save replaced: the grid reads the entry back, and when it holds what
+  // was sent, the next save names the stored version instead of being refused.
+  async function saveWhoseAnswerIsLost(failure: unknown, stored: Record<string, unknown>) {
+    mockApiWith([{ entry: { ...DEFAULT_ENTRY, version: 3 } }])
+    const list = getJson.getMockImplementation()
+    getJson.mockImplementation((path: string, ...rest: unknown[]) =>
+      path === '/tracking/entry/1' ? Promise.resolve({ data: { ...DEFAULT_ENTRY, ...stored } }) : list?.(path, ...rest))
+    postJson.mockRejectedValueOnce(failure)
+    postJson.mockResolvedValue({ result: { ...DEFAULT_ENTRY, ticket: 'XYZ-9', description: 'Later', version: 5 } })
+    const view = renderTracking()
+    await waitFor(() => expect(view.getByRole('gridcell', { name: 'ABC-1' })).toBeInTheDocument())
+
+    const ticket = editCell(view.container, 'ticket')
+    fireEvent.input(ticket, { target: { value: 'xyz-9' } })
+    fireEvent.keyDown(ticket, { key: 'Enter' })
+    await waitFor(() => expect(postJson).toHaveBeenCalledTimes(1))
+    // The save still counts as failed: whether it committed is not what the user saw.
+    await waitFor(() => expect(view.container.textContent).toContain((failure as Error).message))
+
+    const description = editCell(view.container, 'description')
+    fireEvent.input(description, { target: { value: 'Later' } })
+    fireEvent.keyDown(description, { key: 'Enter' })
+    await waitFor(() => expect(postJson).toHaveBeenCalledTimes(2))
+
+    return view
+  }
+
+  it.each([
+    ['a 504 from a proxy', 504],
+    ['a 502', 502],
+  ])('sends the next save with the stored version after %s answered a committed save', async (_name, status) => {
+    const { ApiError } = await import('../api/client')
+    const view = await saveWhoseAnswerIsLost(Object.assign(new ApiError(status, 'Gateway Timeout'), { status, message: 'Gateway Timeout' }), { ticket: 'XYZ-9', version: 4 })
+
+    expect(postJson).toHaveBeenLastCalledWith('/tracking/save', expect.objectContaining({ id: 1, version: 4, ticket: 'XYZ-9', description: 'Later' }))
+    view.unmount()
+  })
+
+  it('sends the next save with the stored version after a committed save lost its connection', async () => {
+    const view = await saveWhoseAnswerIsLost(new TypeError('Failed to fetch'), { ticket: 'XYZ-9', version: 4 })
+
+    expect(postJson).toHaveBeenLastCalledWith('/tracking/save', expect.objectContaining({ id: 1, version: 4, ticket: 'XYZ-9', description: 'Later' }))
+    view.unmount()
+  })
+
+  // Stored content other than what was sent is another writer's: the version that
+  // replaced it is not adopted, and the server refuses the next save as before.
+  it('keeps the loaded version when the entry read back after a lost answer holds other content', async () => {
+    const { ApiError } = await import('../api/client')
+    const view = await saveWhoseAnswerIsLost(Object.assign(new ApiError(504, 'Gateway Timeout'), { status: 504, message: 'Gateway Timeout' }), { ticket: 'OTHER-2', version: 4 })
+
+    expect(postJson).toHaveBeenLastCalledWith('/tracking/save', expect.objectContaining({ id: 1, version: 3 }))
+    view.unmount()
+  })
+
+  // A refusal is an answer: the save did not commit, and nothing is read back.
+  it('reads nothing back after a save the server refused', async () => {
+    const { ApiError } = await import('../api/client')
+    const view = await saveWhoseAnswerIsLost(Object.assign(new ApiError(422, 'Invalid'), { status: 422, message: 'Invalid' }), { ticket: 'XYZ-9', version: 4 })
+
+    expect(getJson.mock.calls.some((args) => args[0] === '/tracking/entry/1')).toBe(false)
+    expect(postJson).toHaveBeenLastCalledWith('/tracking/save', expect.objectContaining({ id: 1, version: 3 }))
+    view.unmount()
+  })
+
+  // Every write of an entry waits for the one before it and names the version
+  // that one returned (#1118). A save started while a Prolong of the row runs
+  // goes out after it, onto the prolonged row: the end it never touched is the
+  // Prolong's, not the one the edit was opened with.
+  it('sends a save started during a prolong of the row after it, onto the prolonged row', async () => {
+    mockApiWith([{ entry: { ...DEFAULT_ENTRY, version: 4 } }])
+    let finishProlong: () => void = () => undefined
+    postJson.mockImplementationOnce(() => new Promise((resolve) => {
+      finishProlong = () => resolve({ result: { ...DEFAULT_ENTRY, end: '12:00', version: 5 } })
+    }))
+    postJson.mockResolvedValue({ result: { ...DEFAULT_ENTRY, end: '12:00', ticket: 'XYZ-9', version: 6 } })
+    const { getByRole, container, unmount } = renderTracking()
+    await waitFor(() => expect(getByRole('gridcell', { name: 'ABC-1' })).toBeInTheDocument())
+
+    fireEvent.click(getByRole('button', { name: 'Prolong' }))
+    await waitFor(() => expect(postJson).toHaveBeenCalledTimes(1))
+    const editor = editCell(container, 'ticket')
+    fireEvent.input(editor, { target: { value: 'xyz-9' } })
+    fireEvent.keyDown(editor, { key: 'Enter' })
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(postJson).toHaveBeenCalledTimes(1)
+
+    finishProlong()
+    await waitFor(() => expect(postJson).toHaveBeenCalledTimes(2))
+    expect(postJson).toHaveBeenLastCalledWith('/tracking/save', expect.objectContaining({ id: 1, version: 5, ticket: 'XYZ-9', end: '12:00' }))
+    unmount()
+  })
+
+  // The save sent when the page is left may still run when the user is back:
+  // the grid then opens the row as the list held it before that save. A save of
+  // it waits for the leave-save and goes out onto the row that save stored.
+  it('sends a save of a row whose leave-save still runs after it, onto the row it stored', async () => {
+    mockApiWith([{ entry: { ...DEFAULT_ENTRY, version: 4 } }])
+    let finishLeave: () => void = () => undefined
+    postJson.mockImplementationOnce(() => new Promise((resolve) => {
+      finishLeave = () => resolve({ result: { ...DEFAULT_ENTRY, description: 'Left', version: 5 } })
+    }))
+    postJson.mockResolvedValue({ result: { ...DEFAULT_ENTRY, description: 'Left', ticket: 'XYZ-9', version: 6 } })
+    const first = renderTracking()
+    await waitFor(() => expect(first.getByRole('gridcell', { name: 'ABC-1' })).toBeInTheDocument())
+    fireEvent.input(editCell(first.container, 'description'), { target: { value: 'Left' } })
+    first.unmount()
+    await waitFor(() => expect(postJson).toHaveBeenCalledTimes(1))
+    expect(postJson).toHaveBeenLastCalledWith('/tracking/save', expect.objectContaining({ id: 1, version: 4, description: 'Left' }))
+
+    const second = renderWithProviders(() => <Tracking />, { queryClient: first.queryClient })
+    await waitFor(() => expect(second.getByRole('gridcell', { name: 'ABC-1' })).toBeInTheDocument())
+    const editor = editCell(second.container, 'ticket')
+    fireEvent.input(editor, { target: { value: 'xyz-9' } })
+    fireEvent.keyDown(editor, { key: 'Enter' })
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(postJson).toHaveBeenCalledTimes(1)
+
+    finishLeave()
+    await waitFor(() => expect(postJson).toHaveBeenCalledTimes(2))
+    expect(postJson).toHaveBeenLastCalledWith('/tracking/save', expect.objectContaining({ id: 1, version: 5, ticket: 'XYZ-9', description: 'Left' }))
+    second.unmount()
+  })
+
+  // A cell opened while a Prolong of its row runs keeps its draft when the
+  // Prolong is done; an edit made in it is then saved onto the prolonged row.
+  it('keeps an edit opened during a prolong of the row and saves it onto the prolonged row', async () => {
+    mockApiWith([{ entry: { ...DEFAULT_ENTRY, version: 4 } }])
+    let finishProlong: () => void = () => undefined
+    postJson.mockImplementationOnce(() => new Promise((resolve) => {
+      finishProlong = () => {
+        mockApiWith([{ entry: { ...DEFAULT_ENTRY, end: '12:00', version: 5 } }])
+        resolve({ result: { ...DEFAULT_ENTRY, end: '12:00', version: 5 } })
+      }
+    }))
+    postJson.mockResolvedValue({ result: { ...DEFAULT_ENTRY, end: '12:00', ticket: 'XYZ-9', version: 6 } })
+    const { getByRole, container, unmount } = renderTracking()
+    await waitFor(() => expect(getByRole('gridcell', { name: 'ABC-1' })).toBeInTheDocument())
+
+    fireEvent.click(getByRole('button', { name: 'Prolong' }))
+    await waitFor(() => expect(postJson).toHaveBeenCalledTimes(1))
+    editCell(container, 'ticket')
+    finishProlong()
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    // The prolonged row is drawn anew, with the cell still open.
+    const editor = container.querySelector<HTMLInputElement>('td[data-row-id="1"][data-col-key="ticket"] input')
+    expect(editor).not.toBeNull()
+    fireEvent.input(editor as HTMLInputElement, { target: { value: 'xyz-9' } })
+    fireEvent.keyDown(editor as HTMLInputElement, { key: 'Enter' })
+
+    await waitFor(() => expect(postJson).toHaveBeenCalledTimes(2))
+    expect(postJson).toHaveBeenLastCalledWith('/tracking/save', expect.objectContaining({ id: 1, version: 5, ticket: 'XYZ-9', end: '12:00' }))
+    unmount()
+  })
+
+  it('sends the delete of a row after its running save', async () => {
+    mockApiWith([{ entry: { ...DEFAULT_ENTRY, version: 4 } }])
+    let finishSave: () => void = () => undefined
+    postJson.mockImplementationOnce(() => new Promise((resolve) => {
+      finishSave = () => resolve({ result: { ...DEFAULT_ENTRY, ticket: 'XYZ-9', version: 5 } })
+    }))
+    postForm.mockResolvedValue({ success: true })
+    const { getByRole, container, unmount } = renderTracking()
+    await waitFor(() => expect(getByRole('gridcell', { name: 'ABC-1' })).toBeInTheDocument())
+    const editor = editCell(container, 'ticket')
+    fireEvent.input(editor, { target: { value: 'xyz-9' } })
+    fireEvent.keyDown(editor, { key: 'Enter' })
+    await waitFor(() => expect(postJson).toHaveBeenCalledTimes(1))
+
+    fireEvent.click(getByRole('button', { name: 'Delete' }))
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete' }))
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(postForm).not.toHaveBeenCalled()
+
+    finishSave()
+    await waitFor(() => expect(postForm).toHaveBeenCalledWith('/tracking/delete', { id: 1 }))
+    unmount()
+  })
+
+  // A double click on Prolong, or a held Alt+P, must not send the row twice with
+  // the same version: the second would be refused as changed (#1118).
+  it('ignores a second prolong of the row while its first one runs', async () => {
+    mockApiWith([{ entry: { ...DEFAULT_ENTRY, version: 4 } }])
+    let finishProlong: () => void = () => undefined
+    postJson.mockImplementationOnce(() => new Promise((resolve) => {
+      finishProlong = () => {
+        mockApiWith([{ entry: { ...DEFAULT_ENTRY, end: '12:00', version: 5 } }])
+        resolve({ result: { ...DEFAULT_ENTRY, date: '2026-06-16', end: '12:00', version: 5 } })
+      }
+    }))
+    const { getByRole, unmount } = renderTracking()
+    await waitFor(() => expect(getByRole('gridcell', { name: 'ABC-1' })).toBeInTheDocument())
+
+    fireEvent.click(getByRole('button', { name: 'Prolong' }))
+    fireEvent.keyDown(document, { key: 'p', altKey: true })
+    fireEvent.click(getByRole('button', { name: 'Prolong' }))
+    await waitFor(() => expect(postJson).toHaveBeenCalledTimes(1))
+    finishProlong()
+    await new Promise((resolve) => setTimeout(resolve, 50))
+
+    expect(postJson).toHaveBeenCalledTimes(1)
+    expect(postJson).toHaveBeenCalledWith('/tracking/save', expect.objectContaining({ id: 1, version: 4 }))
+    unmount()
+  })
+
+  it('refetches the list when a prolong is refused as changed elsewhere', async () => {
+    const { getByRole, container, unmount, listFetches, before } = await renderRefusedAsChangedElsewhere()
+
+    fireEvent.click(getByRole('button', { name: 'Prolong' }))
+
+    await waitFor(() => expect(container.textContent).toContain('Changed elsewhere.'))
+    expect(listFetches()).toBeGreaterThan(before)
     unmount()
   })
 
@@ -1665,6 +2024,74 @@ describe('Tracking (Worklog grid)', () => {
     await waitFor(() => expect(getByRole('gridcell', { name: 'ABC-1' })).toBeInTheDocument())
 
     expect(getByRole('link', { name: 'Export CSV' })).toHaveAttribute('href', '/export/3')
+
+    unmount()
+  })
+
+  it('leaves a modified click on the CSV export link to the browser', async () => {
+    mockApi()
+    getFile.mockReset()
+    getFile.mockReturnValue(new Promise(() => undefined)) // a plain click fetches the file
+    const { getByRole, unmount } = renderTracking()
+    await waitFor(() => expect(getByRole('gridcell', { name: 'ABC-1' })).toBeInTheDocument())
+    const link = getByRole('link', { name: 'Export CSV' })
+
+    // fireEvent returns false when the handler cancelled the browser's default.
+    for (const modified of [{ ctrlKey: true }, { metaKey: true }, { shiftKey: true }, { button: 1 }]) {
+      expect(fireEvent.click(link, modified)).toBe(true)
+    }
+    expect(getFile).not.toHaveBeenCalled()
+
+    expect(fireEvent.click(link)).toBe(false)
+    expect(getFile).toHaveBeenCalledWith('/export/3')
+
+    unmount()
+  })
+
+  // The browser saves the file from a link in the page, and reads the blob URL
+  // after the click returns: a URL revoked at once can leave an empty download.
+  it('downloads the CSV export from a link in the page, and keeps its blob URL past the click', async () => {
+    mockApi()
+    getFile.mockReset()
+    getFile.mockResolvedValue({ blob: new Blob(['a;b']), filename: 'export.csv' })
+    const created = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:export')
+    const revoked = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    const clicks: { connected: boolean; download: string; revokedBefore: boolean }[] = []
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      clicks.push({ connected: this.isConnected, download: this.download, revokedBefore: revoked.mock.calls.length > 0 })
+    })
+    const { getByRole, unmount } = renderTracking()
+    try {
+      await waitFor(() => expect(getByRole('gridcell', { name: 'ABC-1' })).toBeInTheDocument())
+      fireEvent.click(getByRole('link', { name: 'Export CSV' }))
+      await waitFor(() => expect(clicks).toHaveLength(1))
+
+      expect(clicks[0]).toEqual({ connected: true, download: 'export.csv', revokedBefore: false })
+      expect(revoked).not.toHaveBeenCalled()
+      expect(document.querySelector('a[href="blob:export"]')).toBeNull()
+    } finally {
+      unmount()
+      created.mockRestore()
+      revoked.mockRestore()
+      click.mockRestore()
+    }
+  })
+
+  it('clears the error of a failed CSV export when the next one starts', async () => {
+    mockApi()
+    getFile.mockReset()
+    const { ApiError } = await import('../api/client')
+    getFile.mockRejectedValueOnce(Object.assign(new ApiError(500, 'Export failed.'), { status: 500, message: 'Export failed.' }))
+    getFile.mockReturnValueOnce(new Promise(() => undefined)) // the retry is still running
+    const { getByRole, queryByRole, unmount } = renderTracking()
+    await waitFor(() => expect(getByRole('gridcell', { name: 'ABC-1' })).toBeInTheDocument())
+
+    fireEvent.click(getByRole('link', { name: 'Export CSV' }))
+    await waitFor(() => expect(getByRole('alert')).toHaveTextContent('Export failed.'))
+    fireEvent.click(getByRole('link', { name: 'Export CSV' }))
+
+    await waitFor(() => expect(queryByRole('alert')).toBeNull())
+    expect(getFile).toHaveBeenCalledTimes(2)
 
     unmount()
   })

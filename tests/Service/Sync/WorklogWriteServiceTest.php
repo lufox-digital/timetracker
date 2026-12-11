@@ -22,6 +22,7 @@ use App\Repository\WorklogSyncStateRepository;
 use App\Service\Integration\Jira\JiraOAuthApiService;
 use App\Service\Sync\RemoteWorklogNormalizer;
 use App\Service\Sync\WorklogWriteService;
+use Doctrine\DBAL\Connection;
 use Doctrine\ORM\EntityManagerInterface;
 use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
 use PHPUnit\Framework\Attributes\CoversClass;
@@ -66,6 +67,24 @@ final class WorklogWriteServiceTest extends TestCase
             new RemoteWorklogNormalizer(),
             new MockClock('2026-07-09 12:00:00'),
         );
+    }
+
+    /**
+     * Records each link the service stores in the database outside the flush, as
+     * "store id <worklog id>", into $calls.
+     *
+     * @param list<string> $calls
+     */
+    private function recordStoredLinks(array &$calls): void
+    {
+        $connection = $this->createMock(Connection::class);
+        $connection->method('executeStatement')->willReturnCallback(static function (string $sql, array $params) use (&$calls): int {
+            self::assertStringStartsWith('UPDATE entries SET worklog_id = ?, synced_to_ticketsystem = ?', $sql);
+            $calls[] = 'store id ' . var_export($params[0], true);
+
+            return 1;
+        });
+        $this->entityManager->method('getConnection')->willReturn($connection);
     }
 
     private function entry(string $ticket, ?int $worklogId): Entry
@@ -185,6 +204,26 @@ final class WorklogWriteServiceTest extends TestCase
         self::assertSame(WorklogSyncStatus::IN_SYNC, $state->getStatus());
     }
 
+    /**
+     * The lease-era write books anew when Jira no longer has the stored worklog. The id
+     * it returns is stored at once, outside the flush, as on every other write.
+     */
+    public function testALeaseEraWriteThatBooksAnewStoresTheNewIdAtOnce(): void
+    {
+        $entry = $this->entry('ABC-1', 77)->setId(42);
+        $this->syncStateRepository->method('findOneBy')->willReturn(new WorklogSyncState()->setBaseUpdatedAt('U1'));
+        $this->api->method('getIssueWorklog')->willReturn($this->remote('U1'));
+        $this->api->method('updateEntryJiraWorkLog')->willReturnCallback(static function (Entry $written): void {
+            $written->setWorklogId(99);
+        });
+        $calls = [];
+        $this->recordStoredLinks($calls);
+
+        $this->service->push($this->api, $entry, $this->ticketSystem);
+
+        self::assertSame(['store id 99'], $calls);
+    }
+
     public function testRemoteMissingMarksOrphaned(): void
     {
         $entry = $this->entry('ABC-1', 77);
@@ -220,7 +259,7 @@ final class WorklogWriteServiceTest extends TestCase
     #[DataProvider('baseStates')]
     public function testAWorklogFoundOnAnotherIssueIsMovedToTheTicket(bool $withState): void
     {
-        $entry = $this->entry('ABC-1', 77);
+        $entry = $this->entry('ABC-1', 77)->setId(42);
         $state = $withState ? new WorklogSyncState()->setBaseUpdatedAt('U1') : null;
 
         $this->syncStateRepository->method('findOneBy')->willReturn($state);
@@ -234,7 +273,9 @@ final class WorklogWriteServiceTest extends TestCase
                 $calls[] = 'delete';
             });
         // The cleared id is stored before the new write: if that write fails, the next
-        // save or sync books the entry anew instead of parking the deleted id.
+        // save or sync books the entry anew instead of parking the deleted id. Each id is
+        // stored outside the flush too, so a flush refused for another entry keeps it.
+        $this->recordStoredLinks($calls);
         $this->entityManager->method('flush')->willReturnCallback(static function () use (&$calls, $entry): void {
             $calls[] = 'flush id ' . var_export($entry->getWorklogId(), true);
         });
@@ -252,7 +293,7 @@ final class WorklogWriteServiceTest extends TestCase
         self::assertSame(WriteOutcome::WRITTEN, $outcome);
         self::assertSame(88, $entry->getWorklogId());
         // Pending changes are stored before the delete, while the old id still holds.
-        self::assertSame(['flush id 77', 'delete', 'flush id NULL', 'write', 'flush id 88'], $calls);
+        self::assertSame(['flush id 77', 'delete', 'store id NULL', 'flush id NULL', 'write', 'store id 88', 'flush id 88'], $calls);
     }
 
     /**
@@ -406,6 +447,76 @@ final class WorklogWriteServiceTest extends TestCase
         $this->api->method('findEntryWorklog')->willThrowException(new JiraApiException('boom', 500));
 
         self::assertSame(WriteOutcome::REMOTE_MISSING, $service->push($this->api, $this->entry('ABC-1', 77), $this->ticketSystem));
+    }
+
+    /**
+     * The entry was linked elsewhere while this push booked worklog 9001, which is
+     * deleted again; that delete fails. The mock database answers the conditional
+     * link write with no row and the read-back with the other request's link.
+     */
+    private function pushBookingForAnEntryLinkedElsewhere(WorklogWriteService $service, JiraApiException $deleteFailure): JiraApiException
+    {
+        $connection = $this->createMock(Connection::class);
+        $connection->method('executeStatement')->willReturn(0);
+        $connection->method('fetchAssociative')->willReturn(['worklog_id' => 777, 'synced_to_ticketsystem' => 1]);
+        $this->entityManager->method('getConnection')->willReturn($connection);
+        $this->api->method('updateEntryJiraWorkLog')->willReturnCallback(static function (Entry $entry): void {
+            $entry->setWorklogId(9001);
+            $entry->setSyncedToTicketsystem(true);
+        });
+        $this->api->method('deleteIssueWorklog')->willThrowException($deleteFailure);
+
+        try {
+            $service->push($this->api, $this->entry('ABC-1', null)->setId(42), $this->ticketSystem);
+        } catch (JiraApiException $jiraApiException) {
+            return $jiraApiException;
+        }
+
+        self::fail('the failed delete is not reported');
+    }
+
+    /**
+     * A delete Jira refuses for this worklog stays an error of this entry (409); a
+     * failure that every further call would meet too (rate limiting, Jira failing,
+     * no answer at all) keeps its code, so the run stops on it as on any other write.
+     */
+    #[DataProvider('deleteFailureProvider')]
+    public function testAFailedDeleteOfAWorklogBookedForAnEntryLinkedElsewhereKeepsItsClass(int $code, int $reported): void
+    {
+        $refused = $this->pushBookingForAnEntryLinkedElsewhere($this->service, new JiraApiException('Jira said no', $code));
+
+        self::assertSame($reported, $refused->getCode());
+        self::assertStringContainsString('9001', $refused->getMessage());
+        self::assertStringContainsString('ABC-1', $refused->getMessage());
+    }
+
+    /**
+     * Jira refuses the token for the delete: the run stops for the reconnect, whose
+     * report holds no message (it may carry the authorize URL). The worklog left in
+     * Jira is logged at error level, which production keeps, with its issue and id.
+     */
+    public function testARefusedTokenForTheCleanupDeleteLogsTheWorklogLeftInJira(): void
+    {
+        $logger = $this->createMock(LoggerInterface::class);
+        $logger->expects(self::once())->method('error')->with(
+            self::stringContains('remove it in Jira'),
+            self::callback(static fn (array $context): bool => 9001 === ($context['worklog'] ?? null) && 'ABC-1' === ($context['issue'] ?? null) && 42 === ($context['entry'] ?? null)),
+        );
+        $service = new WorklogWriteService($this->entityManager, $this->syncStateRepository, new RemoteWorklogNormalizer(), new MockClock('2026-07-09 12:00:00'), $logger);
+
+        $refused = $this->pushBookingForAnEntryLinkedElsewhere($service, new JiraApiUnauthorizedException('401 - Unauthorized. Please authorize: https://jira.example/connect', 401));
+
+        self::assertInstanceOf(JiraApiUnauthorizedException::class, $refused);
+    }
+
+    /** @return iterable<string, array{int, int}> */
+    public static function deleteFailureProvider(): iterable
+    {
+        yield 'refused for this worklog' => [403, 409];
+        yield 'not found' => [404, 409];
+        yield 'rate limited' => [429, 429];
+        yield 'Jira failing' => [503, 503];
+        yield 'no answer' => [0, 0];
     }
 
     private function movedRemote(string $updated): JiraWorkLog

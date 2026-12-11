@@ -264,6 +264,7 @@ CREATE TABLE `entries` (
   `responsible_user_id` int(11) DEFAULT NULL,
   `touchpoints` JSON DEFAULT NULL,
   `paired_entry_id` int(11) DEFAULT NULL,
+  `version` int(10) unsigned NOT NULL DEFAULT 1,
   PRIMARY KEY (`id`),
   KEY `idx_entries_project` (`project_id`),
   KEY (`user_id`),
@@ -547,6 +548,7 @@ INSERT INTO `doctrine_migration_versions` (`version`, `executed_at`, `execution_
 ('DoctrineMigrations\\Version20261201_NullableTicketUrl',       '2026-12-01 00:00:00', 0),
 ('DoctrineMigrations\\Version20261203_AddWebauthnCredentialRpId', '2026-12-03 00:00:00', 0),
 ('DoctrineMigrations\\Version20261209_WidenSyncRunStatus',     '2026-12-09 00:00:00', 0),
+('DoctrineMigrations\\Version20261211_EntryVersion',             '2026-12-11 00:00:00', 0),
 ('DoctrineMigrations\\Version20261211_HolidaySurrogateKey',     '2026-12-11 00:00:00', 0);
 
 

@@ -17,6 +17,7 @@ use App\Model\Response;
 use App\Service\Integration\Jira\CloudOAuthStateCodec;
 use App\Service\Integration\Jira\JiraCloudApiService;
 use App\Service\Integration\Jira\JiraOAuthApiFactory;
+use App\Service\Sync\InternalTicketRemapper;
 use Exception;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\HttpFoundation\Exception\BadRequestException;
@@ -47,6 +48,8 @@ final class JiraOAuthCallbackAction extends BaseController
 
     private LoggerInterface $logger;
 
+    private InternalTicketRemapper $internalTicketRemapper;
+
     #[Required]
     public function setJiraApiFactory(JiraOAuthApiFactory $jiraOAuthApiFactory): void
     {
@@ -63,6 +66,12 @@ final class JiraOAuthCallbackAction extends BaseController
     public function setLogger(LoggerInterface $logger): void
     {
         $this->logger = $logger;
+    }
+
+    #[Required]
+    public function setInternalTicketRemapper(InternalTicketRemapper $internalTicketRemapper): void
+    {
+        $this->internalTicketRemapper = $internalTicketRemapper;
     }
 
     /**
@@ -123,6 +132,9 @@ final class JiraOAuthCallbackAction extends BaseController
 
             $jiraApi->exchangeAuthorizationCode($code);
             $jiraApi->updateEntriesJiraWorkLogsLimited(self::AUTHORIZATION_SYNC_CANDIDATES, 1);
+            // The push leaves out entries waiting for their internal ticket remap
+            // (#1118); they are remapped here instead.
+            $this->internalTicketRemapper->remapPendingOf($user, $ticketSystem, self::AUTHORIZATION_SYNC_CANDIDATES);
 
             return $this->redirectToRoute('_start');
         } catch (JiraApiException $jiraApiException) {
@@ -152,6 +164,9 @@ final class JiraOAuthCallbackAction extends BaseController
             $jiraOAuthApi = $this->jiraOAuthApiFactory->create($user, $ticketSystem);
             $jiraOAuthApi->fetchOAuthAccessToken($oauthToken, $oauthVerifier);
             $jiraOAuthApi->updateEntriesJiraWorkLogsLimited(self::AUTHORIZATION_SYNC_CANDIDATES, 1);
+            // The push leaves out entries waiting for their internal ticket remap
+            // (#1118); they are remapped here instead.
+            $this->internalTicketRemapper->remapPendingOf($user, $ticketSystem, self::AUTHORIZATION_SYNC_CANDIDATES);
 
             return $this->redirectToRoute('_start');
         } catch (JiraApiException $jiraApiException) {

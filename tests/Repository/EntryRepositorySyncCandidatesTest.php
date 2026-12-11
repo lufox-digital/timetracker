@@ -14,6 +14,7 @@ use App\Entity\Project;
 use App\Entity\TicketSystem;
 use App\Entity\User;
 use App\Enum\EntrySource;
+use App\Enum\TicketSystemType;
 use App\Repository\EntryRepository;
 use App\Service\ClockInterface;
 use DateTime;
@@ -22,6 +23,7 @@ use Doctrine\ORM\EntityManagerInterface;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\AbstractWebTestCase;
 
+use function array_keys;
 use function in_array;
 use function sprintf;
 
@@ -330,6 +332,126 @@ final class EntryRepositorySyncCandidatesTest extends AbstractWebTestCase
         yield 'internal system is the own system' => ['INT', 0, 'INT-11', null, true];
         yield 'no internal system' => ['INT', null, 'INT-11', null, true];
         yield 'mirrored entry' => ['INT', 1000, 'INT-11', 'EXT-1', false];
+    }
+
+    /**
+     * #1118: a project that mirrors into an internal Jira that books worklogs books
+     * every entry there after its remap. While the remap is pending (an external
+     * ticket without an original key), neither query of the project's own ticket
+     * system may return the entry, or the pending push and the sync book it on the
+     * own Jira. An entry that holds a worklog id stays a candidate of the sync run,
+     * which compares it on the own Jira (booked there while the internal Jira booked
+     * none) and parks it when that Jira does not hold it; the pending push, which
+     * posts a new worklog when it finds none, still skips it (#941).
+     */
+    #[DataProvider('pendingRemapProvider')]
+    public function testSyncQueriesSkipEntriesWaitingForTheirInternalRemap(bool $separateSystem, bool $internalBooks, string $ticket, ?int $worklogId, bool $expectedCandidate, bool $expectedToSync): void
+    {
+        $userId = $this->user->getId();
+        self::assertIsInt($userId);
+        $this->ticketSystem->setType(TicketSystemType::JIRA)->setBookTime(true);
+        $internal = $separateSystem ? $this->persistTicketSystem($internalBooks) : $this->ticketSystem;
+        $this->project->setInternalJiraProjectKey('INT')->setInternalJiraTicketSystem((string) $internal->getId());
+
+        $day = $this->daysAgo(1);
+        $entry = $this->persistEntry($ticket, $day, self::NINE, self::TEN)->setWorklogId($worklogId);
+        $this->entityManager->flush();
+
+        $candidates = self::idsOf($this->entryRepository->findJiraSyncCandidates($this->user, $this->ticketSystem, new DateTime($day), new DateTime($day)));
+        $toSync = self::idsOf($this->entryRepository->findByUserAndTicketSystemToSync($userId, $this->ticketSystemId(), 50));
+
+        self::assertSame($expectedCandidate, in_array($entry->getId(), $candidates, true), 'findJiraSyncCandidates');
+        self::assertSame($expectedToSync, in_array($entry->getId(), $toSync, true), 'findByUserAndTicketSystemToSync');
+    }
+
+    /**
+     * @return iterable<string, array{bool, bool, string, ?int, bool, bool}>
+     */
+    public static function pendingRemapProvider(): iterable
+    {
+        yield 'external ticket, separate internal system' => [true, true, 'EXT-1', null, false, false];
+        yield 'external ticket with a worklog id' => [true, true, 'EXT-1', 42, true, false];
+        yield 'external ticket, internal system books no worklogs' => [true, false, 'EXT-1', null, true, true];
+        yield 'external ticket, internal system is the own one' => [false, true, 'EXT-1', null, false, false];
+        yield 'external ticket with a worklog id, internal system is the own one' => [false, true, 'EXT-1', 42, true, false];
+        yield 'internal ticket, internal system is the own one' => [false, true, 'INT-11', null, true, true];
+    }
+
+    /**
+     * #1118: a mirrored entry whose worklog was never booked in the internal Jira (the
+     * booking after its remap failed) is a candidate of the internal ticket system's
+     * run, which books it then; the own system's run and a linked mirror stay as before.
+     */
+    #[DataProvider('unbookedMirrorProvider')]
+    public function testTheInternalSystemsRunTakesAMirroredEntryWithoutAWorklogId(bool $separateSystem, bool $internalBooks, ?int $worklogId, bool $onInternalRun, int $expectedCount): void
+    {
+        $this->ticketSystem->setType(TicketSystemType::JIRA)->setBookTime(true);
+        $internal = $separateSystem ? $this->persistTicketSystem($internalBooks) : $this->ticketSystem;
+        $this->project->setInternalJiraProjectKey('INT')->setInternalJiraTicketSystem((string) $internal->getId());
+
+        $day = $this->daysAgo(1);
+        $entry = $this->persistEntry('INT-5', $day, self::NINE, self::TEN)->setInternalJiraTicketOriginalKey('EXT-1')->setWorklogId($worklogId);
+        $this->entityManager->flush();
+
+        $candidates = self::idsOf($this->entryRepository->findJiraSyncCandidates($this->user, $onInternalRun ? $internal : $this->ticketSystem, new DateTime($day), new DateTime($day)));
+
+        self::assertCount($expectedCount, array_keys($candidates, $entry->getId(), true));
+    }
+
+    /**
+     * @return iterable<string, array{bool, bool, ?int, bool, int}>
+     */
+    public static function unbookedMirrorProvider(): iterable
+    {
+        yield 'separate internal system, its run' => [true, true, null, true, 1];
+        yield 'separate internal system, the own run' => [true, true, null, false, 0];
+        yield 'linked mirror' => [true, true, 42, true, 0];
+        yield 'internal system books no worklogs' => [true, false, null, true, 0];
+        yield 'internal system is the own one' => [false, true, null, true, 1];
+    }
+
+    /**
+     * #1118: the entries the sync run and the pending push remap instead of pushing:
+     * those waiting for their remap without a worklog id, found from the project's own
+     * ticket system and from the internal one it mirrors into.
+     */
+    public function testFindPendingInternalRemapsReturnsUnlinkedEntriesWaitingForTheirRemap(): void
+    {
+        $this->ticketSystem->setType(TicketSystemType::JIRA)->setBookTime(true);
+        $internal = $this->persistTicketSystem(true);
+        $this->project->setInternalJiraProjectKey('INT')->setInternalJiraTicketSystem((string) $internal->getId());
+        $day = $this->daysAgo(1);
+        $pending = $this->persistEntry('EXT-1', $day, self::NINE, self::TEN);
+        $linked = $this->persistEntry('EXT-2', $day, self::TEN, '11:00')->setWorklogId(42);
+        $mirrored = $this->persistEntry('INT-5', $day, '11:00', '12:00')->setInternalJiraTicketOriginalKey('EXT-3');
+        $internalTicket = $this->persistEntry('INT-6', $day, '12:00', '13:00');
+        $agent = $this->persistEntry('EXT-4', $day, '13:00', '14:00', EntrySource::AGENT);
+        $this->entityManager->flush();
+
+        $created = [$pending->getId(), $linked->getId(), $mirrored->getId(), $internalTicket->getId(), $agent->getId()];
+
+        // Fixture entries of the user on the project wait for their remap as well.
+        foreach ([$this->ticketSystem, $internal] as $ticketSystem) {
+            $inRange = $this->entryRepository->findPendingInternalRemaps($this->user, $ticketSystem, new DateTime($day), new DateTime($day));
+            $inWindow = $this->entryRepository->findPendingInternalRemapsToSync($this->user, $ticketSystem, 50);
+
+            self::assertSame([$pending->getId()], array_values(array_intersect(self::idsOf($inRange), $created)), $ticketSystem->getName());
+            self::assertSame([$pending->getId()], array_values(array_intersect(self::idsOf($inWindow), $created)), $ticketSystem->getName());
+        }
+    }
+
+    private function persistTicketSystem(bool $booksTime): TicketSystem
+    {
+        $ticketSystem = new TicketSystem()
+            ->setName('internal mirror')->setUrl('https://internal.example.com')
+            ->setType(TicketSystemType::JIRA)->setBookTime($booksTime);
+        $ticketSystem->setTicketUrl('https://internal.example.com/browse/{ticket}');
+        $ticketSystem->setLogin('internal');
+        $ticketSystem->setPassword('internal');
+        $this->entityManager->persist($ticketSystem);
+        $this->entityManager->flush();
+
+        return $ticketSystem;
     }
 
     /**

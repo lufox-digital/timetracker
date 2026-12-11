@@ -19,6 +19,7 @@ use App\Entity\User;
 use App\Enum\EntrySource;
 use App\Enum\Period;
 use App\Service\ClockInterface;
+use App\Service\Sync\InternalTicketRemapper;
 use App\Service\Util\TimeCalculationService;
 use DateInterval;
 use DateTime;
@@ -58,6 +59,8 @@ class EntryRepository extends ServiceEntityRepository
     private const string WHERE_CUSTOMER = 'e.customer = :customer';
 
     private const string WHERE_SOURCE = 'e.source = :source';
+
+    private const string WHERE_HUMAN_SOURCE = 'e.source = :humanSource';
 
     private const string WHERE_DAY_UNTIL_END_OF_MONTH = 'e.day <= :endOfMonth';
 
@@ -1286,7 +1289,7 @@ class EntryRepository extends ServiceEntityRepository
             ->andWhere('p.ticketSystem = :ticketSystemId')
             ->andWhere('e.internalJiraTicketOriginalKey IS NULL OR e.internalJiraTicketOriginalKey = :emptyString')
             // ADR-025 §7: agent walltime is never booked as a worklog.
-            ->andWhere('e.source = :humanSource')
+            ->andWhere(self::WHERE_HUMAN_SOURCE)
             ->andWhere('e.syncedToTicketsystem = false OR e.syncedToTicketsystem IS NULL')
             ->andWhere('e.duration > 0')
             ->andWhere('e.day >= :syncFromDay')
@@ -1303,6 +1306,7 @@ class EntryRepository extends ServiceEntityRepository
             ->setMaxResults($limit);
         $this->excludeEntriesWithoutTicket($queryBuilder);
         $this->excludeSeparateInternalJiraTickets($queryBuilder, $ticketSystemId);
+        $this->excludePendingInternalRemaps($queryBuilder, $ticketSystemId);
         $result = $queryBuilder->getQuery()->getResult();
 
         assert(is_array($result) && array_is_list($result));
@@ -1316,7 +1320,9 @@ class EntryRepository extends ServiceEntityRepository
      * day range whose project books on the given ticket system, with a ticket set
      * (neither empty nor "0").
      * Entries booked on a separate internal Jira are excluded: internal-mirror
-     * remaps and tickets of the internal project (ADR-023 §7, #937).
+     * remaps and tickets of the internal project (ADR-023 §7, #937). The run of an
+     * internal ticket system takes the mirrored entries whose worklog was never booked
+     * there (#1118).
      *
      * @return list<Entry>
      */
@@ -1325,12 +1331,10 @@ class EntryRepository extends ServiceEntityRepository
         $queryBuilder = $this->createQueryBuilder('e')
             ->join('e.project', 'p')
             ->where(self::WHERE_USER)
-            ->andWhere(self::WHERE_TICKET_SYSTEM)
             ->andWhere('e.day >= :fromDay')
             ->andWhere('e.day <= :toDay')
-            ->andWhere('e.internalJiraTicketOriginalKey IS NULL OR e.internalJiraTicketOriginalKey = :emptyString')
             // ADR-025 §7: agent walltime is never pushed or reconciled as a worklog.
-            ->andWhere('e.source = :humanSource')
+            ->andWhere(self::WHERE_HUMAN_SOURCE)
             ->setParameter('user', $user)
             ->setParameter('ticketSystem', $ticketSystem)
             ->setParameter('emptyString', '')
@@ -1339,14 +1343,40 @@ class EntryRepository extends ServiceEntityRepository
             ->setParameter('toDay', $to->format('Y-m-d'))
             ->orderBy('e.day', 'ASC')
             ->addOrderBy('e.start', 'ASC');
+        $this->ownEntriesOrUnbookedMirrors($queryBuilder, (int) $ticketSystem->getId());
         $this->excludeEntriesWithoutTicket($queryBuilder);
         $this->excludeSeparateInternalJiraTickets($queryBuilder, (int) $ticketSystem->getId());
+        $this->excludePendingInternalRemaps($queryBuilder, (int) $ticketSystem->getId(), keepLinked: true);
         $result = $queryBuilder->getQuery()->getResult();
 
         assert(is_array($result) && array_is_list($result));
         /** @var list<Entry> $result */
 
         return $result;
+    }
+
+    /**
+     * The entries of the projects that book on the ticket system, without the mirrored
+     * ones (ADR-023 §7), and the mirrored entries of the projects that mirror into it
+     * whose worklog was never booked there (#1118): their remap is stored before their
+     * booking, so a booking that failed leaves them without a worklog id, and this run
+     * books them. A mirrored entry with a worklog id is not compared with Jira.
+     */
+    private function ownEntriesOrUnbookedMirrors(QueryBuilder $queryBuilder, int $ticketSystemId): void
+    {
+        $own = '(' . self::WHERE_TICKET_SYSTEM . ' AND (e.internalJiraTicketOriginalKey IS NULL OR e.internalJiraTicketOriginalKey = :emptyString))';
+        // Of the projects that book on this ticket system and mirror into another one,
+        // the mirrored entries are left out by excludeSeparateInternalJiraTickets().
+        $mirroringInto = $this->mirroringProjects($ticketSystemId, true);
+        if ([] === $mirroringInto) {
+            $queryBuilder->andWhere($own);
+
+            return;
+        }
+
+        $queryBuilder
+            ->andWhere($own . ' OR (e.project IN (:unbookedMirrorProjects) AND e.internalJiraTicketOriginalKey IS NOT NULL AND e.internalJiraTicketOriginalKey != :emptyString AND e.worklogId IS NULL)')
+            ->setParameter('unbookedMirrorProjects', $mirroringInto);
     }
 
     /**
@@ -1391,6 +1421,123 @@ class EntryRepository extends ServiceEntityRepository
                 ->setParameter('internalProject' . $index, $project->getId())
                 ->setParameter('internalKeys' . $index, $project->getInternalJiraProjectKeys());
         }
+    }
+
+    /**
+     * Excludes the entries that wait for their internal ticket remap (#1118). A project
+     * of this ticket system that mirrors into an internal ticket system booking worklogs
+     * books every ticket outside its internal project there, after the remap, and never
+     * on this system (InternalTicketRemapper::isPending()). A mirrored entry (original
+     * key set) is excluded by the queries already.
+     *
+     * With $keepLinked, a waiting entry that holds a worklog id stays: the sync run
+     * compares it on this system, which holds its worklog when it was booked here while
+     * the internal ticket system booked none, and parks it without a write when this
+     * system does not (the id may name an internal worklog, #941). The pending push
+     * leaves it out, as it posts a new worklog when it finds none.
+     */
+    private function excludePendingInternalRemaps(QueryBuilder $queryBuilder, int $ticketSystemId, bool $keepLinked = false): void
+    {
+        $linked = $keepLinked ? ' OR e.worklogId IS NOT NULL' : '';
+        foreach ($this->mirroringProjects($ticketSystemId, false) as $index => $project) {
+            $queryBuilder
+                ->andWhere(sprintf("e.project != :remapProject%1\$d%2\$s OR UPPER(SUBSTRING(e.ticket, 1, LOCATE('-', e.ticket) - 1)) IN (:remapKeys%1\$d)", $index, $linked))
+                ->setParameter('remapProject' . $index, $project->getId())
+                ->setParameter('remapKeys' . $index, $project->getInternalJiraProjectKeys());
+        }
+    }
+
+    /**
+     * The user's entries in the day range that wait for their internal ticket remap
+     * (#1118) and hold no worklog id, oldest first, on the projects that book on the
+     * ticket system or mirror into it: the sync run and the pending push remap them
+     * (InternalTicketRemapper::remapPending()) instead of pushing them.
+     *
+     * @return list<Entry>
+     */
+    public function findPendingInternalRemaps(User $user, TicketSystem $ticketSystem, DateTimeInterface $from, DateTimeInterface $to, ?int $limit = null): array
+    {
+        $projects = $this->mirroringProjects((int) $ticketSystem->getId(), true);
+        if ([] === $projects) {
+            return [];
+        }
+
+        $queryBuilder = $this->createQueryBuilder('e')
+            ->where(self::WHERE_USER)
+            ->andWhere('e.day >= :fromDay')
+            ->andWhere('e.day <= :toDay')
+            ->andWhere('e.internalJiraTicketOriginalKey IS NULL OR e.internalJiraTicketOriginalKey = :emptyString')
+            ->andWhere(self::WHERE_HUMAN_SOURCE)
+            ->andWhere('e.worklogId IS NULL')
+            ->setParameter('user', $user)
+            ->setParameter('fromDay', $from->format('Y-m-d'))
+            ->setParameter('toDay', $to->format('Y-m-d'))
+            ->setParameter('emptyString', '')
+            ->setParameter('humanSource', EntrySource::HUMAN->value)
+            ->orderBy('e.day', 'ASC')
+            ->addOrderBy('e.start', 'ASC')
+            ->addOrderBy('e.id', 'ASC')
+            ->setMaxResults($limit);
+        $pending = $queryBuilder->expr()->orX();
+        foreach ($projects as $index => $project) {
+            $pending->add(sprintf("e.project = :pendingProject%1\$d AND UPPER(SUBSTRING(e.ticket, 1, LOCATE('-', e.ticket) - 1)) NOT IN (:pendingKeys%1\$d)", $index));
+            $queryBuilder
+                ->setParameter('pendingProject' . $index, $project->getId())
+                ->setParameter('pendingKeys' . $index, $project->getInternalJiraProjectKeys());
+        }
+
+        $queryBuilder->andWhere($pending);
+        $this->excludeEntriesWithoutTicket($queryBuilder);
+        $result = $queryBuilder->getQuery()->getResult();
+
+        assert(is_array($result) && array_is_list($result));
+        /** @var list<Entry> $result */
+
+        return $result;
+    }
+
+    /**
+     * findPendingInternalRemaps() over the days the pending push covers (#1097).
+     *
+     * @return list<Entry>
+     */
+    public function findPendingInternalRemapsToSync(User $user, TicketSystem $ticketSystem, int $limit): array
+    {
+        $today = $this->clock->today();
+
+        return $this->findPendingInternalRemaps($user, $ticketSystem, $today->modify(sprintf('-%d days', self::SYNC_WINDOW_DAYS)), $today, $limit);
+    }
+
+    /**
+     * The projects with an internal Jira project key whose internal ticket system books
+     * worklogs and that book on the given ticket system (or, with $orMirroringInto, mirror
+     * into it).
+     *
+     * @return list<Project>
+     */
+    private function mirroringProjects(int $ticketSystemId, bool $orMirroringInto): array
+    {
+        $projects = $this->getEntityManager()->getRepository(Project::class)->createQueryBuilder('mp')
+            ->where($orMirroringInto ? 'mp.ticketSystem = :mirrorTicketSystem OR mp.internalJiraTicketSystem = :mirrorTicketSystem' : 'mp.ticketSystem = :mirrorTicketSystem')
+            ->andWhere('mp.internalJiraProjectKey IS NOT NULL')
+            ->setParameter('mirrorTicketSystem', $ticketSystemId)
+            ->getQuery()
+            ->getResult();
+        assert(is_array($projects));
+
+        $mirroring = [];
+        foreach ($projects as $project) {
+            if (!$project instanceof Project || !$project->hasInternalJiraProjectKey()) {
+                continue;
+            }
+
+            $internal = $this->getEntityManager()->find(TicketSystem::class, (int) $project->getInternalJiraTicketSystem());
+            if ($internal instanceof TicketSystem && InternalTicketRemapper::booksWorklogs($internal)) {
+                $mirroring[] = $project;
+            }
+        }
+
+        return $mirroring;
     }
 
     /**

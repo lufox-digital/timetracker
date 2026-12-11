@@ -120,6 +120,29 @@ export async function getJson<T>(
 }
 
 /**
+ * GETs a file the server sends as an attachment (the worklog's CSV export).
+ * Fetched rather than navigated to, so an expired session raises the in-place
+ * re-login like any data call, instead of the browser saving the login page
+ * under the file's name. Returns the body and the server's file name.
+ */
+export async function getFile(path: string): Promise<{ blob: Blob; filename: string }> {
+  const response = await fetch(new URL(path, window.location.origin), { credentials: 'same-origin' })
+  // A page where a file is expected is where the firewall sent the request: the
+  // login form, or the 2FA challenge of a session waiting for its second factor
+  // (getJson's rule for an answer that is not JSON).
+  if (sessionLost(response) || (response.ok && (response.headers.get('content-type') ?? '').includes('text/html'))) {
+    raiseSessionExpired()
+  }
+  if (!response.ok) {
+    throw new ApiError(response.status, `${path}: HTTP ${response.status}`)
+  }
+  const disposition = response.headers.get('content-disposition') ?? ''
+  const filename = /filename="?([^";]+)"?/i.exec(disposition)?.[1] ?? 'export.csv'
+
+  return { blob: await response.blob(), filename }
+}
+
+/**
  * POSTs application/x-www-form-urlencoded — the shape every legacy data
  * endpoint reads ($request->request, no #[MapRequestPayload]). Returns the raw
  * text body so callers can handle both JSON ({success,...}) and plain-text

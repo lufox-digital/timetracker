@@ -284,6 +284,32 @@ describe('SyncRunSummary', () => {
     unmount()
   })
 
+  it('names the remap of entries waiting for the internal Jira and why one failed (#1118)', () => {
+    const run = makeRun({
+      status: 'completed_with_errors',
+      counters: { remapped: 2, would_remap: 3, errors: 1 },
+      items: [
+        {
+          kind: 'error',
+          issue_key: 'EXT-1',
+          remote_worklog_id: null,
+          entry_id: 7,
+          day: null,
+          author: null,
+          reason: 'internal ticket remap failed: Jira: You do not have permission',
+          payload: null,
+          created_at: '2026-07-10T08:00:30+00:00',
+        },
+      ],
+    })
+    const { getByText, unmount } = render(() => <SyncRunSummary run={run} />)
+
+    expect(getByText('Remapped to the internal Jira')).toBeTruthy()
+    expect(getByText('Would remap to the internal Jira')).toBeTruthy()
+    expect(getByText('Could not book the entry in the internal Jira: Jira: You do not have permission')).toBeTruthy()
+    unmount()
+  })
+
   it('shows the app\u2019s own reasons translated and keeps the remote text (#1095)', () => {
     const item = (reason: string) => ({
       kind: 'error',
@@ -339,6 +365,26 @@ describe('SyncRunSummary', () => {
     ['both sides changed the same field(s)', 'Changed here and in Jira since the last sync, in the same field.'],
     ['differs but no base to attribute the change', 'Differs from Jira, and no earlier sync shows which side changed.'],
     ['linked remote worklog not found', 'The linked Jira worklog was not found.'],
+    [
+      'entry linked to another worklog during the push; compared again on the next run',
+      'The entry was linked to another worklog during the transfer; the next sync compares it with Jira again.',
+    ],
+    [
+      'pull failed: the entry was changed or held by another write in TimeTracker since it was read; it keeps its stored state, and the next run compares it with Jira again',
+      'Could not take over the change from Jira: The entry was changed or held by another write in TimeTracker since it was read; it keeps its saved state, and the next sync compares it with Jira again.',
+    ],
+    [
+      'internal ticket remap failed: the entry was changed or held by another write in TimeTracker since it was read; it keeps its stored state, and the next run compares it with Jira again',
+      'Could not book the entry in the internal Jira: The entry was changed or held by another write in TimeTracker since it was read; it keeps its saved state, and the next sync compares it with Jira again.',
+    ],
+    [
+      'worklog left in Jira, remove it there: TIM-1, worklog 9001',
+      'A worklog booked for an entry linked to another worklog meanwhile was left in Jira; remove it there: TIM-1, worklog 9001',
+    ],
+    [
+      'relink failed: the entry was changed or held by another write in TimeTracker since it was read; it keeps its stored state, and the next run compares it with Jira again',
+      'Could not link the entry to its new worklog in Jira: The entry was changed or held by another write in TimeTracker since it was read; it keeps its saved state, and the next sync compares it with Jira again.',
+    ],
   ])('translates the stored reason %j', (stored, shown) => {
     expect(reasonText(stored)).toBe(shown)
   })

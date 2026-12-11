@@ -150,7 +150,7 @@ class ImportWorklogsService extends AbstractSyncRunService
                 $issueWorklogs = $api->getIssueWorklogs($issueKey);
             } catch (Throwable $throwable) {
                 $syncRun->incrementCounter('errors');
-                $this->addItem($syncRun, SyncItemKind::ERROR, issueKey: $issueKey, reason: substr('worklog fetch failed: ' . $throwable->getMessage(), 0, 255));
+                $this->addItem($syncRun, SyncItemKind::ERROR, issueKey: $issueKey, reason: substr('worklog fetch failed: ' . $this->itemReason($throwable), 0, 255));
                 continue;
             }
 
@@ -457,7 +457,7 @@ class ImportWorklogsService extends AbstractSyncRunService
                 $importRunContext->syncRun,
                 SyncItemKind::ERROR,
                 issueKey: $prefix,
-                reason: substr('auto-import proposal derivation failed: ' . $throwable->getMessage(), 0, 255),
+                reason: substr('auto-import proposal derivation failed: ' . $this->itemReason($throwable), 0, 255),
             );
 
             return null;

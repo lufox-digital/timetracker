@@ -27,12 +27,14 @@ use App\Enum\WorklogSyncStatus;
 use App\Enum\WriteOutcome;
 use App\Exception\Integration\Jira\JiraApiException;
 use App\Exception\Integration\Jira\JiraApiUnauthorizedException;
+use App\Exception\Integration\Jira\JiraWorklogLeftUnauthorizedException;
 use App\Repository\EntryRepository;
 use App\Repository\UserTicketsystemRepository;
 use App\Repository\WorklogSyncStateRepository;
 use App\Service\Integration\Jira\JiraOAuthApiFactory;
 use App\Service\Integration\Jira\JiraOAuthApiService;
 use App\Service\Tracking\DayClassService;
+use App\ValueObject\Sync\PullResult;
 use App\ValueObject\Sync\WorklogSnapshot;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -80,6 +82,7 @@ class SyncWorklogsService extends AbstractSyncRunService
         private readonly RemoteReadGapClaimer $remoteReadGapClaimer,
         private readonly ReconciliationService $reconciliationService,
         private readonly WorklogWriteService $worklogWriteService,
+        private readonly InternalTicketRemapper $internalTicketRemapper,
         private readonly EntryPullApplier $entryPullApplier,
         private readonly ImportWorklogsService $importWorklogsService,
         private readonly JiraAuthorMapper $jiraAuthorMapper,
@@ -342,6 +345,7 @@ class SyncWorklogsService extends AbstractSyncRunService
         $this->reportHeldLookalikes($context, $heldLookalikes);
 
         $this->handleUnmatched($context, $targetUser);
+        $this->remapPendingEntries($context, $targetUser, $from, $to);
 
         $this->entityManager->flush();
 
@@ -349,6 +353,80 @@ class SyncWorklogsService extends AbstractSyncRunService
         foreach ($context->affectedDays as $affected) {
             $this->dayClassService->recalculate((int) $affected['user']->getId(), $affected['day']);
         }
+    }
+
+    /**
+     * Entries of a project that mirrors into an internal Jira and still wait for their
+     * remap are no candidates: their worklog belongs to the internal Jira (#1118). The
+     * run remaps them instead, as their save would have, and books the worklog there
+     * under the entry user's token. The internal Jira failing that, its refusal of the
+     * token included, concerns that entry only: it is an error item and the run goes on.
+     */
+    private function remapPendingEntries(SyncRunContext $context, User $targetUser, DateTimeImmutable $from, DateTimeImmutable $to): void
+    {
+        foreach ($this->entryRepository->findPendingInternalRemaps($targetUser, $context->ticketSystem, $from, $to) as $entry) {
+            if ($context->dryRun) {
+                $context->syncRun->incrementCounter('would_remap');
+
+                continue;
+            }
+
+            $internalTicketSystem = $this->remapPendingEntry($context, $entry);
+            if ($internalTicketSystem instanceof TicketSystem) {
+                $this->bookRemappedEntry($context, $entry, $internalTicketSystem);
+            }
+        }
+    }
+
+    /**
+     * @return TicketSystem|null the internal ticket system to book the remapped entry on
+     */
+    private function remapPendingEntry(SyncRunContext $context, Entry $entry): ?TicketSystem
+    {
+        try {
+            $internalTicketSystem = $this->internalTicketRemapper->remapPending($entry);
+        } catch (JiraApiException|JsonException $exception) {
+            $context->syncRun->incrementCounter('errors');
+            $this->addItem($context->syncRun, SyncItemKind::ERROR, issueKey: $entry->getTicket(), entry: $entry, reason: mb_substr('internal ticket remap failed: ' . $this->exceptionReason($exception), 0, 255));
+
+            return null;
+        }
+
+        // The version check left the remap: the entry stays pending, and the next
+        // run tries again. Reported, so the run does not look complete.
+        if (false === $internalTicketSystem) {
+            $context->syncRun->incrementCounter('errors');
+            $this->addItem($context->syncRun, SyncItemKind::ERROR, issueKey: $entry->getTicket(), entry: $entry, reason: 'internal ticket remap failed: ' . EntryPullApplier::CHANGED_MEANWHILE);
+
+            return null;
+        }
+
+        return $internalTicketSystem;
+    }
+
+    /**
+     * Books a remapped entry in the internal Jira. The remap is stored by then: a
+     * booking that fails is a push error item, and the run of the internal ticket
+     * system books the mirrored entry. Unlike pushOne(), no answer of the internal
+     * Jira ends this run of another ticket system.
+     */
+    private function bookRemappedEntry(SyncRunContext $context, Entry $entry, TicketSystem $internalTicketSystem): void
+    {
+        try {
+            $outcome = $this->internalTicketRemapper->bookRemapped($entry, $internalTicketSystem);
+        } catch (JiraApiException|JsonException $exception) {
+            $context->syncRun->incrementCounter('errors');
+            $this->addItem($context->syncRun, SyncItemKind::ERROR, issueKey: $entry->getTicket(), entry: $entry, reason: $this->exceptionReason($exception));
+
+            return;
+        }
+
+        $this->handleWriteOutcome($context, $entry, $entry->getTicket(), $outcome, 'remapped');
+    }
+
+    private function exceptionReason(JiraApiException|JsonException $exception): string
+    {
+        return $exception instanceof JiraApiException ? $this->refusalReason($exception) : mb_substr($this->itemReason($exception), 0, 255);
     }
 
     /**
@@ -489,6 +567,12 @@ class SyncWorklogsService extends AbstractSyncRunService
      */
     private function refusalReason(JiraApiException $jiraApiException): string
     {
+        // A refused authorization, also one wrapped by another exception, carries the
+        // authorize URL in its message.
+        if ($this->isJiraUnauthorized($jiraApiException)) {
+            return self::UNAUTHORIZED_REASON;
+        }
+
         $previous = $jiraApiException->getPrevious();
         $messages = $previous instanceof ResponseException
             ? $this->jiraErrorMessages((string) $previous->getResponse()->getBody())
@@ -543,7 +627,7 @@ class SyncWorklogsService extends AbstractSyncRunService
         }
 
         $syncRun->incrementCounter('errors');
-        $this->addItem($syncRun, SyncItemKind::ERROR, issueKey: $issueKey, remoteWorklogId: $worklogId, reason: substr($throwable?->getMessage() ?? '', 0, 255));
+        $this->addItem($syncRun, SyncItemKind::ERROR, issueKey: $issueKey, remoteWorklogId: $worklogId, reason: substr($throwable instanceof Throwable ? $this->itemReason($throwable) : '', 0, 255));
     }
 
     /**
@@ -619,6 +703,13 @@ class SyncWorklogsService extends AbstractSyncRunService
         try {
             $outcome = $this->worklogWriteService->push($context->api, $entry, $context->ticketSystem);
         } catch (JiraApiUnauthorizedException $jiraApiUnauthorizedException) {
+            // The run stops for the reconnect; a worklog the push left in Jira is named
+            // in the report, which the user reads (the log is for operators).
+            if ($jiraApiUnauthorizedException instanceof JiraWorklogLeftUnauthorizedException) {
+                $context->syncRun->incrementCounter('errors');
+                $this->addItem($context->syncRun, SyncItemKind::ERROR, issueKey: $jiraApiUnauthorizedException->issueKey, remoteWorklogId: $jiraApiUnauthorizedException->worklogId, entry: $entry, reason: 'worklog left in Jira, remove it there: ' . $jiraApiUnauthorizedException->issueKey . ', worklog ' . $jiraApiUnauthorizedException->worklogId);
+            }
+
             throw $jiraApiUnauthorizedException;
         } catch (JiraApiException $jiraApiException) {
             $code = $jiraApiException->getCode();
@@ -696,6 +787,7 @@ class SyncWorklogsService extends AbstractSyncRunService
             WriteOutcome::LEASE_LOST => $this->parkWriteOutcome($syncRun, 'conflicts', SyncItemKind::CONFLICT, $issueKey, $entry, $entry->getWorklogId(), 'push lease lost: remote changed since base; parked as conflict'),
             WriteOutcome::REMOTE_MISSING => $this->parkWriteOutcome($syncRun, 'orphaned', SyncItemKind::LOCAL_ONLY, $issueKey, $entry, $entry->getWorklogId(), 'remote worklog missing during push; parked as orphaned'),
             WriteOutcome::SKIPPED => $this->parkWriteOutcome($syncRun, 'errors', SyncItemKind::ERROR, $issueKey, $entry, null, 'push skipped: entry has no pushable ticket or is agent walltime'),
+            WriteOutcome::LINKED_ELSEWHERE => $this->parkWriteOutcome($syncRun, 'errors', SyncItemKind::ERROR, $issueKey, $entry, $entry->getWorklogId(), 'entry linked to another worklog during the push; compared again on the next run'),
         };
     }
 
@@ -837,16 +929,21 @@ class SyncWorklogsService extends AbstractSyncRunService
             return;
         }
 
-        $entry->setWorklogId($candidateWorklogId);
+        // The link is written under the version guard, with the move when the worklog
+        // moved to another issue: a pull of another run that read the entry before
+        // compares the link, and a relink refused because the entry changed meanwhile
+        // leaves the entry with its old link and its base.
+        $sameIssue = $entry->getTicket() === $candidate['snapshot']->issueKey;
+        $pullResult = $this->applyRelink($context, $entry, $candidateWorklogId, $candidate, $sameIssue);
+        if (!$pullResult->applied) {
+            $context->syncRun->incrementCounter('errors');
+            $this->addItem($context->syncRun, SyncItemKind::ERROR, issueKey: $candidate['issueKey'], remoteWorklogId: $candidateWorklogId, entry: $entry, reason: ($sameIssue ? 'relink failed: ' : 'relink issue move failed: ') . $pullResult->reason);
 
-        if ($entry->getTicket() !== $candidate['snapshot']->issueKey) {
-            $pullResult = $this->entryPullApplier->apply($entry, $candidate['snapshot'], [WorklogField::ISSUE_KEY], $context->ticketSystem);
-            if ($pullResult->applied) {
-                $this->queueAffectedDays($context, $entry, $pullResult->affectedDays);
-            } else {
-                $context->syncRun->incrementCounter('errors');
-                $this->addItem($context->syncRun, SyncItemKind::ERROR, issueKey: $candidate['issueKey'], remoteWorklogId: $candidateWorklogId, entry: $entry, reason: 'relink issue move failed: ' . $pullResult->reason);
-            }
+            return;
+        }
+
+        if (!$sameIssue) {
+            $this->queueAffectedDays($context, $entry, $pullResult->affectedDays);
         }
 
         $state = $this->worklogSyncStateRepository->findOneBy(['entry' => $entry]);
@@ -857,6 +954,29 @@ class SyncWorklogsService extends AbstractSyncRunService
         }
 
         $context->syncRun->incrementCounter('relinked');
+    }
+
+    /**
+     * A worklog moved to an issue of no project cannot take the entry along, and the id of
+     * the deleted worklog names nothing a later run reads: the entry is linked to the moved
+     * worklog on its own ticket, under the same version check, and the move is reported.
+     *
+     * @param array{worklog: JiraWorkLog, snapshot: WorklogSnapshot, issueKey: string} $candidate
+     */
+    private function applyRelink(SyncRunContext $context, Entry $entry, int $candidateWorklogId, array $candidate, bool $sameIssue): PullResult
+    {
+        $pullResult = $this->entryPullApplier->apply($entry, $candidate['snapshot'], $sameIssue ? [] : [WorklogField::ISSUE_KEY], $context->ticketSystem, $candidateWorklogId);
+        if ($sameIssue || !$pullResult->projectUnresolved) {
+            return $pullResult;
+        }
+
+        $linked = $this->entryPullApplier->apply($entry, $candidate['snapshot'], [], $context->ticketSystem, $candidateWorklogId);
+        if ($linked->applied) {
+            $context->syncRun->incrementCounter('errors');
+            $this->addItem($context->syncRun, SyncItemKind::ERROR, issueKey: $candidate['issueKey'], remoteWorklogId: $candidateWorklogId, entry: $entry, reason: 'relink issue move failed: ' . $pullResult->reason);
+        }
+
+        return $linked;
     }
 
     /**

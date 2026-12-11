@@ -125,6 +125,14 @@ class Entry extends Base
     #[ORM\Column(name: 'touchpoints', type: 'json', nullable: true)]
     protected ?array $touchpoints = null;
 
+    /**
+     * Counts the edits of the entry's content (#1118): a save names the version
+     * it was edited from and is refused once the entry changed since. Bumped by
+     * EntryVersionListener; day classes and sync bookkeeping do not count.
+     */
+    #[ORM\Column(name: 'version', type: 'integer', options: ['unsigned' => true, 'default' => 1])]
+    protected int $version = 1;
+
     /** ADR-025: the other half of an agent/human pair written by one dual-write. */
     #[ORM\OneToOne(targetEntity: self::class)]
     #[ORM\JoinColumn(name: 'paired_entry_id', referencedColumnName: 'id', nullable: true, onDelete: 'SET NULL')]
@@ -226,6 +234,16 @@ class Entry extends Base
     public function getId(): ?int
     {
         return $this->id;
+    }
+
+    public function getVersion(): int
+    {
+        return $this->version;
+    }
+
+    public function bumpVersion(): void
+    {
+        ++$this->version;
     }
 
     public function getUserId(): ?int
@@ -459,7 +477,7 @@ class Entry extends Base
      *
      * @return (bool|int|string|null)[]
      *
-     * @psalm-return array{id: int|null, date: null|string, start: null|string, end: null|string, user: int|null, customer: int|null, project: int|null, activity: int|null, description: string, ticket: string, duration: string, durationMinutes: int, class: int, worklog: int|null, extTicket: string|null, source: string, estimated: bool, pairedEntry: int|null}
+     * @psalm-return array{id: int|null, date: null|string, start: null|string, end: null|string, user: int|null, customer: int|null, project: int|null, activity: int|null, description: string, ticket: string, duration: string, durationMinutes: int, class: int, worklog: int|null, extTicket: string|null, source: string, estimated: bool, pairedEntry: int|null, version: int}
      */
     #[Override]
     public function toArray(): array
@@ -497,6 +515,7 @@ class Entry extends Base
             'source' => $this->source->value,
             'estimated' => $this->estimated,
             'pairedEntry' => $this->getPairedEntryId(),
+            'version' => $this->version,
         ];
     }
 

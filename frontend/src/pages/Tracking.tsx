@@ -7,12 +7,13 @@ import { useQuery, useQueryClient } from '@tanstack/solid-query'
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, type JSX } from 'solid-js'
 import { Portal } from 'solid-js/web'
 
-import { apiErrorMessage, getJson, postForm, postJson, ValidationError } from '../api/client'
+import { ApiError, apiErrorMessage, getFile, getJson, postForm, postJson, SessionExpiredError, ValidationError } from '../api/client'
 import { activitiesQuery, ENTRIES_KEY, trackingCustomersQuery, trackingEntriesQuery, trackingProjectsQuery, trackingTicketSystemsQuery, upsertSavedEntry, type EntrySummaryResponse, type NamedOption, type JiraAuthorizationNotice as JiraNotice, type SavedEntryResult, type SummaryScope, type TrackingEntry } from '../api/queries'
 import { appConfig, canBulkEnter, hasRole } from '../config'
 import type { FieldDef, OptionLookup, OptionSource } from '../admin/types'
 import { num, str } from '../lib/coerce'
 import { dateFormat, formatUserDate } from '../lib/dateFormat'
+import { downloadBlob } from '../lib/downloadBlob'
 import { formatMinutes, isoDate } from '../lib/format'
 import { gridNav, type GridMoveHandle } from '../lib/gridNavigation'
 import { chipValues, createInlineGridEdit, fieldSelectOptions, InlineEditor, INLINE_OVERLAY_TYPES, INLINE_TYPES } from '../lib/inlineGridEdit'
@@ -32,6 +33,7 @@ import { PageDialog } from '../components/PageDialog'
 import { sessionExpired } from '../lib/session'
 import { updateWorktime } from '../header'
 import { dmyToIso, parseTime, toIsoDate } from '../lib/timeParse'
+import { holdsContent, noteStoredRow, queueEntryWrite, rebaseContent, storedSince, type EntryContent } from '../lib/entryWrites'
 import { m } from '../paraglide/messages.js'
 
 const DAYS_OPTIONS = [1, 3, 7, 35] as const
@@ -125,6 +127,7 @@ function savePayload(fields: {
   project: unknown
   activity: unknown
   extTicket: unknown
+  version?: number
 }): Record<string, unknown> {
   const payload: Record<string, unknown> = {
     date: fields.date,
@@ -141,6 +144,11 @@ function savePayload(fields: {
   }
   if (fields.id > 0) {
     payload.id = fields.id
+    // The version the edit started from (#1118): the server refuses the save
+    // once the entry changed since, instead of overwriting the newer state.
+    if (fields.version !== undefined) {
+      payload.version = fields.version
+    }
   }
 
   return payload
@@ -617,6 +625,11 @@ export default function Tracking() {
     ])
   }
 
+  // The server refuses a save whose entry changed elsewhere since the edit
+  // started (409, #1118). The list is fetched again then, so a reset of the row
+  // shows what the server holds now.
+  const isSaveConflict = (caught: unknown): boolean => caught instanceof ApiError && caught.status === 409
+
   // Polite live region: a screen reader gets no other confirmation that a row
   // saved, deleted, or its end time changed (the row just mutates or vanishes).
   const [notice, setNotice] = createSignal('')
@@ -1070,8 +1083,7 @@ export default function Tracking() {
         throw new ValidationError(m.tracking_time_order())
       }
       const isNew = num(entry.id) <= 0
-      const saved = await postJson<SavedEntryResult>('/tracking/save', savePayload({
-        id: num(entry.id),
+      const content: EntryContent = {
         date: str(draft.date),
         start,
         end,
@@ -1081,7 +1093,18 @@ export default function Tracking() {
         project: draft.project,
         activity: draft.activity,
         extTicket: extTicketFor(draft.ticket, entry),
-      }))
+      }
+      let saved: SavedEntryResult
+      try {
+        saved = isNew
+          ? await postJson<SavedEntryResult>('/tracking/save', savePayload({ id: num(entry.id), ...content }))
+          : await queueEntryWrite(queryClient, num(entry.id), () => saveEntryContent(num(entry.id), entry, content))
+      } catch (caught) {
+        if (isSaveConflict(caught)) {
+          await refreshWorklog()
+        }
+        throw caught
+      }
       // Land the saved entry in the cache from the 200 itself, so it's in the grid
       // BEFORE — and independent of — the reconciling refetch below. A new row drops
       // from newRows here; without the upsert, a refetch that errors (session expiry,
@@ -1112,6 +1135,14 @@ export default function Tracking() {
       flashNotice(m.tracking_saved())
     },
     saveErrorMessage: (caught) => apiErrorMessage(caught, m.app_load_error()),
+    // Names the entry in the notice of a save that failed after the page was left
+    // (#1096): its date and times, and its description (or ticket) when it has one.
+    describeRow: (draft) => {
+      const when = `${formatUserDate(str(draft.date))} ${str(draft.start)}–${str(draft.end)}`
+      const what = str(draft.description) || str(draft.ticket)
+
+      return what === '' ? when : `${when} (${what})`
+    },
     // Required for a bookable entry — the row auto-saves once all are valid.
     invalidFields: (draft) => {
       const invalid: string[] = []
@@ -1319,7 +1350,8 @@ export default function Tracking() {
     try {
       // /tracking/delete reads form params ($request->request), so it must be
       // posted as a form — not a JSON body.
-      await postForm('/tracking/delete', { id: num(entry.id) })
+      // After every write of the entry still running (lib/entryWrites).
+      await queueEntryWrite(queryClient, num(entry.id), () => postForm('/tracking/delete', { id: num(entry.id) }))
       // Drop any pending inline draft for the now-deleted entry — and for its
       // ADR-025 pair partner, which the server deletes together with it.
       editor.takeDraft(num(entry.id))
@@ -1440,15 +1472,81 @@ export default function Tracking() {
   }
 
   // Prolong-last (Alt+P): set the latest entry's end to now and save it.
+  // Rows whose Prolong runs: a second Prolong of the row (a double click, a held
+  // Alt+P) would only send the same end again.
+  const prolonging = new Set<number>()
+
   async function prolongLast(entry?: TrackingEntry): Promise<void> {
-    const base = entry ?? humanEntries()[0]
-    if (base === undefined) {
+    const chosen = entry ?? humanEntries()[0]
+    if (chosen === undefined || prolonging.has(num(chosen.id))) {
       return
     }
+    prolonging.add(num(chosen.id))
+    try {
+      await prolongRow(chosen, entry === undefined)
+    } finally {
+      prolonging.delete(num(chosen.id))
+    }
+  }
+
+  // `latest`: Prolong was asked for the latest entry (Alt+P), not for this row.
+  async function prolongRow(chosen: TrackingEntry, latest: boolean): Promise<void> {
     setPageError('')
+    const id = num(chosen.id)
+    try {
+      // In the entry's write queue: a save of the row still running answers
+      // with a new version, and Prolong goes out after it (#1118).
+      const prolonged = await queueEntryWrite(queryClient, id, () => sendProlong(chosen, latest))
+      if (prolonged === null) {
+        return
+      }
+      const { saved, draft } = prolonged
+      upsertSavedEntry(queryClient, saved.result) // keep the prolonged row if the refetch fails
+      setJiraNotices((shown) => mergeJiraNotices(shown, saved.jiraAuthorization))
+      // The draft is persisted now — clear it, unless it was opened or changed
+      // while Prolong ran: its own save then goes out onto the prolonged row.
+      if (JSON.stringify(editor.drafts[id] ?? null) === draft) {
+        editor.takeDraft(id)
+      }
+      await refreshWorklog()
+      const refused = jiraNoticeAnnouncement(saved.jiraAuthorization)
+      announce(refused !== '' ? `${m.tracking_prolonged()}. ${refused}` : m.tracking_prolonged())
+    } catch (caught) {
+      if (isSaveConflict(caught)) {
+        await refreshWorklog()
+      }
+      setPageError(apiErrorMessage(caught, m.app_load_error()))
+    }
+  }
+
+  // Whether the entry, as the app's own writes stored it since `version`, still
+  // sorts first among the listed entries (newest first by date and start).
+  function stillLatest(id: number, version: number | undefined): boolean {
+    const sortKey = (row: { date?: unknown; start?: unknown }): string => {
+      const date = str(row.date)
+
+      return `${date.includes('-') ? date : toIsoDate(date)} ${str(row.start)}`
+    }
+    const row = storedSince<SavedEntryResult['result']>(queryClient, id, version) ?? humanEntries().find((entry) => num(entry.id) === id)
+
+    return row !== undefined && humanEntries().every((entry) => num(entry.id) === id || sortKey(entry) <= sortKey(row))
+  }
+
+  // Prolong's turn in the write queue: the row as it stands now, after every
+  // earlier write of it. Answers null when the end would not follow the start.
+  async function sendProlong(chosen: TrackingEntry, latest: boolean): Promise<{ saved: SavedEntryResult; draft: string } | null> {
+    // A save of the row that ran first can have moved it below another entry (an
+    // older date): today's time would end an entry that is no longer the latest.
+    if (latest && !stillLatest(num(chosen.id), chosen.version)) {
+      setPageError(m.tracking_prolong_latest_changed())
+
+      return null
+    }
+    const base = humanEntries().find((row) => row.id === chosen.id) ?? chosen
     // Fold in any pending in-cell edit on this row so Prolong doesn't save stale
     // server values or silently discard the draft (the draft's date is already
     // ISO; the untouched row's is d/m/Y).
+    const draft = JSON.stringify(editor.drafts[num(base.id)] ?? null)
     const merged = editor.overlayRow(base)
     const date = str(merged.date).includes('-') ? str(merged.date) : toIsoDate(str(merged.date))
     const start = parseTime(str(merged.start)) ?? str(merged.start)
@@ -1464,29 +1562,74 @@ export default function Tracking() {
     if (end <= start) {
       setPageError(m.tracking_prolong_not_started())
 
-      return
+      return null
     }
+    const saved = await saveEntryContent(num(base.id), editor.editedFrom(base), {
+      date,
+      start,
+      end,
+      ticket: merged.ticket,
+      description: merged.description,
+      customer: merged.customer,
+      project: merged.project,
+      activity: merged.activity,
+      extTicket: extTicketFor(merged.ticket, base),
+    })
+
+    return { saved, draft }
+  }
+
+  // The content of a listed or saved row as a write sends it.
+  const contentOf = (row: TrackingEntry | SavedEntryResult['result']): EntryContent => ({
+    date: str(row.date),
+    start: str(row.start),
+    end: str(row.end),
+    ticket: row.ticket,
+    description: row.description,
+    customer: row.customer,
+    project: row.project,
+    activity: row.activity,
+    extTicket: row.extTicket,
+  })
+
+  // Saves an existing entry edited from the row `from`; call it in the entry's
+  // write queue. When the app's own writes stored the entry since `from`, the
+  // save names the version they returned and goes out onto the row they
+  // stored: what it changed against `from`, theirs for the rest (#1118).
+  async function saveEntryContent(id: number, from: TrackingEntry, content: EntryContent): Promise<SavedEntryResult> {
+    const stored = storedSince<SavedEntryResult['result']>(queryClient, id, from.version)
+    const sent = stored === undefined ? content : rebaseContent(content, contentOf(from), contentOf(stored))
+    const version = stored?.version ?? from.version
+    let saved: SavedEntryResult
     try {
-      const saved = await postJson<SavedEntryResult>('/tracking/save', savePayload({
-        id: num(base.id),
-        date,
-        start,
-        end,
-        ticket: merged.ticket,
-        description: merged.description,
-        customer: merged.customer,
-        project: merged.project,
-        activity: merged.activity,
-        extTicket: extTicketFor(merged.ticket, base),
-      }))
-      upsertSavedEntry(queryClient, saved.result) // keep the prolonged row if the refetch fails
-      setJiraNotices((shown) => mergeJiraNotices(shown, saved.jiraAuthorization))
-      editor.takeDraft(num(base.id)) // the draft is now persisted — clear it
-      await refreshWorklog()
-      const refused = jiraNoticeAnnouncement(saved.jiraAuthorization)
-      announce(refused !== '' ? `${m.tracking_prolonged()}. ${refused}` : m.tracking_prolonged())
+      saved = await postJson<SavedEntryResult>('/tracking/save', savePayload({ id, ...sent, version }))
     } catch (caught) {
-      setPageError(apiErrorMessage(caught, m.app_load_error()))
+      if (answerLost(caught)) {
+        await adoptCommittedSave(id, version, sent)
+      }
+      throw caught
+    }
+    noteStoredRow(queryClient, id, version, saved.result)
+
+    return saved
+  }
+
+  // A save without an answer, or with a 5xx, may have committed: a proxy gives up
+  // during the Jira sync after the commit, or the connection drops on the way back.
+  const answerLost = (caught: unknown): boolean => caught instanceof TypeError || (caught instanceof ApiError && caught.status >= 500)
+
+  // Reads the entry back after a save whose answer was lost, still in the entry's
+  // write queue. When it holds what the save sent, the save committed: the next
+  // write names the version it stored instead of being refused as a change made
+  // elsewhere (#1118). Other content, or no answer again, leaves the row as it is.
+  async function adoptCommittedSave(id: number, version: number | undefined, sent: EntryContent): Promise<void> {
+    try {
+      const { data } = await getJson<{ data: SavedEntryResult['result'] }>(`/tracking/entry/${id}`)
+      if (holdsContent(contentOf(data), sent)) {
+        noteStoredRow(queryClient, id, version, data)
+      }
+    } catch {
+      // Whether the save committed stays unknown; the next save is checked as before.
     }
   }
 
@@ -1503,6 +1646,24 @@ export default function Tracking() {
   }
 
   const exportHref = (): string => `/export/${days()}`
+  // The export is fetched and handed to the browser as a download, so the page
+  // stays: a navigation to it would raise the leave-page prompt for an unsaved
+  // row (#1096). Fetching first also means an expired session shows the in-place
+  // re-login (getFile) instead of the browser saving the login page as the file.
+  async function downloadExport(): Promise<void> {
+    setPageError('')
+    let file: { blob: Blob; filename: string }
+    try {
+      file = await getFile(exportHref())
+    } catch (caught) {
+      if (!(caught instanceof SessionExpiredError)) {
+        setPageError(apiErrorMessage(caught, m.app_load_error()))
+      }
+
+      return
+    }
+    downloadBlob(file.blob, file.filename)
+  }
 
   // Reload the worklog entries and the header totals (the Alt+R shortcut and the
   // toolbar refresh button share this). The reference/option lookups carry a long
@@ -1541,7 +1702,7 @@ export default function Tracking() {
         break
       case 'x':
         event.preventDefault()
-        window.location.assign(exportHref())
+        void downloadExport()
         break
       case 'i':
         event.preventDefault()
@@ -1569,7 +1730,7 @@ export default function Tracking() {
     { id: 'wl-prolong', group: wl, label: () => m.help_sc_prolong(), shortcut: 'Alt+P', run: () => void prolongLast() },
     { id: 'wl-info', group: wl, label: () => m.help_sc_info(), shortcut: 'Alt+I', run: () => void showInfo() },
     { id: 'wl-refresh', group: wl, label: () => m.help_sc_refresh(), shortcut: 'Alt+R', run: () => refreshEntries() },
-    { id: 'wl-export', group: wl, label: () => m.help_sc_export(), shortcut: 'Alt+X', run: () => window.location.assign(exportHref()) },
+    { id: 'wl-export', group: wl, label: () => m.help_sc_export(), shortcut: 'Alt+X', run: () => void downloadExport() },
     ...(canBulkEnter() ? [{ id: 'wl-bulk', group: wl, label: () => m.cmd_bulk(), run: () => setBulkOpen(true) }] : []),
     { id: 'wl-days-today', group: wl, label: () => m.cmd_days_today(), run: () => applyDays(1) },
     { id: 'wl-days-week', group: wl, label: () => m.cmd_days_week(), run: () => applyDays(7) },
@@ -1740,6 +1901,7 @@ export default function Tracking() {
                   options={optionLookup}
                   onCommit={editor.commitCell}
                   onCancel={editor.cancelCell}
+                  onPendingChange={editor.notePendingInput}
                 />
               }
             >
@@ -1881,6 +2043,7 @@ export default function Tracking() {
                 options={optionLookup}
                 onCommit={editor.commitCell}
                 onCancel={editor.cancelCell}
+                onPendingChange={editor.notePendingInput}
               />
             </span>
           </Show>
@@ -2031,6 +2194,7 @@ export default function Tracking() {
                                         options={optionLookup}
                                         onCommit={editor.commitCell}
                                         onCancel={editor.cancelCell}
+                                        onPendingChange={editor.notePendingInput}
                                       />
                                     </>
                                   }
@@ -2168,7 +2332,15 @@ export default function Tracking() {
           </button>
           {/* Continue / Prolong / Info moved to per-row action icons; Alt+C/P/I
               still act on the keyboard-cursor row via the global shortcut handler. */}
-          <a class="action-button worklog-tool" href={exportHref()} aria-keyshortcuts="Alt+X" title={m.tracking_export()}>
+          <a class="action-button worklog-tool" href={exportHref()} onClick={(event) => {
+            // A modified click (new tab or window, middle button) stays the
+            // browser's: it requests the export itself, as a plain link would.
+            if (event.ctrlKey || event.metaKey || event.shiftKey || event.button !== 0) {
+              return
+            }
+            event.preventDefault()
+            void downloadExport()
+          }} aria-keyshortcuts="Alt+X" title={m.tracking_export()}>
             <DownloadIcon />
             <span class="worklog-view-text">{m.tracking_export()}</span>
           </a>

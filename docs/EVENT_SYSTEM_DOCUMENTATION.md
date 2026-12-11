@@ -203,7 +203,7 @@ private function shouldAutoSync(Entry $entry): bool
 
 **Per-target gate (`canBookOn()`)**: a ticket system is only booked to when `getBookTime()` is true **and** its type is `TicketSystemType::JIRA`.
 
-**Internal Jira mirroring**: for projects with an internal Jira project key, `syncWorklog()` mirrors the external ticket into the internal Jira (finds the issue by summary or creates it), rewrites the entry's ticket to the internal issue key, and preserves the external key in `internalJiraTicketOriginalKey` ("ext. ticket") — matching v4's internal-ticket-system behavior.
+**Internal Jira mirroring**: for projects with an internal Jira project key, `syncWorklog()` mirrors the external ticket into the internal Jira (finds the issue by summary or creates it), rewrites the entry's ticket to the internal issue key, and preserves the external key in `internalJiraTicketOriginalKey` ("ext. ticket") — matching v4's internal-ticket-system behavior. The rewrite goes through `EntryVersionGuard`: it is stored only while the entry's version is still the one the save wrote; an entry changed meanwhile keeps that change, gets no internal worklog, and is remapped on its next save (#1118).
 
 ### ExceptionSubscriber
 

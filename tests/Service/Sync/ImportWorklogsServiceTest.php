@@ -23,6 +23,7 @@ use App\Entity\UserTicketsystem;
 use App\Entity\WorklogSyncState;
 use App\Enum\SyncItemKind;
 use App\Enum\SyncRunStatus;
+use App\Exception\Integration\Jira\JiraApiUnauthorizedException;
 use App\Repository\CustomerRepository;
 use App\Repository\EntryRepository;
 use App\Repository\UserRepository;
@@ -523,6 +524,18 @@ final class ImportWorklogsServiceTest extends TestCase
         self::assertSame(SyncRunStatus::COMPLETED_WITH_ERRORS, $syncRun->getStatus());
         self::assertSame(1, $syncRun->getCounters()['errors'] ?? 0);
         self::assertSame(1, $syncRun->getCounters()['created'] ?? 0);
+    }
+
+    /** A refused token reading an issue stores no authorize URL in the run's item. */
+    public function testARefusedTokenReadingAnIssueStoresNoAuthorizeUrlInTheItem(): void
+    {
+        $this->api->method('searchIssueKeysWithWorklogs')->willReturn(new JiraIssueKeySearchResult(['BAD-1'], false));
+        $this->api->method('getIssueWorklogs')->willThrowException(new JiraApiUnauthorizedException('401 - Unauthorized. Please authorize: https://jira.example.com/authorize?oauth_token=secret', 401, 'https://jira.example.com/authorize?oauth_token=secret'));
+
+        $syncRun = $this->import();
+
+        $reasons = array_map(static fn ($item): string => $item->getReason(), array_values(array_filter($syncRun->getItems()->toArray(), static fn ($item): bool => SyncItemKind::ERROR === $item->getKind())));
+        self::assertSame(['worklog fetch failed: Jira: 401 - Unauthorized.'], $reasons);
     }
 
     public function testZeroDurationWorklogIsSkipped(): void

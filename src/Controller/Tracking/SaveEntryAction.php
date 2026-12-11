@@ -27,10 +27,15 @@ use App\Repository\ProjectRepository;
 use App\Response\Error;
 use App\Security\ApiToken\ApiAccessToken;
 use App\Security\ApiToken\RequireScope;
+use App\Service\Tracking\EntryContent;
 use App\Service\Util\TicketService;
 use BadMethodCallException;
 use DateTime;
 use DateTimeInterface;
+use Doctrine\DBAL\Connection;
+use Doctrine\DBAL\Exception\LockWaitTimeoutException;
+use Doctrine\ORM\EntityManagerInterface;
+use Doctrine\ORM\OptimisticLockException;
 use InvalidArgumentException;
 use Symfony\Component\HttpFoundation\Exception\BadRequestException;
 use Symfony\Component\HttpKernel\Attribute\MapRequestPayload;
@@ -43,14 +48,20 @@ use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
 use Symfony\Contracts\Service\Attribute\Required;
 use Throwable;
 
+use function array_diff;
 use function array_map;
 use function assert;
 use function count;
 use function in_array;
+use function is_numeric;
+use function is_string;
 use function sprintf;
 
 final class SaveEntryAction extends BaseTrackingController
 {
+    /** The fields the remap of a mirrored project rewrites. */
+    private const array REMAPPED_TICKET = ['ticket', 'internalJiraTicketOriginalKey'];
+
     private ?EventDispatcherInterface $eventDispatcher = null;
 
     private TicketService $ticketService;
@@ -133,9 +144,9 @@ final class SaveEntryAction extends BaseTrackingController
 
         $entry = $this->findExistingEntry($entrySaveDto->id);
 
-        // Check if someone else already owns the entry (if exists)
-        if ($entry instanceof Entry && $entry->getUserId() !== $user->getId()) {
-            return new Error($this->translate('Entry is already owned by a different user.'), Response::HTTP_BAD_REQUEST);
+        $accessError = $this->accessError($entry, $user, $entrySaveDto);
+        if ($accessError instanceof Error) {
+            return $accessError;
         }
 
         $isNewEntry = !$entry instanceof Entry;
@@ -168,14 +179,7 @@ final class SaveEntryAction extends BaseTrackingController
         }
 
         try {
-            $unauthorizedTicketSystems = $this->persistEntry($entry, $isNewEntry, $previousEntry);
-
-            // v4 parity: recalculate the day-break/pause/overlap rendering
-            // classes of the affected day(s)
-            $this->recalculateDayClasses($entry, $previousEntry, $user);
-
-            // Return JSON response matching test expectations
-            return $this->buildEntryResponse($entry, $entrySaveDto, $unauthorizedTicketSystems);
+            return $this->saveAndRespond($entry, $isNewEntry, $previousEntry, $user, $entrySaveDto);
         } catch (Throwable $throwable) {
             // Log the detail server-side; never leak a raw exception message (which
             // can carry SQL, paths or internals) into the user-facing API response.
@@ -292,6 +296,109 @@ final class SaveEntryAction extends BaseTrackingController
         assert($entryRepo instanceof EntryRepository);
 
         return $entryRepo->findOneById($entryId);
+    }
+
+    /**
+     * Refuses a save of an entry someone else owns, or of one that changed
+     * since the client loaded it (#1118).
+     */
+    private function accessError(?Entry $entry, User $user, EntrySaveDto $entrySaveDto): ?Error
+    {
+        // A save naming an entry deleted elsewhere must not come back as a new
+        // entry built from the stale draft. A row not saved yet sends no id, or 0.
+        if (!$entry instanceof Entry) {
+            return ($entrySaveDto->id ?? 0) > 0 ? $this->deletedError() : null;
+        }
+
+        // Check if someone else already owns the entry
+        if ($entry->getUserId() !== $user->getId()) {
+            return new Error($this->translate('Entry is already owned by a different user.'), Response::HTTP_BAD_REQUEST);
+        }
+
+        return null;
+    }
+
+    /**
+     * Optimistic locking (#1118): the client edited a version that is no longer
+     * stored. When the payload equals the stored content (the client resends an
+     * edit whose answer it lost after the commit), the stored row is the answer,
+     * once the steps after that commit ran again; any other payload must not
+     * overwrite the newer content.
+     */
+    private function isStoredContent(Entry $entry): bool
+    {
+        $entityManager = $this->managerRegistry->getManager();
+        assert($entityManager instanceof EntityManagerInterface);
+        $changed = EntryContent::changedFields($entityManager, $entry);
+        if ([] === $changed) {
+            return true;
+        }
+
+        return [] === array_diff($changed, self::REMAPPED_TICKET) && $this->keepRemappedTicket($entityManager, $entry);
+    }
+
+    /**
+     * The remap of a mirrored project stored the internal ticket and keeps the key
+     * the user typed as the original. A resend of that save still names the typed
+     * key: it is the stored content, and the entry keeps the remap.
+     */
+    private function keepRemappedTicket(EntityManagerInterface $entityManager, Entry $entry): bool
+    {
+        $loaded = $entityManager->getUnitOfWork()->getOriginalEntityData($entry);
+        $originalKey = $loaded['internalJiraTicketOriginalKey'] ?? null;
+        $ticket = $loaded['ticket'] ?? null;
+        if (!is_string($originalKey) || '' === $originalKey || !is_string($ticket)
+            || $entry->getTicket() !== $originalKey
+            || !in_array($entry->getInternalJiraTicketOriginalKey(), [null, $originalKey], true)
+        ) {
+            return false;
+        }
+
+        $entry->setTicket($ticket);
+        $entry->setInternalJiraTicketOriginalKey($originalKey);
+
+        return true;
+    }
+
+    private function deletedError(): Error
+    {
+        return new Error($this->translate('This entry no longer exists. Reload the list to see the saved entries.'), Response::HTTP_NOT_FOUND);
+    }
+
+    /** The refusal of a save of a row that is gone, or no longer at the version it names. */
+    private function versionError(?int $storedVersion, ?int $expectedVersion): ?Error
+    {
+        if (null === $storedVersion) {
+            return $this->deletedError();
+        }
+
+        return $storedVersion !== $expectedVersion ? $this->conflictError() : null;
+    }
+
+    private function conflictError(): Error
+    {
+        return new Error($this->translate('This entry was changed since you loaded it. Reset the row to load the saved version.'), Response::HTTP_CONFLICT);
+    }
+
+    /**
+     * The version stored now; null when the row is gone. Read under a row lock,
+     * it holds until the transaction ends: a concurrent save of the same entry
+     * waits there and then reads the version this one wrote.
+     */
+    private function storedVersion(Connection $connection, int $entryId, bool $lock): ?int
+    {
+        $query = $connection->createQueryBuilder()
+            ->select('version')
+            ->from('entries')
+            ->where('id = :id')
+            ->setParameter('id', $entryId);
+        if ($lock) {
+            $query->forUpdate();
+        }
+
+        $version = $query->fetchOne();
+
+        return is_numeric($version) ? (int) $version : null;
     }
 
     /**
@@ -441,15 +548,54 @@ final class SaveEntryAction extends BaseTrackingController
     }
 
     /**
-     * @return list<TicketSystem> the Jira ticket systems that refused the user's token during the sync
+     * @return list<TicketSystem>|Error the Jira ticket systems that refused the user's token during the sync,
+     *                                  or the conflict when the entry changed since the client read it
      */
-    private function persistEntry(Entry $entry, bool $isNewEntry, ?Entry $previousEntry): array
+    private function persistEntry(Entry $entry, bool $isNewEntry, ?Entry $previousEntry, ?int $expectedVersion): array|Error
     {
         $entityManager = $this->managerRegistry->getManager();
-        $entityManager->persist($entry);
-        $entityManager->flush();
+        assert($entityManager instanceof EntityManagerInterface);
+        $connection = $entityManager->getConnection();
+        // The version check and the write are one step (#1118): two saves of
+        // the same version both pass the early check, and only the lock makes
+        // the second one see the first. The lock is released before the Jira
+        // sync below, which can wait on the network.
+        $entryId = $entry->getId();
+        try {
+            $refused = $connection->transactional(function () use ($entityManager, $connection, $entry, $entryId, $expectedVersion): ?Error {
+                if (null !== $entryId && null !== $expectedVersion) {
+                    $refused = $this->versionError($this->storedVersion($connection, $entryId, true), $expectedVersion);
+                    if ($refused instanceof Error) {
+                        return $refused;
+                    }
+                }
 
-        // Dispatch entry event for Jira sync
+                $entityManager->persist($entry);
+                $entityManager->flush();
+
+                return null;
+            });
+        } catch (OptimisticLockException) {
+            // A save naming no version (API v2, MCP) loaded the entry before
+            // another writer committed, or deleted it: the version listener
+            // refused the write.
+            $refused = null !== $entryId && null === $this->storedVersion($connection, $entryId, false) ? $this->deletedError() : $this->conflictError();
+        }
+
+        if ($refused instanceof Error) {
+            return $refused;
+        }
+
+        return $this->dispatchEntryEvent($entry, $isNewEntry, $previousEntry);
+    }
+
+    /**
+     * Dispatches the entry event for the Jira sync (worklog, internal remap).
+     *
+     * @return list<TicketSystem> the Jira ticket systems that refused the user's token
+     */
+    private function dispatchEntryEvent(Entry $entry, bool $isNewEntry, ?Entry $previousEntry): array
+    {
         if (!$this->eventDispatcher instanceof EventDispatcherInterface) {
             return [];
         }
@@ -461,6 +607,51 @@ final class SaveEntryAction extends BaseTrackingController
         );
 
         return $entryEvent->getTicketSystemsNeedingAuthorization();
+    }
+
+    private function saveAndRespond(Entry $entry, bool $isNewEntry, ?Entry $previousEntry, User $user, EntrySaveDto $entrySaveDto): JsonResponse|Error
+    {
+        if (!$isNewEntry && null !== $entrySaveDto->version && $entrySaveDto->version !== $entry->getVersion()) {
+            if (!$this->isStoredContent($entry)) {
+                return $this->conflictError();
+            }
+
+            // The content is compared with the row as this request loaded it:
+            // another writer may have stored newer content since, which the
+            // Jira sync below must not overwrite with this request's. The read
+            // takes the row lock, as the check of a save does, so it waits for
+            // a write still running instead of reading the version before it.
+            $entityManager = $this->managerRegistry->getManager();
+            assert($entityManager instanceof EntityManagerInterface);
+            try {
+                $stored = $this->storedVersion($entityManager->getConnection(), (int) $entry->getId(), true);
+            } catch (LockWaitTimeoutException) {
+                return $this->conflictError();
+            }
+
+            $refused = $this->versionError($stored, $entry->getVersion());
+            if ($refused instanceof Error) {
+                return $refused;
+            }
+
+            // A resend of the stored content: its first attempt committed, and
+            // may have stopped before the steps after the commit (the Jira
+            // sync, the remap, the day classes). They run again; the sync
+            // updates a booked worklog instead of booking a second one.
+            $unauthorizedTicketSystems = $this->dispatchEntryEvent($entry, false, $previousEntry);
+        } else {
+            $unauthorizedTicketSystems = $this->persistEntry($entry, $isNewEntry, $previousEntry, $entrySaveDto->version);
+            if ($unauthorizedTicketSystems instanceof Error) {
+                return $unauthorizedTicketSystems;
+            }
+        }
+
+        // v4 parity: recalculate the day-break/pause/overlap rendering
+        // classes of the affected day(s)
+        $this->recalculateDayClasses($entry, $previousEntry, $user);
+
+        // Return JSON response matching test expectations
+        return $this->buildEntryResponse($entry, $entrySaveDto, $unauthorizedTicketSystems);
     }
 
     private function recalculateDayClasses(Entry $entry, ?Entry $previousEntry, User $user): void
@@ -515,6 +706,7 @@ final class SaveEntryAction extends BaseTrackingController
                 'duration' => $durationString,
                 'durationMinutes' => $durationMinutes,
                 'class' => $entry->getClass()->value,
+                'version' => $entry->getVersion(),
             ],
         ];
 

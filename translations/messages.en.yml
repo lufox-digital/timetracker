@@ -87,6 +87,8 @@
 "Entry is already owned by a different user.": "Entry is already owned by a different user."
 "Project is no longer active.": "Project is no longer active."
 "Project \"%project%\" does not belong to customer \"%customer%\".": "Project \"%project%\" does not belong to customer \"%customer%\"."
+"This entry was changed since you loaded it. Reset the row to load the saved version.": "This entry was changed since you loaded it. Reset the row to load the saved version."
+"This entry no longer exists. Reload the list to see the saved entries.": "This entry no longer exists. Reload the list to see the saved entries."
 "Could not save the entry. Please try again.": "Could not save the entry. Please try again."
 "Given customer does not exist.": "Given customer does not exist."
 "Given project does not exist.": "Given project does not exist."
@@ -117,3 +119,4 @@
 "The uploaded file could not be read.": "The uploaded file could not be read."
 "You are not allowed to perform this action.": "You are not allowed to perform this action."
 "You cannot reset your own two-factor authentication. Use the security settings instead.": "You cannot reset your own two-factor authentication. Use the security settings instead."
+"The entry still has to be moved to the internal Jira. Please save the entry to move it.": "The entry still has to be moved to the internal Jira. Please save the entry to move it."

@@ -11,6 +11,7 @@ import { ApiError } from '../api/client'
 import { adminEntities } from '../admin/entities'
 import type { EntityDescriptor, FieldDef } from '../admin/types'
 import { AdminCrudShell } from '../components/AdminCrudShell'
+import { dismissGridLeaveNotices, gridLeaveNotices } from '../lib/gridLeaveNotice'
 import { renderWithProviders } from '../test/renderWithProviders'
 import Admin from './Admin'
 
@@ -103,6 +104,20 @@ async function commitCellEdit(cell: HTMLElement, value: string) {
   const editor = (await screen.findByRole('textbox')) as HTMLInputElement
   fireEvent.input(editor, { target: { value } })
   fireEvent.keyDown(editor, { key: 'Enter' })
+}
+
+// Renders the customer grid with its first save held open: the returned
+// resolveFirst() lets it finish; later saves answer as customer "A2".
+async function renderCustomersWithHeldSave() {
+  mockEndpoints()
+  let resolveFirst!: () => void
+  postJson
+    .mockImplementationOnce(() => new Promise<void>((resolve) => { resolveFirst = () => resolve() })) // 1st save hangs
+    .mockResolvedValue([1, 'A2', true, false, [2]])
+  const rendered = renderAdmin()
+  await waitFor(() => expect(rendered.getByRole('gridcell', { name: 'ACME' })).toBeInTheDocument())
+
+  return { ...rendered, resolveFirst: () => resolveFirst() }
 }
 
 // Renders the customer grid (customer 1 has team 2) with the given team
@@ -1247,13 +1262,7 @@ describe('Admin inline cell editing', () => {
   })
 
   it('does not drop an edit committed while an auto-save is in flight', async () => {
-    mockEndpoints()
-    let resolveFirst!: () => void
-    postJson
-      .mockImplementationOnce(() => new Promise<void>((resolve) => { resolveFirst = () => resolve() })) // 1st save hangs
-      .mockResolvedValue([1, 'A2', true, false, [2]])
-    const { getByRole, unmount } = renderAdmin()
-    await waitFor(() => expect(getByRole('gridcell', { name: 'ACME' })).toBeInTheDocument())
+    const { getByRole, unmount, resolveFirst } = await renderCustomersWithHeldSave()
 
     // Edit name → A1 → commit. The complete row auto-saves, but the POST hangs.
     const cell = getByRole('gridcell', { name: 'ACME' })
@@ -1277,6 +1286,48 @@ describe('Admin inline cell editing', () => {
     await waitFor(() =>
       expect(postJson).toHaveBeenLastCalledWith('/customer/save', expect.objectContaining({ name: 'A2' })),
     )
+
+    unmount()
+  })
+
+  it('saves a refused row to its own entity when the grid is left for another one (#1116)', async () => {
+    mockEndpoints()
+    postJson
+      .mockRejectedValueOnce(new ApiError(422, 'refused')) // the auto-save fails, the row stays unsaved
+      .mockResolvedValue([1, 'A1', true, false, [2]])
+    const { getByRole, unmount } = renderAdmin()
+    await waitFor(() => expect(getByRole('gridcell', { name: 'ACME' })).toBeInTheDocument())
+
+    await commitCellEdit(getByRole('gridcell', { name: 'ACME' }), 'A1')
+    await waitFor(() => expect(postJson).toHaveBeenCalledTimes(1))
+
+    // Leaving the customers for the users saves the unsaved customer row. It
+    // must go to the customer endpoint: posted to the users' one, it would
+    // overwrite an unrelated user with the same id.
+    fireEvent.click(getByRole('button', { name: 'Users' }))
+    await waitFor(() => expect(getByRole('gridcell', { name: 'jdoe' })).toBeInTheDocument())
+    await waitFor(() => expect(postJson).toHaveBeenCalledTimes(2))
+    expect(postJson).toHaveBeenLastCalledWith('/customer/save', expect.objectContaining({ name: 'A1' }))
+    expect(postJson).not.toHaveBeenCalledWith('/user/save', expect.anything())
+
+    unmount()
+  })
+
+  it('saves an edit made during a save to its own entity once that save is done after a switch (#1096, #1116)', async () => {
+    const { getByRole, unmount, resolveFirst } = await renderCustomersWithHeldSave()
+
+    await commitCellEdit(getByRole('gridcell', { name: 'ACME' }), 'A1')
+    await waitFor(() => expect(postJson).toHaveBeenCalledTimes(1))
+
+    // A second edit while the first save runs, then a switch to Users.
+    await commitCellEdit(getByRole('gridcell', { name: 'A1' }), 'A2')
+    fireEvent.click(getByRole('button', { name: 'Users' }))
+    await waitFor(() => expect(getByRole('gridcell', { name: 'jdoe' })).toBeInTheDocument())
+
+    resolveFirst()
+    await waitFor(() => expect(postJson).toHaveBeenCalledTimes(2))
+    expect(postJson).toHaveBeenLastCalledWith('/customer/save', expect.objectContaining({ name: 'A2' }))
+    expect(postJson).not.toHaveBeenCalledWith('/user/save', expect.anything())
 
     unmount()
   })
@@ -1826,4 +1877,24 @@ describe('Admin dialog field names', () => {
 
     unmount()
   })
+})
+
+// #1096: a row whose save fails as the grid is left is named on the next page by
+// what the user typed, not by the value the list still holds.
+describe('Admin grid leave notice', () => {
+  for (const [typed, named] of [['ACME2', 'ACME2'], ['', '#1']] as const) {
+    it(`names a row edited to "${typed}" as "${named}" when its save fails after the grid is left`, async () => {
+      dismissGridLeaveNotices()
+      mockEndpoints()
+      postJson.mockRejectedValue(new ApiError(422, 'nope'))
+      const { getByRole, unmount } = renderAdmin()
+      await waitFor(() => expect(getByRole('gridcell', { name: 'ACME' })).toBeInTheDocument())
+
+      await commitCellEdit(getByRole('gridcell', { name: 'ACME' }), typed)
+      unmount()
+
+      await waitFor(() => expect(gridLeaveNotices()).toEqual([`Changes to ${named} were not saved: nope`]))
+      dismissGridLeaveNotices()
+    })
+  }
 })

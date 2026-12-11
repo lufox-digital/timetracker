@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  */
 
-import { createMemo, createSignal, createUniqueId, For, Match, onCleanup, onMount, Show, Switch, type Accessor } from 'solid-js'
+import { createEffect, createMemo, createSignal, createUniqueId, For, Match, onCleanup, onMount, Show, Switch, untrack, type Accessor } from 'solid-js'
 import { createStore, produce } from 'solid-js/store'
 
 import type { FieldDef, FormValues, OptionLookup } from '../admin/types'
@@ -13,8 +13,10 @@ import { dateGhost, parseDateInput } from './dateInput'
 import { describeNumber, formatNumberInput, numberExample, parseNumberField, type NumberUnit } from './decimal'
 import { isoDate } from './format'
 import { getEnterBehavior } from './gridEditPref'
+import { holdGridLeave, reportGridLeaveFailure } from './gridLeaveNotice'
 import type { ActivateKey, GridMoveHandle } from './gridNavigation'
 import { m } from '../paraglide/messages.js'
+import { getLocale } from '../paraglide/runtime.js'
 
 /** Where the grid cursor goes after a cell commits. */
 type CommitDirection = 'down' | 'left' | 'right' | 'stay' | 'next'
@@ -114,6 +116,9 @@ export function ReadonlyChips(props: Readonly<{ values: (string | number)[]; opt
  * place (click-away). The value is coerced back to the field's payload type on
  * commit, matching FieldControl.
  */
+/** Text typed into an open editor, as its commit would read it right now. */
+export type PendingValue = () => FormValues[string] | null
+
 export function InlineEditor(props: {
   field: FieldDef
   label: string
@@ -126,6 +131,11 @@ export function InlineEditor(props: {
   options: OptionLookup
   onCommit: (value: FormValues[string], direction?: CommitDirection) => void
   onCancel: () => void
+  /** Told whether the typed value differs from the one the editor opened with,
+   *  so the grid can ask before a reload drops it (#1096). The value comes as a
+   *  function: read when the grid takes the text over, it resolves a shorthand
+   *  date against that day, as a commit would. */
+  onPendingChange?: (pending: boolean, value: PendingValue | null) => void
 }) {
   const isCheckbox = (): boolean => props.field.type === 'checkbox'
   // Enhanced date cell (opt-in): calendar popover + type-the-day autocomplete.
@@ -135,6 +145,11 @@ export function InlineEditor(props: {
   // reads back as the stored value; "1.125" would read as 1125 there.
   const numberSeed = (): string => formatNumberInput(props.initial, undefined, props.field.unit)
   const [value, setValue] = createSignal<string | boolean>(isCheckbox() ? Boolean(props.initial) : isNumber() ? numberSeed() : String(props.initial ?? ''))
+  const openedWith = untrack(value)
+  createEffect(() => {
+    const pending = value() !== openedWith
+    props.onPendingChange?.(pending, pending ? coerced : null)
+  })
   let control: HTMLInputElement | HTMLSelectElement | undefined
   // Stable id linking the date input to its visually-hidden format hint, so the
   // required YYYY-MM-DD format is announced (a placeholder alone is not reliable).
@@ -397,6 +412,9 @@ export interface InlineGridEditConfig<R extends object> {
   onSaved?: (rowId: number) => void
   /** Map a save error to a per-row message. Defaults to the generic load error. */
   saveErrorMessage?: (error: unknown) => string
+  /** Name a row for the message shown when its save fails after the grid was
+   *  left (#1096), e.g. an entry's date and times. Defaults to the row's id. */
+  describeRow?: (draft: FormValues, row: R) => string
   /** The column keys whose draft value is missing/invalid (empty array = the row
    *  is complete and may auto-save). Drives the per-cell invalid hint and gates
    *  auto-save on completeness. Omit to disable auto-save (save on leave/force). */
@@ -441,6 +459,29 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
   // can still save on unmount even if the parent already cleared the rows list
   // (e.g. route/tab change) — rowById() would then return undefined.
   const originalRows = new Map<number, R>()
+  // The seed each draft was taken from, as sent through JSON.stringify. A seed
+  // can depend on the clock (the worklog suggests "now" as a new row's end), so
+  // a fresh seed taken later is no measure of what the user changed (#1096).
+  // A seed also changes after a save (see settleSavedRow) while the draft stays
+  // as it is, so every change bumps seedsVersion for what reads rowDirty (the
+  // leave-page guard, the unsaved cue and the Save button).
+  const seeds = new Map<number, string>()
+  const [seedsVersion, setSeedsVersion] = createSignal(0)
+  const setSeed = (id: number, seed: string): void => {
+    seeds.set(id, seed)
+    setSeedsVersion((version) => version + 1)
+  }
+  const dropSeed = (id: number): void => {
+    if (seeds.delete(id)) {
+      setSeedsVersion((version) => version + 1)
+    }
+  }
+  // The open editor holds typed text that has not reached the draft yet (it
+  // commits on Enter, Tab or blur). A reload would drop it like a draft (#1096).
+  const [pendingInput, setPendingInput] = createSignal(false)
+  // That text as the editor would commit it, taken over if the grid goes while
+  // the editor is still open (a shortcut or Back leaves with the focus in it).
+  let pendingValue: PendingValue | null = null
   // Rows whose next successful save should resume the edit session (#588). The
   // intent must stick to the ROW, not to one flushRow call: the Enter commit's
   // flush can find an earlier flush still in flight (e.g. a row-leave flush the
@@ -448,6 +489,12 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
   // that finally persists the row then runs from the follow-up refreshHints,
   // which doesn't carry the flag.
   const resumePending = new Set<number>()
+  // Set when the grid unmounts. A save that fails after that has no row left to
+  // show its error on, so it goes to the layout's notice instead (#1096).
+  let disposed = false
+  // Saves still running when the grid went, by row: each releases its hold on
+  // the page once it has sent what changed meanwhile.
+  const leaveHolds = new Map<number, () => void>()
 
   const rowById = (id: number): R | undefined => originalRows.get(id) ?? config.rows().find((row) => idOf(row) === id)
 
@@ -477,7 +524,8 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
       return false
     }
     const row = rowById(id)
-    return row !== undefined && JSON.stringify(draft) !== JSON.stringify(config.seedDraft(row))
+    seedsVersion()
+    return row !== undefined && JSON.stringify(draft) !== (seeds.get(id) ?? JSON.stringify(config.seedDraft(row)))
   }
   const isDirty = rowDirty
 
@@ -497,6 +545,45 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
       && (config.invalidFields === undefined || config.invalidFields(draft, row).length === 0)
   }
 
+  // A row holding edits nothing has saved yet: the unmount save and the
+  // leave-page guard below both go by this.
+  const rowUnsaved = (id: number, row: R): boolean => rowDirty(id) || isNewAndComplete(id, row)
+  const describeRow = (id: number, draft: FormValues, row: R): string => config.describeRow?.(draft, row) ?? `#${id}`
+  const leaveFailureMessage = (label: string, caught: unknown): string =>
+    m.grid_leave_not_saved({ entry: label, reason: config.saveErrorMessage?.(caught) ?? m.app_load_error() })
+  // A new row the grid's own rules call incomplete is not posted when the grid
+  // goes: the server would only reject it with its raw validation text. The
+  // notice names the fields still missing, by the labels the grid shows.
+  const missingOnLeave = (draft: FormValues, row: R): string[] =>
+    config.isNewRow?.(row) === true ? (config.invalidFields?.(draft, row) ?? []) : []
+  const incompleteMessage = (label: string, missing: string[]): string =>
+    m.grid_leave_incomplete({
+      entry: label,
+      fields: new Intl.ListFormat(getLocale(), { type: 'conjunction' }).format(missing.map((key) => config.fieldFor(key)?.label() ?? key)),
+    })
+  const hasUnsavedRows = createMemo(() => Object.keys(drafts).some((key) => {
+    const row = rowById(Number(key))
+
+    return row !== undefined && rowUnsaved(Number(key), row)
+  }))
+
+  // A reload or a closed tab would drop an unsaved row without a word (#1096):
+  // while one exists, the browser asks before the page goes. Only the browser's
+  // own prompt is possible here (it ignores any text of ours), and no save is
+  // tried, as the page may be gone before a request completes.
+  createEffect(() => {
+    // A running save counts too: an edit back to the value the row was opened
+    // with matches its seed, but not what that save sends.
+    if (!hasUnsavedRows() && !(editCell() !== null && pendingInput()) && !Object.values(savingRows).some(Boolean)) {
+      return
+    }
+    const askBeforeLeaving = (event: BeforeUnloadEvent): void => {
+      event.preventDefault()
+    }
+    window.addEventListener('beforeunload', askBeforeLeaving)
+    onCleanup(() => window.removeEventListener('beforeunload', askBeforeLeaving))
+  })
+
   // Drop a row's draft + field-hints + original-row snapshot — the teardown
   // shared by save-success, modal take-over, reset, and the clean-up of an
   // unchanged draft. (rowErrors is cleared separately, only where it applies.)
@@ -506,6 +593,7 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
     setDrafts(produce((store) => { delete store[id] }))
     setFieldHints(produce((store) => { delete store[id] }))
     originalRows.delete(id)
+    dropSeed(id)
     resumePending.delete(id)
   }
 
@@ -513,7 +601,10 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
   // left without changing it, or edited a value back) so the row shows no dirty
   // state and never triggers a no-op save.
   function discardIfClean(id: number): void {
-    if (drafts[id] !== undefined && !rowDirty(id)) {
+    // While a save of the row runs, a draft equal to the row as it was opened
+    // still differs from what that save sends: keep it until the save is done
+    // (settleSavedRow measures it against what was sent).
+    if (drafts[id] !== undefined && !savingRows[id] && !rowDirty(id)) {
       clearDraftState(id)
     }
   }
@@ -526,10 +617,19 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
     if (row === undefined) {
       return false
     }
+    // The cell is open already (e.g. a double-click inside its editor to select
+    // a word): the editor stays, and so does what was typed into it.
+    if (isEditing(id, colKey)) {
+      return true
+    }
     if (drafts[id] === undefined) {
-      setDrafts(id, config.seedDraft(row))
+      const seed = config.seedDraft(row)
+      setDrafts(id, seed)
+      setSeed(id, JSON.stringify(seed))
       originalRows.set(id, row)
     }
+    setPendingInput(false)
+    pendingValue = null
     const field = config.fieldFor(colKey)
     // Only text-like fields are seeded with the keystroke that opened them.
     seedChar = char !== undefined && (field?.type === 'text' || field?.type === 'number' || field?.type === 'date') ? char : undefined
@@ -809,7 +909,10 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
       requestAnimationFrame(() => {
         const alive = moveHandle !== null
         try {
-          if (alive) {
+          // An editor opened since the commit means the user has moved on within
+          // this frame; moving now would take the focus out of that editor and
+          // close it again.
+          if (alive && editCell() === null) {
             advance()
           }
         } finally {
@@ -978,18 +1081,13 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
     if (draft === undefined || drafts[persistedId] !== undefined) {
       return id
     }
-    const seed = config.seedDraft(persistedRow)
-    const rebased: FormValues = { ...draft }
-    for (const key of Object.keys(rebased)) {
-      const seeded = seed[key]
-      if (seeded !== undefined && JSON.stringify(rebased[key]) === JSON.stringify(sent[key])) {
-        rebased[key] = seeded
-      }
-    }
+    const rebased = rebaseOnPersisted(draft, sent, persistedRow)
     clearDraftState(id)
     setRowErrors(produce((store) => { delete store[id] }))
-    setDrafts(persistedId, rebased)
+    // The row first: the leave-page guard reads it when the draft appears, and
+    // the map is not reactive, so a later insertion would go unseen.
     originalRows.set(persistedId, persistedRow)
+    setDrafts(persistedId, rebased)
     const openCell = editCell()
     if (openCell !== null && openCell.rowId === id) {
       setEditCell({ rowId: persistedId, colKey: openCell.colKey })
@@ -999,6 +1097,23 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
     }
 
     return persistedId
+  }
+
+  // A draft kept past a save, on the row the save answered with: a field still
+  // holding the value that was sent takes the persisted row's value (which can
+  // come from another write of the app, or be the row's identity), a field edited
+  // since keeps the edit.
+  function rebaseOnPersisted(draft: FormValues, sent: FormValues, persistedRow: R): FormValues {
+    const seed = config.seedDraft(persistedRow)
+    const rebased: FormValues = { ...draft }
+    for (const key of Object.keys(rebased)) {
+      const seeded = seed[key]
+      if (seeded !== undefined && JSON.stringify(rebased[key]) === JSON.stringify(sent[key])) {
+        rebased[key] = seeded
+      }
+    }
+
+    return rebased
   }
 
   // What a successful save settles, in order: consume the resume intent, drop the
@@ -1018,6 +1133,20 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
       clearDraftState(id)
     } else if (persisted !== undefined && persistedId !== id) {
       draftId = rekeyRetainedDraft(id, persisted, sent)
+    } else if (drafts[id] !== undefined && persisted === undefined) {
+      // The server holds what was sent now: an edit made during the save is
+      // measured against that, so one back to the value the row was opened
+      // with still counts as a change.
+      setSeed(id, sentJson)
+    } else if (drafts[id] !== undefined && persisted !== undefined) {
+      // The same against the row the save answered with, which can hold values
+      // another write of the app stored meanwhile (Prolong's end): the edit takes
+      // them for the fields it did not change, or its follow-up would send the
+      // old values back. The follow-up starts from that row (its version, #1118),
+      // not from the row as the edit opened it.
+      setDrafts(id, rebaseOnPersisted({ ...drafts[id] }, sent, persisted))
+      setSeed(id, JSON.stringify(rebaseOnPersisted(sent, sent, persisted)))
+      originalRows.set(id, persisted)
     }
     config.onSaved?.(persistedId)
     if (resume && persistedId !== id) {
@@ -1027,13 +1156,66 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
     return draftId
   }
 
+  const stillUnsaved = (id: number): boolean => {
+    const row = rowById(id)
+
+    return row !== undefined && drafts[id] !== undefined && rowUnsaved(id, row)
+  }
+
+  // Keep the draft so edits aren't lost, and surface the failure. Auto-save
+  // fires only once a row is complete (no invalid fields), so a rejection
+  // here is a genuine server error (overlap, inactive project) with no field
+  // hint to explain it — staying silent would hide a real failure.
+  function showFailedSave(id: number, label: string, caught: unknown, resumeEdit: boolean, sentJson: string): void {
+    // Cancel an intent THIS call carried: its Enter-save failed, so a later
+    // unrelated flush that succeeds must not fire it and pull focus into this
+    // row's description editor. An intent parked by a SWALLOWED Enter-flush
+    // (savingRows guard) survives an unrelated save's failure on purpose —
+    // the immediate follow-up flush consumes it (in-flight resume test).
+    if (resumeEdit) {
+      resumePending.delete(id)
+    }
+    setRowErrors(id, config.saveErrorMessage?.(caught) ?? m.app_load_error())
+    // The grid was left while this save ran (a click on a nav link moves the
+    // focus out of the table first, which starts it): the row error above
+    // went with the page. A row edited back to what the server holds meanwhile
+    // lost nothing, so the page the user went to shows nothing for it.
+    // A row changed during the save is sent again by the follow-up below,
+    // which reports its own result; this one would be wrong if that succeeds.
+    if (disposed && stillUnsaved(id) && !changedSince(id, sentJson)) {
+      reportGridLeaveFailure(leaveFailureMessage(label, caught))
+    }
+  }
+
+  // A save without an answer (no response, or a 5xx after the commit) may have
+  // committed: the server can hold what it sent. An edit made during it is then
+  // measured against that, as after a successful save, so one back to the value
+  // the row was opened with is still sent. A save refused with a reason left the
+  // stored row as it was and keeps the opened row as the comparison.
+  function takeSentAsStoredWhenUnknown(id: number, caught: unknown, sent: FormValues, sentJson: string): void {
+    const status = (caught as { status?: unknown } | null)?.status
+    const answerLost = caught instanceof TypeError || (typeof status === 'number' && status >= 500)
+    const row = rowById(id)
+    if (!answerLost || row === undefined || !changedSince(id, sentJson)) {
+      return
+    }
+    setSeed(id, sentJson)
+    originalRows.set(id, { ...row, ...sent })
+  }
+
+  // The row's draft differs from what a save of it sent: it was edited since.
+  const changedSince = (id: number, sentJson: string): boolean =>
+    drafts[id] !== undefined && JSON.stringify({ ...drafts[id] }) !== sentJson
+
   async function flushRow(id: number, resumeEdit = false): Promise<void> {
     const draft = drafts[id]
     const row = rowById(id)
     if (resumeEdit && draft !== undefined) {
       resumePending.add(id)
     }
-    if (draft === undefined || row === undefined || savingRows[id]) {
+    // After the unmount, the unmount save below owns every row: a late commit
+    // (the editor's blur as it is removed) must not post the row a second time.
+    if (disposed || draft === undefined || row === undefined || savingRows[id]) {
       return
     }
     // Nothing changed vs a fresh seed. For an EXISTING row that's a no-op — drop
@@ -1055,31 +1237,28 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
     // must not clear those newer edits on success — compare before dropping.
     const snapshot = { ...draft }
     const sentJson = JSON.stringify(snapshot)
+    const label = describeRow(id, snapshot, row)
     let draftId = id
     try {
       draftId = settleSavedRow(id, await config.saveRow(snapshot, row), snapshot, sentJson)
     } catch (caught) {
-      // Keep the draft so edits aren't lost, and surface the failure. Auto-save
-      // fires only once a row is complete (no invalid fields), so a rejection
-      // here is a genuine server error (overlap, inactive project) with no field
-      // hint to explain it — staying silent would hide a real failure.
-      // Cancel an intent THIS call carried: its Enter-save failed, so a later
-      // unrelated flush that succeeds must not fire it and pull focus into this
-      // row's description editor. An intent parked by a SWALLOWED Enter-flush
-      // (savingRows guard) survives an unrelated save's failure on purpose —
-      // the immediate follow-up flush consumes it (in-flight resume test).
-      if (resumeEdit) {
-        resumePending.delete(id)
-      }
-      setRowErrors(id, config.saveErrorMessage?.(caught) ?? m.app_load_error())
+      takeSentAsStoredWhenUnknown(id, caught, snapshot, sentJson)
+      showFailedSave(id, label, caught, resumeEdit, sentJson)
     } finally {
       setSavingRows(id, false)
     }
     // Edits arrived during the save (draft kept + changed) → persist the newer
-    // state (recomputes hints; auto-saves again only if still complete).
-    if (drafts[draftId] !== undefined && JSON.stringify({ ...drafts[draftId] }) !== sentJson) {
-      refreshHints(draftId)
+    // state (recomputes hints; auto-saves again only if still complete). The
+    // grid may be gone by now: the unmount skipped this row as saving, so the
+    // newer state goes the way the unmount would have sent it.
+    if (changedSince(draftId, sentJson)) {
+      if (disposed) {
+        saveOnLeave(draftId)
+      } else {
+        refreshHints(draftId)
+      }
     }
+    leaveHolds.get(id)?.()
   }
 
   // Row-leave detection: when focus moves to a cell in a different row, save the
@@ -1130,15 +1309,68 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
     queueMicrotask(flushIfFocusLeftTable)
   }
 
+  // Send a row's unsaved state once the grid is gone. The row is gone with it,
+  // so an incomplete new row or a failed save is shown on the page the user
+  // went to (#1096).
+  function saveOnLeave(id: number): void {
+    const row = rowById(id)
+    if (row === undefined || drafts[id] === undefined || !rowUnsaved(id, row)) {
+      return
+    }
+    const snapshot = { ...drafts[id] }
+    const label = describeRow(id, snapshot, row)
+    const missing = missingOnLeave(snapshot, row)
+    if (missing.length > 0) {
+      reportGridLeaveFailure(incompleteMessage(label, missing))
+
+      return
+    }
+    // A reload before the request settles would cut it off unseen: the page
+    // holds the prompt until then.
+    const release = holdGridLeave()
+    void config.saveRow(snapshot, row).catch((caught: unknown) => {
+      reportGridLeaveFailure(leaveFailureMessage(label, caught))
+    }).finally(release)
+  }
+
+  // Text still in the open editor is taken over as its blur would commit it. A
+  // number the editor cannot read is refused, as a commit refuses it; the page
+  // the user went to names the field and the row.
+  function takeOverOpenEditor(): void {
+    const open = editCell()
+    const draft = open === null ? undefined : drafts[open.rowId]
+    if (open === null || draft === undefined || pendingValue === null) {
+      return
+    }
+    const typed = pendingValue()
+    if (typed !== null) {
+      setDrafts(open.rowId, open.colKey, typed)
+      config.onCommit?.(open.rowId, open.colKey, typed)
+
+      return
+    }
+    const row = rowById(open.rowId)
+    if (row !== undefined) {
+      reportGridLeaveFailure(m.grid_leave_invalid_number({
+        entry: describeRow(open.rowId, { ...draft }, row),
+        field: config.fieldFor(open.colKey)?.label() ?? open.colKey,
+      }))
+    }
+  }
+
   // Unmount / navigation away must not silently drop a pending edit.
   onCleanup(() => {
+    disposed = true
+    takeOverOpenEditor()
     for (const key of Object.keys(drafts)) {
-      const id = Number(key)
-      const row = rowById(id)
-      if (row !== undefined && !savingRows[id] && (rowDirty(id) || isNewAndComplete(id, row))) {
-        // Best-effort flush on unmount; the component is gone, so swallow a
-        // failure (nowhere to surface it) rather than leak an unhandled rejection.
-        void config.saveRow({ ...drafts[id]! }, row).catch(() => { /* discarded */ })
+      // A row whose save is still running is sent by that save's follow-up
+      // once it is done (flushRow), if it changed meanwhile.
+      // Until then a reload would drop it unsent, and the grid's own prompt is
+      // gone with the grid: the page holds the prompt.
+      if (savingRows[Number(key)]) {
+        leaveHolds.set(Number(key), holdGridLeave())
+      } else {
+        saveOnLeave(Number(key))
       }
     }
   })
@@ -1153,6 +1385,9 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
     fieldInvalid: (id: number, colKey: string): boolean => (fieldHints[id]?.includes(colKey) ?? false),
     seedChar: (): string | undefined => seedChar,
     overlayRow,
+    /** The row a draft was opened from, else the row itself: a save of the
+     *  draft names its version (#1118), not that of a newer refetched row. */
+    editedFrom: (row: R): R => originalRows.get(idOf(row)) ?? row,
     isEditing,
     isDirty,
     draftValue,
@@ -1175,6 +1410,12 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
           derivedFields.add(colKey)
         }
       }
+    },
+    /** The open editor reports whether its text differs from the value it opened
+     *  with (InlineEditor's onPendingChange). */
+    notePendingInput: (pending: boolean, value: PendingValue | FormValues[string] | null = null): void => {
+      setPendingInput(pending)
+      pendingValue = pending ? (typeof value === 'function' ? value : () => value) : null
     },
     setMoveHandle: (handle: GridMoveHandle | null): void => { moveHandle = handle },
     setTableEl: (el: HTMLElement | undefined): void => { tableEl = el },

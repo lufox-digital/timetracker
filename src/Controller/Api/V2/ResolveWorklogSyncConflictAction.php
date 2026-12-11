@@ -22,12 +22,14 @@ use Symfony\Component\HttpKernel\Attribute\MapRequestPayload;
 use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Component\Security\Core\Authorization\AuthorizationCheckerInterface;
 use Symfony\Component\Security\Http\Attribute\CurrentUser;
+use Symfony\Contracts\Translation\TranslatorInterface;
 
 /**
  * Resolve a parked worklog sync state by picking a winner (ADR-023 §6):
  * local wins via a forced lease-era write, remote wins by pulling the live
  * remote — or deleting the local entry when the remote is gone. Non-admins
- * may only resolve conflicts on their own entries.
+ * may only resolve conflicts on their own entries. A refusal's reason is shown
+ * in the user's language where the messages catalog has it.
  */
 final readonly class ResolveWorklogSyncConflictAction
 {
@@ -36,6 +38,7 @@ final readonly class ResolveWorklogSyncConflictAction
         private ConflictResolutionService $conflictResolutionService,
         private AuthorizationCheckerInterface $authorizationChecker,
         private SyncRunAuthorization $syncRunAuthorization,
+        private TranslatorInterface $translator,
     ) {
     }
 
@@ -58,7 +61,7 @@ final readonly class ResolveWorklogSyncConflictAction
 
         $resolutionResult = $this->conflictResolutionService->resolve($state, $resolveConflictDto->winner, $user);
         if (!$resolutionResult->resolved) {
-            return new JsonResponse(['message' => $resolutionResult->reason], Response::HTTP_UNPROCESSABLE_ENTITY);
+            return new JsonResponse(['message' => $this->translator->trans($resolutionResult->reason)], Response::HTTP_UNPROCESSABLE_ENTITY);
         }
 
         return new JsonResponse(['resolved' => true, 'action' => $resolutionResult->action, 'conflict_id' => $id]);

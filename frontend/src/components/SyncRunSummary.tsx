@@ -34,6 +34,8 @@ const counterLabels: Record<string, () => string> = {
   conflicts: m.worklogsync_conflicts,
   already_linked: m.worklogsync_already_linked,
   pushed: m.worklogsync_pushed,
+  remapped: m.worklogsync_remapped,
+  would_remap: m.worklogsync_would_remap,
   pulled: m.worklogsync_pulled,
   errors: m.worklogsync_errors,
 }
@@ -51,6 +53,7 @@ const exactReasons: Record<string, () => string> = {
   'agent walltime is booked as a Jira worklog (ADR-025 §7); remove the worklog in Jira': m.worklogsync_reason_agent_walltime,
   'push lease lost: remote changed since base; parked as conflict': m.worklogsync_reason_lease_lost,
   'remote worklog missing during push; parked as orphaned': m.worklogsync_reason_remote_missing,
+  'entry linked to another worklog during the push; compared again on the next run': m.worklogsync_reason_linked_elsewhere,
   'both sides changed the same field(s); parked': m.worklogsync_reason_both_changed,
   'remote worklog absent; local entry modified — parked': m.worklogsync_reason_remote_absent_modified,
   'remote worklog absent; local entry removed': m.worklogsync_reason_remote_absent_removed,
@@ -75,12 +78,19 @@ const exactReasons: Record<string, () => string> = {
   'both sides changed the same field(s)': m.worklogsync_reason_changed_same_field,
   'differs but no base to attribute the change': m.worklogsync_reason_no_base,
   'linked remote worklog not found': m.worklogsync_reason_linked_worklog_not_found,
+  // A pull that lost the version check (EntryPullApplier), after 'pull failed: ' or
+  // 'merge pull failed: '.
+  'the entry was changed or held by another write in TimeTracker since it was read; it keeps its stored state, and the next run compares it with Jira again':
+    m.worklogsync_reason_changed_during_pull,
 }
 const prefixReasons: [string, (detail: string) => string][] = [
   ['worklog fetch failed: ', (detail) => m.worklogsync_reason_fetch_failed({ detail })],
   ['merge pull failed: ', (detail) => m.worklogsync_reason_pull_failed({ detail })],
   ['pull failed: ', (detail) => m.worklogsync_reason_pull_failed({ detail })],
   ['relink issue move failed: ', (detail) => m.worklogsync_reason_move_failed({ detail })],
+  ['relink failed: ', (detail) => m.worklogsync_reason_relink_failed({ detail })],
+  ['worklog left in Jira, remove it there: ', (detail) => m.worklogsync_reason_worklog_left({ detail })],
+  ['internal ticket remap failed: ', (detail) => m.worklogsync_reason_remap_failed({ detail })],
   ['auto-import proposal derivation failed: ', (detail) => m.worklogsync_reason_derivation_failed({ detail })],
   ['no TT activity for Personio absence type: ', (detail) => m.worklogsync_reason_no_absence_activity({ detail })],
 ]

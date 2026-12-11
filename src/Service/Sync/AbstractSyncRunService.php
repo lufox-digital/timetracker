@@ -29,6 +29,9 @@ use function mb_substr;
  */
 abstract class AbstractSyncRunService
 {
+    /** What an item records of a refused Jira authorization: the fact, never the authorize URL. */
+    protected const string UNAUTHORIZED_REASON = 'Jira: 401 - Unauthorized.';
+
     public function __construct(
         protected readonly EntityManagerInterface $entityManager,
         protected readonly ClockInterface $clock,
@@ -38,7 +41,7 @@ abstract class AbstractSyncRunService
     /**
      * Whether the run stopped on a missing or rejected Jira authorization (#1095).
      */
-    private function isJiraUnauthorized(Throwable $throwable): bool
+    protected function isJiraUnauthorized(Throwable $throwable): bool
     {
         for ($cause = $throwable; $cause instanceof Throwable; $cause = $cause->getPrevious()) {
             if ($cause instanceof JiraApiUnauthorizedException) {
@@ -47,6 +50,16 @@ abstract class AbstractSyncRunService
         }
 
         return false;
+    }
+
+    /**
+     * The reason an item stores for a failure: the exception's message, except for a
+     * refused Jira authorization, whose message carries the authorize URL (see
+     * addFailureItem()).
+     */
+    protected function itemReason(Throwable $throwable): string
+    {
+        return $this->isJiraUnauthorized($throwable) ? self::UNAUTHORIZED_REASON : $throwable->getMessage();
     }
 
     /**
@@ -59,7 +72,7 @@ abstract class AbstractSyncRunService
     private function addFailureItem(SyncRun $syncRun, Throwable $throwable): void
     {
         if ($this->isJiraUnauthorized($throwable)) {
-            $this->addItem($syncRun, SyncItemKind::ERROR, reason: 'Jira: 401 - Unauthorized.', payload: ['jira_authorization_required' => true]);
+            $this->addItem($syncRun, SyncItemKind::ERROR, reason: self::UNAUTHORIZED_REASON, payload: ['jira_authorization_required' => true]);
 
             return;
         }

@@ -26,6 +26,7 @@ use App\Enum\WorklogField;
 use App\Enum\WorklogSyncStatus;
 use App\Enum\WriteOutcome;
 use App\Exception\Integration\Jira\JiraApiException;
+use App\Exception\Integration\Jira\JiraApiUnauthorizedException;
 use App\Repository\EntryRepository;
 use App\Repository\UserTicketsystemRepository;
 use App\Repository\WorklogSyncStateRepository;
@@ -35,6 +36,7 @@ use App\Service\Sync\EntryPullApplier;
 use App\Service\Sync\EntryWorklogProjector;
 use App\Service\Sync\ImportRunContext;
 use App\Service\Sync\ImportWorklogsService;
+use App\Service\Sync\InternalTicketRemapper;
 use App\Service\Sync\JiraAuthorMapper;
 use App\Service\Sync\ReconciliationService;
 use App\Service\Sync\RemoteReadGapClaimer;
@@ -47,6 +49,7 @@ use App\ValueObject\Sync\PullResult;
 use App\ValueObject\Sync\WorklogSnapshot;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
+use Doctrine\Persistence\ManagerRegistry;
 use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -94,6 +97,8 @@ final class SyncWorklogsServiceTest extends TestCase
     private array $issueKeys = [];
     /** @var list<string> issues whose worklog fetch fails */
     private array $unreadableIssueKeys = [];
+    /** what the fetch of an unreadable issue throws; a 503 when unset */
+    private ?JiraApiException $readFailure = null;
     /** @var array<int, JiraWorkLog> worklogs readable straight from their issue, past the date window */
     private array $worklogsOnTheirIssue = [];
     /** @var list<int> worklog ids whose direct read fails */
@@ -149,7 +154,7 @@ final class SyncWorklogsServiceTest extends TestCase
         );
         $this->api->method('getIssueWorklogs')->willReturnCallback(
             fn (string $issueKey): array => in_array($issueKey, $this->unreadableIssueKeys, true)
-                ? throw new JiraApiException('Jira unavailable', 503) : $this->worklogsByIssue[$issueKey] ?? [],
+                ? throw $this->readFailure ?? new JiraApiException('Jira unavailable', 503) : $this->worklogsByIssue[$issueKey] ?? [],
         );
         // The direct read of one worklog from its own issue, which bypasses the date window.
         $this->api->method('getIssueWorklog')->willReturnCallback(
@@ -171,6 +176,7 @@ final class SyncWorklogsServiceTest extends TestCase
             new RemoteReadGapClaimer($this->entryRepository),
             new ReconciliationService(),
             $this->worklogWriteService,
+            new InternalTicketRemapper($apiFactory, self::createStub(ManagerRegistry::class), $this->worklogWriteService),
             $this->entryPullApplier,
             $this->importWorklogsService,
             $this->authorMapper,
@@ -509,6 +515,7 @@ final class SyncWorklogsServiceTest extends TestCase
 
         $this->entityManager->expects(self::never())->method('remove');
         $this->importWorklogsService->expects(self::never())->method('processWorklog');
+        $this->expectGuardedRelink($entry, 22);
 
         $syncRun = $this->syncSelf();
 
@@ -518,6 +525,21 @@ final class SyncWorklogsServiceTest extends TestCase
         self::assertSame('U5', $state->getBaseUpdatedAt());
         self::assertSame($local->toArray(), $state->getBasePayload());
         self::assertSame(0, $syncRun->getCounters()['remote_only'] ?? 0);
+    }
+
+    /**
+     * A relink on the same issue links the entry through the guarded pull applier, with
+     * no field to pull, so a concurrent pull compares the link (#1118).
+     */
+    private function expectGuardedRelink(Entry $entry, int $worklogId): void
+    {
+        $this->entryPullApplier->expects(self::once())->method('apply')
+            ->with(self::identicalTo($entry), self::anything(), [], self::anything(), $worklogId)
+            ->willReturnCallback(static function (Entry $entry, WorklogSnapshot $remote, array $fields, TicketSystem $ticketSystem, ?int $linkWorklogId): PullResult {
+                $entry->setWorklogId($linkWorklogId);
+
+                return new PullResult(true, '', []);
+            });
     }
 
     public function testUnreadableIssueNeverDeletesItsLinkedEntries(): void
@@ -539,6 +561,19 @@ final class SyncWorklogsServiceTest extends TestCase
         self::assertSame(1, $syncRun->getCounters()['absence_unverified'] ?? 0);
         self::assertSame(1, $syncRun->getCounters()['errors'] ?? 0);
         self::assertSame(WorklogSyncStatus::IN_SYNC, $state->getStatus());
+    }
+
+    /** A refused token reading an issue stores no authorize URL in the run's item. */
+    public function testARefusedTokenReadingAnIssueStoresNoAuthorizeUrlInTheItem(): void
+    {
+        $this->issueKeys = ['TIM-1'];
+        $this->unreadableIssueKeys = ['TIM-1'];
+        $this->readFailure = new JiraApiUnauthorizedException('401 - Unauthorized. Please authorize: https://jira.example.com/authorize?oauth_token=secret', 401, 'https://jira.example.com/authorize?oauth_token=secret');
+
+        $syncRun = $this->syncSelf();
+
+        $reasons = array_map(static fn ($item): string => $item->getReason(), array_values(array_filter($syncRun->getItems()->toArray(), static fn ($item): bool => SyncItemKind::ERROR === $item->getKind())));
+        self::assertSame(['Jira: 401 - Unauthorized.'], $reasons);
     }
 
     public function testCappedIssueSearchNeverParksAnEntryAsOrphaned(): void
@@ -604,6 +639,7 @@ final class SyncWorklogsServiceTest extends TestCase
         $this->remoteWorklog($local, 22, 'U5');
 
         $this->entityManager->expects(self::never())->method('remove');
+        $this->expectGuardedRelink($moved, 22);
 
         $syncRun = $this->syncSelf();
 

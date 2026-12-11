@@ -35,9 +35,9 @@ use GuzzleHttp\Psr7\Response;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\AbstractWebTestCase;
 use Tests\Traits\CreatesWorklogSyncFixtures;
+use Tests\Traits\KeepsFakeJiraWorklogs;
 
 use function array_filter;
-use function array_keys;
 use function array_values;
 use function count;
 use function date;
@@ -59,11 +59,9 @@ use const JSON_THROW_ON_ERROR;
 final class SyncRunCompletedWithErrorsTest extends AbstractWebTestCase
 {
     use CreatesWorklogSyncFixtures;
+    use KeepsFakeJiraWorklogs;
 
     private const string DAY = '2030-05-14';
-
-    /** @var array<int, array{issueKey: string, worklog: JiraWorkLog}> the fake Jira's worklogs by id */
-    private array $jiraWorklogs = [];
 
     private int $nextWorklogId = 9001;
 
@@ -407,27 +405,7 @@ final class SyncRunCompletedWithErrorsTest extends AbstractWebTestCase
             throw new JiraApiException('Issue does not exist or you do not have permission to see it.', 404);
         }
 
-        $worklogs = [];
-        foreach ($this->jiraWorklogs as $stored) {
-            if ($stored['issueKey'] === $issueKey) {
-                $worklogs[] = $stored['worklog'];
-            }
-        }
-
-        return $worklogs;
-    }
-
-    /**
-     * @return list<string>
-     */
-    private function issueKeys(): array
-    {
-        $keys = [];
-        foreach ($this->jiraWorklogs as $stored) {
-            $keys[$stored['issueKey']] = true;
-        }
-
-        return array_keys($keys);
+        return $this->worklogsOnIssue($issueKey);
     }
 
     private function developerEntryCount(): int

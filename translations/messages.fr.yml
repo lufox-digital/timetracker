@@ -83,6 +83,8 @@
 "Entry is already owned by a different user.": "L'entrée appartient déjà à un autre utilisateur."
 "Project is no longer active.": "Le projet n'est plus actif."
 "Project \"%project%\" does not belong to customer \"%customer%\".": "Le projet \"%project%\" n'appartient pas au client \"%customer%\"."
+"This entry was changed since you loaded it. Reset the row to load the saved version.": "Cette entrée a été modifiée depuis son chargement. Réinitialisez la ligne pour charger la version enregistrée."
+"This entry no longer exists. Reload the list to see the saved entries.": "Cette entrée n'existe plus. Rechargez la liste pour voir les entrées enregistrées."
 "Could not save the entry. Please try again.": "Impossible d'enregistrer l'entrée. Veuillez réessayer."
 "Given customer does not exist.": "Le client indiqué n'existe pas."
 "Given project does not exist.": "Le projet indiqué n'existe pas."
@@ -113,3 +115,4 @@
 "The uploaded file could not be read.": "Le fichier téléversé n'a pas pu être lu."
 "You are not allowed to perform this action.": "Vous n'êtes pas autorisé à effectuer cette action."
 "You cannot reset your own two-factor authentication. Use the security settings instead.": "Vous ne pouvez pas réinitialiser votre propre authentification à deux facteurs. Utilisez les paramètres de sécurité."
+"The entry still has to be moved to the internal Jira. Please save the entry to move it.": "L'entrée doit encore être déplacée vers le Jira interne. Veuillez enregistrer l'entrée pour la déplacer."
