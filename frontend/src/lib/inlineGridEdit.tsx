@@ -1154,7 +1154,7 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
   // fires only once a row is complete (no invalid fields), so a rejection
   // here is a genuine server error (overlap, inactive project) with no field
   // hint to explain it — staying silent would hide a real failure.
-  function showFailedSave(id: number, label: string, caught: unknown, resumeEdit: boolean): void {
+  function showFailedSave(id: number, label: string, caught: unknown, resumeEdit: boolean, sentJson: string): void {
     // Cancel an intent THIS call carried: its Enter-save failed, so a later
     // unrelated flush that succeeds must not fire it and pull focus into this
     // row's description editor. An intent parked by a SWALLOWED Enter-flush
@@ -1168,10 +1168,16 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
     // focus out of the table first, which starts it): the row error above
     // went with the page. A row edited back to what the server holds meanwhile
     // lost nothing, so the page the user went to shows nothing for it.
-    if (disposed && stillUnsaved(id)) {
+    // A row changed during the save is sent again by the follow-up below,
+    // which reports its own result; this one would be wrong if that succeeds.
+    if (disposed && stillUnsaved(id) && !changedSince(id, sentJson)) {
       reportGridLeaveFailure(leaveFailureMessage(label, caught))
     }
   }
+
+  // The row's draft differs from what a save of it sent: it was edited since.
+  const changedSince = (id: number, sentJson: string): boolean =>
+    drafts[id] !== undefined && JSON.stringify({ ...drafts[id] }) !== sentJson
 
   async function flushRow(id: number, resumeEdit = false): Promise<void> {
     const draft = drafts[id]
@@ -1210,7 +1216,7 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
       rowSaves.set(id, saving.then(() => undefined, () => undefined))
       draftId = settleSavedRow(id, await saving, snapshot, sentJson)
     } catch (caught) {
-      showFailedSave(id, label, caught, resumeEdit)
+      showFailedSave(id, label, caught, resumeEdit, sentJson)
     } finally {
       setSavingRows(id, false)
       rowSaves.delete(id)
@@ -1219,7 +1225,7 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
     // state (recomputes hints; auto-saves again only if still complete). The
     // grid may be gone by now: the unmount skipped this row as saving, so the
     // newer state goes the way the unmount would have sent it.
-    if (drafts[draftId] !== undefined && JSON.stringify({ ...drafts[draftId] }) !== sentJson) {
+    if (changedSince(draftId, sentJson)) {
       if (disposed) {
         saveOnLeave(draftId)
       } else {

@@ -796,6 +796,40 @@ describe('createInlineGridEdit save after the grid is left (#1096)', () => {
     expect(saveRow).toHaveBeenCalledTimes(1)
     expect(gridLeaveNotices()).toEqual([])
   })
+
+  // The save failed after the grid was left, but the row changed during it: the
+  // save of the newer state follows, and only its result is reported.
+  for (const followUpFails of [false, true]) {
+    it(`reports the failed save of a row edited during it only through its follow-up, which ${followUpFails ? 'fails' : 'succeeds'}`, async () => {
+      let failFirst: (error: Error) => void = () => undefined
+      const saveRow = vi.fn()
+        .mockImplementationOnce(() => new Promise<void>((_resolve, reject) => { failFirst = reject }))
+        .mockImplementation(() => (followUpFails ? Promise.reject(new Error('refused again')) : Promise.resolve()))
+      const { edit, dispose } = createRoot((dispose) => ({
+        edit: createInlineGridEdit<Row>({
+          rows: () => [{ id: 1, name: 'a' }],
+          fieldFor: () => ({ name: 'name', label: () => 'Name', type: 'text' }),
+          isInlineEditable: () => true,
+          seedDraft: (row) => ({ name: row.name }),
+          saveRow,
+          saveErrorMessage: (caught) => (caught as Error).message,
+          invalidFields: () => [],
+        }),
+        dispose,
+      }))
+      edit.beginEdit(1, 'name')
+      edit.commitCell('b')
+      edit.beginEdit(1, 'name')
+      edit.commitCell('c') // a newer edit while the save of 'b' runs
+      dispose()
+      failFirst(new Error('refused'))
+      await settle()
+
+      expect(saveRow).toHaveBeenCalledTimes(2)
+      expect(saveRow).toHaveBeenLastCalledWith({ name: 'c' }, { id: 1, name: 'a' })
+      expect(gridLeaveNotices()).toEqual(followUpFails ? [m.grid_leave_not_saved({ entry: '#1', reason: 'refused again' })] : [])
+    })
+  }
 })
 
 describe('createInlineGridEdit leave save of text in the open editor', () => {
