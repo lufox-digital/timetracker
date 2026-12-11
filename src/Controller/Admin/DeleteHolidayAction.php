@@ -31,7 +31,7 @@ final class DeleteHolidayAction extends BaseController
     public function __invoke(#[MapRequestPayload] HolidayDeleteDto $holidayDeleteDto): JsonResponse|Error|Response
     {
         try {
-            // Delete via DBAL: the ORM cannot manage the entity's DateTime primary key.
+            // Delete via DBAL, keyed by day like every holiday endpoint.
             // The day is a validated Y-m-d string (Assert\Date on the DTO).
             /** @var Connection $connection */
             $connection = $this->doctrineRegistry->getConnection();
