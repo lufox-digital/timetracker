@@ -97,16 +97,20 @@ class WorklogCreateReconciler
      * of an issue's worklogs and leaves an unresolved create whose inputs did not change to
      * the sync; a sync run decides everything.
      *
+     * @param int|null $actingUserId the user whose request decides: Jira refusing another
+     *                               user's token leaves the create open for want of a token
+     *                               instead of asking this user to reconnect
+     *
      * @throws JiraApiUnauthorizedException when Jira refuses the token used
      * @throws JiraApiException             when Jira limits the rate (429)
      *
      * @return list<array{OpenWorklogCreate, WorklogCreateAttemptReason}> the creates left open
      */
-    public function settle(int $entryRef, ?Entry $entry, bool $goingAway = false, bool $requestPath = true): array
+    public function settle(int $entryRef, ?Entry $entry, bool $goingAway = false, bool $requestPath = true, ?int $actingUserId = null): array
     {
         $open = [];
         foreach ($this->worklogCreateAttempts->openFor($entryRef) as $attempt) {
-            $reason = $this->settleOne($attempt, $entry, $goingAway, $requestPath);
+            $reason = $this->settleOne($attempt, $entry, $goingAway, $requestPath, $actingUserId);
             if ($reason instanceof WorklogCreateAttemptReason) {
                 $open[] = [$attempt, $reason];
             }
@@ -130,7 +134,7 @@ class WorklogCreateReconciler
         $open = [];
         foreach ($this->worklogCreateAttempts->openOfAuthor((int) $ticketSystem->getId(), (int) $author->getId(), $limit) as $attempt) {
             $entry = $this->entityManager->find(Entry::class, $attempt->entryRef);
-            $reason = $this->settleOne($attempt, $entry, !$entry instanceof Entry, true);
+            $reason = $this->settleOne($attempt, $entry, !$entry instanceof Entry, true, (int) $author->getId());
             if ($reason instanceof WorklogCreateAttemptReason) {
                 $open[] = [$attempt, $reason];
             }
@@ -196,7 +200,7 @@ class WorklogCreateReconciler
      *
      * @return WorklogCreateAttemptReason|null null when the create is decided and its row gone
      */
-    private function settleOne(OpenWorklogCreate $attempt, ?Entry $entry, bool $goingAway, bool $requestPath): ?WorklogCreateAttemptReason
+    private function settleOne(OpenWorklogCreate $attempt, ?Entry $entry, bool $goingAway, bool $requestPath, ?int $actingUserId = null): ?WorklogCreateAttemptReason
     {
         $ticketSystem = $this->entityManager->find(TicketSystem::class, $attempt->ticketSystemId);
         if (!$ticketSystem instanceof TicketSystem) {
@@ -218,7 +222,7 @@ class WorklogCreateReconciler
         $this->writeInFlight = false;
 
         try {
-            $this->decideFallingBack($attempt, $token, $entry, $goingAway, $requestPath, $ticketSystem, $user, $bySender);
+            $this->decideFallingBack($attempt, $token, $entry, $goingAway, $requestPath, $ticketSystem, [$user, $bySender], $actingUserId);
         } catch (WorklogCreateLeftOpen $leftOpen) {
             $this->leaveOpen($attempt, $token, $leftOpen->state, $leftOpen->reason, $decidedFor);
             $this->logger?->warning('Worklog create whose answer may have been lost stays open', ['entry' => $attempt->entryRef, 'attempt' => $attempt->id, 'reason' => $leftOpen->reason->value]);
@@ -255,18 +259,21 @@ class WorklogCreateReconciler
      * concerns the sender, not the user whose save or run decides the create: the author's
      * token then decides it, or without one the create stays open.
      *
+     * @param array{?User, bool} $tokenUser the user whose token decides, and whether it is the sender
+     *
      * @throws WorklogCreateLeftOpen
      * @throws JiraApiUnauthorizedException when Jira refuses the author's token
      * @throws JiraApiException
      */
-    private function decideFallingBack(OpenWorklogCreate $attempt, string $token, ?Entry $entry, bool $goingAway, bool $requestPath, TicketSystem $ticketSystem, ?User $user, bool $bySender): void
+    private function decideFallingBack(OpenWorklogCreate $attempt, string $token, ?Entry $entry, bool $goingAway, bool $requestPath, TicketSystem $ticketSystem, array $tokenUser, ?int $actingUserId): void
     {
+        [$user, $bySender] = $tokenUser;
         try {
             $this->decide($attempt, $token, $entry, $goingAway, $requestPath, $ticketSystem, $user, $bySender);
         } catch (JiraApiUnauthorizedException $jiraApiUnauthorizedException) {
             // The author's own token refused: the author is the one to reconnect.
             if (!$bySender || $attempt->authorUserId === $attempt->sentByUserId) {
-                throw $jiraApiUnauthorizedException;
+                $this->refused($jiraApiUnauthorizedException, $user, $attempt, $actingUserId);
             }
 
             $author = $this->authorWithUsableConnection($attempt, $ticketSystem);
@@ -274,8 +281,29 @@ class WorklogCreateReconciler
                 throw new WorklogCreateLeftOpen($attempt->state, WorklogCreateAttemptReason::NO_TOKEN);
             }
 
-            $this->decide($attempt, $token, $entry, $goingAway, $requestPath, $ticketSystem, $author, false);
+            try {
+                $this->decide($attempt, $token, $entry, $goingAway, $requestPath, $ticketSystem, $author, false);
+            } catch (JiraApiUnauthorizedException $refusedAuthor) {
+                $this->refused($refusedAuthor, $author, $attempt, $actingUserId);
+            }
         }
+    }
+
+    /**
+     * Jira refused the token of $tokenUser. That user is the one to reconnect: the refusal
+     * reaches a request of theirs, or one that names nobody acting. A request of anyone else
+     * leaves the create open for want of a token.
+     *
+     * @throws WorklogCreateLeftOpen
+     * @throws JiraApiUnauthorizedException
+     */
+    private function refused(JiraApiUnauthorizedException $jiraApiUnauthorizedException, ?User $tokenUser, OpenWorklogCreate $attempt, ?int $actingUserId): never
+    {
+        if (null !== $actingUserId && $tokenUser?->getId() !== $actingUserId) {
+            throw new WorklogCreateLeftOpen($attempt->state, WorklogCreateAttemptReason::NO_TOKEN);
+        }
+
+        throw $jiraApiUnauthorizedException;
     }
 
     /** The entry's author while their connection is usable. */

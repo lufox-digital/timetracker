@@ -540,6 +540,12 @@ class JiraOAuthApiService
         return $workLog;
     }
 
+    /** The id of the user whose token this API uses. */
+    public function getUserId(): ?int
+    {
+        return $this->user->getId();
+    }
+
     /**
      * The fingerprint (WorklogCreateAttempts::fingerprint()) of the values a write of the entry's
      * worklog sends.

@@ -1366,6 +1366,30 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
     }
 
     /**
+     * #1110 review 2, cell "401 under another user's token during a push": the developer's own
+     * sync lost the create's answer, and Jira now refuses the developer's token. A project
+     * owner's run pushes the entry under the owner's token. The refusal concerns the
+     * developer, not the owner: the push is refused as not resolved, and the owner's run goes on
+     * instead of failing as if the owner had to reconnect.
+     */
+    public function testARefusedTokenOfAnotherUserDuringAPushRefusesOnlyThatEntry(): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync();
+        $this->leaseRunsOut();
+        $this->refusedTokenOwner = (string) $this->developer->getUsername();
+
+        $run = $this->sync(asProjectOwner: true);
+
+        self::assertSame(SyncRunStatus::COMPLETED_WITH_ERRORS, $run->getStatus(), self::describe($run));
+        self::assertSame(['state' => 'pending', 'reason' => 'no_token'], $this->openCreateState($entryId));
+        self::assertSame(['POST issue/TIM-1/worklog'], $this->writes);
+    }
+
+    /**
      * A new entry, never sent before, is booked with one create; the ticket's worklogs are not
      * read, however many it holds.
      */

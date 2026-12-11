@@ -67,7 +67,7 @@ class WorklogWriteService
 
         $worklogId = $entry->getWorklogId();
         if (null === $worklogId || $worklogId <= 0) {
-            return $this->written($api, $entry, $ticketSystem, $this->settleLostCreates($entry, $requestPath) || $this->writeAndStoreId($api, $entry));
+            return $this->written($api, $entry, $ticketSystem, $this->settleLostCreates($api, $entry, $requestPath) || $this->writeAndStoreId($api, $entry));
         }
 
         $state = $this->worklogSyncStateRepository->findOneBy(['entry' => $entry]);
@@ -118,7 +118,7 @@ class WorklogWriteService
             return WriteOutcome::SKIPPED;
         }
 
-        return $this->written($api, $entry, $ticketSystem, $this->settleLostCreates($entry, true) || $this->writeAndStoreId($api, $entry));
+        return $this->written($api, $entry, $ticketSystem, $this->settleLostCreates($api, $entry, true) || $this->writeAndStoreId($api, $entry));
     }
 
     /**
@@ -132,7 +132,7 @@ class WorklogWriteService
      * @return bool whether the entry took over the worklog of such a create, with its current
      *              values written to it
      */
-    private function settleLostCreates(Entry $entry, bool $requestPath): bool
+    private function settleLostCreates(JiraOAuthApiService $api, Entry $entry, bool $requestPath): bool
     {
         $entryId = $entry->getId();
         if (null === $entryId || !$this->worklogCreateReconciler instanceof WorklogCreateReconciler) {
@@ -140,7 +140,7 @@ class WorklogWriteService
         }
 
         $loadedLink = $entry->getWorklogId();
-        $open = $this->worklogCreateReconciler->settle($entryId, $entry, false, $requestPath);
+        $open = $this->worklogCreateReconciler->settle($entryId, $entry, false, $requestPath, $api->getUserId());
         if ([] !== $open) {
             [$attempt, $reason] = $open[0];
 
