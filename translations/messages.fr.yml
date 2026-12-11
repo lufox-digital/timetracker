@@ -115,3 +115,4 @@
 "The uploaded file could not be read.": "Le fichier téléversé n'a pas pu être lu."
 "You are not allowed to perform this action.": "Vous n'êtes pas autorisé à effectuer cette action."
 "You cannot reset your own two-factor authentication. Use the security settings instead.": "Vous ne pouvez pas réinitialiser votre propre authentification à deux facteurs. Utilisez les paramètres de sécurité."
+"The entry still has to be moved to the internal Jira. Please save the entry to move it.": "L'entrée doit encore être déplacée vers le Jira interne. Veuillez enregistrer l'entrée pour la déplacer."

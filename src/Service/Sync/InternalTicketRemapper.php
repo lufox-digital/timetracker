@@ -84,7 +84,9 @@ class InternalTicketRemapper
      * Whether the entry waits for its remap: its project mirrors into a ticket system
      * that books worklogs, and the entry carries a ticket that is neither mirrored (no
      * original key) nor one of the internal project itself. The sync queries apply the
-     * same rule (EntryRepository::excludePendingInternalRemaps()).
+     * same rule (EntryRepository::excludePendingInternalRemaps()); the sync run still
+     * compares such an entry that holds a worklog id on the own ticket system, and
+     * ConflictResolutionService resolves it while that system holds its worklog.
      */
     public function isPending(Entry $entry): bool
     {

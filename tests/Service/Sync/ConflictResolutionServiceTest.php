@@ -132,35 +132,84 @@ final class ConflictResolutionServiceTest extends TestCase
 
     /**
      * #1118: an entry that waits for its internal ticket remap books its worklog in
-     * the internal Jira; local winning would push it to the project's own Jira. An
-     * entry that waits for nothing is pushed as before.
+     * the internal Jira once its save remaps it; local winning would push it to the
+     * project's own Jira. It is refused while the entry holds no worklog id, and while
+     * its worklog is missing on the own Jira: the id may then name an internal worklog
+     * (#941), and the push would post the time there a second time. A waiting entry
+     * whose worklog the own Jira holds (booked there while the internal Jira booked
+     * none) and an entry that waits for nothing are pushed.
      */
     #[DataProvider('remapProvider')]
-    public function testLocalWinsOnlyForAnEntryNotWaitingForItsInternalRemap(string $ticket, ?string $originalKey, bool $internalBooks, bool $refused): void
+    public function testLocalWinsOnlyForAnEntryNotWaitingForItsInternalRemap(string $ticket, ?string $originalKey, bool $internalBooks, ?int $worklogId, WorklogSyncStatus $status, bool $refused): void
+    {
+        $state = $this->parkedMirroredState($status, $ticket, $internalBooks);
+        $state->getEntry()?->setInternalJiraTicketOriginalKey($originalKey)->setWorklogId($worklogId);
+        $this->worklogWriteService->expects($refused ? self::never() : self::once())->method('forcePush')->willReturn(WriteOutcome::WRITTEN);
+
+        $result = $this->service->resolve($state, 'local', $this->actor);
+
+        self::assertFalse($result->resolved);
+        self::assertSame($refused ? ConflictResolutionService::WAITS_FOR_REMAP : 'push succeeded but the sync base could not be refreshed; conflict remains parked — re-run resolution', $result->reason);
+    }
+
+    /**
+     * @return iterable<string, array{string, ?string, bool, ?int, WorklogSyncStatus, bool}>
+     */
+    public static function remapProvider(): iterable
+    {
+        yield 'external ticket waiting, no worklog id' => ['TIM-1', null, true, null, WorklogSyncStatus::CONFLICT, true];
+        yield 'external ticket waiting, its worklog on the own Jira' => ['TIM-1', null, true, 77, WorklogSyncStatus::CONFLICT, false];
+        yield 'external ticket waiting, its worklog missing on the own Jira' => ['TIM-1', null, true, 77, WorklogSyncStatus::ORPHANED, true];
+        yield 'ticket of the internal project' => ['INT-7', null, true, 77, WorklogSyncStatus::CONFLICT, false];
+        yield 'mirrored entry' => ['INT-7', 'TIM-1', true, 77, WorklogSyncStatus::CONFLICT, false];
+        yield 'internal system books no worklogs, worklog missing' => ['TIM-1', null, false, 77, WorklogSyncStatus::ORPHANED, false];
+    }
+
+    /**
+     * #1118: remote winning over a worklog the own Jira no longer holds deletes the
+     * entry. For an entry that waits for its internal ticket remap that worklog may be
+     * one of the internal Jira, which still holds the time (#941): the entry is kept,
+     * and the user is asked to save it so the remap runs. Also when the state is a
+     * conflict whose worklog Jira no longer has.
+     */
+    #[DataProvider('remoteRemapProvider')]
+    public function testRemoteWinsKeepsAnEntryWaitingForItsRemapWhoseWorklogIsMissing(string $ticket, bool $internalBooks, WorklogSyncStatus $status, bool $refused): void
+    {
+        $state = $this->parkedMirroredState($status, $ticket, $internalBooks);
+        $this->api->method('getIssueWorklog')->willReturn(null);
+        $this->entityManager->expects($refused ? self::never() : self::once())->method('remove');
+
+        $result = $this->service->resolve($state, 'remote', $this->actor);
+
+        self::assertSame(!$refused, $result->resolved);
+        self::assertSame($refused ? ConflictResolutionService::WAITS_FOR_REMAP : '', $result->reason);
+    }
+
+    /**
+     * @return iterable<string, array{string, bool, WorklogSyncStatus, bool}>
+     */
+    public static function remoteRemapProvider(): iterable
+    {
+        yield 'external ticket waiting, orphaned' => ['TIM-1', true, WorklogSyncStatus::ORPHANED, true];
+        yield 'external ticket waiting, conflict whose worklog is gone' => ['TIM-1', true, WorklogSyncStatus::CONFLICT, true];
+        yield 'internal system books no worklogs' => ['TIM-1', false, WorklogSyncStatus::ORPHANED, false];
+        yield 'ticket of the internal project' => ['INT-7', true, WorklogSyncStatus::ORPHANED, false];
+    }
+
+    /**
+     * A parked state of an entry on a project that mirrors into internal ticket system 9.
+     */
+    private function parkedMirroredState(WorklogSyncStatus $status, string $ticket, bool $internalBooks): WorklogSyncState
     {
         $internal = new TicketSystem()->setType(TicketSystemType::JIRA)->setBookTime($internalBooks);
         $repository = self::createStub(ObjectRepository::class);
         $repository->method('find')->willReturn($internal);
         $this->managerRegistry->method('getRepository')->willReturn($repository);
-        $state = $this->parkedState(WorklogSyncStatus::CONFLICT);
-        $state->getEntry()?->setTicket($ticket)->setInternalJiraTicketOriginalKey($originalKey)
+        $state = $this->parkedState($status);
+        $state->getEntry()?->setTicket($ticket)
             ->setProject(new Project()->setInternalJiraProjectKey('INT')->setInternalJiraTicketSystem('9'));
-        $this->worklogWriteService->expects($refused ? self::never() : self::once())->method('forcePush')->willReturn(WriteOutcome::WRITTEN);
 
-        $result = $this->service->resolve($state, 'local', $this->actor);
-
-        self::assertSame($refused ? 'entry waits for its internal ticket remap; its next save books it in the internal Jira' : 'push succeeded but the sync base could not be refreshed; conflict remains parked — re-run resolution', $result->reason);
-    }
-
-    /**
-     * @return iterable<string, array{string, ?string, bool, bool}>
-     */
-    public static function remapProvider(): iterable
-    {
-        yield 'external ticket waiting' => ['TIM-1', null, true, true];
-        yield 'ticket of the internal project' => ['INT-7', null, true, false];
-        yield 'mirrored entry' => ['INT-7', 'TIM-1', true, false];
-        yield 'internal system books no worklogs' => ['TIM-1', null, false, false];
+        return $state;
     }
 
     public function testRejectsUnparkedState(): void

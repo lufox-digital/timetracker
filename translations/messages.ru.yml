@@ -115,3 +115,4 @@
 "The uploaded file could not be read.": "Не удалось прочитать загруженный файл."
 "You are not allowed to perform this action.": "У вас нет прав для выполнения этого действия."
 "You cannot reset your own two-factor authentication. Use the security settings instead.": "Нельзя сбросить собственную двухфакторную аутентификацию здесь. Используйте настройки безопасности."
+"The entry still has to be moved to the internal Jira. Please save the entry to move it.": "Запись ещё нужно перенести во внутреннюю Jira. Сохраните запись, чтобы перенести её."

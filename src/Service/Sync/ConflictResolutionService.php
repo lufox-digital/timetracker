@@ -35,6 +35,12 @@ use function sprintf;
  */
 class ConflictResolutionService
 {
+    /**
+     * The refusal for an entry that waits for its internal ticket remap (#1118); a
+     * translation id of the messages catalog.
+     */
+    public const string WAITS_FOR_REMAP = 'The entry still has to be moved to the internal Jira. Please save the entry to move it.';
+
     public function __construct(
         private readonly EntityManagerInterface $entityManager,
         private readonly JiraOAuthApiFactory $jiraOAuthApiFactory,
@@ -107,10 +113,14 @@ class ConflictResolutionService
 
     private function resolveLocalWins(JiraOAuthApiService $api, WorklogSyncState $state, Entry $entry, TicketSystem $ticketSystem): ResolutionResult
     {
-        // The entry waits for its internal ticket remap: its worklog belongs to the
-        // internal Jira, so local cannot win on this one (#1118).
-        if ($this->internalTicketRemapper->isPending($entry)) {
-            return new ResolutionResult(false, '', 'entry waits for its internal ticket remap; its next save books it in the internal Jira');
+        // The entry waits for its internal ticket remap (#1118): its worklog belongs to
+        // the internal Jira, so local cannot win while it has none, nor while the own
+        // Jira does not hold the worklog it names. That id may be one of the internal
+        // Jira (#941), and the push would post the time here a second time.
+        if ($this->internalTicketRemapper->isPending($entry)
+            && (null === $entry->getWorklogId() || WorklogSyncStatus::ORPHANED === $state->getStatus())
+        ) {
+            return new ResolutionResult(false, '', self::WAITS_FOR_REMAP);
         }
 
         $wasOrphaned = WorklogSyncStatus::ORPHANED === $state->getStatus();
@@ -138,21 +148,26 @@ class ConflictResolutionService
 
     private function resolveRemoteWins(JiraOAuthApiService $api, WorklogSyncState $state, Entry $entry, TicketSystem $ticketSystem): ResolutionResult
     {
-        if (WorklogSyncStatus::ORPHANED === $state->getStatus()) {
-            // Remote is gone — remote winning means the deletion wins.
-            return $this->deleteLocalEntry($entry);
+        if (WorklogSyncStatus::ORPHANED !== $state->getStatus()) {
+            $worklogId = $entry->getWorklogId();
+            $live = null !== $worklogId && $worklogId > 0
+                ? $api->getIssueWorklog($entry->getTicket(), $worklogId)
+                : null;
+
+            if ($live instanceof JiraWorkLog) {
+                return $this->pullLiveRemote($state, $entry, $ticketSystem, $live);
+            }
         }
 
-        $worklogId = $entry->getWorklogId();
-        $live = null !== $worklogId && $worklogId > 0
-            ? $api->getIssueWorklog($entry->getTicket(), $worklogId)
-            : null;
-
-        if (!$live instanceof JiraWorkLog) {
-            return $this->deleteLocalEntry($entry);
+        // Remote is gone — remote winning means the deletion wins. Not for an entry
+        // that waits for its internal ticket remap (#1118): the worklog it names may be
+        // one of the internal Jira (#941), which still holds the time; its save runs
+        // the remap.
+        if ($this->internalTicketRemapper->isPending($entry)) {
+            return new ResolutionResult(false, '', self::WAITS_FOR_REMAP);
         }
 
-        return $this->pullLiveRemote($state, $entry, $ticketSystem, $live);
+        return $this->deleteLocalEntry($entry);
     }
 
     /**

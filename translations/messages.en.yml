@@ -119,3 +119,4 @@
 "The uploaded file could not be read.": "The uploaded file could not be read."
 "You are not allowed to perform this action.": "You are not allowed to perform this action."
 "You cannot reset your own two-factor authentication. Use the security settings instead.": "You cannot reset your own two-factor authentication. Use the security settings instead."
+"The entry still has to be moved to the internal Jira. Please save the entry to move it.": "The entry still has to be moved to the internal Jira. Please save the entry to move it."

@@ -172,6 +172,28 @@ final class WorklogSyncConflictActionsTest extends AbstractWebTestCase
         self::assertSame('worklog crosses midnight', $data['message']);
     }
 
+    /**
+     * #1118: the refusal for an entry that waits for its internal ticket remap asks
+     * the user to save the entry, in the user's language.
+     */
+    public function testTheRefusalForAnEntryWaitingForItsRemapIsTranslated(): void
+    {
+        $this->admin->setLocale('de');
+        $state = $this->createSyncState($this->createSyncEntry($this->admin, '2026-06-15'), WorklogSyncStatus::ORPHANED);
+        $this->entityManager->flush();
+
+        $resolutionMock = $this->createMock(ConflictResolutionService::class);
+        $resolutionMock->expects(self::once())
+            ->method('resolve')
+            ->willReturn(new ResolutionResult(false, '', ConflictResolutionService::WAITS_FOR_REMAP));
+        self::getContainer()->set(ConflictResolutionService::class, $resolutionMock);
+
+        $this->postResolve((int) $state->getId(), ['winner' => 'remote']);
+
+        $this->assertStatusCode(422);
+        self::assertSame('Der Eintrag muss noch in das interne Jira verschoben werden. Bitte den Eintrag speichern, damit er verschoben wird.', $this->responseData()['message']);
+    }
+
     public function testResolveRequiresWriteScope(): void
     {
         $state = $this->createSyncState($this->createSyncEntry($this->admin, '2026-06-15'), WorklogSyncStatus::CONFLICT);

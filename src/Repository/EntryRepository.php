@@ -1344,7 +1344,7 @@ class EntryRepository extends ServiceEntityRepository
         $this->ownEntriesOrUnbookedMirrors($queryBuilder, (int) $ticketSystem->getId());
         $this->excludeEntriesWithoutTicket($queryBuilder);
         $this->excludeSeparateInternalJiraTickets($queryBuilder, (int) $ticketSystem->getId());
-        $this->excludePendingInternalRemaps($queryBuilder, (int) $ticketSystem->getId());
+        $this->excludePendingInternalRemaps($queryBuilder, (int) $ticketSystem->getId(), keepLinked: true);
         $result = $queryBuilder->getQuery()->getResult();
 
         assert(is_array($result) && array_is_list($result));
@@ -1427,12 +1427,19 @@ class EntryRepository extends ServiceEntityRepository
      * books every ticket outside its internal project there, after the remap, and never
      * on this system (InternalTicketRemapper::isPending()). A mirrored entry (original
      * key set) is excluded by the queries already.
+     *
+     * With $keepLinked, a waiting entry that holds a worklog id stays: the sync run
+     * compares it on this system, which holds its worklog when it was booked here while
+     * the internal ticket system booked none, and parks it without a write when this
+     * system does not (the id may name an internal worklog, #941). The pending push
+     * leaves it out, as it posts a new worklog when it finds none.
      */
-    private function excludePendingInternalRemaps(QueryBuilder $queryBuilder, int $ticketSystemId): void
+    private function excludePendingInternalRemaps(QueryBuilder $queryBuilder, int $ticketSystemId, bool $keepLinked = false): void
     {
+        $linked = $keepLinked ? ' OR e.worklogId IS NOT NULL' : '';
         foreach ($this->mirroringProjects($ticketSystemId, false) as $index => $project) {
             $queryBuilder
-                ->andWhere(sprintf("e.project != :remapProject%1\$d OR UPPER(SUBSTRING(e.ticket, 1, LOCATE('-', e.ticket) - 1)) IN (:remapKeys%1\$d)", $index))
+                ->andWhere(sprintf("e.project != :remapProject%1\$d%2\$s OR UPPER(SUBSTRING(e.ticket, 1, LOCATE('-', e.ticket) - 1)) IN (:remapKeys%1\$d)", $index, $linked))
                 ->setParameter('remapProject' . $index, $project->getId())
                 ->setParameter('remapKeys' . $index, $project->getInternalJiraProjectKeys());
         }

@@ -11,6 +11,7 @@ namespace Tests\Service\Sync;
 
 use App\Dto\Jira\JiraIssueKeySearchResult;
 use App\Dto\Jira\JiraUserIdentity;
+use App\Dto\Jira\JiraWorkLog;
 use App\Entity\Entry;
 use App\Entity\SyncRun;
 use App\Entity\SyncRunItem;
@@ -19,20 +20,33 @@ use App\Entity\User;
 use App\Enum\SyncItemKind;
 use App\Enum\SyncRunStatus;
 use App\Enum\TicketSystemType;
+use App\Enum\WorklogSyncStatus;
 use App\Exception\Integration\Jira\JiraApiException;
 use App\Exception\Integration\Jira\JiraApiUnauthorizedException;
+use App\Service\ClockInterface;
 use App\Service\Integration\Jira\JiraOAuthApiFactory;
 use App\Service\Integration\Jira\JiraOAuthApiService;
+use App\Service\Security\TokenEncryptionService;
+use App\Service\Sync\EntryWorklogProjector;
 use App\Service\Sync\SyncWorklogsService;
 use DateTimeImmutable;
 use Doctrine\DBAL\Connection;
+use Doctrine\Persistence\ManagerRegistry;
+use GuzzleHttp\Client;
+use GuzzleHttp\Exception\ClientException;
+use GuzzleHttp\Psr7\Request;
+use GuzzleHttp\Psr7\Response;
+use Psr\Http\Message\ResponseInterface;
 use stdClass;
+use Symfony\Component\Routing\RouterInterface;
 use Tests\AbstractWebTestCase;
 use Tests\Traits\CreatesWorklogSyncFixtures;
 
 use function array_values;
+use function date;
 use function is_numeric;
 use function is_scalar;
+use function str_contains;
 
 /**
  * #1118: a project that mirrors into an internal Jira books an entry there once its
@@ -65,6 +79,12 @@ final class SyncPendingInternalRemapTest extends AbstractWebTestCase
     private bool $internalPushUnauthorized = false;
 
     private bool $internalPushUnauthorizedWrapped = false;
+
+    /** The worklog the own Jira holds; the own Jira reads it by its id. */
+    private ?JiraWorkLog $ownWorklog = null;
+
+    /** @var list<string> requests sent to a Jira, as "<method> <url>" */
+    private array $jiraRequests = [];
 
     /** Another request links the entry to a worklog while the internal Jira books it. */
     private bool $linkedDuringBooking = false;
@@ -250,19 +270,78 @@ final class SyncPendingInternalRemapTest extends AbstractWebTestCase
     }
 
     /**
-     * Only the save knows the ticket a carried worklog id was booked on; the run
-     * neither books such an entry on the own Jira nor remaps it.
+     * An entry that holds a worklog id the own Jira does not have may carry the id of
+     * an internal worklog (#941: a change from an internal ticket whose remap was
+     * left). The run parks it as orphaned and writes nothing: neither the own Jira
+     * nor the remap, which only the save can run for it.
      */
-    public function testAPendingEntryWithAWorklogIdIsLeftToItsNextSave(): void
+    public function testAPendingEntryWhoseWorklogIsNotOnTheOwnJiraIsParkedWithoutAWrite(): void
     {
         $entry = $this->createSyncEntry($this->developer, self::DAY)->setWorklogId(77)->setSyncedToTicketsystem(false);
         $this->entityManager->flush();
         $entryId = (int) $entry->getId();
 
-        $this->sync();
+        $run = $this->sync();
 
         self::assertSame([], $this->booked);
+        self::assertSame(1, $run->getCounters()['orphaned'] ?? null);
         self::assertSame('TIM-1', $this->stored($entryId, 'ticket'));
+        self::assertSame(77, $this->stored($entryId, 'worklog_id'));
+    }
+
+    /**
+     * #1118: an entry booked on the own Jira while the internal Jira booked no
+     * worklogs keeps that worklog once the internal Jira books. The run compares it
+     * on the own Jira and pushes an edit made since (the edit reset its sync flag),
+     * and leaves the remap alone.
+     */
+    public function testAnEntryBookedOnTheOwnJiraIsComparedThereAndAnEditSincePushed(): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY)->setDescription('planning')->setWorklogId(77)->setSyncedToTicketsystem(true);
+        $this->entityManager->flush();
+        $base = new EntryWorklogProjector()->project($entry);
+        $this->createSyncState($entry, WorklogSyncStatus::IN_SYNC)->setBasePayload($base->toArray())->setBaseUpdatedAt('U1');
+        $entry->setDescription('planning and review')->setSyncedToTicketsystem(false);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->ownWorklog = new JiraWorkLog(
+            id: 77,
+            comment: $base->comment,
+            started: date('Y-m-d\TH:i:s.000O', $base->startedTimestamp),
+            timeSpentSeconds: 3600,
+            updated: 'U1',
+            authorAccountId: 'acc-developer',
+            authorName: 'developer',
+        );
+
+        $run = $this->sync();
+
+        self::assertSame(['own:TIM-1'], $this->booked);
+        self::assertSame(1, $run->getCounters()['pushed'] ?? null);
+        self::assertSame('TIM-1', $this->stored($entryId, 'ticket'));
+        self::assertNull($this->stored($entryId, 'internal_jira_ticket_original_key'));
+        self::assertSame(77, $this->stored($entryId, 'worklog_id'));
+    }
+
+    /**
+     * #941/#1118: the pending push of the own Jira does not take an entry that waits
+     * for its remap and holds a worklog id. The id may name an internal worklog; the
+     * own Jira has no such worklog on the external issue, so the push would post a
+     * new one there while the internal Jira still holds the time. The Jira client
+     * records every request the real push service sends.
+     */
+    public function testThePendingPushSendsNothingForAnEntryCarryingAnInternalWorklogId(): void
+    {
+        $clock = self::getContainer()->get(ClockInterface::class);
+        self::assertInstanceOf(ClockInterface::class, $clock);
+        $entry = $this->createSyncEntry($this->developer, $clock->today()->modify('-1 day')->format('Y-m-d'))->setWorklogId(77)->setSyncedToTicketsystem(false);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+
+        $this->recordingOwnJira()->updateEntriesJiraWorkLogsLimited();
+
+        self::assertSame([], $this->jiraRequests);
+        self::assertSame(77, $this->stored($entryId, 'worklog_id'));
     }
 
     private function pendingEntry(): int
@@ -279,6 +358,9 @@ final class SyncPendingInternalRemapTest extends AbstractWebTestCase
         $api->method('getMyself')->willReturn(new JiraUserIdentity(accountId: 'acc-developer', name: 'developer'));
         $api->method('searchIssueKeysWithWorklogs')->willReturn(new JiraIssueKeySearchResult([], false));
         $api->method('getIssueWorklogs')->willReturn([]);
+        $api->method('getIssueWorklog')->willReturnCallback(
+            fn (string $issueKey, int $worklogId): ?JiraWorkLog => 'own' === $system && $this->ownWorklog?->id === $worklogId ? $this->ownWorklog : null,
+        );
         $api->method('searchTicket')->willReturnCallback(function () use ($system): stdClass {
             if ('internal' === $system && $this->internalUnauthorized) {
                 throw new JiraApiUnauthorizedException('401 - Unauthorized. Please authorize: https://jira.example.com/authorize?oauth_token=secret', 401, 'https://jira.example.com/authorize?oauth_token=secret');
@@ -311,7 +393,7 @@ final class SyncPendingInternalRemapTest extends AbstractWebTestCase
             }
 
             $this->booked[] = $system . ':' . $entry->getTicket();
-            $entry->setWorklogId(9001);
+            $entry->setWorklogId($entry->getWorklogId() ?? 9001);
             $entry->setSyncedToTicketsystem(true);
             if ($this->linkedDuringBooking) {
                 $this->dbal->executeStatement('UPDATE entries SET worklog_id = 777, synced_to_ticketsystem = 1 WHERE id = ?', [$entry->getId()]);
@@ -319,6 +401,48 @@ final class SyncPendingInternalRemapTest extends AbstractWebTestCase
         });
 
         return $api;
+    }
+
+    /**
+     * The own Jira's real push service over a client that records each request: the
+     * issue exists, a worklog read finds nothing, a new worklog gets id 555.
+     */
+    private function recordingOwnJira(): JiraOAuthApiService
+    {
+        $client = self::createStub(Client::class);
+        $client->method('request')->willReturnCallback(function (string $method, string $url): ResponseInterface {
+            $this->jiraRequests[] = $method . ' ' . $url;
+            if ('GET' === $method && str_contains($url, '/worklog/')) {
+                throw new ClientException('Not found', new Request($method, $url), new Response(404));
+            }
+
+            return 'POST' === $method ? new Response(201, [], '{"id":"555"}') : new Response(200, [], '{"key":"TIM-1"}');
+        });
+        $container = self::getContainer();
+        $managerRegistry = $container->get('doctrine');
+        $router = $container->get('router');
+        $tokenEncryptionService = $container->get(TokenEncryptionService::class);
+        self::assertInstanceOf(ManagerRegistry::class, $managerRegistry);
+        self::assertInstanceOf(RouterInterface::class, $router);
+        self::assertInstanceOf(TokenEncryptionService::class, $tokenEncryptionService);
+
+        return new class($this->developer, $this->ticketSystem, $managerRegistry, $router, $tokenEncryptionService, $client) extends JiraOAuthApiService {
+            public function __construct(
+                User $user,
+                TicketSystem $ticketSystem,
+                ManagerRegistry $managerRegistry,
+                RouterInterface $router,
+                TokenEncryptionService $tokenEncryptionService,
+                private readonly Client $recordingClient,
+            ) {
+                parent::__construct($user, $ticketSystem, $managerRegistry, $router, $tokenEncryptionService);
+            }
+
+            protected function getClient(string $tokenMode = 'user', ?string $oAuthToken = null): Client
+            {
+                return $this->recordingClient;
+            }
+        };
     }
 
     private function sync(bool $dryRun = false, bool $onInternalTicketSystem = false): SyncRun

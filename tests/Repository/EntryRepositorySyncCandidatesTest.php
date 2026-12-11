@@ -337,12 +337,15 @@ final class EntryRepositorySyncCandidatesTest extends AbstractWebTestCase
     /**
      * #1118: a project that mirrors into an internal Jira that books worklogs books
      * every entry there after its remap. While the remap is pending (an external
-     * ticket without an original key, also with a worklog id carried over from an
-     * earlier ticket), neither query of the project's own ticket system may return
-     * the entry, or the pending push and the sync book it on the own Jira.
+     * ticket without an original key), neither query of the project's own ticket
+     * system may return the entry, or the pending push and the sync book it on the
+     * own Jira. An entry that holds a worklog id stays a candidate of the sync run,
+     * which compares it on the own Jira (booked there while the internal Jira booked
+     * none) and parks it when that Jira does not hold it; the pending push, which
+     * posts a new worklog when it finds none, still skips it (#941).
      */
     #[DataProvider('pendingRemapProvider')]
-    public function testSyncQueriesSkipEntriesWaitingForTheirInternalRemap(bool $separateSystem, bool $internalBooks, string $ticket, ?int $worklogId, bool $expectedCandidate): void
+    public function testSyncQueriesSkipEntriesWaitingForTheirInternalRemap(bool $separateSystem, bool $internalBooks, string $ticket, ?int $worklogId, bool $expectedCandidate, bool $expectedToSync): void
     {
         $userId = $this->user->getId();
         self::assertIsInt($userId);
@@ -358,19 +361,20 @@ final class EntryRepositorySyncCandidatesTest extends AbstractWebTestCase
         $toSync = self::idsOf($this->entryRepository->findByUserAndTicketSystemToSync($userId, $this->ticketSystemId(), 50));
 
         self::assertSame($expectedCandidate, in_array($entry->getId(), $candidates, true), 'findJiraSyncCandidates');
-        self::assertSame($expectedCandidate, in_array($entry->getId(), $toSync, true), 'findByUserAndTicketSystemToSync');
+        self::assertSame($expectedToSync, in_array($entry->getId(), $toSync, true), 'findByUserAndTicketSystemToSync');
     }
 
     /**
-     * @return iterable<string, array{bool, bool, string, ?int, bool}>
+     * @return iterable<string, array{bool, bool, string, ?int, bool, bool}>
      */
     public static function pendingRemapProvider(): iterable
     {
-        yield 'external ticket, separate internal system' => [true, true, 'EXT-1', null, false];
-        yield 'external ticket with a worklog id' => [true, true, 'EXT-1', 42, false];
-        yield 'external ticket, internal system books no worklogs' => [true, false, 'EXT-1', null, true];
-        yield 'external ticket, internal system is the own one' => [false, true, 'EXT-1', null, false];
-        yield 'internal ticket, internal system is the own one' => [false, true, 'INT-11', null, true];
+        yield 'external ticket, separate internal system' => [true, true, 'EXT-1', null, false, false];
+        yield 'external ticket with a worklog id' => [true, true, 'EXT-1', 42, true, false];
+        yield 'external ticket, internal system books no worklogs' => [true, false, 'EXT-1', null, true, true];
+        yield 'external ticket, internal system is the own one' => [false, true, 'EXT-1', null, false, false];
+        yield 'external ticket with a worklog id, internal system is the own one' => [false, true, 'EXT-1', 42, true, false];
+        yield 'internal ticket, internal system is the own one' => [false, true, 'INT-11', null, true, true];
     }
 
     /**
