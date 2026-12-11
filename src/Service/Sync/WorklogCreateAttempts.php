@@ -26,13 +26,13 @@ use UnexpectedValueException;
 
 use function array_map;
 use function bin2hex;
+use function hash;
 use function is_numeric;
 use function is_string;
 use function json_encode;
 use function ltrim;
 use function preg_match;
 use function random_bytes;
-use function sha1;
 use function sprintf;
 
 use const JSON_THROW_ON_ERROR;
@@ -363,7 +363,8 @@ class WorklogCreateAttempts
             return null;
         }
 
-        return sha1(json_encode([is_string($comment) ? $comment : null, $instant, is_numeric($timeSpentSeconds) ? (int) $timeSpentSeconds : null], JSON_THROW_ON_ERROR));
+        // A fingerprint, not a secret: a fast non-cryptographic hash is enough.
+        return hash('xxh128', json_encode([is_string($comment) ? $comment : null, $instant, is_numeric($timeSpentSeconds) ? (int) $timeSpentSeconds : null], JSON_THROW_ON_ERROR));
     }
 
     /** Releases the lease and records what the decision left open. */

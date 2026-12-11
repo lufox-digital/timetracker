@@ -44,9 +44,9 @@ use function array_map;
 use function array_values;
 use function assert;
 use function count;
+use function hash;
 use function in_array;
 use function json_encode;
-use function sha1;
 use function spl_object_id;
 use function strcasecmp;
 
@@ -967,7 +967,8 @@ class WorklogCreateReconciler
     {
         $project = $entry?->getProject();
 
-        return sha1(json_encode([
+        // A fingerprint, not a secret: a fast non-cryptographic hash is enough.
+        return hash('xxh128', json_encode([
             $goingAway || !$entry instanceof Entry,
             $entry?->getTicket(),
             ($entry?->getDuration() ?? 0) > 0,
