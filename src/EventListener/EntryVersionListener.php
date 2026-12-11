@@ -12,10 +12,13 @@ namespace App\EventListener;
 use App\Entity\Entry;
 use Doctrine\Bundle\DoctrineBundle\Attribute\AsDoctrineListener;
 use Doctrine\ORM\Event\OnFlushEventArgs;
+use Doctrine\ORM\Event\PreUpdateEventArgs;
 use Doctrine\ORM\Events;
+use Doctrine\ORM\OptimisticLockException;
 
 use function array_diff;
 use function array_keys;
+use function is_numeric;
 
 /**
  * Bumps an entry's version whenever a flush changes its content (#1118), so
@@ -23,8 +26,12 @@ use function array_keys;
  * The day class (recalculated for the neighbours of every save) and the sync
  * bookkeeping are no edit of the entry and leave the version alone; counting
  * them would refuse a save of a row the user never changed elsewhere.
+ *
+ * The bump is also the check: the content of an entry that changed since this
+ * writer loaded it is not written (preUpdate), whoever writes.
  */
 #[AsDoctrineListener(event: Events::onFlush)]
+#[AsDoctrineListener(event: Events::preUpdate)]
 final class EntryVersionListener
 {
     private const array NOT_CONTENT = ['class', 'worklogId', 'syncedToTicketsystem', 'pairedEntry', 'version'];
@@ -45,6 +52,30 @@ final class EntryVersionListener
 
             $entity->bumpVersion();
             $unitOfWork->recomputeSingleEntityChangeSet($entityManager->getClassMetadata(Entry::class), $entity);
+        }
+    }
+
+    /**
+     * Inside the flush transaction: the version is moved on only from the one
+     * this writer loaded, and the row stays locked until the commit. When
+     * another writer committed in between, nothing of this flush is written.
+     *
+     * @throws OptimisticLockException
+     */
+    public function preUpdate(PreUpdateEventArgs $preUpdateEventArgs): void
+    {
+        $entity = $preUpdateEventArgs->getObject();
+        if (!$entity instanceof Entry || !$preUpdateEventArgs->hasChangedField('version')) {
+            return;
+        }
+
+        $loaded = $preUpdateEventArgs->getOldValue('version');
+        $moved = $preUpdateEventArgs->getObjectManager()->getConnection()->executeStatement(
+            'UPDATE entries SET version = version + 1 WHERE id = ? AND version = ?',
+            [$entity->getId(), is_numeric($loaded) ? (int) $loaded : 0],
+        );
+        if (1 !== $moved) {
+            throw OptimisticLockException::lockFailed($entity);
         }
     }
 }

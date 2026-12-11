@@ -23,7 +23,9 @@ use function json_decode;
  * Optimistic locking of /tracking/save (#1118): a save that names the version
  * of the entry it was edited from is refused with a 409 once the entry changed
  * since, so a delayed save of an old edit cannot overwrite a newer one. A save
- * without a version (an older client) is not checked.
+ * without a version (an older client, API v2, MCP) is not compared with a
+ * client version, but still refused when another writer committed between its
+ * load and its write.
  *
  * @internal
  *
@@ -109,12 +111,29 @@ final class SaveEntryVersionTest extends AbstractWebTestCase
     {
         $this->logInSession('unittest');
         $created = $this->saved(['description' => 'A']);
+        $this->bumpOnLoad($created['id']);
+
+        $data = $this->save(['id' => $created['id'], 'version' => $created['version'], 'description' => 'B']);
+
+        $this->assertStatusCode(409);
+        self::assertIsString($data['message'] ?? null);
+        $entry = $this->storedEntry($created['id']);
+        self::assertSame('C', $entry->getDescription());
+        self::assertSame($created['version'] + 1, $entry->getVersion());
+    }
+
+    /**
+     * Another writer commits after the next request loads the entry and before
+     * it writes: it sets the description to 'C' and moves the version on.
+     */
+    private function bumpOnLoad(int $id): void
+    {
         /** @var \Doctrine\Bundle\DoctrineBundle\Registry $doctrine */
         $doctrine = $this->client->getContainer()->get('doctrine');
         $manager = $doctrine->getManager();
         self::assertInstanceOf(EntityManagerInterface::class, $manager);
         $manager->clear();
-        $manager->getEventManager()->addEventListener(Events::postLoad, new class($manager->getConnection(), $created['id']) {
+        $manager->getEventManager()->addEventListener(Events::postLoad, new class($manager->getConnection(), $id) {
             private bool $done = false;
 
             public function __construct(private readonly Connection $connection, private readonly int $id)
@@ -132,8 +151,20 @@ final class SaveEntryVersionTest extends AbstractWebTestCase
                 $this->connection->executeStatement("UPDATE entries SET version = version + 1, description = 'C' WHERE id = ?", [$this->id]);
             }
         });
+    }
 
-        $data = $this->save(['id' => $created['id'], 'version' => $created['version'], 'description' => 'B']);
+    /**
+     * A save that names no version (the API v2 and MCP update path) is still
+     * refused when the entry changed between its load and its write, instead of
+     * writing its stale content and the other writer's version number.
+     */
+    public function testSaveWithoutVersionRacingAnotherWriterIsRefusedWith409(): void
+    {
+        $this->logInSession('unittest');
+        $created = $this->saved(['description' => 'A']);
+        $this->bumpOnLoad($created['id']);
+
+        $data = $this->save(['id' => $created['id'], 'description' => 'B']);
 
         $this->assertStatusCode(409);
         self::assertIsString($data['message'] ?? null);

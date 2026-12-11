@@ -33,6 +33,7 @@ use DateTime;
 use DateTimeInterface;
 use Doctrine\DBAL\Connection;
 use Doctrine\ORM\EntityManagerInterface;
+use Doctrine\ORM\OptimisticLockException;
 use InvalidArgumentException;
 use Symfony\Component\HttpFoundation\Exception\BadRequestException;
 use Symfony\Component\HttpKernel\Attribute\MapRequestPayload;
@@ -502,16 +503,23 @@ final class SaveEntryAction extends BaseTrackingController
         // the second one see the first. The lock is released before the Jira
         // sync below, which can wait on the network.
         $entryId = $entry->getId();
-        $conflict = $connection->transactional(function () use ($entityManager, $connection, $entry, $entryId, $expectedVersion): bool {
-            if (null !== $entryId && null !== $expectedVersion && $this->lockedVersion($connection, $entryId) !== $expectedVersion) {
-                return true;
-            }
+        try {
+            $conflict = $connection->transactional(function () use ($entityManager, $connection, $entry, $entryId, $expectedVersion): bool {
+                if (null !== $entryId && null !== $expectedVersion && $this->lockedVersion($connection, $entryId) !== $expectedVersion) {
+                    return true;
+                }
 
-            $entityManager->persist($entry);
-            $entityManager->flush();
+                $entityManager->persist($entry);
+                $entityManager->flush();
 
-            return false;
-        });
+                return false;
+            });
+        } catch (OptimisticLockException) {
+            // A save naming no version (API v2, MCP) loaded the entry before
+            // another writer committed: the version listener refused the write.
+            $conflict = true;
+        }
+
         if ($conflict) {
             return $this->conflictError();
         }
