@@ -104,6 +104,7 @@ final class WorklogSyncOptInQueriesTest extends AbstractWebTestCase
         $this->entityManager->flush();
 
         self::assertSame('stored-first', $this->storedAccountId($row));
+        self::assertNull($row->getRemoteAccountId(), 'the loaded row does not claim an id that was not stored');
     }
 
     public function testRecordRemoteAccountIdStoresTheIdAndLeavesNothingForTheFlush(): void
