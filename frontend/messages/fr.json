@@ -266,6 +266,7 @@
   "tracking_deleted": "Saisie supprimée",
   "tracking_prolonged": "Heure de fin fixée à maintenant",
   "tracking_prolong_not_started": "Impossible de prolonger : l'heure actuelle n'est pas postérieure à l'heure de début de l'entrée.",
+  "tracking_prolong_latest_changed": "L'entrée la plus récente a changé pendant que Prolonger attendait son enregistrement. Prolongez à nouveau pour prolonger l'entrée la plus récente maintenant.",
   "tracking_delete_title": "Supprimer la saisie ?",
   "tracking_delete_body": "Cette action supprime définitivement la saisie sélectionnée du journal.",
   "tracking_delete_body_paired": "La saisie sélectionnée fait partie d’une paire humain/agent. Cette action supprime définitivement les deux saisies.",

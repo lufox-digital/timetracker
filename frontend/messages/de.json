@@ -266,6 +266,7 @@
   "tracking_deleted": "Eintrag gelöscht",
   "tracking_prolonged": "Endzeit auf jetzt gesetzt",
   "tracking_prolong_not_started": "Verlängern nicht möglich: Die aktuelle Uhrzeit liegt nicht nach der Startzeit des Eintrags.",
+  "tracking_prolong_latest_changed": "Der neueste Eintrag hat sich geändert, während Verlängern auf seine Speicherung wartete. Erneut verlängern, um den jetzt neuesten Eintrag zu verlängern.",
   "tracking_delete_title": "Eintrag löschen?",
   "tracking_delete_body": "Der ausgewählte Worklog-Eintrag wird endgültig gelöscht.",
   "tracking_delete_body_paired": "Der ausgewählte Eintrag gehört zu einem Mensch/Agent-Paar. Beide Einträge werden endgültig gelöscht.",

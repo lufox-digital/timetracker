@@ -535,6 +535,35 @@ describe('Tracking (Worklog grid)', () => {
     unmount()
   })
 
+  // Alt+P prolongs the entry that is latest. When the running save of that row
+  // moves it below another entry (an older date), Prolong would set today's time
+  // as the end of an older entry: it says so and leaves the row as it is.
+  it('stops an Alt+P whose entry is no longer the latest once the save of the row it waited for is done', async () => {
+    const other = { entry: { ...DEFAULT_ENTRY, id: 2, date: '15/06/2026', ticket: 'DEF-2', description: 'Other' } }
+    mockApiWith([{ entry: { ...DEFAULT_ENTRY, version: 4 } }, other])
+    let finishSave: () => void = () => undefined
+    postJson.mockImplementationOnce(() => new Promise((resolve) => {
+      finishSave = () => {
+        mockApiWith([other, { entry: { ...DEFAULT_ENTRY, date: '14/06/2026', ticket: 'XYZ-9', version: 5 } }])
+        resolve({ result: { ...DEFAULT_ENTRY, date: '2026-06-14', ticket: 'XYZ-9', version: 5 } })
+      }
+    }))
+    postJson.mockResolvedValue({ result: { ...DEFAULT_ENTRY, date: '2026-06-14', ticket: 'XYZ-9', end: '12:00', version: 6 } })
+    const { getByRole, container, unmount } = renderTracking()
+    await waitFor(() => expect(getByRole('gridcell', { name: 'ABC-1' })).toBeInTheDocument())
+
+    const editor = editCell(container, 'ticket')
+    fireEvent.input(editor, { target: { value: 'xyz-9' } })
+    fireEvent.keyDown(editor, { key: 'Enter' })
+    await waitFor(() => expect(postJson).toHaveBeenCalledTimes(1))
+    fireEvent.keyDown(document, { key: 'p', altKey: true })
+    finishSave()
+
+    await waitFor(() => expect(getByRole('alert')).toHaveTextContent('The latest entry changed while Prolong waited'))
+    expect(postJson).toHaveBeenCalledTimes(1)
+    unmount()
+  })
+
   // The server committed a save, and its answer was lost on the way back (a proxy
   // timing out during the Jira sync, a dropped connection). The row still holds the
   // version the save replaced: the grid reads the entry back, and when it holds what

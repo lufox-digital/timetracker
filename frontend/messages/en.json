@@ -266,6 +266,7 @@
   "tracking_deleted": "Entry deleted",
   "tracking_prolonged": "End time set to now",
   "tracking_prolong_not_started": "Cannot prolong: the current time is not after the entry's start time.",
+  "tracking_prolong_latest_changed": "The latest entry changed while Prolong waited for its save. Prolong again to prolong the entry that is latest now.",
   "tracking_delete_title": "Delete entry?",
   "tracking_delete_body": "This permanently deletes the selected worklog entry.",
   "tracking_delete_body_paired": "The selected entry belongs to a human/agent pair. This permanently deletes both entries.",

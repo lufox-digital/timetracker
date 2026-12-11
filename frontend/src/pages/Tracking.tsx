@@ -1483,19 +1483,20 @@ export default function Tracking() {
     }
     prolonging.add(num(chosen.id))
     try {
-      await prolongRow(chosen)
+      await prolongRow(chosen, entry === undefined)
     } finally {
       prolonging.delete(num(chosen.id))
     }
   }
 
-  async function prolongRow(chosen: TrackingEntry): Promise<void> {
+  // `latest`: Prolong was asked for the latest entry (Alt+P), not for this row.
+  async function prolongRow(chosen: TrackingEntry, latest: boolean): Promise<void> {
     setPageError('')
     const id = num(chosen.id)
     try {
       // In the entry's write queue: a save of the row still running answers
       // with a new version, and Prolong goes out after it (#1118).
-      const prolonged = await queueEntryWrite(queryClient, id, () => sendProlong(chosen))
+      const prolonged = await queueEntryWrite(queryClient, id, () => sendProlong(chosen, latest))
       if (prolonged === null) {
         return
       }
@@ -1518,9 +1519,29 @@ export default function Tracking() {
     }
   }
 
+  // Whether the entry, as the app's own writes stored it since `version`, still
+  // sorts first among the listed entries (newest first by date and start).
+  function stillLatest(id: number, version: number | undefined): boolean {
+    const sortKey = (row: { date?: unknown; start?: unknown }): string => {
+      const date = str(row.date)
+
+      return `${date.includes('-') ? date : toIsoDate(date)} ${str(row.start)}`
+    }
+    const row = storedSince<SavedEntryResult['result']>(queryClient, id, version) ?? humanEntries().find((entry) => num(entry.id) === id)
+
+    return row !== undefined && humanEntries().every((entry) => num(entry.id) === id || sortKey(entry) <= sortKey(row))
+  }
+
   // Prolong's turn in the write queue: the row as it stands now, after every
   // earlier write of it. Answers null when the end would not follow the start.
-  async function sendProlong(chosen: TrackingEntry): Promise<{ saved: SavedEntryResult; draft: string } | null> {
+  async function sendProlong(chosen: TrackingEntry, latest: boolean): Promise<{ saved: SavedEntryResult; draft: string } | null> {
+    // A save of the row that ran first can have moved it below another entry (an
+    // older date): today's time would end an entry that is no longer the latest.
+    if (latest && !stillLatest(num(chosen.id), chosen.version)) {
+      setPageError(m.tracking_prolong_latest_changed())
+
+      return null
+    }
     const base = humanEntries().find((row) => row.id === chosen.id) ?? chosen
     // Fold in any pending in-cell edit on this row so Prolong doesn't save stale
     // server values or silently discard the draft (the draft's date is already
