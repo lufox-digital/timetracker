@@ -1137,6 +1137,12 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
     return draftId
   }
 
+  const stillUnsaved = (id: number): boolean => {
+    const row = rowById(id)
+
+    return row !== undefined && drafts[id] !== undefined && rowUnsaved(id, row)
+  }
+
   // Keep the draft so edits aren't lost, and surface the failure. Auto-save
   // fires only once a row is complete (no invalid fields), so a rejection
   // here is a genuine server error (overlap, inactive project) with no field
@@ -1153,8 +1159,9 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
     setRowErrors(id, config.saveErrorMessage?.(caught) ?? m.app_load_error())
     // The grid was left while this save ran (a click on a nav link moves the
     // focus out of the table first, which starts it): the row error above
-    // went with the page.
-    if (disposed) {
+    // went with the page. A row edited back to what the server holds meanwhile
+    // lost nothing, so the page the user went to shows nothing for it.
+    if (disposed && stillUnsaved(id)) {
       reportGridLeaveFailure(leaveFailureMessage(label, caught))
     }
   }

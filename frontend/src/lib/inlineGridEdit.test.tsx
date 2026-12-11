@@ -765,6 +765,36 @@ describe('createInlineGridEdit save after the grid is left (#1096)', () => {
       expect(edit.drafts[1]).toBeUndefined()
     })
   })
+
+  // The same after the grid is gone: the server holds what the user last chose,
+  // so the page the user went to shows no failure for it.
+  it('shows no failure after the unmount when the row was edited back during the failed save', async () => {
+    let failFirst: (error: Error) => void = () => undefined
+    const saveRow = vi.fn()
+      .mockImplementationOnce(() => new Promise<void>((_resolve, reject) => { failFirst = reject }))
+      .mockImplementation(() => Promise.resolve())
+    const { edit, dispose } = createRoot((dispose) => ({
+      edit: createInlineGridEdit<Row>({
+        rows: () => [{ id: 1, name: 'a' }],
+        fieldFor: () => ({ name: 'name', label: () => 'Name', type: 'text' }),
+        isInlineEditable: () => true,
+        seedDraft: (row) => ({ name: row.name }),
+        saveRow,
+        invalidFields: () => [],
+      }),
+      dispose,
+    }))
+    edit.beginEdit(1, 'name')
+    edit.commitCell('b')
+    edit.beginEdit(1, 'name')
+    edit.commitCell('a') // back to the stored value while the save of 'b' runs
+    dispose()
+    failFirst(new Error('Description cannot be longer than 255 characters'))
+    await settle()
+
+    expect(saveRow).toHaveBeenCalledTimes(1)
+    expect(gridLeaveNotices()).toEqual([])
+  })
 })
 
 describe('createInlineGridEdit leave save of text in the open editor', () => {
