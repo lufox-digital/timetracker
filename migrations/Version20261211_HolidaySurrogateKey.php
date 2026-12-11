@@ -9,9 +9,12 @@ declare(strict_types=1);
 
 namespace DoctrineMigrations;
 
+use Doctrine\DBAL\Schema\Name\UnqualifiedName;
 use Doctrine\DBAL\Schema\Schema;
+use Doctrine\DBAL\Types\Types;
 use Doctrine\Migrations\AbstractMigration;
 
+use function array_map;
 use function implode;
 use function sprintf;
 
@@ -35,6 +38,8 @@ use function sprintf;
  * characters, so a NULL name would break hydration and a longer name would
  * not fit. A NULL name becomes '' (the column default every newer schema
  * declares) and the column is widened to VARCHAR(255) NOT NULL DEFAULT ''.
+ * A column that is already wider (a longer VARCHAR, a TEXT) keeps its type;
+ * only NOT NULL and the default are set on it.
  */
 final class Version20261211_HolidaySurrogateKey extends AbstractMigration
 {
@@ -63,12 +68,19 @@ final class Version20261211_HolidaySurrogateKey extends AbstractMigration
         }
 
         $name = $table->getColumn('name');
-        if ($name->getNotnull() && 255 === $name->getLength() && '' === $name->getDefault()) {
+        $tooNarrow = Types::STRING === $name->getTypeName() && ($name->getLength() ?? 0) < 255;
+        if (!$tooNarrow && $name->getNotnull() && '' === $name->getDefault()) {
             return;
         }
 
+        $columnType = 'VARCHAR(255)';
+        if (!$tooNarrow) {
+            /** @var string $columnType the live type, e.g. varchar(500) or text */
+            $columnType = $this->connection->fetchOne("SELECT COLUMN_TYPE FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'holidays' AND column_name = 'name'");
+        }
+
         $this->addSql("UPDATE holidays SET name = '' WHERE name IS NULL");
-        $this->addSql("ALTER TABLE holidays MODIFY name VARCHAR(255) NOT NULL DEFAULT ''");
+        $this->addSql(sprintf("ALTER TABLE holidays MODIFY name %s NOT NULL DEFAULT ''", $columnType));
     }
 
     private function addSurrogateKey(Schema $schema): void
@@ -87,8 +99,19 @@ final class Version20261211_HolidaySurrogateKey extends AbstractMigration
     // The widened name column stays: narrowing it again could cut names off.
     public function down(Schema $schema): void
     {
-        if ($schema->hasTable('holidays') && $schema->getTable('holidays')->hasColumn('id')) {
-            $this->addSql('ALTER TABLE holidays DROP COLUMN id, DROP KEY uniq_holidays_day, ADD PRIMARY KEY (day)');
+        if (!$schema->hasTable('holidays')) {
+            return;
         }
+
+        $table = $schema->getTable('holidays');
+        $primaryKey = $table->getPrimaryKeyConstraint();
+        $keyedById = null !== $primaryKey
+            && ['id'] === array_map(static fn (UnqualifiedName $column): string => $column->getIdentifier()->getValue(), $primaryKey->getColumnNames());
+        $this->skipIf(
+            !$keyedById || !$table->hasIndex('uniq_holidays_day'),
+            'holidays is not keyed by id with uniq_holidays_day, so there is no surrogate key to reverse.',
+        );
+
+        $this->addSql('ALTER TABLE holidays DROP COLUMN id, DROP KEY uniq_holidays_day, ADD PRIMARY KEY (day)');
     }
 }
