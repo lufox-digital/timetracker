@@ -209,7 +209,7 @@ class WorklogCreateReconciler
         $this->triedAt[$attempt->id] = ++$this->tries;
 
         try {
-            $this->decide($attempt, $token, $entry, $goingAway, $requestPath, $ticketSystem, $user, $bySender);
+            $this->decideFallingBack($attempt, $token, $entry, $goingAway, $requestPath, $ticketSystem, $user, $bySender);
         } catch (WorklogCreateLeftOpen $leftOpen) {
             $this->worklogCreateAttempts->release($attempt->id, $token, $leftOpen->state, $leftOpen->reason, $decidedFor);
             $this->logger?->warning('Worklog create whose answer may have been lost stays open', ['entry' => $attempt->entryRef, 'attempt' => $attempt->id, 'reason' => $leftOpen->reason->value]);
@@ -224,6 +224,46 @@ class WorklogCreateReconciler
         $this->worklogCreateAttempts->resolve($attempt->id, $token);
 
         return null;
+    }
+
+    /**
+     * Decides under the sender's token, else the author's. Jira refusing the sender's token
+     * concerns the sender, not the user whose save or run decides the create: the author's
+     * token then decides it, or without one the create stays open.
+     *
+     * @throws WorklogCreateLeftOpen
+     * @throws JiraApiUnauthorizedException when Jira refuses the author's token
+     * @throws JiraApiException
+     */
+    private function decideFallingBack(OpenWorklogCreate $attempt, string $token, ?Entry $entry, bool $goingAway, bool $requestPath, TicketSystem $ticketSystem, ?User $user, bool $bySender): void
+    {
+        try {
+            $this->decide($attempt, $token, $entry, $goingAway, $requestPath, $ticketSystem, $user, $bySender);
+        } catch (JiraApiUnauthorizedException $jiraApiUnauthorizedException) {
+            // The author's own token refused: the author is the one to reconnect.
+            if (!$bySender || $attempt->authorUserId === $attempt->sentByUserId) {
+                throw $jiraApiUnauthorizedException;
+            }
+
+            $author = $this->authorWithUsableConnection($attempt, $ticketSystem);
+            if (!$author instanceof User) {
+                throw new WorklogCreateLeftOpen($attempt->state, WorklogCreateAttemptReason::NO_TOKEN);
+            }
+
+            $this->decide($attempt, $token, $entry, $goingAway, $requestPath, $ticketSystem, $author, false);
+        }
+    }
+
+    /** The entry's author while their connection is usable. */
+    private function authorWithUsableConnection(OpenWorklogCreate $attempt, TicketSystem $ticketSystem): ?User
+    {
+        if (null === $attempt->authorUserId) {
+            return null;
+        }
+
+        $author = $this->entityManager->find(User::class, $attempt->authorUserId);
+
+        return $author instanceof User && $this->hasUsableConnection($author, $ticketSystem) ? $author : null;
     }
 
     /**

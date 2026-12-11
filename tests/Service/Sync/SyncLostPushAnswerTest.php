@@ -26,6 +26,7 @@ use App\Enum\TicketSystemType;
 use App\Enum\WorklogCreateAttemptReason;
 use App\Event\EntryEvent;
 use App\Exception\Integration\Jira\JiraApiException;
+use App\Exception\Integration\Jira\JiraApiUnauthorizedException;
 use App\Service\Integration\Jira\JiraOAuthApiFactory;
 use App\Service\Integration\Jira\JiraOAuthApiService;
 use App\Service\Security\TokenEncryptionService;
@@ -127,6 +128,9 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
 
     /** @var array<string, string> issues Jira moved to another project: old key => new key */
     private array $movedIssues = [];
+
+    /** The user whose token Jira refuses (401), if any. */
+    private ?string $refusedTokenOwner = null;
 
     /** DELETE requests for a worklog, refused ones included. */
     private int $deleteAttempts = 0;
@@ -1714,6 +1718,70 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
     }
 
     /**
+     * #1110 review: Jira refuses the token of the project owner who sent the lost create. The
+     * developer saving the entry is not the one to reconnect: the developer's own token decides
+     * the create, and the worklog is taken over.
+     */
+    public function testARefusedSendersTokenLeavesTheDecisionToTheAuthorsToken(): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->connect($this->developer);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync(asProjectOwner: true);
+        $this->refusedTokenOwner = (string) $this->admin->getUsername();
+
+        $this->saveUnchanged($entryId, 'changed after the lost answer');
+
+        self::assertSame(['POST issue/TIM-1/worklog', 'PUT issue/TIM-1/worklog/9001'], $this->writes);
+        self::assertSame(9001, $this->reloadEntry($entryId)->getWorklogId());
+        self::assertFalse($this->hasOpenCreate($entryId));
+    }
+
+    /**
+     * Jira refuses the sender's token and the author has no usable connection: the create stays
+     * open for want of a token, and the refusal does not reach whoever decided it.
+     */
+    public function testARefusedSendersTokenWithoutAnAuthorsTokenKeepsTheCreateOpen(): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync(asProjectOwner: true);
+        $this->refusedTokenOwner = (string) $this->admin->getUsername();
+        $reconciler = self::getContainer()->get(WorklogCreateReconciler::class);
+        self::assertInstanceOf(WorklogCreateReconciler::class, $reconciler);
+
+        $leftOpen = $reconciler->settle($entryId, $this->reloadEntry($entryId), requestPath: false);
+
+        self::assertCount(1, $leftOpen);
+        self::assertSame(WorklogCreateAttemptReason::NO_TOKEN, $leftOpen[0][1]);
+        self::assertTrue($this->hasOpenCreate($entryId));
+    }
+
+    /**
+     * Jira refuses the token of the developer who sent their own lost create: the developer is
+     * the one to reconnect, and the refusal reaches them.
+     */
+    public function testARefusedTokenOfTheAuthorWhoSentTheCreateReachesTheCaller(): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync();
+        $this->refusedTokenOwner = (string) $this->developer->getUsername();
+        $reconciler = self::getContainer()->get(WorklogCreateReconciler::class);
+        self::assertInstanceOf(WorklogCreateReconciler::class, $reconciler);
+
+        $this->expectException(JiraApiUnauthorizedException::class);
+
+        $reconciler->settle($entryId, $this->reloadEntry($entryId), requestPath: false);
+    }
+
+    /**
      * A deleted entry whose lost create's worklog Jira will not let be deleted: its create
      * stays open.
      */
@@ -1836,6 +1904,10 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
     {
         $body = isset($options['body']) && is_string($options['body']) ? json_decode($options['body'], true, 8, JSON_THROW_ON_ERROR) : [];
         self::assertIsArray($body);
+
+        if ($tokenOwner === $this->refusedTokenOwner) {
+            throw new ClientException('Unauthorized', new Request($method, $url), new Response(401));
+        }
 
         if ('GET' === $method && 'myself' === $url) {
             if (0 === $this->brokenMyself) {
