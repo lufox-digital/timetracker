@@ -130,11 +130,14 @@ export function holdsContent(stored: EntryContent, sent: EntryContent): boolean 
 
 /** The content a write made from `from` sends once the app's own writes stored
  *  `onto`: what it changed against `from`, over `onto` for everything else.
- *  The edits of both reach the server, and neither undoes the other. */
+ *  The edits of both reach the server, and neither undoes the other. The ticket
+ *  and its original (a mirrored project's typed key) go together: a changed ticket
+ *  keeps the original the write sent, or the server would mirror the old one. */
 export function rebaseContent(content: EntryContent, from: EntryContent, onto: EntryContent): EntryContent {
   const rebased: Record<keyof EntryContent, unknown> = { ...content }
+  const ticketChanged = SAME_AS.ticket(content.ticket) !== SAME_AS.ticket(from.ticket)
   for (const key of Object.keys(SAME_AS) as (keyof EntryContent)[]) {
-    if (SAME_AS[key](content[key]) === SAME_AS[key](from[key])) {
+    if (SAME_AS[key](content[key]) === SAME_AS[key](from[key]) && !(ticketChanged && key === 'extTicket')) {
       rebased[key] = onto[key]
     }
   }

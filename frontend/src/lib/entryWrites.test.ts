@@ -52,6 +52,16 @@ describe('entryWrites', () => {
     expect(rebaseContent(edited, ROW, stored)).toEqual({ ...ROW, date: '2026-06-16', ticket: 'xyz-9 ', end: '12:00', description: 'Left' })
   })
 
+  // An earlier save stored the internal ticket of a mirrored project and kept the
+  // typed one as its original. A save that changed the ticket keeps its own pair:
+  // the original from the earlier save would make the server mirror the old ticket.
+  it('rebases the ticket and the original ticket together', () => {
+    const stored: EntryContent = { ...ROW, ticket: 'INT-7', extTicket: 'ABC-1', end: '12:00' }
+
+    expect(rebaseContent({ ...ROW, ticket: 'ABC-2', extTicket: null }, ROW, stored)).toEqual({ ...ROW, date: '2026-06-16', ticket: 'ABC-2', extTicket: null, end: '12:00' })
+    expect(rebaseContent({ ...ROW, description: 'Left' }, ROW, stored)).toEqual({ ...ROW, date: '2026-06-16', ticket: 'INT-7', extTicket: 'ABC-1', end: '12:00', description: 'Left' })
+  })
+
   it('tells whether a stored row holds the content a save sent', () => {
     const sent: EntryContent = { ...ROW, date: '2026-06-16', ticket: 'abc-1', customer: '1' }
 
