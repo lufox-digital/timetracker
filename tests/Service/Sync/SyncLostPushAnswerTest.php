@@ -1839,6 +1839,64 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
     }
 
     /**
+     * Round 6, the other direction: a worklog without the entry's marker is never asked about,
+     * so an unknown Server author on it does not hold the create. The create is decided as
+     * having booked nothing and is sent again.
+     */
+    public function testWithoutAStoredIdAnUnmarkedServerWorklogOfAnUnknownAuthorDoesNotHoldTheCreate(): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->connect($this->developer);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync(asProjectOwner: true);
+        $this->leaseRunsOut();
+        $this->jiraWorklogs[9001]['worklog'] = ['comment' => 'booked by hand', 'author' => ['name' => 'jira-name-of-someone']] + $this->jiraWorklogs[9001]['worklog'];
+        $this->entityManager->clear();
+        $senderRow = $this->entityManager->getRepository(UserTicketsystem::class)->findOneBy(['user' => $this->admin->getId(), 'ticketSystem' => $this->ticketSystem->getId()]);
+        self::assertInstanceOf(UserTicketsystem::class, $senderRow);
+        $senderRow->setRemoteAccountId(null)->setAvoidConnection(true);
+        $this->entityManager->flush();
+
+        $run = $this->sync();
+
+        self::assertSame(['POST issue/TIM-1/worklog', 'POST issue/TIM-1/worklog'], $this->writes, self::describe($run));
+        self::assertFalse($this->entityManager->getConnection()->fetchOne('SELECT reason FROM worklog_create_attempts WHERE entry_ref = ?', [$entryId]), self::describe($run));
+    }
+
+    /**
+     * A Jira name stored on another connection of the sender (the schema allows two to one ticket
+     * system) is no other user's claim: the worklog stays unknown rather than somebody else's.
+     */
+    public function testWithoutAStoredIdANameStoredOnAnotherConnectionOfTheSenderIsNoClaim(): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->connect($this->developer);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync(asProjectOwner: true);
+        $this->leaseRunsOut();
+        $this->jiraWorklogs[9001]['worklog']['author'] = ['name' => 'jira-name-of-the-sender'];
+        $this->entityManager->clear();
+        $senderRow = $this->entityManager->getRepository(UserTicketsystem::class)->findOneBy(['user' => $this->admin->getId(), 'ticketSystem' => $this->ticketSystem->getId()], ['id' => 'ASC']);
+        self::assertInstanceOf(UserTicketsystem::class, $senderRow);
+        $senderRow->setRemoteAccountId(null)->setAvoidConnection(true);
+        $admin = $this->entityManager->find(User::class, $this->admin->getId());
+        $ticketSystem = $this->entityManager->find(TicketSystem::class, $this->ticketSystem->getId());
+        self::assertInstanceOf(User::class, $admin);
+        self::assertInstanceOf(TicketSystem::class, $ticketSystem);
+        $this->entityManager->persist(new UserTicketsystem()->setUser($admin)->setTicketSystem($ticketSystem)->setAccessToken('')->setTokenSecret('')->setAvoidConnection(true)->setRemoteAccountId('jira-name-of-the-sender'));
+        $this->entityManager->flush();
+
+        $run = $this->sync();
+
+        self::assertSame(['POST issue/TIM-1/worklog'], $this->writes, self::describe($run));
+        self::assertSame(WorklogCreateAttemptReason::UNATTRIBUTABLE->value, $this->entityManager->getConnection()->fetchOne('SELECT reason FROM worklog_create_attempts WHERE entry_ref = ?', [$entryId]), self::describe($run));
+    }
+
+    /**
      * A worklog whose author another user's connection names as its Jira id (by user name, or by
      * account id where Jira gives one) is that user's, also when the sender has no stored id: it
      * is left alone and the create is decided without it.
@@ -2130,6 +2188,7 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         self::assertSame(['POST issue/TIM-1/worklog'], $this->writes, self::describe($run));
         self::assertSame(WorklogCreateAttemptReason::LOOKUP_FAILED->value, $this->entityManager->getConnection()->fetchOne('SELECT reason FROM worklog_create_attempts WHERE entry_ref = ?', [$entryId]), self::describe($run));
         self::assertSame(1, $run->getCounters()['lost_push_open'] ?? 0, self::describe($run));
+        self::assertSame(WorklogCreateAttemptState::PENDING->value, $this->entityManager->getConnection()->fetchOne('SELECT state FROM worklog_create_attempts WHERE entry_ref = ?', [$entryId]), self::describe($run));
         // The open row is the run's only error: its own read of the issue is not one.
         self::assertSame(1, $run->getCounters()['errors'] ?? 0, self::describe($run));
     }
