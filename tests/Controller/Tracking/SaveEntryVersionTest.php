@@ -9,7 +9,10 @@ declare(strict_types=1);
 
 namespace Tests\Controller\Tracking;
 
+use App\Dto\Jira\JiraWorkLog;
 use App\Entity\Entry;
+use App\Service\Integration\Jira\JiraOAuthApiFactory;
+use App\Service\Integration\Jira\JiraOAuthApiService;
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\DriverManager;
 use Doctrine\DBAL\Tools\DsnParser;
@@ -19,6 +22,7 @@ use Doctrine\ORM\Events;
 use Symfony\Component\HttpFoundation\Request;
 use Tests\AbstractWebTestCase;
 
+use function is_numeric;
 use function json_decode;
 
 /**
@@ -35,6 +39,12 @@ use function json_decode;
  */
 final class SaveEntryVersionTest extends AbstractWebTestCase
 {
+    /** @var list<string> descriptions the Jira double received */
+    private array $pushed = [];
+
+    /** whether the other request commits at the resend's next Jira call */
+    private bool $commitAtJira = false;
+
     /**
      * @param array<string, string|int> $overrides
      *
@@ -354,6 +364,119 @@ final class SaveEntryVersionTest extends AbstractWebTestCase
         }
 
         self::assertSame($expectedStatus, $status);
+    }
+
+    /**
+     * A resend whose version check passed, while another request commits the entry
+     * before the resend's Jira write: the resend writes none of its own copy over the
+     * other request's row (no version bump, no refused flush, no 500). It still pushes
+     * the content its check read, which the PR lists as a known limit: Jira takes no
+     * conditional write.
+     */
+    public function testAResendWhoseEntryAnotherRequestCommitsBeforeItsJiraUpdateKeepsThatRequestsRow(): void
+    {
+        $result = $this->resendWithAnotherCommitBeforeItsJiraWrite(booked: true, otherPushLanded: false);
+
+        self::assertSame(['B', 'B'], $result['pushed'], 'known limit: the resend pushes the content its check read');
+        self::assertSame(42, $result['worklogId']);
+    }
+
+    /** The same while the resend books the worklog its first attempt never booked. */
+    public function testAResendWhoseEntryAnotherRequestCommitsBeforeItsJiraBookingKeepsThatRequestsRow(): void
+    {
+        $result = $this->resendWithAnotherCommitBeforeItsJiraWrite(booked: false, otherPushLanded: false);
+
+        self::assertSame(['B'], $result['pushed']);
+        self::assertSame(42, $result['worklogId'], 'the booked worklog is linked');
+    }
+
+    /** When the other request's Jira update landed first, the resend's push is parked as a conflict. */
+    public function testAResendAfterTheOtherRequestsJiraUpdatePushesNothing(): void
+    {
+        $result = $this->resendWithAnotherCommitBeforeItsJiraWrite(booked: true, otherPushLanded: true);
+
+        self::assertSame(['B'], $result['pushed'], 'only the first attempt pushed');
+    }
+
+    /**
+     * Saves fixture entry 4 with description B on a Jira project, then resends that save
+     * (its answer counts as lost) while a second connection commits description C at the
+     * resend's first Jira call. Leaves the test transaction for that and restores the rows.
+     *
+     * @return array{pushed: list<string>, worklogId: mixed}
+     */
+    private function resendWithAnotherCommitBeforeItsJiraWrite(bool $booked, bool $otherPushLanded): array
+    {
+        $connection = $this->entriesTable();
+        $connection->rollBack();
+        $id = 4;
+        $fixture = $connection->fetchAssociative('SELECT * FROM entries WHERE id = ?', [$id]);
+        $ticketSystem = $connection->fetchAssociative('SELECT * FROM ticket_systems WHERE id = 1');
+        $project = $connection->fetchAssociative('SELECT * FROM projects WHERE id = 1');
+        self::assertIsArray($fixture);
+        self::assertIsArray($ticketSystem);
+        self::assertIsArray($project);
+        $other = $this->otherConnection();
+        $this->pushed = [];
+        $this->commitAtJira = false;
+        $commit = function () use ($other, $id): void {
+            if ($this->commitAtJira) {
+                $this->commitAtJira = false;
+                $other->executeStatement("UPDATE entries SET description = 'C', version = version + 1 WHERE id = ?", [$id]);
+            }
+        };
+
+        try {
+            $connection->executeStatement("UPDATE projects SET ticket_system = 1, jira_id = 'EXT' WHERE id = 1");
+            $this->bookOnJira($connection, $booked);
+            $this->logInSession('unittest');
+            $api = self::createStub(JiraOAuthApiService::class);
+            $api->method('getIssueWorklog')->willReturnCallback(function () use ($commit, $otherPushLanded): JiraWorkLog {
+                $landed = $otherPushLanded && $this->commitAtJira;
+                $commit();
+
+                return new JiraWorkLog(id: 42, comment: '#4: B', started: '2023-10-24T13:00:00.000+0200', timeSpentSeconds: 1500, updated: $landed ? 'U-2' : 'U-1');
+            });
+            $api->method('updateEntryJiraWorkLog')->willReturnCallback(function (Entry $entry) use ($commit): void {
+                $commit();
+                $this->pushed[] = $entry->getDescription();
+                $entry->setWorklogId(42);
+                $entry->setSyncedToTicketsystem(true);
+            });
+            $factory = self::createStub(JiraOAuthApiFactory::class);
+            $factory->method('create')->willReturn($api);
+            self::getContainer()->set(JiraOAuthApiFactory::class, $factory);
+            self::assertIsNumeric($fixture['version']);
+            $edit = ['id' => $id, 'version' => (int) $fixture['version'], 'description' => 'B', 'ticket' => 'EXT-1'];
+            $this->saved($edit); // committed; its answer counts as lost
+            $this->bookOnJira($connection, true);
+            $this->commitAtJira = true;
+
+            $this->save($edit);
+            $status = $this->client->getResponse()->getStatusCode();
+            $stored = $connection->fetchAssociative('SELECT description, version, worklog_id FROM entries WHERE id = ?', [$id]);
+        } finally {
+            $other->close();
+            $connection->executeStatement('DELETE FROM worklog_sync_state WHERE entry_id = ?', [$id]);
+            $connection->update('entries', $fixture, ['id' => $id]);
+            $connection->update('ticket_systems', $ticketSystem, ['id' => 1]);
+            $connection->update('projects', $project, ['id' => 1]);
+            $connection->beginTransaction();
+        }
+
+        self::assertFalse($this->commitAtJira, 'the other request committed during the resend');
+        self::assertSame(200, $status);
+        self::assertIsArray($stored);
+        self::assertSame('C', $stored['description'], "the other request's content stays");
+        self::assertIsNumeric($stored['version']);
+        self::assertSame((int) $fixture['version'] + 2, (int) $stored['version'], 'the resend bumped no version');
+
+        return ['pushed' => $this->pushed, 'worklogId' => is_numeric($stored['worklog_id']) ? (int) $stored['worklog_id'] : null];
+    }
+
+    private function bookOnJira(Connection $connection, bool $on): void
+    {
+        $connection->executeStatement("UPDATE ticket_systems SET type = 'JIRA', book_time = ? WHERE id = 1", [$on ? 1 : 0]);
     }
 
     /** A connection of another request: its own session, its own transactions. */
