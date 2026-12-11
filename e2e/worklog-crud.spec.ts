@@ -146,11 +146,10 @@ test.describe('Worklog CRUD', () => {
     expect(saveFired).toBe(false);
   });
 
-  test('an edit made during a create lands on the created entry once, also when the created row is opened before the refetch (#1117)', async ({ page }) => {
-    // The worklog lists a created row as soon as its create answers, before the
-    // refetch after it is done. An edit made to the new row while the create was
-    // out must update that entry, never post the new row a second time.
-    const stamp = `e2e-${Date.now()}`;
+  // A new row with start, end and description, whose create the last relation
+  // starts and the route holds until releaseCreate; the saves the page sends
+  // are recorded, creates (no id) apart from updates.
+  async function newRowWithHeldCreate(page: Page, stamp: string): Promise<{ fresh: Locator; creates: unknown[]; updates: unknown[]; releaseCreate: () => void }> {
     await page.getByRole('button', { name: /Add entry|Eintrag hinzufügen/i }).click();
     const fresh = page.locator('tr.tracking-row.is-new').first();
     await expect(fresh).toBeVisible();
@@ -160,7 +159,6 @@ test.describe('Worklog CRUD', () => {
       await editor.fill(value);
       await page.keyboard.press('Enter');
     }
-
     const creates: unknown[] = [];
     page.on('request', (request) => {
       if (isSave(request) && Number((request.postDataJSON() as { id?: number }).id ?? 0) <= 0) {
@@ -170,14 +168,22 @@ test.describe('Worklog CRUD', () => {
     let releaseCreate: () => void = () => undefined;
     const createHeld = new Promise<void>((resolve) => { releaseCreate = resolve; });
     await page.route('**/tracking/save', async (route) => { await createHeld; await route.continue(); }, { times: 1 });
-    let releaseRefetch: () => void = () => undefined;
-    const refetchHeld = new Promise<void>((resolve) => { releaseRefetch = resolve; });
-
-    // The last relation completes the row and starts the create, held open here.
     await pickOptionByText(page, fresh, 'customer', SEEDED_BOOKABLE_CUSTOMER);
     await pickFirstOption(page, fresh, 'project');
     await pickFirstOption(page, fresh, 'activity');
     await expect.poll(() => creates.length).toBe(1);
+
+    return { fresh, creates, updates, releaseCreate };
+  }
+
+  test('an edit made during a create lands on the created entry once, also when the created row is opened before the refetch (#1117)', async ({ page }) => {
+    // The worklog lists a created row as soon as its create answers, before the
+    // refetch after it is done. An edit made to the new row while the create was
+    // out must update that entry, never post the new row a second time.
+    const stamp = `e2e-${Date.now()}`;
+    const { fresh, creates, updates, releaseCreate } = await newRowWithHeldCreate(page, stamp);
+    let releaseRefetch: () => void = () => undefined;
+    const refetchHeld = new Promise<void>((resolve) => { releaseRefetch = resolve; });
     const description = await openTextEditor(page, fresh, 'description');
     await description.fill(`${stamp}-edited`);
     await page.keyboard.press('Enter');
@@ -245,35 +251,6 @@ test.describe('Worklog CRUD', () => {
   // WebKit fire no event, so the text has to survive the re-key without it, and
   // the editor that follows the row must not pull the focus back from a control
   // the user went to meanwhile (#1122).
-  async function newRowWithHeldCreate(page: Page, stamp: string): Promise<{ fresh: Locator; creates: unknown[]; updates: unknown[]; releaseCreate: () => void }> {
-    await page.getByRole('button', { name: /Add entry|Eintrag hinzufügen/i }).click();
-    const fresh = page.locator('tr.tracking-row.is-new').first();
-    await expect(fresh).toBeVisible();
-    await page.keyboard.press('Escape');
-    for (const [colKey, value] of [['start', '00:00'], ['end', '00:15'], ['description', stamp]] as const) {
-      const editor = await openTextEditor(page, fresh, colKey);
-      await editor.fill(value);
-      await page.keyboard.press('Enter');
-    }
-    const creates: unknown[] = [];
-    const updates: unknown[] = [];
-    page.on('request', (request) => {
-      if (isSave(request)) {
-        const body = request.postDataJSON() as { id?: number };
-        (Number(body.id ?? 0) > 0 ? updates : creates).push(body);
-      }
-    });
-    let releaseCreate: () => void = () => undefined;
-    const createHeld = new Promise<void>((resolve) => { releaseCreate = resolve; });
-    await page.route('**/tracking/save', async (route) => { await createHeld; await route.continue(); }, { times: 1 });
-    await pickOptionByText(page, fresh, 'customer', SEEDED_BOOKABLE_CUSTOMER);
-    await pickFirstOption(page, fresh, 'project');
-    await pickFirstOption(page, fresh, 'activity');
-    await expect.poll(() => creates.length).toBe(1);
-
-    return { fresh, creates, updates, releaseCreate };
-  }
-
   test('text typed into a new row\'s open editor while its create runs is saved on the created entry (#1122)', async ({ page }) => {
     const stamp = `e2e-${Date.now()}`;
     const { fresh, creates, updates, releaseCreate } = await newRowWithHeldCreate(page, stamp);
