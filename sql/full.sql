@@ -320,8 +320,11 @@ ALTER TABLE `presets`
 -- Tabellenstruktur für Tabelle `holidays`
 --
 CREATE TABLE `holidays` (
-  `day` date NOT NULL PRIMARY KEY,
-  `name` varchar(255) NOT NULL DEFAULT ''
+  `id` int(11) NOT NULL AUTO_INCREMENT,
+  `day` date NOT NULL,
+  `name` varchar(255) NOT NULL DEFAULT '',
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uniq_holidays_day` (`day`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8;
 
 
@@ -543,7 +546,8 @@ INSERT INTO `doctrine_migration_versions` (`version`, `executed_at`, `execution_
 ('DoctrineMigrations\\Version20261126_AddUserTwoFactorVersion', '2026-11-26 00:00:00', 0),
 ('DoctrineMigrations\\Version20261201_NullableTicketUrl',       '2026-12-01 00:00:00', 0),
 ('DoctrineMigrations\\Version20261203_AddWebauthnCredentialRpId', '2026-12-03 00:00:00', 0),
-('DoctrineMigrations\\Version20261209_WidenSyncRunStatus',     '2026-12-09 00:00:00', 0);
+('DoctrineMigrations\\Version20261209_WidenSyncRunStatus',     '2026-12-09 00:00:00', 0),
+('DoctrineMigrations\\Version20261211_HolidaySurrogateKey',     '2026-12-11 00:00:00', 0);
 
 
 -- EXPORT-VIEWS ---------------------------------------------------------------------------

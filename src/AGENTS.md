@@ -131,10 +131,11 @@ public function list(EntityManagerInterface $em): JsonResponse
   equals `''`). Declarative `#[Assert\NotBlank/Length]` can't see the DB —
   convert to a custom validator (e.g. `ValidUserAbbr`) to grandfather. Narrow
   nullable DTO ids before `> 0`
-- `App\Entity\Holiday` has a `DateTime` primary key the ORM can't manage
-  (persist/hydrate blow up stringifying the identifier) — do ALL holiday read
-  AND write via DBAL (`$connection->fetchAllAssociative`/`insert`/`delete`),
-  never the ORM; reference `GetHolidaysAction`. A save with `originalDay` updates the
+- `App\Entity\Holiday` is keyed by a surrogate `id` with `day` unique
+  (`uniq_holidays_day`, #1128), so the ORM can load and persist it. The
+  holiday endpoints read and write via DBAL
+  (`$connection->fetchAllAssociative`/`insert`/`delete`) keyed by `day`;
+  reference `GetHolidaysAction`. A save with `originalDay` updates the
   holiday stored on that day (name and day, #1074); without it, it creates one. Validate dates with `#[Assert\Date]`, never `new DateTime()`
   (it rolls impossible dates over instead of throwing). The list exposes a
   synthetic `Ymd` int `id` for the grid; delete keys on `{ day }`

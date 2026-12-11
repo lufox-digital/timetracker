@@ -33,9 +33,8 @@ final class SaveHolidayAction extends BaseController
         // The day is a validated Y-m-d string (Assert\Date on the DTO).
         $day = $holidaySaveDto->day;
 
-        // Holidays carry a DateTime primary key, which the ORM UnitOfWork cannot
-        // manage (it stringifies the identifier). Persist via DBAL instead
-        // (the list endpoint reads via DBAL too — see GetAllHolidaysAction).
+        // Persist via DBAL, keyed by day like every holiday endpoint (the list
+        // endpoint reads via DBAL too — see GetAllHolidaysAction).
         /** @var Connection $connection */
         $connection = $this->doctrineRegistry->getConnection();
 

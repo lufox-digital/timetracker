@@ -30,7 +30,7 @@ use Tests\AbstractWebTestCase;
  *
  * The payloads below are what the UI posts for a new row (every form field,
  * unset relations as 0), as JSON. The Personio config is covered in
- * PersonioConfigCrudTest; holidays carry no id.
+ * PersonioConfigCrudTest; holiday payloads carry no id.
  *
  * @internal
  *

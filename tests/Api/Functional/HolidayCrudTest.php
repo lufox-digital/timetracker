@@ -60,7 +60,7 @@ final class HolidayCrudTest extends AbstractWebTestCase
         self::assertSame(20990102, $match['id']);
         self::assertSame('Synthetic Holiday', $match['name']);
 
-        // Delete by day (holidays have no numeric id).
+        // Delete by day (the API keys holidays by day).
         $this->createJsonRequest(Request::METHOD_POST, '/holiday/delete', ['day' => $day]);
         $this->assertStatusCode(200);
         self::assertTrue($this->getJsonResponse($this->client->getResponse())['success']);

@@ -277,7 +277,7 @@ VALUES
   (1, 'Urlaub', 1, 1, 1, 'Urlaub');
 
 --
--- holidays for 2020 (using day as primary key, no id column)
+-- holidays for 2020 (keyed by an AUTO_INCREMENT id, day is unique)
 --
 INSERT INTO
   `holidays` (`day`, `name`)
