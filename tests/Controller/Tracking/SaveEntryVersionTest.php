@@ -212,6 +212,53 @@ final class SaveEntryVersionTest extends AbstractWebTestCase
         return $connection;
     }
 
+    /**
+     * The save committed, but its answer was lost (a proxy timeout while the
+     * Jira sync ran): the client sends the same edit again with the version it
+     * still holds. That is no conflict, the stored row is what it sent.
+     */
+    public function testResentSaveWhoseAnswerWasLostIsAnsweredWithTheStoredRow(): void
+    {
+        $this->logInSession('unittest');
+        $created = $this->saved(['description' => 'A']);
+        $edit = ['id' => $created['id'], 'version' => $created['version'], 'description' => 'B', 'end' => '10:30:00'];
+        $first = $this->saved($edit); // its answer is what the client never saw
+
+        $resent = $this->save($edit);
+
+        $this->assertStatusCode(200);
+        self::assertIsArray($resent['result']);
+        self::assertSame($first['version'], $resent['result']['version']);
+        self::assertSame('B', $resent['result']['description']);
+
+        // Nothing of the resent request is left to be written by a later flush.
+        $this->saved(['description' => 'unrelated']);
+        $entry = $this->storedEntry($created['id']);
+        self::assertSame('B', $entry->getDescription());
+        self::assertSame('10:30', $entry->getEnd()->format('H:i'));
+        self::assertSame($first['version'], $entry->getVersion());
+    }
+
+    public function testResentSaveWithOtherContentThanStoredIsStillRefused(): void
+    {
+        $this->logInSession('unittest');
+        $created = $this->saved(['description' => 'A']);
+        $first = $this->saved(['id' => $created['id'], 'version' => $created['version'], 'description' => 'B']);
+
+        $data = $this->save(['id' => $created['id'], 'version' => $created['version'], 'description' => 'B2']);
+
+        $this->assertStatusCode(409);
+        self::assertIsString($data['message'] ?? null);
+        // The message names no other writer, which cannot be known (the
+        // unittest user reads German).
+        self::assertStringContainsString('seit er geladen wurde', $data['message']);
+
+        $this->saved(['description' => 'unrelated']);
+        $entry = $this->storedEntry($created['id']);
+        self::assertSame('B', $entry->getDescription());
+        self::assertSame($first['version'], $entry->getVersion());
+    }
+
     public function testSaveWithCurrentVersionSucceedsAndReturnsTheNextVersion(): void
     {
         $this->logInSession('unittest');

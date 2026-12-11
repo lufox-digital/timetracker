@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace App\EventListener;
 
 use App\Entity\Entry;
+use App\Service\Tracking\EntryContent;
 use Doctrine\Bundle\DoctrineBundle\Attribute\AsDoctrineListener;
 use Doctrine\ORM\Event\OnFlushEventArgs;
 use Doctrine\ORM\Event\PreUpdateEventArgs;
@@ -34,8 +35,6 @@ use function is_numeric;
 #[AsDoctrineListener(event: Events::preUpdate)]
 final class EntryVersionListener
 {
-    private const array NOT_CONTENT = ['class', 'worklogId', 'syncedToTicketsystem', 'pairedEntry', 'version'];
-
     public function onFlush(OnFlushEventArgs $onFlushEventArgs): void
     {
         $entityManager = $onFlushEventArgs->getObjectManager();
@@ -45,7 +44,7 @@ final class EntryVersionListener
                 continue;
             }
 
-            $changed = array_diff(array_keys($unitOfWork->getEntityChangeSet($entity)), self::NOT_CONTENT);
+            $changed = array_diff(array_keys($unitOfWork->getEntityChangeSet($entity)), EntryContent::NOT_CONTENT);
             if ([] === $changed) {
                 continue;
             }

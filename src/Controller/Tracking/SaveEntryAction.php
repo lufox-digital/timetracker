@@ -27,6 +27,7 @@ use App\Repository\ProjectRepository;
 use App\Response\Error;
 use App\Security\ApiToken\ApiAccessToken;
 use App\Security\ApiToken\RequireScope;
+use App\Service\Tracking\EntryContent;
 use App\Service\Util\TicketService;
 use BadMethodCallException;
 use DateTime;
@@ -308,27 +309,27 @@ final class SaveEntryAction extends BaseTrackingController
             return new Error($this->translate('Entry is already owned by a different user.'), Response::HTTP_BAD_REQUEST);
         }
 
-        return $this->versionConflict($entry, $entrySaveDto);
+        return null;
     }
 
     /**
-     * Optimistic locking (#1118): the entry changed since the client read it, so
-     * a save of the older edit must not overwrite the newer one. A client that
-     * names no version is not checked. This check fails early; the one that
-     * counts runs under the row lock when the entry is written (persistEntry).
+     * Optimistic locking (#1118): the client edited a version that is no longer
+     * stored. When the payload equals the stored content (the client resends an
+     * edit whose answer it lost after the commit), the stored row is the answer;
+     * any other payload must not overwrite the newer content.
      */
-    private function versionConflict(?Entry $entry, EntrySaveDto $entrySaveDto): ?Error
+    private function answerStaleSave(Entry $entry, EntrySaveDto $entrySaveDto): JsonResponse|Error
     {
-        if (!$entry instanceof Entry || null === $entrySaveDto->version || $entrySaveDto->version === $entry->getVersion()) {
-            return null;
-        }
+        $entityManager = $this->managerRegistry->getManager();
+        assert($entityManager instanceof EntityManagerInterface);
+        $unchanged = [] === EntryContent::changedFields($entityManager, $entry);
 
-        return $this->conflictError();
+        return $unchanged ? $this->buildEntryResponse($entry, $entrySaveDto) : $this->conflictError();
     }
 
     private function conflictError(): Error
     {
-        return new Error($this->translate('This entry was changed elsewhere in the meantime. Reset the row to load the saved version.'), Response::HTTP_CONFLICT);
+        return new Error($this->translate('This entry was changed since you loaded it. Reset the row to load the saved version.'), Response::HTTP_CONFLICT);
     }
 
     /**
@@ -546,6 +547,10 @@ final class SaveEntryAction extends BaseTrackingController
 
     private function saveAndRespond(Entry $entry, bool $isNewEntry, ?Entry $previousEntry, User $user, EntrySaveDto $entrySaveDto): JsonResponse|Error
     {
+        if (!$isNewEntry && null !== $entrySaveDto->version && $entrySaveDto->version !== $entry->getVersion()) {
+            return $this->answerStaleSave($entry, $entrySaveDto);
+        }
+
         $unauthorizedTicketSystems = $this->persistEntry($entry, $isNewEntry, $previousEntry, $entrySaveDto->version);
         if ($unauthorizedTicketSystems instanceof Error) {
             return $unauthorizedTicketSystems;
