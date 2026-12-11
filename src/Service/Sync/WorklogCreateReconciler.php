@@ -334,7 +334,7 @@ class WorklogCreateReconciler
 
         // Bounded: the decision runs under the row's lease.
         $api = $this->jiraOAuthApiFactory->create($user, $ticketSystem)->boundRequests();
-        $worklogs = $this->readWorklogs($api, $attempt, $bySender, $requestPath);
+        $worklogs = $this->readWorklogs($api, $attempt, $bySender, $requestPath, $ticketSystem);
         $free = null === $worklogs ? [] : $this->unlinkedMarked($attempt, $worklogs, $ticketSystem);
         if (null === $free || [] === $free) {
             return;
@@ -370,8 +370,9 @@ class WorklogCreateReconciler
 
     /**
      * The worklogs on the issue the create named; null when the issue is gone, which removes
-     * its worklogs. Only the sender's token may tell: to another token a 404 may only mean it
-     * cannot see the issue.
+     * its worklogs. Jira answers 404 as well for an issue the token's user may not see, so a 404
+     * means gone only under the sender's token, confirmed by the author's: else the create
+     * stays open for a person.
      *
      * @throws WorklogCreateLeftOpen
      * @throws JiraApiUnauthorizedException
@@ -379,14 +380,14 @@ class WorklogCreateReconciler
      *
      * @return list<JiraWorkLog>|null
      */
-    private function readWorklogs(JiraOAuthApiService $api, OpenWorklogCreate $attempt, bool $bySender, bool $requestPath): ?array
+    private function readWorklogs(JiraOAuthApiService $api, OpenWorklogCreate $attempt, bool $bySender, bool $requestPath, TicketSystem $ticketSystem): ?array
     {
         try {
             $worklogs = $api->readIssueWorklogs($attempt->issueRef(), $requestPath ? 1 : null);
         } catch (JiraApiUnauthorizedException $jiraApiUnauthorizedException) {
             throw $jiraApiUnauthorizedException;
         } catch (JiraApiInvalidResourceException) {
-            if ($bySender) {
+            if ($bySender && $this->goneForTheAuthor($attempt, $ticketSystem)) {
                 return null;
             }
 
@@ -402,6 +403,31 @@ class WorklogCreateReconciler
         }
 
         return $worklogs;
+    }
+
+    /**
+     * Whether the issue answers 404 to the entry author's token too, the sender's having got
+     * one. Without an author other than the sender, or a usable connection of theirs, or an
+     * answer that tells, it is not confirmed.
+     *
+     * @throws JiraApiException when Jira limits the rate
+     */
+    private function goneForTheAuthor(OpenWorklogCreate $attempt, TicketSystem $ticketSystem): bool
+    {
+        $author = $attempt->authorUserId !== $attempt->sentByUserId ? $this->authorWithUsableConnection($attempt, $ticketSystem) : null;
+        if (!$author instanceof User) {
+            return false;
+        }
+
+        try {
+            $this->jiraOAuthApiFactory->create($author, $ticketSystem)->boundRequests()->readIssueWorklogs($attempt->issueRef(), 1);
+        } catch (JiraApiInvalidResourceException) {
+            return true;
+        } catch (JiraApiException|JsonException $exception) {
+            $this->rethrowRateLimit($exception);
+        }
+
+        return false;
     }
 
     /**

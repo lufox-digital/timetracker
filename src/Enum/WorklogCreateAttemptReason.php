@@ -17,7 +17,7 @@ enum WorklogCreateAttemptReason: string
     /** Neither the sender nor the entry's author has a usable connection to the ticket system. */
     case NO_TOKEN = 'no_token';
 
-    /** The issue answers 404 to a token other than the sender's, which may only lack access. */
+    /** The issue answers 404, and no second token confirms it is gone: the token may only lack access. */
     case NOT_VISIBLE = 'not_visible';
 
     /** A worklog carries the entry's marker, but who wrote it cannot be told. */
@@ -57,7 +57,7 @@ enum WorklogCreateAttemptReason: string
     {
         return match ($this) {
             self::NO_TOKEN => 'neither the user who sent the create nor the entry\'s author has a usable Jira connection',
-            self::NOT_VISIBLE => 'the issue answers 404 to a token other than the sender\'s; the sender has to check it',
+            self::NOT_VISIBLE => 'the issue answers 404, which Jira also answers to a user who may not see it, and no second token confirms it is gone; check the issue in Jira',
             self::UNATTRIBUTABLE => 'a worklog carries the entry\'s marker, but it cannot be told whether the sender wrote it',
             self::SEVERAL => 'several worklogs of the sender carry the entry\'s marker; delete the extra ones in Jira',
             self::EDITED => 'the worklog was changed in Jira after it was booked; delete it in Jira to have the entry booked anew',

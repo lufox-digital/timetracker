@@ -163,6 +163,9 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
     /** How many worklog PUTs Jira applied: each stamps the worklog's "updated" anew. */
     private int $appliedPuts = 0;
 
+    /** @var array<string, list<string>> issue keys whose worklogs Jira answers 404 for, by token owner */
+    private array $hiddenIssues = [];
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -1093,17 +1096,20 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
     }
 
     /**
-     * After a lost push on TIM-1 the issue is deleted in Jira, which deletes its worklogs, and
-     * the user moves the entry to TIM-2. Jira answers 404 for TIM-1: no worklog is left there
-     * to take over or delete, so the entry is booked on TIM-2 instead of failing every run.
+     * After a lost push on TIM-1, sent by a sync-all project owner, the issue is deleted in Jira,
+     * which deletes its worklogs, and the user moves the entry to TIM-2. Jira answers 404 for
+     * TIM-1 to the owner's token and to the developer's: no worklog is left there to take over
+     * or delete, so the entry is booked on TIM-2 instead of failing every run.
      */
     public function testAMovedEntryWhoseOldIssueIsGoneIsBookedOnItsNewTicket(): void
     {
         $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->connect($this->developer);
+        $this->entityManager->persist(new UserTicketsystem()->setUser($this->admin)->setTicketSystem($this->ticketSystem)->setAccessToken('token')->setTokenSecret('')->setSyncAll(true));
         $this->entityManager->flush();
         $entryId = (int) $entry->getId();
         $this->loseNextCreateAnswer = true;
-        $this->sync();
+        $this->sync(asProjectOwner: true);
         $this->leaseRunsOut();
         unset($this->jiraWorklogs[9001]);
         $this->brokenWorklogLists['TIM-1'] = 404;
@@ -1387,6 +1393,80 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         self::assertSame(SyncRunStatus::COMPLETED_WITH_ERRORS, $run->getStatus(), self::describe($run));
         self::assertSame(['state' => 'pending', 'reason' => 'no_token'], $this->openCreateState($entryId));
         self::assertSame(['POST issue/TIM-1/worklog'], $this->writes);
+    }
+
+    /**
+     * #1110 review 2, cell "issue read 404 under the sender's token": Jira answers 404 for the
+     * issue to the project owner who sent the create, as it does for an issue the owner lost
+     * access to. The author's token still sees it: the issue is not gone, the create stays open
+     * for a person, and the entry is not booked a second time.
+     */
+    public function testA404UnderTheSendersTokenForAnIssueTheAuthorSeesKeepsTheCreateOpen(): void
+    {
+        $this->ticketSystem->setType(TicketSystemType::JIRA);
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->connect($this->developer);
+        $this->entityManager->persist(new UserTicketsystem()->setUser($this->admin)->setTicketSystem($this->ticketSystem)->setAccessToken('token')->setTokenSecret('')->setSyncAll(true));
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync(asProjectOwner: true);
+        $this->leaseRunsOut();
+        $this->hiddenIssues[(string) $this->admin->getUsername()] = ['TIM-1'];
+
+        $run = $this->sync();
+
+        self::assertSame(['POST issue/TIM-1/worklog'], $this->writes, self::describe($run));
+        self::assertSame([9001], array_keys($this->jiraWorklogs));
+        self::assertSame(['state' => 'unresolved', 'reason' => 'not_visible'], $this->openCreateState($entryId));
+    }
+
+    /**
+     * #1110 review 2, a limit: the developer sent the create, so the issue's 404 under their
+     * token has no second token to confirm it. Gone and hidden look the same; the create stays
+     * open as not visible, and the entry is not booked on its new ticket until a person decides.
+     */
+    public function testA404UnderTheSendersOwnTokenWithoutASecondTokenKeepsTheCreateOpen(): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync();
+        $this->leaseRunsOut();
+        unset($this->jiraWorklogs[9001]);
+        $this->brokenWorklogLists['TIM-1'] = 404;
+        $this->reloadEntry($entryId)->setTicket('TIM-2');
+        $this->entityManager->flush();
+
+        $run = $this->sync();
+
+        self::assertSame(['POST issue/TIM-1/worklog'], $this->writes, self::describe($run));
+        self::assertSame(['state' => 'unresolved', 'reason' => 'not_visible'], $this->openCreateState($entryId));
+    }
+
+    /**
+     * The issue answers 404 to the sender's token and to the author's: it is gone, with its
+     * worklogs. Deleting the entry closes the create.
+     */
+    public function testA404UnderTheSendersAndTheAuthorsTokenClosesTheCreate(): void
+    {
+        $this->ticketSystem->setType(TicketSystemType::JIRA);
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->connect($this->developer);
+        $this->entityManager->persist(new UserTicketsystem()->setUser($this->admin)->setTicketSystem($this->ticketSystem)->setAccessToken('token')->setTokenSecret('')->setSyncAll(true));
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync(asProjectOwner: true);
+        $this->leaseRunsOut();
+        unset($this->jiraWorklogs[9001]);
+        $this->hiddenIssues = [(string) $this->admin->getUsername() => ['TIM-1'], (string) $this->developer->getUsername() => ['TIM-1']];
+
+        self::assertSame(200, $this->deleteThroughTheAction($entryId)->getStatusCode());
+
+        self::assertSame(['POST issue/TIM-1/worklog'], $this->writes);
+        self::assertFalse($this->hasOpenCreate($entryId));
     }
 
     /**
@@ -2448,6 +2528,10 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
             }
 
             $issueKey = $this->currentIssueKey($match[1]);
+            if (in_array($issueKey, $this->hiddenIssues[$tokenOwner] ?? [], true)) {
+                throw new ClientException('Issue Does Not Exist', new Request($method, $url), new Response(404));
+            }
+
             $broken = $this->brokenWorklogLists[$issueKey] ?? null;
             if (200 === $broken) {
                 return self::json(['startAt' => 0, 'maxResults' => 1000, 'total' => 0]);
