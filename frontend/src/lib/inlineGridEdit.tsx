@@ -1271,9 +1271,12 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
 
       return
     }
+    // A reload before the request settles would cut it off unseen: the page
+    // holds the prompt until then.
+    const release = holdGridLeave()
     void config.saveRow(snapshot, row).catch((caught: unknown) => {
       reportGridLeaveFailure(leaveFailureMessage(label, caught))
-    })
+    }).finally(release)
   }
 
   // Unmount / navigation away must not silently drop a pending edit.

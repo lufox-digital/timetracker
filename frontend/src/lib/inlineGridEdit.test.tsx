@@ -70,7 +70,11 @@ describe('createInlineGridEdit flushRow', () => {
 
   it('keeps the draft when it changed while the save was in flight, and re-derives its hints', async () => {
     let release: () => void = () => undefined
-    const saveRow = vi.fn(() => new Promise<void>((resolve) => { release = resolve }))
+    // Only the first save is held open: the unmount sends the newer edit too,
+    // and the page asks until that request is done.
+    const saveRow = vi.fn()
+      .mockImplementationOnce(() => new Promise<void>((resolve) => { release = resolve }))
+      .mockResolvedValue(undefined)
     const onSaved = vi.fn()
     const invalidFields = vi.fn((draft: FormValues) => (draft.name === 'c' ? ['name'] : []))
     await withController({ saveRow, onSaved, invalidFields }, async (edit) => {
@@ -328,7 +332,7 @@ describe('createInlineGridEdit leave-page guard (#1096)', () => {
     })
   })
 
-  it('stops asking when the grid unmounts with a row still unsaved', () => {
+  it('stops asking once the grid unmounted with a row still unsaved and has sent it', async () => {
     const { edit, dispose } = createRoot((dispose) => ({
       edit: createInlineGridEdit<Row>({
         rows: () => [{ id: 1, name: 'a' }],
@@ -343,6 +347,7 @@ describe('createInlineGridEdit leave-page guard (#1096)', () => {
     edit.setDraftField(1, 'name', 'b')
     expect(unloadAsks()).toBe(true)
     dispose()
+    await settle() // the save the unmount sends holds the page until it is done
     expect(unloadAsks()).toBe(false)
   })
 
@@ -440,6 +445,24 @@ describe('createInlineGridEdit save after the grid is left (#1096)', () => {
     expect(saveRow).toHaveBeenCalledWith({ name: 'b' }, { id: 1, name: 'a' })
     expect(gridLeaveNotices()).toEqual([m.grid_leave_not_saved({ entry: 'row b', reason: 'reason: Project is no longer active.' })])
   })
+
+  // The row is sent as the grid goes (e.g. Alt+2 with an unsaved row): until
+  // that request has settled, a reload would cut it off unseen.
+  for (const outcome of ['succeeds', 'fails'] as const) {
+    it(`asks before a reload while the save sent on leaving the grid runs, until it ${outcome}`, async () => {
+      let finish: () => void = () => undefined
+      const saveRow = vi.fn(() => new Promise<void>((resolve, reject) => {
+        finish = outcome === 'succeeds' ? resolve : () => { reject(new Error('overlap')) }
+      }))
+      leftGrid({ saveRow }).dispose()
+
+      expect(saveRow).toHaveBeenCalledTimes(1)
+      expect(unloadAsks()).toBe(true)
+      finish()
+      await settle()
+      expect(unloadAsks()).toBe(false)
+    })
+  }
 
   it('shows the failure of a save that was still running when the grid unmounted', async () => {
     let refuse: (error: Error) => void = () => undefined
