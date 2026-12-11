@@ -913,5 +913,6 @@
   "jira_connections_error": "Les connexions Jira n'ont pas pu être chargées.",
   "grid_leave_not_saved": "Les modifications de {entry} n'ont pas été enregistrées : {reason}",
   "grid_leave_dismiss": "Masquer",
-  "grid_leave_incomplete": "Non enregistré : {entry}. Champs manquants : {fields}."
+  "grid_leave_incomplete": "Non enregistré : {entry}. Champs manquants : {fields}.",
+  "grid_leave_invalid_number": "Non enregistré : {field} de {entry} n’est pas un nombre valide."
 }

@@ -800,4 +800,52 @@ describe('createInlineGridEdit leave save of text in the open editor', () => {
 
     expect(saveRow).toHaveBeenCalledWith({ date: '2026-08-07' }, { id: 1, name: 'a', date: '2026-07-30' })
   })
+  // A number the editor cannot read ("1e") is refused, as on a commit; the
+  // page the user went to says which field of which row was not saved.
+  function numberGrid(saveRow: InlineGridEditConfig<Row & { factor: number }>['saveRow']) {
+    const factorField = { name: 'factor', label: () => 'Factor', type: 'number' } as const
+    const grid = createRoot((dispose) => ({
+      edit: createInlineGridEdit<Row & { factor: number }>({
+        rows: () => [{ id: 1, name: 'a', factor: 1 }],
+        fieldFor: () => factorField,
+        isInlineEditable: () => true,
+        seedDraft: (row) => ({ factor: row.factor }),
+        saveRow,
+        describeRow: () => 'row a',
+        invalidFields: () => [],
+      }),
+      dispose,
+    }))
+    grid.edit.beginEdit(1, 'factor')
+    const view = render(() => (
+      <InlineEditor field={factorField} label="Factor" initial={1} options={() => []} onCommit={vi.fn()} onCancel={vi.fn()} onPendingChange={grid.edit.notePendingInput} />
+    ))
+    const leave = (typed: string): void => {
+      fireEvent.input(view.getByRole('textbox'), { target: { value: typed } })
+      view.unmount()
+      grid.dispose()
+    }
+
+    return leave
+  }
+
+  it('names the field and the row of an invalid number left in the open editor, and sends nothing for it', async () => {
+    dismissGridLeaveNotices()
+    const saveRow = vi.fn(() => Promise.resolve())
+    numberGrid(saveRow)('1e')
+    await settle()
+
+    expect(saveRow).not.toHaveBeenCalled()
+    expect(gridLeaveNotices()).toEqual([m.grid_leave_invalid_number({ entry: 'row a', field: 'Factor' })])
+  })
+
+  it('still saves a valid number left in the open editor, without a notice', async () => {
+    dismissGridLeaveNotices()
+    const saveRow = vi.fn(() => Promise.resolve())
+    numberGrid(saveRow)('1.5')
+    await settle()
+
+    expect(saveRow).toHaveBeenCalledWith({ factor: 1.5 }, { id: 1, name: 'a', factor: 1 })
+    expect(gridLeaveNotices()).toEqual([])
+  })
 })

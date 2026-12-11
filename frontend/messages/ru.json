@@ -913,5 +913,6 @@
   "jira_connections_error": "Не удалось загрузить подключения к Jira.",
   "grid_leave_not_saved": "Изменения в {entry} не сохранены: {reason}",
   "grid_leave_dismiss": "Скрыть",
-  "grid_leave_incomplete": "Не сохранено: {entry}. Не заполнено: {fields}."
+  "grid_leave_incomplete": "Не сохранено: {entry}. Не заполнено: {fields}.",
+  "grid_leave_invalid_number": "Не сохранено: {field} в {entry} — недопустимое число."
 }

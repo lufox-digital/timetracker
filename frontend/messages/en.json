@@ -913,5 +913,6 @@
   "jira_connections_error": "The Jira connections could not be loaded.",
   "grid_leave_not_saved": "Changes to {entry} were not saved: {reason}",
   "grid_leave_dismiss": "Dismiss",
-  "grid_leave_incomplete": "Not saved: {entry}. Missing: {fields}."
+  "grid_leave_incomplete": "Not saved: {entry}. Missing: {fields}.",
+  "grid_leave_invalid_number": "Not saved: {field} of {entry} is not a valid number."
 }

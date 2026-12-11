@@ -1284,16 +1284,35 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
     }).finally(release)
   }
 
+  // Text still in the open editor is taken over as its blur would commit it. A
+  // number the editor cannot read is refused, as a commit refuses it; the page
+  // the user went to names the field and the row.
+  function takeOverOpenEditor(): void {
+    const open = editCell()
+    const draft = open === null ? undefined : drafts[open.rowId]
+    if (open === null || draft === undefined || pendingValue === null) {
+      return
+    }
+    const typed = pendingValue()
+    if (typed !== null) {
+      setDrafts(open.rowId, open.colKey, typed)
+      config.onCommit?.(open.rowId, open.colKey, typed)
+
+      return
+    }
+    const row = rowById(open.rowId)
+    if (row !== undefined) {
+      reportGridLeaveFailure(m.grid_leave_invalid_number({
+        entry: describeRow(open.rowId, { ...draft }, row),
+        field: config.fieldFor(open.colKey)?.label() ?? open.colKey,
+      }))
+    }
+  }
+
   // Unmount / navigation away must not silently drop a pending edit.
   onCleanup(() => {
     disposed = true
-    // Text still in the open editor is taken over as its blur would commit it.
-    const open = editCell()
-    const typed = pendingValue?.() ?? null
-    if (open !== null && typed !== null && drafts[open.rowId] !== undefined) {
-      setDrafts(open.rowId, open.colKey, typed)
-      config.onCommit?.(open.rowId, open.colKey, typed)
-    }
+    takeOverOpenEditor()
     for (const key of Object.keys(drafts)) {
       // A row whose save is still running is sent by that save's follow-up
       // once it is done (flushRow), if it changed meanwhile.
