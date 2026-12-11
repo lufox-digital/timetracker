@@ -27,6 +27,7 @@ use App\Repository\ProjectRepository;
 use App\Response\Error;
 use App\Security\ApiToken\ApiAccessToken;
 use App\Security\ApiToken\RequireScope;
+use App\Service\Tracking\DeferredEntryEvents;
 use App\Service\Tracking\EntryContent;
 use App\Service\Util\TicketService;
 use BadMethodCallException;
@@ -64,6 +65,8 @@ final class SaveEntryAction extends BaseTrackingController
 
     private ?EventDispatcherInterface $eventDispatcher = null;
 
+    private ?DeferredEntryEvents $deferredEntryEvents = null;
+
     private TicketService $ticketService;
 
     private TokenStorageInterface $tokenStorage;
@@ -74,6 +77,12 @@ final class SaveEntryAction extends BaseTrackingController
     public function setEventDispatcher(EventDispatcherInterface $eventDispatcher): void
     {
         $this->eventDispatcher = $eventDispatcher;
+    }
+
+    #[Required]
+    public function setDeferredEntryEvents(DeferredEntryEvents $deferredEntryEvents): void
+    {
+        $this->deferredEntryEvents = $deferredEntryEvents;
     }
 
     #[Required]
@@ -601,10 +610,18 @@ final class SaveEntryAction extends BaseTrackingController
         }
 
         $entryEvent = new EntryEvent($entry, ['previous' => $previousEntry]);
-        $this->eventDispatcher->dispatch(
-            $entryEvent,
-            $isNewEntry ? EntryEvent::CREATED : EntryEvent::UPDATED,
-        );
+        $eventName = $isNewEntry ? EntryEvent::CREATED : EntryEvent::UPDATED;
+        $eventDispatcher = $this->eventDispatcher;
+
+        // Inside a caller's transaction (the MCP log_time pair) the event waits for its
+        // commit (#1110); no reconnect link is offered from there.
+        if ($this->deferredEntryEvents?->defer(static function () use ($eventDispatcher, $entryEvent, $eventName): void {
+            $eventDispatcher->dispatch($entryEvent, $eventName);
+        }) ?? false) {
+            return [];
+        }
+
+        $eventDispatcher->dispatch($entryEvent, $eventName);
 
         return $entryEvent->getTicketSystemsNeedingAuthorization();
     }

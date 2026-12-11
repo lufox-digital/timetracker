@@ -12,13 +12,18 @@ namespace Tests\Mcp\Tool;
 use App\Entity\Entry;
 use App\Entity\User;
 use App\Enum\EntrySource;
+use App\Event\EntryEvent;
 use App\Mcp\Tool\LogTimeTool;
 use App\Repository\EntryRepository;
+use ArrayObject;
 use Doctrine\DBAL\Connection;
 use Mcp\Exception\ToolCallException;
+use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 use Tests\AbstractWebTestCase;
 use Tests\Traits\ActsAsApiTokenUser;
 
+use function array_unique;
+use function array_values;
 use function assert;
 
 /**
@@ -48,6 +53,76 @@ final class LogTimeToolSourceTest extends AbstractWebTestCase
 
         /** @var list<Entry> */
         return $repository->findBy(['user' => 1, 'day' => $day]);
+    }
+
+    /**
+     * #1110: the entry events of the pair are dispatched after its transaction committed. An
+     * entry event pushes the worklog, and a worklog create first commits its outbox row; inside
+     * the pair's transaction that row would not be durable before the create is sent.
+     */
+    public function testTheEntryEventsOfADualWriteAreDispatchedAfterItsTransaction(): void
+    {
+        $this->useToken(['entries:write', 'reporting:read']);
+        [$levels, $outside] = $this->recordEntryEventNesting();
+
+        self::getContainer()->get(LogTimeTool::class)->logTime(
+            project: '1',
+            activity: '1',
+            ticket: 'SA-300',
+            date: '2024-05-23',
+            description: 'deferred events',
+            agentWalltimeMinutes: 60,
+            humanMinutes: 30,
+        );
+
+        self::assertNotSame([], $levels->getArrayCopy());
+        self::assertSame([$outside], array_values(array_unique($levels->getArrayCopy())));
+    }
+
+    /** A pair rolled back dispatches no entry event: nothing of it may reach Jira. */
+    public function testARolledBackDualWriteDispatchesNoEntryEvent(): void
+    {
+        $this->useToken(['entries:write', 'reporting:read']);
+        [$levels] = $this->recordEntryEventNesting();
+
+        try {
+            self::getContainer()->get(LogTimeTool::class)->logTime(
+                project: '1',
+                activity: '1',
+                ticket: 'SA-400',
+                start: '23:00',
+                date: '2024-05-24',
+                description: 'rolled back',
+                agentWalltimeMinutes: 30,
+                humanMinutes: 180,
+            );
+            self::fail('expected the overrunning human write to raise a ToolCallException');
+        } catch (ToolCallException) {
+        }
+
+        self::assertSame([], $levels->getArrayCopy());
+    }
+
+    /**
+     * Records the transaction nesting level at each entry event.
+     *
+     * @return array{ArrayObject<int, int>, int} the levels, and the level outside the tool
+     */
+    private function recordEntryEventNesting(): array
+    {
+        $connection = self::getContainer()->get('doctrine')->getConnection();
+        self::assertInstanceOf(Connection::class, $connection);
+        /** @var ArrayObject<int, int> $levels */
+        $levels = new ArrayObject();
+        $record = static function () use ($levels, $connection): void {
+            $levels[] = $connection->getTransactionNestingLevel();
+        };
+        $dispatcher = self::getContainer()->get('event_dispatcher');
+        self::assertInstanceOf(EventDispatcherInterface::class, $dispatcher);
+        $dispatcher->addListener(EntryEvent::CREATED, $record);
+        $dispatcher->addListener(EntryEvent::UPDATED, $record);
+
+        return [$levels, $connection->getTransactionNestingLevel()];
     }
 
     public function testDualWritePersistsAgentAndDelegatedHumanEntries(): void

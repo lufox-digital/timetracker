@@ -24,6 +24,7 @@ use App\Service\ClockInterface;
 use App\Service\DaySummaryService;
 use App\Service\EntrySummaryService;
 use App\Service\TimeBalanceService;
+use App\Service\Tracking\DeferredEntryEvents;
 use Doctrine\ORM\EntityManagerInterface;
 use Mcp\Capability\Attribute\McpTool;
 use Mcp\Capability\Attribute\Schema;
@@ -66,6 +67,7 @@ final readonly class LogTimeTool
         private EntrySummaryService $entrySummaryService,
         private TimeBalanceService $timeBalanceService,
         private DaySummaryService $daySummaryService,
+        private ?DeferredEntryEvents $deferredEntryEvents = null,
     ) {
     }
 
@@ -207,7 +209,9 @@ final readonly class LogTimeTool
         // Both writes go through SaveEntryAction, which flushes internally. Wrap the
         // pair in one transaction so a second-write failure rolls the first back —
         // never leaving an orphan agent entry committed without its human estimate.
-        $writes = $this->entityManager->wrapInTransaction(function () use (
+        // The entry events (the Jira push) wait for the commit (#1110): a push inside the
+        // transaction would send a worklog create before its outbox row is committed.
+        $transaction = fn (): mixed => $this->entityManager->wrapInTransaction(function () use (
             $user,
             $projectEntity,
             $activityEntity,
@@ -258,6 +262,7 @@ final readonly class LogTimeTool
 
             return ['agent' => $agentBody, 'human' => $humanBody];
         });
+        $writes = $this->deferredEntryEvents instanceof DeferredEntryEvents ? $this->deferredEntryEvents->collect($transaction) : $transaction();
 
         /** @var array{agent: array<array-key, mixed>, human: array<array-key, mixed>} $writes */
         $agentBody = $writes['agent'];
