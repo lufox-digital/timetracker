@@ -559,7 +559,27 @@ class WorklogCreateReconciler
         }
 
         // A moved issue keeps its id: the entry may name it by its new key.
-        return null !== $attempt->issueId && $api->getIssueId($entry->getTicket()) === $attempt->issueId;
+        return null !== $attempt->issueId && $this->issueIdOf($entry->getTicket(), $attempt, $api) === $attempt->issueId;
+    }
+
+    /**
+     * The id of the issue the entry names, null when Jira does not have it.
+     *
+     * @throws WorklogCreateLeftOpen        when Jira fails to tell it
+     * @throws JiraApiUnauthorizedException
+     * @throws JiraApiException             when Jira limits the rate
+     */
+    private function issueIdOf(string $issueKey, OpenWorklogCreate $attempt, JiraOAuthApiService $api): ?string
+    {
+        try {
+            return $api->getIssueId($issueKey);
+        } catch (JiraApiUnauthorizedException $jiraApiUnauthorizedException) {
+            throw $jiraApiUnauthorizedException;
+        } catch (JiraApiException|JsonException $exception) {
+            $this->rethrowRateLimit($exception);
+
+            throw new WorklogCreateLeftOpen($attempt->state, WorklogCreateAttemptReason::LOOKUP_FAILED);
+        }
     }
 
     /**

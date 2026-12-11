@@ -129,6 +129,9 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
     /** @var array<string, string> issues Jira moved to another project: old key => new key */
     private array $movedIssues = [];
 
+    /** @var array<string, int> issue keys whose GET Jira fails, with the HTTP status */
+    private array $brokenIssues = [];
+
     /** The user whose token Jira refuses (401), if any. */
     private ?string $refusedTokenOwner = null;
 
@@ -1782,6 +1785,43 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
     }
 
     /**
+     * #1110 review: the entry names another issue, and Jira fails to tell that issue's id
+     * (403, a 5xx). The create stays open as a failed lookup; nothing escapes to fail the run.
+     *
+     * @param int<400, 599> $status
+     */
+    #[DataProvider('failedIssueLookupProvider')]
+    public function testAFailedLookupOfTheEntrysNewIssueKeepsTheCreateOpen(int $status): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync();
+        $this->reloadEntry($entryId)->setTicket('TIM-2');
+        $this->entityManager->flush();
+        $this->brokenIssues['TIM-2'] = $status;
+        $reconciler = self::getContainer()->get(WorklogCreateReconciler::class);
+        self::assertInstanceOf(WorklogCreateReconciler::class, $reconciler);
+
+        $leftOpen = $reconciler->settle($entryId, $this->reloadEntry($entryId), requestPath: false);
+
+        self::assertCount(1, $leftOpen);
+        self::assertSame(WorklogCreateAttemptReason::LOOKUP_FAILED, $leftOpen[0][1]);
+        self::assertSame(['POST issue/TIM-1/worklog'], $this->writes);
+        self::assertTrue($this->hasOpenCreate($entryId));
+    }
+
+    /**
+     * @return iterable<string, array{int}>
+     */
+    public static function failedIssueLookupProvider(): iterable
+    {
+        yield 'forbidden' => [403];
+        yield 'bad gateway' => [502];
+    }
+
+    /**
      * A deleted entry whose lost create's worklog Jira will not let be deleted: its create
      * stays open.
      */
@@ -1930,6 +1970,11 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         }
 
         if ('GET' === $method && 1 === preg_match('~^issue/([A-Z]+-\d+|\d+)$~', $url, $match)) {
+            $status = $this->brokenIssues[$match[1]] ?? null;
+            if (null !== $status) {
+                throw $status >= 500 ? new ServerException('Bad Gateway', new Request($method, $url), new Response($status)) : new ClientException('Forbidden', new Request($method, $url), new Response($status));
+            }
+
             $issueKey = $this->currentIssueKey($match[1]);
 
             return self::json(['id' => $this->issueIdOf($issueKey), 'key' => $issueKey]);
