@@ -20,6 +20,7 @@ use App\Entity\WorklogSyncState;
 use App\Enum\EntrySource;
 use App\Enum\SyncItemKind;
 use App\Enum\SyncRunStatus;
+use App\Exception\Integration\Jira\JiraApiUnauthorizedException;
 use App\Repository\EntryRepository;
 use App\Repository\WorklogSyncStateRepository;
 use App\Service\Integration\Jira\JiraOAuthApiFactory;
@@ -275,6 +276,25 @@ final class VerifyWorklogsServiceTest extends TestCase
         $kinds = array_map(static fn ($item) => $item->getKind(), $syncRun->getItems()->toArray());
         self::assertNotContains(SyncItemKind::LOCAL_ONLY, $kinds);
         self::assertContains(SyncItemKind::ERROR, $kinds);
+    }
+
+    /**
+     * A refused token reading an issue's worklogs is an error item without the authorize
+     * URL its message carries: the URL holds an OAuth state signed for the user, and every
+     * admin can read a run's items.
+     */
+    public function testARefusedTokenReadingAnIssueStoresNoAuthorizeUrlInTheItem(): void
+    {
+        $this->entryRepository->method('findJiraSyncCandidates')->willReturn([$this->linkedEntry()]);
+        $this->syncStateRepository->method('findByEntryIds')->willReturn([]);
+        $this->api->method('getMyself')->willReturn(new JiraUserIdentity(accountId: 'me'));
+        $this->api->method('searchIssueKeysWithWorklogs')->willReturn(new JiraIssueKeySearchResult(['ABC-1'], false));
+        $this->api->method('getIssueWorklogs')->willThrowException(new JiraApiUnauthorizedException('401 - Unauthorized. Please authorize: https://jira.example.com/authorize?oauth_token=secret', 401, 'https://jira.example.com/authorize?oauth_token=secret'));
+
+        $syncRun = $this->verify();
+
+        $reasons = array_map(static fn ($item): string => $item->getReason(), array_values(array_filter($syncRun->getItems()->toArray(), static fn ($item): bool => SyncItemKind::ERROR === $item->getKind())));
+        self::assertSame(['worklog fetch failed: Jira: 401 - Unauthorized.'], $reasons);
     }
 
     public function testAnUnreadableWorklogLeavesOtherDeletionsReported(): void

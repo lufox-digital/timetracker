@@ -426,7 +426,7 @@ class SyncWorklogsService extends AbstractSyncRunService
 
     private function exceptionReason(JiraApiException|JsonException $exception): string
     {
-        return $exception instanceof JiraApiException ? $this->refusalReason($exception) : mb_substr($exception->getMessage(), 0, 255);
+        return $exception instanceof JiraApiException ? $this->refusalReason($exception) : mb_substr($this->itemReason($exception), 0, 255);
     }
 
     /**
@@ -567,6 +567,12 @@ class SyncWorklogsService extends AbstractSyncRunService
      */
     private function refusalReason(JiraApiException $jiraApiException): string
     {
+        // A refused authorization, also one wrapped by another exception, carries the
+        // authorize URL in its message.
+        if ($this->isJiraUnauthorized($jiraApiException)) {
+            return self::UNAUTHORIZED_REASON;
+        }
+
         $previous = $jiraApiException->getPrevious();
         $messages = $previous instanceof ResponseException
             ? $this->jiraErrorMessages((string) $previous->getResponse()->getBody())
@@ -621,7 +627,7 @@ class SyncWorklogsService extends AbstractSyncRunService
         }
 
         $syncRun->incrementCounter('errors');
-        $this->addItem($syncRun, SyncItemKind::ERROR, issueKey: $issueKey, remoteWorklogId: $worklogId, reason: substr($throwable?->getMessage() ?? '', 0, 255));
+        $this->addItem($syncRun, SyncItemKind::ERROR, issueKey: $issueKey, remoteWorklogId: $worklogId, reason: substr($throwable instanceof Throwable ? $this->itemReason($throwable) : '', 0, 255));
     }
 
     /**

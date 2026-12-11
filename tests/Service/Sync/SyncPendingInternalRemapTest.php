@@ -62,6 +62,10 @@ final class SyncPendingInternalRemapTest extends AbstractWebTestCase
     /** The internal Jira refuses the worklog: a closed issue, say. */
     private bool $internalPushRefused = false;
 
+    private bool $internalPushUnauthorized = false;
+
+    private bool $internalPushUnauthorizedWrapped = false;
+
     /** Another request links the entry to a worklog while the internal Jira books it. */
     private bool $linkedDuringBooking = false;
 
@@ -142,7 +146,34 @@ final class SyncPendingInternalRemapTest extends AbstractWebTestCase
         $errors = array_values($this->entityManager->getRepository(SyncRunItem::class)->findBy(['syncRun' => $run->getId(), 'kind' => SyncItemKind::ERROR]));
         self::assertCount(1, $errors);
         self::assertSame($entryId, $errors[0]->getEntry()?->getId());
-        self::assertStringStartsWith('internal ticket remap failed: ', $errors[0]->getReason());
+        // The authorize URL of the refusal stays out of the item, which every admin reads.
+        self::assertSame('internal ticket remap failed: Jira: 401 - Unauthorized.', $errors[0]->getReason());
+    }
+
+    /** Nor does a refusal another exception wraps, whose message embeds the inner one. */
+    public function testAWrappedTokenRefusalForTheBookingStoresNoAuthorizeUrl(): void
+    {
+        $this->pendingEntry();
+        $this->internalPushUnauthorizedWrapped = true;
+
+        $run = $this->sync();
+
+        $errors = array_values($this->entityManager->getRepository(SyncRunItem::class)->findBy(['syncRun' => $run->getId(), 'kind' => SyncItemKind::ERROR]));
+        self::assertCount(1, $errors);
+        self::assertSame('Jira: 401 - Unauthorized.', $errors[0]->getReason());
+    }
+
+    /** A refused token for the booking after the remap stores no authorize URL either. */
+    public function testABookingTheInternalJiraRefusesTheTokenForStoresNoAuthorizeUrl(): void
+    {
+        $this->pendingEntry();
+        $this->internalPushUnauthorized = true;
+
+        $run = $this->sync();
+
+        $errors = array_values($this->entityManager->getRepository(SyncRunItem::class)->findBy(['syncRun' => $run->getId(), 'kind' => SyncItemKind::ERROR]));
+        self::assertCount(1, $errors);
+        self::assertSame('Jira: 401 - Unauthorized.', $errors[0]->getReason());
     }
 
     /**
@@ -250,7 +281,7 @@ final class SyncPendingInternalRemapTest extends AbstractWebTestCase
         $api->method('getIssueWorklogs')->willReturn([]);
         $api->method('searchTicket')->willReturnCallback(function () use ($system): stdClass {
             if ('internal' === $system && $this->internalUnauthorized) {
-                throw new JiraApiUnauthorizedException('Unauthorized', 401);
+                throw new JiraApiUnauthorizedException('401 - Unauthorized. Please authorize: https://jira.example.com/authorize?oauth_token=secret', 401, 'https://jira.example.com/authorize?oauth_token=secret');
             }
 
             if ('internal' === $system && $this->savedDuringRemap) {
@@ -265,6 +296,16 @@ final class SyncPendingInternalRemapTest extends AbstractWebTestCase
             return $result;
         });
         $api->method('updateEntryJiraWorkLog')->willReturnCallback(function (Entry $entry) use ($system): void {
+            if ('internal' === $system && $this->internalPushUnauthorizedWrapped) {
+                $refusal = new JiraApiUnauthorizedException('401 - Unauthorized. Please authorize: https://jira.example.com/authorize?oauth_token=secret', 401, 'https://jira.example.com/authorize?oauth_token=secret');
+
+                throw new JiraApiException('Booking failed: ' . $refusal->getMessage(), 401, null, $refusal);
+            }
+
+            if ('internal' === $system && $this->internalPushUnauthorized) {
+                throw new JiraApiUnauthorizedException('401 - Unauthorized. Please authorize: https://jira.example.com/authorize?oauth_token=secret', 401, 'https://jira.example.com/authorize?oauth_token=secret');
+            }
+
             if ('internal' === $system && $this->internalPushRefused) {
                 throw new JiraApiException('Jira refused the worklog', 400);
             }

@@ -242,11 +242,11 @@ class VerifyWorklogsService extends AbstractSyncRunService
 
         $syncRun->incrementCounter('errors');
         if (null === $worklogId) {
-            $this->addItem($syncRun, SyncItemKind::ERROR, issueKey: $issueKey, reason: substr('worklog fetch failed: ' . ($throwable?->getMessage() ?? ''), 0, 255));
+            $this->addItem($syncRun, SyncItemKind::ERROR, issueKey: $issueKey, reason: substr('worklog fetch failed: ' . ($throwable instanceof Throwable ? $this->itemReason($throwable) : ''), 0, 255));
 
             return;
         }
 
-        $this->addItem($syncRun, SyncItemKind::ERROR, issueKey: $issueKey, remoteWorklogId: $worklogId, reason: substr($throwable?->getMessage() ?? '', 0, 255));
+        $this->addItem($syncRun, SyncItemKind::ERROR, issueKey: $issueKey, remoteWorklogId: $worklogId, reason: substr($throwable instanceof Throwable ? $this->itemReason($throwable) : '', 0, 255));
     }
 }

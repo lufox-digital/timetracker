@@ -26,6 +26,7 @@ use App\Enum\WorklogField;
 use App\Enum\WorklogSyncStatus;
 use App\Enum\WriteOutcome;
 use App\Exception\Integration\Jira\JiraApiException;
+use App\Exception\Integration\Jira\JiraApiUnauthorizedException;
 use App\Repository\EntryRepository;
 use App\Repository\UserTicketsystemRepository;
 use App\Repository\WorklogSyncStateRepository;
@@ -96,6 +97,8 @@ final class SyncWorklogsServiceTest extends TestCase
     private array $issueKeys = [];
     /** @var list<string> issues whose worklog fetch fails */
     private array $unreadableIssueKeys = [];
+    /** what the fetch of an unreadable issue throws; a 503 when unset */
+    private ?JiraApiException $readFailure = null;
     /** @var array<int, JiraWorkLog> worklogs readable straight from their issue, past the date window */
     private array $worklogsOnTheirIssue = [];
     /** @var list<int> worklog ids whose direct read fails */
@@ -151,7 +154,7 @@ final class SyncWorklogsServiceTest extends TestCase
         );
         $this->api->method('getIssueWorklogs')->willReturnCallback(
             fn (string $issueKey): array => in_array($issueKey, $this->unreadableIssueKeys, true)
-                ? throw new JiraApiException('Jira unavailable', 503) : $this->worklogsByIssue[$issueKey] ?? [],
+                ? throw $this->readFailure ?? new JiraApiException('Jira unavailable', 503) : $this->worklogsByIssue[$issueKey] ?? [],
         );
         // The direct read of one worklog from its own issue, which bypasses the date window.
         $this->api->method('getIssueWorklog')->willReturnCallback(
@@ -558,6 +561,19 @@ final class SyncWorklogsServiceTest extends TestCase
         self::assertSame(1, $syncRun->getCounters()['absence_unverified'] ?? 0);
         self::assertSame(1, $syncRun->getCounters()['errors'] ?? 0);
         self::assertSame(WorklogSyncStatus::IN_SYNC, $state->getStatus());
+    }
+
+    /** A refused token reading an issue stores no authorize URL in the run's item. */
+    public function testARefusedTokenReadingAnIssueStoresNoAuthorizeUrlInTheItem(): void
+    {
+        $this->issueKeys = ['TIM-1'];
+        $this->unreadableIssueKeys = ['TIM-1'];
+        $this->readFailure = new JiraApiUnauthorizedException('401 - Unauthorized. Please authorize: https://jira.example.com/authorize?oauth_token=secret', 401, 'https://jira.example.com/authorize?oauth_token=secret');
+
+        $syncRun = $this->syncSelf();
+
+        $reasons = array_map(static fn ($item): string => $item->getReason(), array_values(array_filter($syncRun->getItems()->toArray(), static fn ($item): bool => SyncItemKind::ERROR === $item->getKind())));
+        self::assertSame(['Jira: 401 - Unauthorized.'], $reasons);
     }
 
     public function testCappedIssueSearchNeverParksAnEntryAsOrphaned(): void
