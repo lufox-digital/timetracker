@@ -62,7 +62,9 @@ use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
 use Tests\AbstractWebTestCase;
 use Tests\Traits\CreatesWorklogSyncFixtures;
 
+use function array_diff_key;
 use function array_filter;
+use function array_flip;
 use function array_keys;
 use function array_map;
 use function array_slice;
@@ -134,6 +136,9 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
 
     /** Worklogs Jira reports beyond those it lists: a list longer than one page. */
     private int $extraWorklogTotal = 0;
+
+    /** @var list<int> worklogs Jira counts in an issue's total but leaves out of its list, as for a visibility restriction */
+    private array $restrictedWorklogIds = [];
 
     /** @var array<string, string> issues Jira moved to another project: old key => new key */
     private array $movedIssues = [];
@@ -2032,6 +2037,31 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
     }
 
     /**
+     * Jira's total may count worklogs the token cannot see (a visibility restriction; whether it
+     * does is not documented). A decision must not read such a shorter list as complete: the
+     * create's worklog may be among the hidden ones, and "booked nothing" would book it twice.
+     * The row stays open; the run's own read of the issue goes on as before.
+     */
+    public function testALostCreateStaysOpenWhileTheIssueListsFewerWorklogsThanItsTotal(): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync();
+        $this->leaseRunsOut();
+        $this->restrictedWorklogIds = [9001];
+
+        $run = $this->sync();
+
+        self::assertSame(['POST issue/TIM-1/worklog'], $this->writes, self::describe($run));
+        self::assertSame(WorklogCreateAttemptReason::LOOKUP_FAILED->value, $this->entityManager->getConnection()->fetchOne('SELECT reason FROM worklog_create_attempts WHERE entry_ref = ?', [$entryId]), self::describe($run));
+        self::assertSame(1, $run->getCounters()['lost_push_open'] ?? 0, self::describe($run));
+        // The open row is the run's only error: its own read of the issue is not one.
+        self::assertSame(1, $run->getCounters()['errors'] ?? 0, self::describe($run));
+    }
+
+    /**
      * A save does not ask Jira again about an unresolved create while nothing the decision
      * depends on changed; a changed entry is decided again.
      */
@@ -3038,19 +3068,7 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
                 throw new ServerException('Service Unavailable', new Request($method, $url), new Response($broken));
             }
 
-            $worklogs = array_values(array_map(
-                static fn (array $stored): array => $stored['worklog'],
-                array_filter($this->jiraWorklogs, static fn (array $stored): bool => $stored['issueKey'] === $issueKey),
-            ));
-
-            // The fake lists every worklog on the first page. A later page lists nothing more,
-            // and its total says so: the extra worklogs are gone by then, as when they are
-            // deleted between two pages. An empty page short of its total is no answer.
-            if (1 === preg_match('~startAt=([1-9]\d*)~', $url)) {
-                return self::json(['startAt' => 0, 'maxResults' => 1000, 'total' => count($worklogs), 'worklogs' => []]);
-            }
-
-            return self::json(['startAt' => 0, 'maxResults' => 1000, 'total' => count($worklogs) + $this->extraWorklogTotal, 'worklogs' => $worklogs]);
+            return $this->worklogListPage($issueKey, $url);
         }
 
         if (1 === preg_match('~^issue/([A-Z]+-\d+|\d+)/worklog/(\d+)$~', $url, $match)) {
@@ -3213,6 +3231,24 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
             'updated' => '2030-05-14T18:00:00.000+0000',
             'author' => $this->cloud ? ['accountId' => 'acc-' . $author] : ['accountId' => 'acc-' . $author, 'name' => $author],
         ];
+    }
+
+    /**
+     * One page of an issue's worklogs. The fake lists every visible worklog on the first page; a
+     * later page lists nothing more. Its total counts the restricted worklogs on every page, and
+     * the extra ones on the first page only (gone by the next, as when deleted between pages).
+     */
+    private function worklogListPage(string $issueKey, string $url): ResponseInterface
+    {
+        $onIssue = array_filter($this->jiraWorklogs, static fn (array $stored): bool => $stored['issueKey'] === $issueKey);
+        $visible = array_diff_key($onIssue, array_flip($this->restrictedWorklogIds));
+        $worklogs = array_values(array_map(static fn (array $stored): array => $stored['worklog'], $visible));
+        $total = count($onIssue);
+        if (1 === preg_match('~startAt=([1-9]\d*)~', $url)) {
+            return self::json(['startAt' => 0, 'maxResults' => 1000, 'total' => $total, 'worklogs' => []]);
+        }
+
+        return self::json(['startAt' => 0, 'maxResults' => 1000, 'total' => $total + $this->extraWorklogTotal, 'worklogs' => $worklogs]);
     }
 
     /**

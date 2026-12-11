@@ -156,10 +156,11 @@ final class JiraOAuthApiServiceReadTest extends TestCase
     }
 
     /**
-     * An empty page before the reported total is no answer either: read as the end of the list,
-     * it would drop worklogs a lost create's decision has to see (#1110).
+     * An empty page before the reported total ends the list: Jira's total may count worklogs the
+     * token cannot see (a visibility restriction), so sync and verify read on as before. The
+     * counted read says the list is short of the total, for a lost create's decision (#1110).
      */
-    public function testGetIssueWorklogsRejectsAnEmptyPageBeforeTheTotal(): void
+    public function testGetIssueWorklogsStopsAtAnEmptyPageBeforeTheTotal(): void
     {
         $service = $this->serviceWithCannedResponses([
             'issue/ABC-1/worklog?maxResults=1000&startAt=0' => (object) [
@@ -172,10 +173,12 @@ final class JiraOAuthApiServiceReadTest extends TestCase
             'issue/ABC-1/worklog?maxResults=1000&startAt=2' => (object) ['total' => 3, 'worklogs' => []],
         ]);
 
-        $this->expectException(JiraApiException::class);
-        $this->expectExceptionMessageIsOrContains('before its total of 3');
-        $this->expectExceptionCode(502);
-        $service->getIssueWorklogs('ABC-1');
+        self::assertSame([1, 2], array_map(static fn (JiraWorkLog $workLog): ?int => $workLog->id, $service->getIssueWorklogs('ABC-1')));
+        self::assertSame([[1, 2], false], (static function (?array $read): array {
+            self::assertNotNull($read);
+
+            return [array_map(static fn (JiraWorkLog $workLog): ?int => $workLog->id, $read[0]), $read[1]];
+        })($service->readIssueWorklogsCounted('ABC-1', null)));
     }
 
     public function testSearchIssueKeysCollectsKeysAndDetectsTruncation(): void

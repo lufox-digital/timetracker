@@ -998,15 +998,33 @@ class JiraOAuthApiService
     }
 
     /**
-     * The issue's worklogs, reading at most $maxPages pages of 1000.
+     * The issue's worklogs, reading at most $maxPages pages of 1000. The list ends at the first
+     * empty page, also one short of Jira's total.
      *
-     * @throws JiraApiException                when a page is no answer (no list, or empty before the total)
+     * @throws JiraApiException
      * @throws JiraApiInvalidResourceException when the issue does not exist
      * @throws JsonException                   when a response body is not JSON
      *
      * @return list<JiraWorkLog>|null null when more pages remain than $maxPages
      */
     public function readIssueWorklogs(string $issueKey, ?int $maxPages): ?array
+    {
+        return $this->readIssueWorklogsCounted($issueKey, $maxPages)[0] ?? null;
+    }
+
+    /**
+     * The issue's worklogs as readIssueWorklogs() reads them, and whether Jira listed as many as
+     * its total. An empty page can come before the total: Jira leaves out the worklogs the
+     * token's user may not see, and its documentation does not say whether the total counts
+     * them. A caller that concludes from a worklog's absence (#1110) needs the list complete.
+     *
+     * @throws JiraApiException
+     * @throws JiraApiInvalidResourceException when the issue does not exist
+     * @throws JsonException                   when a response body is not JSON
+     *
+     * @return array{list<JiraWorkLog>, bool}|null null when more pages remain than $maxPages
+     */
+    public function readIssueWorklogsCounted(string $issueKey, ?int $maxPages): ?array
     {
         $workLogs = [];
         $startAt = 0;
@@ -1019,17 +1037,11 @@ class JiraOAuthApiService
 
             ++$pages;
             [$page, $pageSize, $total] = $this->readWorklogPage($issueKey, $startAt);
-            // An empty page short of the total would end the list early, as if worklogs were
-            // gone (#1110): it is no answer, like a page without a list.
-            if (0 === $pageSize && null !== $total && $startAt < $total) {
-                throw new JiraApiException(sprintf('Jira ended the worklogs of %s before its total of %d.', $issueKey, $total), 502);
-            }
-
             array_push($workLogs, ...$page);
             $startAt += $pageSize;
         } while ($pageSize > 0 && null !== $total && $startAt < $total);
 
-        return $workLogs;
+        return [$workLogs, null === $total || $startAt >= $total];
     }
 
     /**

@@ -453,7 +453,7 @@ class WorklogCreateReconciler
     private function readWorklogs(JiraOAuthApiService $api, OpenWorklogCreate $attempt, bool $bySender, bool $requestPath, TicketSystem $ticketSystem): ?array
     {
         try {
-            $worklogs = $api->readIssueWorklogs($attempt->issueRef(), $requestPath ? 1 : null);
+            $read = $api->readIssueWorklogsCounted($attempt->issueRef(), $requestPath ? 1 : null);
         } catch (JiraApiUnauthorizedException $jiraApiUnauthorizedException) {
             throw $jiraApiUnauthorizedException;
         } catch (JiraApiInvalidResourceException) {
@@ -468,8 +468,14 @@ class WorklogCreateReconciler
             throw new WorklogCreateLeftOpen($attempt->state, WorklogCreateAttemptReason::LOOKUP_FAILED);
         }
 
-        if (null === $worklogs) {
+        if (null === $read) {
             throw new WorklogCreateLeftOpen($attempt->state, WorklogCreateAttemptReason::LEFT_TO_SYNC);
+        }
+
+        // A list short of Jira's total may lack the create's worklog: its absence proves nothing.
+        [$worklogs, $complete] = $read;
+        if (!$complete) {
+            throw new WorklogCreateLeftOpen($attempt->state, WorklogCreateAttemptReason::LOOKUP_FAILED);
         }
 
         return $worklogs;
