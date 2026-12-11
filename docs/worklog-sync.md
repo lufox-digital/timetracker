@@ -30,6 +30,8 @@ Each synced target user becomes one `sync_run` (type `sync`, triggered by the to
 
 Entries without a ticket — an empty ticket or `0`, which the app treats as no ticket — are not sync candidates: they are neither pushed nor verified, and do not count as errors.
 
+A pull or merge changes an entry only when nobody changed it in TimeTracker since the run read it: the check and the write run under a lock on the entry's row, and the pulled values are stored at once. An entry changed meanwhile keeps that change and is reported as an `error` item, counted in `errors`; the next run compares it with Jira again. The worklog id Jira returns for a push is stored on its own, outside the run's other writes, so a write of the run that fails later cannot lose it.
+
 Agent walltime entries (ADR-025 §7) are never pushed or reconciled — a Jira worklog is the human labour line. A worklog still linked to an agent entry (booked before that rule) counts as `agent_worklogs` (and in `errors`) and is reported as an `error` item naming the entry, so it can be removed in Jira. Re-attributing a synced entry to the agent removes its worklog on save and drops the entry's sync state. Resolving a parked state of an agent entry, with either winner, only drops the state (action `dropped_agent_state`): nothing is pushed and the entry is not deleted.
 
 There is **no cursor**. Each run rescans a bounded date window; identity matching by worklog id makes re-runs idempotent, so overlapping windows are free and a failed run simply re-reads the same window.

@@ -22,6 +22,7 @@ use App\Repository\WorklogSyncStateRepository;
 use App\Service\Integration\Jira\JiraOAuthApiService;
 use App\Service\Sync\RemoteWorklogNormalizer;
 use App\Service\Sync\WorklogWriteService;
+use Doctrine\DBAL\Connection;
 use Doctrine\ORM\EntityManagerInterface;
 use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
 use PHPUnit\Framework\Attributes\CoversClass;
@@ -66,6 +67,24 @@ final class WorklogWriteServiceTest extends TestCase
             new RemoteWorklogNormalizer(),
             new MockClock('2026-07-09 12:00:00'),
         );
+    }
+
+    /**
+     * Records each link the service stores in the database outside the flush, as
+     * "store id <worklog id>", into $calls.
+     *
+     * @param list<string> $calls
+     */
+    private function recordStoredLinks(array &$calls): void
+    {
+        $connection = $this->createMock(Connection::class);
+        $connection->method('executeStatement')->willReturnCallback(static function (string $sql, array $params) use (&$calls): int {
+            self::assertStringStartsWith('UPDATE entries SET worklog_id = ?, synced_to_ticketsystem = ?', $sql);
+            $calls[] = 'store id ' . var_export($params[0], true);
+
+            return 1;
+        });
+        $this->entityManager->method('getConnection')->willReturn($connection);
     }
 
     private function entry(string $ticket, ?int $worklogId): Entry
@@ -185,6 +204,26 @@ final class WorklogWriteServiceTest extends TestCase
         self::assertSame(WorklogSyncStatus::IN_SYNC, $state->getStatus());
     }
 
+    /**
+     * The lease-era write books anew when Jira no longer has the stored worklog. The id
+     * it returns is stored at once, outside the flush, as on every other write.
+     */
+    public function testALeaseEraWriteThatBooksAnewStoresTheNewIdAtOnce(): void
+    {
+        $entry = $this->entry('ABC-1', 77)->setId(42);
+        $this->syncStateRepository->method('findOneBy')->willReturn(new WorklogSyncState()->setBaseUpdatedAt('U1'));
+        $this->api->method('getIssueWorklog')->willReturn($this->remote('U1'));
+        $this->api->method('updateEntryJiraWorkLog')->willReturnCallback(static function (Entry $written): void {
+            $written->setWorklogId(99);
+        });
+        $calls = [];
+        $this->recordStoredLinks($calls);
+
+        $this->service->push($this->api, $entry, $this->ticketSystem);
+
+        self::assertSame(['store id 99'], $calls);
+    }
+
     public function testRemoteMissingMarksOrphaned(): void
     {
         $entry = $this->entry('ABC-1', 77);
@@ -220,7 +259,7 @@ final class WorklogWriteServiceTest extends TestCase
     #[DataProvider('baseStates')]
     public function testAWorklogFoundOnAnotherIssueIsMovedToTheTicket(bool $withState): void
     {
-        $entry = $this->entry('ABC-1', 77);
+        $entry = $this->entry('ABC-1', 77)->setId(42);
         $state = $withState ? new WorklogSyncState()->setBaseUpdatedAt('U1') : null;
 
         $this->syncStateRepository->method('findOneBy')->willReturn($state);
@@ -234,7 +273,9 @@ final class WorklogWriteServiceTest extends TestCase
                 $calls[] = 'delete';
             });
         // The cleared id is stored before the new write: if that write fails, the next
-        // save or sync books the entry anew instead of parking the deleted id.
+        // save or sync books the entry anew instead of parking the deleted id. Each id is
+        // stored outside the flush too, so a flush refused for another entry keeps it.
+        $this->recordStoredLinks($calls);
         $this->entityManager->method('flush')->willReturnCallback(static function () use (&$calls, $entry): void {
             $calls[] = 'flush id ' . var_export($entry->getWorklogId(), true);
         });
@@ -252,7 +293,7 @@ final class WorklogWriteServiceTest extends TestCase
         self::assertSame(WriteOutcome::WRITTEN, $outcome);
         self::assertSame(88, $entry->getWorklogId());
         // Pending changes are stored before the delete, while the old id still holds.
-        self::assertSame(['flush id 77', 'delete', 'flush id NULL', 'write', 'flush id 88'], $calls);
+        self::assertSame(['flush id 77', 'delete', 'store id NULL', 'flush id NULL', 'write', 'store id 88', 'flush id 88'], $calls);
     }
 
     /**

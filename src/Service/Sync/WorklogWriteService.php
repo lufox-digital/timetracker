@@ -22,6 +22,7 @@ use App\Exception\Integration\Jira\JiraApiUnauthorizedException;
 use App\Repository\WorklogSyncStateRepository;
 use App\Service\Integration\Jira\JiraOAuthApiService;
 use DateTimeImmutable;
+use Doctrine\DBAL\ParameterType;
 use Doctrine\ORM\EntityManagerInterface;
 use JsonException;
 use Psr\Clock\ClockInterface;
@@ -93,7 +94,7 @@ class WorklogWriteService
         }
 
         // State missing = pre-ADR entry: bootstrap the base with this first lease-era write.
-        $api->updateEntryJiraWorkLog($entry);
+        $this->writeWorklog($api, $entry);
         $this->refreshBase($api, $entry, $ticketSystem);
 
         return WriteOutcome::WRITTEN;
@@ -172,6 +173,7 @@ class WorklogWriteService
         $this->entityManager->flush();
         $api->deleteIssueWorklog((string) $found->issueId, $worklogId);
         $entry->setWorklogId(null);
+        $this->storeLink($entry);
         $this->entityManager->flush();
         $this->writeAndStoreId($api, $entry);
         $this->logger?->info('Worklog moved to the entry\'s ticket', ['entry' => $entry->getId(), 'worklog' => $worklogId, 'fromIssueId' => $found->issueId]);
@@ -189,8 +191,43 @@ class WorklogWriteService
      */
     private function writeAndStoreId(JiraOAuthApiService $api, Entry $entry): void
     {
-        $api->updateEntryJiraWorkLog($entry);
+        $this->writeWorklog($api, $entry);
         $this->entityManager->flush();
+    }
+
+    /**
+     * The legacy write sets the worklog id Jira returned, which can be a new one: it books
+     * anew when the stored id names a worklog Jira no longer has.
+     *
+     * @throws JiraApiException
+     * @throws JsonException    when a response body is not JSON
+     */
+    private function writeWorklog(JiraOAuthApiService $api, Entry $entry): void
+    {
+        $api->updateEntryJiraWorkLog($entry);
+        $this->storeLink($entry);
+    }
+
+    /**
+     * Stores the entry's link to its worklog in the database at once, outside the flush.
+     * The flush carries every pending change of the caller; one refused there (another
+     * writer moved an entry's version, #1096) must not take the id of a worklog that
+     * now exists in Jira down with it, or the next sync books the entry a second time
+     * and imports the first worklog as a new entry. The link is no entry content, so no
+     * version check applies to it.
+     */
+    private function storeLink(Entry $entry): void
+    {
+        $entryId = $entry->getId();
+        if (null === $entryId) {
+            return;
+        }
+
+        $this->entityManager->getConnection()->executeStatement(
+            'UPDATE entries SET worklog_id = ?, synced_to_ticketsystem = ? WHERE id = ?',
+            [$entry->getWorklogId(), $entry->getSyncedToTicketsystem(), $entryId],
+            [ParameterType::INTEGER, ParameterType::BOOLEAN, ParameterType::INTEGER],
+        );
     }
 
     /**

@@ -19,6 +19,7 @@ use App\Service\Sync\TicketProjectResolver;
 use App\ValueObject\Sync\ProjectResolution;
 use App\ValueObject\Sync\WorklogSnapshot;
 use DateTime;
+use Doctrine\ORM\EntityManagerInterface;
 use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\MockObject\MockObject;
@@ -37,7 +38,7 @@ final class EntryPullApplierTest extends TestCase
     protected function setUp(): void
     {
         $this->ticketProjectResolver = $this->createMock(TicketProjectResolver::class);
-        $this->entryPullApplier = new EntryPullApplier($this->ticketProjectResolver);
+        $this->entryPullApplier = new EntryPullApplier($this->ticketProjectResolver, self::createStub(EntityManagerInterface::class));
     }
 
     private function entry(): Entry
