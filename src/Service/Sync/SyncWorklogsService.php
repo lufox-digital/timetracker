@@ -525,6 +525,7 @@ class SyncWorklogsService extends AbstractSyncRunService
 
         foreach ($this->worklogCreateReconciler->settleOldest($context->ticketSystem, $triedSince, self::LOST_CREATES_PER_RUN) as [$attempt, $reason]) {
             $context->syncRun->incrementCounter('lost_push_unresolved');
+            $context->syncRun->incrementCounter('errors');
             $entry = $this->entryRepository->find($attempt->entryRef);
             $this->addItem(
                 $context->syncRun,

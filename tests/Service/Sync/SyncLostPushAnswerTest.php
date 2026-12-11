@@ -663,6 +663,9 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
 
         self::assertSame(1, $held->getCounters()['lost_push_held'] ?? 0, self::describe($held));
         self::assertSame(1, $held->getCounters()['lost_push_unresolved'] ?? 0, self::describe($held));
+        // The create left open is an error item: the run counts it and ends with errors.
+        self::assertSame(1, $held->getCounters()['errors'] ?? 0, self::describe($held));
+        self::assertSame(SyncRunStatus::COMPLETED_WITH_ERRORS, $held->getStatus(), self::describe($held));
         self::assertStringContainsString('entry ' . $entryId, self::describe($held));
         self::assertSame(0, $this->developerEntryCount());
         self::assertTrue($this->hasOpenCreate($entryId));
