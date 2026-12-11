@@ -2076,7 +2076,7 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         self::assertTrue($attempts->renew($id, $token), 'a renewal within the same second changes no column');
         $open = $attempts->openFor($entryId);
         self::assertCount(1, $open);
-        self::assertFalse($attempts->linkAndResolve($open[0], 'not-the-lease', 9001));
+        self::assertFalse($attempts->linkAndResolve($open[0], 'not-the-lease', 9001, 'TIM-1'));
         self::assertNull($this->reloadEntry($entryId)->getWorklogId());
         self::assertTrue($this->hasOpenCreate($entryId));
     }
@@ -2176,6 +2176,42 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
 
         self::assertSame(1, $this->developerEntryCount(), self::describe($run));
         self::assertSame(9002, $this->reloadEntry($entryId)->getWorklogId(), self::describe($run));
+        self::assertFalse($this->hasOpenCreate($entryId));
+    }
+
+    /**
+     * CodeRabbit on #1130: a save changes the entry's ticket while a decision takes the worklog
+     * of its lost create over on the old ticket. The link is not stored for an entry that no
+     * longer names that ticket; the next decision deletes the worklog, which the entry does not
+     * book any more.
+     */
+    public function testATakeOverDoesNotLinkAWorklogOnATicketTheEntryLeftMeanwhile(): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync();
+        $this->leaseRunsOut();
+        $connection = $this->entityManager->getConnection();
+        $this->onWorklogPut = static function () use ($connection, $entryId): void {
+            $connection->executeStatement("UPDATE entries SET ticket = 'TIM-2' WHERE id = ?", [$entryId]);
+        };
+        $reconciler = self::getContainer()->get(WorklogCreateReconciler::class);
+        self::assertInstanceOf(WorklogCreateReconciler::class, $reconciler);
+        $reconciler->settle($entryId, $this->reloadEntry($entryId), requestPath: false);
+
+        self::assertSame(['POST issue/TIM-1/worklog', 'PUT issue/TIM-1/worklog/9001'], $this->writes);
+        self::assertNull($this->reloadEntry($entryId)->getWorklogId());
+        self::assertTrue($this->hasOpenCreate($entryId));
+        $this->leaseRunsOut();
+        $this->entityManager->clear();
+
+        $leftOpen = $reconciler->settle($entryId, $this->reloadEntry($entryId), requestPath: false);
+
+        self::assertSame([], $leftOpen);
+        self::assertSame(['POST issue/TIM-1/worklog', 'PUT issue/TIM-1/worklog/9001', 'DELETE issue/10001/worklog/9001'], $this->writes);
+        self::assertNull($this->reloadEntry($entryId)->getWorklogId());
         self::assertFalse($this->hasOpenCreate($entryId));
     }
 

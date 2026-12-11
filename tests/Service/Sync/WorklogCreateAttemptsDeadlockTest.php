@@ -66,6 +66,7 @@ final class WorklogCreateAttemptsDeadlockTest extends TestCase
         $connection = $this->connection();
         $fixture = $connection->fetchAssociative('SELECT * FROM entries WHERE id = ?', [self::ENTRY]);
         self::assertIsArray($fixture, 'fixture entry 4');
+        self::assertIsString($fixture['ticket']);
         $connection->insert('worklog_create_attempts', [
             'entry_ref' => self::ENTRY, 'ticket_system_id' => 1, 'issue_key' => 'TIM-1', 'state' => 'pending',
             'link_before' => $fixture['worklog_id'], 'lease_token' => 'held', 'lease_until' => '2099-01-01 00:00:00',
@@ -80,7 +81,7 @@ final class WorklogCreateAttemptsDeadlockTest extends TestCase
             $failure = null;
             $linked = null;
             try {
-                $linked = $this->attempts($connection)->linkAndResolve($this->openCreate($attemptId, $fixture['worklog_id']), 'held', 9001);
+                $linked = $this->attempts($connection)->linkAndResolve($this->openCreate($attemptId, $fixture['worklog_id']), 'held', 9001, $fixture['ticket']);
             } catch (Throwable $throwable) {
                 $failure = $throwable->getMessage();
             }

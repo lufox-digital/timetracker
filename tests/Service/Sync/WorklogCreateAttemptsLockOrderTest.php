@@ -44,7 +44,7 @@ final class WorklogCreateAttemptsLockOrderTest extends TestCase
 
     public function testLinkAndResolveLocksTheEntryBeforeTheOutboxRow(): void
     {
-        $linked = $this->attempts(['worklog_id' => null], 1)->linkAndResolve($this->openCreate(), 'token', 9001);
+        $linked = $this->attempts(['worklog_id' => null, 'ticket' => 'TIM-1'], 1)->linkAndResolve($this->openCreate(), 'token', 9001, 'TIM-1');
 
         self::assertTrue($linked);
         self::assertSame(['entries', 'worklog_create_attempts'], $this->tablesInOrder());
