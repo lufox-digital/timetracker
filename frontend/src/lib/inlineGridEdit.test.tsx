@@ -797,6 +797,38 @@ describe('createInlineGridEdit save after the grid is left (#1096)', () => {
     expect(gridLeaveNotices()).toEqual([])
   })
 
+  // The same, but the save got no answer: it may have committed, and the server
+  // may hold 'b'. The value the row was opened with then is no proof of what is
+  // stored, so the edit back to it is sent once that save is done.
+  it('sends an edit back to the opened value after the unmount when the failed save may have committed', async () => {
+    let failFirst: (error: Error) => void = () => undefined
+    const saveRow = vi.fn()
+      .mockImplementationOnce(() => new Promise<void>((_resolve, reject) => { failFirst = reject }))
+      .mockImplementation(() => Promise.resolve())
+    const { edit, dispose } = createRoot((dispose) => ({
+      edit: createInlineGridEdit<Row>({
+        rows: () => [{ id: 1, name: 'a' }],
+        fieldFor: () => ({ name: 'name', label: () => 'Name', type: 'text' }),
+        isInlineEditable: () => true,
+        seedDraft: (row) => ({ name: row.name }),
+        saveRow,
+        invalidFields: () => [],
+      }),
+      dispose,
+    }))
+    edit.beginEdit(1, 'name')
+    edit.commitCell('b')
+    edit.beginEdit(1, 'name')
+    edit.commitCell('a') // back to the opened value while the save of 'b' runs
+    dispose()
+    failFirst(new TypeError('Failed to fetch')) // the answer was lost
+    await settle()
+
+    expect(saveRow).toHaveBeenCalledTimes(2)
+    expect(saveRow).toHaveBeenLastCalledWith({ name: 'a' }, { id: 1, name: 'b' })
+    expect(gridLeaveNotices()).toEqual([])
+  })
+
   // The save failed after the grid was left, but the row changed during it: the
   // save of the newer state follows, and only its result is reported.
   for (const followUpFails of [false, true]) {

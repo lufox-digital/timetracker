@@ -1187,6 +1187,22 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
     }
   }
 
+  // A save without an answer (no response, or a 5xx after the commit) may have
+  // committed: the server can hold what it sent. An edit made during it is then
+  // measured against that, as after a successful save, so one back to the value
+  // the row was opened with is still sent. A save refused with a reason left the
+  // stored row as it was and keeps the opened row as the comparison.
+  function takeSentAsStoredWhenUnknown(id: number, caught: unknown, sent: FormValues, sentJson: string): void {
+    const status = (caught as { status?: unknown } | null)?.status
+    const answerLost = caught instanceof TypeError || (typeof status === 'number' && status >= 500)
+    const row = rowById(id)
+    if (!answerLost || row === undefined || !changedSince(id, sentJson)) {
+      return
+    }
+    setSeed(id, sentJson)
+    originalRows.set(id, { ...row, ...sent })
+  }
+
   // The row's draft differs from what a save of it sent: it was edited since.
   const changedSince = (id: number, sentJson: string): boolean =>
     drafts[id] !== undefined && JSON.stringify({ ...drafts[id] }) !== sentJson
@@ -1226,6 +1242,7 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
     try {
       draftId = settleSavedRow(id, await config.saveRow(snapshot, row), snapshot, sentJson)
     } catch (caught) {
+      takeSentAsStoredWhenUnknown(id, caught, snapshot, sentJson)
       showFailedSave(id, label, caught, resumeEdit, sentJson)
     } finally {
       setSavingRows(id, false)

@@ -564,6 +564,33 @@ describe('Tracking (Worklog grid)', () => {
     unmount()
   })
 
+  // The save of XYZ-9 committed and its answer was lost, while the ticket was set
+  // back to ABC-1: the edit back is sent, onto the version the lost save stored.
+  it('sends an edit back to the listed value made during a save whose answer was lost', async () => {
+    mockApiWith([{ entry: { ...DEFAULT_ENTRY, version: 3 } }])
+    const list = getJson.getMockImplementation()
+    getJson.mockImplementation((path: string, ...rest: unknown[]) =>
+      path === '/tracking/entry/1' ? Promise.resolve({ data: { ...DEFAULT_ENTRY, ticket: 'XYZ-9', version: 4 } }) : list?.(path, ...rest))
+    let loseAnswer: () => void = () => undefined
+    postJson.mockImplementationOnce(() => new Promise((_resolve, reject) => { loseAnswer = () => reject(new TypeError('Failed to fetch')) }))
+    postJson.mockResolvedValue({ result: { ...DEFAULT_ENTRY, version: 5 } })
+    const view = renderTracking()
+    await waitFor(() => expect(view.getByRole('gridcell', { name: 'ABC-1' })).toBeInTheDocument())
+
+    let ticket = editCell(view.container, 'ticket')
+    fireEvent.input(ticket, { target: { value: 'xyz-9' } })
+    fireEvent.keyDown(ticket, { key: 'Enter' })
+    await waitFor(() => expect(postJson).toHaveBeenCalledTimes(1))
+    ticket = editCell(view.container, 'ticket')
+    fireEvent.input(ticket, { target: { value: 'abc-1' } })
+    fireEvent.keyDown(ticket, { key: 'Enter' })
+    loseAnswer()
+
+    await waitFor(() => expect(postJson).toHaveBeenCalledTimes(2))
+    expect(postJson).toHaveBeenLastCalledWith('/tracking/save', expect.objectContaining({ id: 1, ticket: 'ABC-1', version: 4 }))
+    view.unmount()
+  })
+
   // The server committed a save, and its answer was lost on the way back (a proxy
   // timing out during the Jira sync, a dropped connection). The row still holds the
   // version the save replaced: the grid reads the entry back, and when it holds what
