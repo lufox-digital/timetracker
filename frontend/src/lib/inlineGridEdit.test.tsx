@@ -3,13 +3,14 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  */
 
+import { fireEvent, render } from '@solidjs/testing-library'
 import { createEffect, createMemo, createRoot, createSignal } from 'solid-js'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { FormValues } from '../admin/types'
 import { m } from '../paraglide/messages.js'
 import { dismissGridLeaveNotices, gridLeaveNotices } from './gridLeaveNotice'
-import { createInlineGridEdit, type InlineGridEditConfig } from './inlineGridEdit'
+import { createInlineGridEdit, InlineEditor, type InlineGridEditConfig } from './inlineGridEdit'
 
 interface Row {
   id: number
@@ -763,5 +764,40 @@ describe('createInlineGridEdit save after the grid is left (#1096)', () => {
       expect(saveRow).toHaveBeenCalledTimes(1)
       expect(edit.drafts[1]).toBeUndefined()
     })
+  })
+})
+
+describe('createInlineGridEdit leave save of text in the open editor', () => {
+  afterEach(() => { vi.useRealTimers() })
+
+  // A shorthand day typed before midnight and taken over after it: the leave
+  // save resolves it the way the editor's blur would at that moment.
+  it('resolves a shorthand date when the grid takes it over, not when it was typed', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 6, 31, 23, 59))
+    const saveRow = vi.fn(() => Promise.resolve())
+    const dateField = { name: 'date', label: () => 'Date', type: 'date', enhancedDate: true } as const
+    const { edit, dispose } = createRoot((dispose) => ({
+      edit: createInlineGridEdit<Row & { date: string }>({
+        rows: () => [{ id: 1, name: 'a', date: '2026-07-30' }],
+        fieldFor: () => dateField,
+        isInlineEditable: () => true,
+        seedDraft: (row) => ({ date: row.date }),
+        saveRow,
+        invalidFields: () => [],
+      }),
+      dispose,
+    }))
+    edit.beginEdit(1, 'date')
+    const view = render(() => (
+      <InlineEditor field={dateField} label="Date" initial="2026-07-30" options={() => []} onCommit={vi.fn()} onCancel={vi.fn()} onPendingChange={edit.notePendingInput} />
+    ))
+    fireEvent.input(view.getByRole('textbox'), { target: { value: '7' } })
+    vi.setSystemTime(new Date(2026, 7, 1, 0, 1)) // midnight passes, then Alt+2
+    view.unmount() // the editor goes first: it sits inside the grid
+    dispose()
+    await settle()
+
+    expect(saveRow).toHaveBeenCalledWith({ date: '2026-08-07' }, { id: 1, name: 'a', date: '2026-07-30' })
   })
 })

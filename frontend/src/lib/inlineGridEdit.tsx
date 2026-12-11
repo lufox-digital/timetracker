@@ -116,6 +116,9 @@ export function ReadonlyChips(props: Readonly<{ values: (string | number)[]; opt
  * place (click-away). The value is coerced back to the field's payload type on
  * commit, matching FieldControl.
  */
+/** Text typed into an open editor, as its commit would read it right now. */
+export type PendingValue = () => FormValues[string] | null
+
 export function InlineEditor(props: {
   field: FieldDef
   label: string
@@ -129,8 +132,10 @@ export function InlineEditor(props: {
   onCommit: (value: FormValues[string], direction?: CommitDirection) => void
   onCancel: () => void
   /** Told whether the typed value differs from the one the editor opened with,
-   *  so the grid can ask before a reload drops it (#1096). */
-  onPendingChange?: (pending: boolean, value: FormValues[string] | null) => void
+   *  so the grid can ask before a reload drops it (#1096). The value comes as a
+   *  function: read when the grid takes the text over, it resolves a shorthand
+   *  date against that day, as a commit would. */
+  onPendingChange?: (pending: boolean, value: PendingValue | null) => void
 }) {
   const isCheckbox = (): boolean => props.field.type === 'checkbox'
   // Enhanced date cell (opt-in): calendar popover + type-the-day autocomplete.
@@ -143,7 +148,7 @@ export function InlineEditor(props: {
   const openedWith = untrack(value)
   createEffect(() => {
     const pending = value() !== openedWith
-    props.onPendingChange?.(pending, pending ? coerced() : null)
+    props.onPendingChange?.(pending, pending ? coerced : null)
   })
   let control: HTMLInputElement | HTMLSelectElement | undefined
   // Stable id linking the date input to its visually-hidden format hint, so the
@@ -476,7 +481,7 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
   const [pendingInput, setPendingInput] = createSignal(false)
   // That text as the editor would commit it, taken over if the grid goes while
   // the editor is still open (a shortcut or Back leaves with the focus in it).
-  let pendingValue: FormValues[string] | null = null
+  let pendingValue: PendingValue | null = null
   // Rows whose next successful save should resume the edit session (#588). The
   // intent must stick to the ROW, not to one flushRow call: the Enter commit's
   // flush can find an earlier flush still in flight (e.g. a row-leave flush the
@@ -1284,9 +1289,10 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
     disposed = true
     // Text still in the open editor is taken over as its blur would commit it.
     const open = editCell()
-    if (open !== null && pendingValue !== null && drafts[open.rowId] !== undefined) {
-      setDrafts(open.rowId, open.colKey, pendingValue)
-      config.onCommit?.(open.rowId, open.colKey, pendingValue)
+    const typed = pendingValue?.() ?? null
+    if (open !== null && typed !== null && drafts[open.rowId] !== undefined) {
+      setDrafts(open.rowId, open.colKey, typed)
+      config.onCommit?.(open.rowId, open.colKey, typed)
     }
     for (const key of Object.keys(drafts)) {
       // A row whose save is still running is sent by that save's follow-up
@@ -1336,9 +1342,9 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
     },
     /** The open editor reports whether its text differs from the value it opened
      *  with (InlineEditor's onPendingChange). */
-    notePendingInput: (pending: boolean, value: FormValues[string] | null = null): void => {
+    notePendingInput: (pending: boolean, value: PendingValue | FormValues[string] | null = null): void => {
       setPendingInput(pending)
-      pendingValue = pending ? value : null
+      pendingValue = pending ? (typeof value === 'function' ? value : () => value) : null
     },
     setMoveHandle: (handle: GridMoveHandle | null): void => { moveHandle = handle },
     setTableEl: (el: HTMLElement | undefined): void => { tableEl = el },
