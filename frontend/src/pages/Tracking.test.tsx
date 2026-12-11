@@ -1782,6 +1782,35 @@ describe('Tracking (Worklog grid)', () => {
     unmount()
   })
 
+  // The browser saves the file from a link in the page, and reads the blob URL
+  // after the click returns: a URL revoked at once can leave an empty download.
+  it('downloads the CSV export from a link in the page, and keeps its blob URL past the click', async () => {
+    mockApi()
+    getFile.mockReset()
+    getFile.mockResolvedValue({ blob: new Blob(['a;b']), filename: 'export.csv' })
+    const created = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:export')
+    const revoked = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    const clicks: { connected: boolean; download: string; revokedBefore: boolean }[] = []
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      clicks.push({ connected: this.isConnected, download: this.download, revokedBefore: revoked.mock.calls.length > 0 })
+    })
+    const { getByRole, unmount } = renderTracking()
+    try {
+      await waitFor(() => expect(getByRole('gridcell', { name: 'ABC-1' })).toBeInTheDocument())
+      fireEvent.click(getByRole('link', { name: 'Export CSV' }))
+      await waitFor(() => expect(clicks).toHaveLength(1))
+
+      expect(clicks[0]).toEqual({ connected: true, download: 'export.csv', revokedBefore: false })
+      expect(revoked).not.toHaveBeenCalled()
+      expect(document.querySelector('a[href="blob:export"]')).toBeNull()
+    } finally {
+      unmount()
+      created.mockRestore()
+      revoked.mockRestore()
+      click.mockRestore()
+    }
+  })
+
   it('Alt+P prolongs the latest entry from the keyboard', async () => {
     mockApi()
     postJson.mockResolvedValue({})

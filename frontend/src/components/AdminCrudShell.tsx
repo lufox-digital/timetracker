@@ -17,6 +17,7 @@ import { DiskIcon, DownloadIcon, EditIcon, RefreshIcon, ResetIcon, TrashIcon } f
 import { getFitColumns, setFitColumns } from '../lib/adminColumnFit'
 import { createAdminTableLayout } from '../lib/adminTableLayout'
 import { formatNumberInput, parseNumberField } from '../lib/decimal'
+import { downloadBlob } from '../lib/downloadBlob'
 import { AdminFitControl } from './AdminFitControl'
 import { CellOverflowTip } from './CellOverflowTip'
 import { DateField } from './DateField'
@@ -296,12 +297,7 @@ export function AdminCrudShell(props: {
     const csv = lines.map((cells) => cells.join(',')).join('\r\n')
     // Prepend a BOM (explicit escape, not a literal char) so Excel reads UTF-8.
     const blob = new Blob(['\uFEFF', csv], { type: 'text/csv;charset=utf-8;' })
-    const url = URL.createObjectURL(blob)
-    const anchor = document.createElement('a')
-    anchor.href = url
-    anchor.download = `${props.descriptor.key}.csv`
-    anchor.click()
-    URL.revokeObjectURL(url)
+    downloadBlob(blob, `${props.descriptor.key}.csv`)
   }
 
   // ---- Row selection + bulk actions ---------------------------------------

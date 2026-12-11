@@ -13,6 +13,7 @@ import { appConfig, canBulkEnter, hasRole } from '../config'
 import type { FieldDef, OptionLookup, OptionSource } from '../admin/types'
 import { num, str } from '../lib/coerce'
 import { dateFormat, formatUserDate } from '../lib/dateFormat'
+import { downloadBlob } from '../lib/downloadBlob'
 import { formatMinutes, isoDate } from '../lib/format'
 import { gridNav, type GridMoveHandle } from '../lib/gridNavigation'
 import { chipValues, createInlineGridEdit, fieldSelectOptions, InlineEditor, INLINE_OVERLAY_TYPES, INLINE_TYPES } from '../lib/inlineGridEdit'
@@ -1554,12 +1555,7 @@ export default function Tracking() {
 
       return
     }
-    const url = URL.createObjectURL(file.blob)
-    const link = document.createElement('a')
-    link.href = url
-    link.download = file.filename
-    link.click()
-    window.setTimeout(() => URL.revokeObjectURL(url), 0)
+    downloadBlob(file.blob, file.filename)
   }
 
   // Reload the worklog entries and the header totals (the Alt+R shortcut and the
