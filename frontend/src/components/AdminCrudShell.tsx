@@ -436,7 +436,14 @@ export function AdminCrudShell(props: {
     },
     onSaved: () => flashNotice(m.admin_saved()),
     saveErrorMessage: (caught) => apiErrorMessage(caught, m.app_load_error()),
-    describeRow: (_draft, row) => props.descriptor.rowLabel(row),
+    // A leave notice names the row as the user left it: by the draft, so a
+    // renamed row is not named by the value the list still holds, and by its
+    // id when the draft leaves the label empty.
+    describeRow: (draft, row) => {
+      const label = props.descriptor.rowLabel({ ...row, ...draft }).trim()
+
+      return label === '' ? `#${String(row.id)}` : label
+    },
     // Required fields must be filled for the row to auto-save; an empty one is
     // hinted (border) until then. A select/relation "none" is 0; for a numeric
     // field 0 is a real value, so it isn't treated as empty.

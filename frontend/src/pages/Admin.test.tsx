@@ -11,6 +11,7 @@ import { ApiError } from '../api/client'
 import { adminEntities } from '../admin/entities'
 import type { EntityDescriptor, FieldDef } from '../admin/types'
 import { AdminCrudShell } from '../components/AdminCrudShell'
+import { dismissGridLeaveNotices, gridLeaveNotices } from '../lib/gridLeaveNotice'
 import { renderWithProviders } from '../test/renderWithProviders'
 import Admin from './Admin'
 
@@ -1876,4 +1877,24 @@ describe('Admin dialog field names', () => {
 
     unmount()
   })
+})
+
+// #1096: a row whose save fails as the grid is left is named on the next page by
+// what the user typed, not by the value the list still holds.
+describe('Admin grid leave notice', () => {
+  for (const [typed, named] of [['ACME2', 'ACME2'], ['', '#1']] as const) {
+    it(`names a row edited to "${typed}" as "${named}" when its save fails after the grid is left`, async () => {
+      dismissGridLeaveNotices()
+      mockEndpoints()
+      postJson.mockRejectedValue(new ApiError(422, 'nope'))
+      const { getByRole, unmount } = renderAdmin()
+      await waitFor(() => expect(getByRole('gridcell', { name: 'ACME' })).toBeInTheDocument())
+
+      await commitCellEdit(getByRole('gridcell', { name: 'ACME' }), typed)
+      unmount()
+
+      await waitFor(() => expect(gridLeaveNotices()).toEqual([`Changes to ${named} were not saved: nope`]))
+      dismissGridLeaveNotices()
+    })
+  }
 })
