@@ -1081,14 +1081,7 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
     if (draft === undefined || drafts[persistedId] !== undefined) {
       return id
     }
-    const seed = config.seedDraft(persistedRow)
-    const rebased: FormValues = { ...draft }
-    for (const key of Object.keys(rebased)) {
-      const seeded = seed[key]
-      if (seeded !== undefined && JSON.stringify(rebased[key]) === JSON.stringify(sent[key])) {
-        rebased[key] = seeded
-      }
-    }
+    const rebased = rebaseOnPersisted(draft, sent, persistedRow)
     clearDraftState(id)
     setRowErrors(produce((store) => { delete store[id] }))
     // The row first: the leave-page guard reads it when the draft appears, and
@@ -1104,6 +1097,23 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
     }
 
     return persistedId
+  }
+
+  // A draft kept past a save, on the row the save answered with: a field still
+  // holding the value that was sent takes the persisted row's value (which can
+  // come from another write of the app, or be the row's identity), a field edited
+  // since keeps the edit.
+  function rebaseOnPersisted(draft: FormValues, sent: FormValues, persistedRow: R): FormValues {
+    const seed = config.seedDraft(persistedRow)
+    const rebased: FormValues = { ...draft }
+    for (const key of Object.keys(rebased)) {
+      const seeded = seed[key]
+      if (seeded !== undefined && JSON.stringify(rebased[key]) === JSON.stringify(sent[key])) {
+        rebased[key] = seeded
+      }
+    }
+
+    return rebased
   }
 
   // What a successful save settles, in order: consume the resume intent, drop the
@@ -1123,16 +1133,20 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
       clearDraftState(id)
     } else if (persisted !== undefined && persistedId !== id) {
       draftId = rekeyRetainedDraft(id, persisted, sent)
-    } else if (drafts[id] !== undefined) {
+    } else if (drafts[id] !== undefined && persisted === undefined) {
       // The server holds what was sent now: an edit made during the save is
       // measured against that, so one back to the value the row was opened
       // with still counts as a change.
       setSeed(id, sentJson)
-      // The follow-up save starts from the row this save answered with (its
-      // version, #1118), not from the row as the edit opened it.
-      if (persisted !== undefined) {
-        originalRows.set(id, persisted)
-      }
+    } else if (drafts[id] !== undefined && persisted !== undefined) {
+      // The same against the row the save answered with, which can hold values
+      // another write of the app stored meanwhile (Prolong's end): the edit takes
+      // them for the fields it did not change, or its follow-up would send the
+      // old values back. The follow-up starts from that row (its version, #1118),
+      // not from the row as the edit opened it.
+      setDrafts(id, rebaseOnPersisted({ ...drafts[id] }, sent, persisted))
+      setSeed(id, JSON.stringify(rebaseOnPersisted(sent, sent, persisted)))
+      originalRows.set(id, persisted)
     }
     config.onSaved?.(persistedId)
     if (resume && persistedId !== id) {

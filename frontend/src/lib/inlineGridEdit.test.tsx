@@ -1001,3 +1001,39 @@ describe('createInlineGridEdit versioned saves after the grid is left', () => {
     second.dispose()
   })
 })
+
+// A save can answer with values another write of the app stored meanwhile (the
+// worklog's Prolong set the end while a ticket save waited behind it). An edit
+// made during the save keeps what it changed and takes the answered values for
+// the rest, or its follow-up would send the old end back (#1118).
+describe('an edit made during a save that answered with newer values', () => {
+  it('takes the answered values for the fields it did not change', async () => {
+    type VersionedRow = { id: number; name: string; end: string; version: number }
+    let finishFirst: (row: VersionedRow) => void = () => undefined
+    const saveRow = vi.fn()
+      .mockImplementationOnce(() => new Promise<VersionedRow>((resolve) => { finishFirst = resolve }))
+      .mockImplementation(() => Promise.resolve())
+    const { edit, dispose } = createRoot((dispose) => ({
+      edit: createInlineGridEdit<VersionedRow>({
+        rows: () => [{ id: 1, name: 'a', end: '10:30', version: 4 }],
+        fieldFor: (key) => ({ name: key, label: () => key, type: 'text' }),
+        isInlineEditable: () => true,
+        seedDraft: (row) => ({ name: row.name, end: row.end }),
+        saveRow,
+        invalidFields: () => [],
+      }),
+      dispose,
+    }))
+    edit.beginEdit(1, 'name')
+    edit.commitCell('b') // the save of 'b' starts and is held open
+    edit.beginEdit(1, 'name')
+    edit.commitCell('c') // edited while it runs
+    finishFirst({ id: 1, name: 'b', end: '12:00', version: 6 })
+    await settle()
+
+    expect(saveRow).toHaveBeenCalledTimes(2)
+    expect(saveRow).toHaveBeenLastCalledWith({ name: 'c', end: '12:00' }, { id: 1, name: 'b', end: '12:00', version: 6 })
+    dispose()
+  })
+})
+
