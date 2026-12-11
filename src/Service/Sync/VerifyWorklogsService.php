@@ -71,6 +71,7 @@ class VerifyWorklogsService extends AbstractSyncRunService
         private readonly RemoteReadGapClaimer $remoteReadGapClaimer,
         private readonly ReconciliationService $reconciliationService,
         ClockInterface $clock,
+        private readonly ?WorklogCreateAttempts $worklogCreateAttempts = null,
     ) {
         parent::__construct($entityManager, $clock);
     }
@@ -210,6 +211,16 @@ class VerifyWorklogsService extends AbstractSyncRunService
             $linkedEntry = $linkedEntries[$worklogId] ?? null;
             if ($linkedEntry instanceof Entry) {
                 $this->reportLinkedRemoteWorklog($syncRun, $linkedEntry, $worklogId, $remoteData['snapshot']->issueKey);
+
+                continue;
+            }
+
+            // A create whose answer may have been lost (#1110) may have booked it: the import
+            // holds it back for that entry, and so does this report.
+            $holding = $this->worklogCreateAttempts?->holdingAttempt((int) $ticketSystem->getId(), $remoteData['issueKey'], $remoteData['issueId'] ?? null, $remoteData['comment'] ?? null);
+            if ($holding instanceof OpenWorklogCreate) {
+                $syncRun->incrementCounter('lost_push_held');
+                $this->addItem($syncRun, SyncItemKind::REMOTE_ONLY, issueKey: $remoteData['snapshot']->issueKey, remoteWorklogId: $worklogId, author: $remoteData['author'], reason: $holding->heldReason(), payload: ['remote' => $remoteData['snapshot']->toArray(), 'updated' => $remoteData['updated']]);
 
                 continue;
             }

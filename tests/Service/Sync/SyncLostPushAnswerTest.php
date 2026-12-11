@@ -36,6 +36,7 @@ use App\Service\Security\TokenEncryptionService;
 use App\Service\Sync\ImportWorklogsService;
 use App\Service\Sync\OpenWorklogCreate;
 use App\Service\Sync\SyncWorklogsService;
+use App\Service\Sync\VerifyWorklogsService;
 use App\Service\Sync\WorklogCreateAttempts;
 use App\Service\Sync\WorklogCreateReconciler;
 use App\Service\Sync\WorklogWriteService;
@@ -527,6 +528,27 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         self::assertSame(1, $this->developerEntryCount(), self::describe($run));
         self::assertSame(['lost_push_held' => 1], array_filter($run->getCounters(), static fn (int $count): bool => 0 !== $count), self::describe($run));
         self::assertNotNull($entry->getId());
+    }
+
+    /**
+     * Verify reports the worklog of an unresolved lost push as held, as the import treats it,
+     * not as an import candidate (CodeRabbit on #1130).
+     */
+    public function testVerifyReportsTheWorklogOfAnUnresolvedLostPushAsHeld(): void
+    {
+        $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->flush();
+        $this->loseNextCreateAnswer = true;
+        $this->sync();
+        $this->leaseRunsOut();
+        $service = self::getContainer()->get(VerifyWorklogsService::class);
+        self::assertInstanceOf(VerifyWorklogsService::class, $service);
+        [$developer, $ticketSystem] = $this->freshRunArguments();
+
+        $run = $service->verify($developer, $ticketSystem, new DateTimeImmutable(self::DAY), new DateTimeImmutable(self::DAY));
+
+        self::assertSame(1, $run->getCounters()['lost_push_held'] ?? 0, self::describe($run));
+        self::assertArrayNotHasKey('remote_only', $run->getCounters(), self::describe($run));
     }
 
     /**
