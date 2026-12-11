@@ -306,7 +306,7 @@ final class SaveEntryAction extends BaseTrackingController
         // A save naming an entry deleted elsewhere must not come back as a new
         // entry built from the stale draft. A row not saved yet sends no id, or 0.
         if (!$entry instanceof Entry) {
-            return ($entrySaveDto->id ?? 0) > 0 ? new Error($this->translate('This entry no longer exists. Reload the list to see the saved entries.'), Response::HTTP_NOT_FOUND) : null;
+            return ($entrySaveDto->id ?? 0) > 0 ? $this->deletedError() : null;
         }
 
         // Check if someone else already owns the entry
@@ -359,27 +359,45 @@ final class SaveEntryAction extends BaseTrackingController
         return true;
     }
 
+    private function deletedError(): Error
+    {
+        return new Error($this->translate('This entry no longer exists. Reload the list to see the saved entries.'), Response::HTTP_NOT_FOUND);
+    }
+
+    /** The refusal of a save of a row that is gone, or no longer at the version it names. */
+    private function versionError(?int $storedVersion, ?int $expectedVersion): ?Error
+    {
+        if (null === $storedVersion) {
+            return $this->deletedError();
+        }
+
+        return $storedVersion !== $expectedVersion ? $this->conflictError() : null;
+    }
+
     private function conflictError(): Error
     {
         return new Error($this->translate('This entry was changed since you loaded it. Reset the row to load the saved version.'), Response::HTTP_CONFLICT);
     }
 
     /**
-     * The version stored now, read under a row lock that holds until the
-     * transaction ends: a concurrent save of the same entry waits here and
-     * then reads the version this one wrote.
+     * The version stored now; null when the row is gone. Read under a row lock,
+     * it holds until the transaction ends: a concurrent save of the same entry
+     * waits there and then reads the version this one wrote.
      */
-    private function lockedVersion(Connection $connection, int $entryId): int
+    private function storedVersion(Connection $connection, int $entryId, bool $lock): ?int
     {
-        $version = $connection->createQueryBuilder()
+        $query = $connection->createQueryBuilder()
             ->select('version')
             ->from('entries')
             ->where('id = :id')
-            ->setParameter('id', $entryId)
-            ->forUpdate()
-            ->fetchOne();
+            ->setParameter('id', $entryId);
+        if ($lock) {
+            $query->forUpdate();
+        }
 
-        return is_numeric($version) ? (int) $version : 0;
+        $version = $query->fetchOne();
+
+        return is_numeric($version) ? (int) $version : null;
     }
 
     /**
@@ -543,24 +561,28 @@ final class SaveEntryAction extends BaseTrackingController
         // sync below, which can wait on the network.
         $entryId = $entry->getId();
         try {
-            $conflict = $connection->transactional(function () use ($entityManager, $connection, $entry, $entryId, $expectedVersion): bool {
-                if (null !== $entryId && null !== $expectedVersion && $this->lockedVersion($connection, $entryId) !== $expectedVersion) {
-                    return true;
+            $refused = $connection->transactional(function () use ($entityManager, $connection, $entry, $entryId, $expectedVersion): ?Error {
+                if (null !== $entryId && null !== $expectedVersion) {
+                    $refused = $this->versionError($this->storedVersion($connection, $entryId, true), $expectedVersion);
+                    if ($refused instanceof Error) {
+                        return $refused;
+                    }
                 }
 
                 $entityManager->persist($entry);
                 $entityManager->flush();
 
-                return false;
+                return null;
             });
         } catch (OptimisticLockException) {
             // A save naming no version (API v2, MCP) loaded the entry before
-            // another writer committed: the version listener refused the write.
-            $conflict = true;
+            // another writer committed, or deleted it: the version listener
+            // refused the write.
+            $refused = null !== $entryId && null === $this->storedVersion($connection, $entryId, false) ? $this->deletedError() : $this->conflictError();
         }
 
-        if ($conflict) {
-            return $this->conflictError();
+        if ($refused instanceof Error) {
+            return $refused;
         }
 
         return $this->dispatchEntryEvent($entry, $isNewEntry, $previousEntry);

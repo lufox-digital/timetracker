@@ -128,15 +128,21 @@ final class SaveEntryVersionTest extends AbstractWebTestCase
      */
     private function bumpOnLoad(int $id): void
     {
+        $this->onLoad($id, "UPDATE entries SET version = version + 1, description = 'C' WHERE id = ?");
+    }
+
+    /** Runs $statement once, right after the next request loads the entry. */
+    private function onLoad(int $id, string $statement): void
+    {
         /** @var \Doctrine\Bundle\DoctrineBundle\Registry $doctrine */
         $doctrine = $this->client->getContainer()->get('doctrine');
         $manager = $doctrine->getManager();
         self::assertInstanceOf(EntityManagerInterface::class, $manager);
         $manager->clear();
-        $manager->getEventManager()->addEventListener(Events::postLoad, new class($manager->getConnection(), $id) {
+        $manager->getEventManager()->addEventListener(Events::postLoad, new class($manager->getConnection(), $id, $statement) {
             private bool $done = false;
 
-            public function __construct(private readonly Connection $connection, private readonly int $id)
+            public function __construct(private readonly Connection $connection, private readonly int $id, private readonly string $statement)
             {
             }
 
@@ -148,7 +154,7 @@ final class SaveEntryVersionTest extends AbstractWebTestCase
                 }
 
                 $this->done = true;
-                $this->connection->executeStatement("UPDATE entries SET version = version + 1, description = 'C' WHERE id = ?", [$this->id]);
+                $this->connection->executeStatement($this->statement, [$this->id]);
             }
         });
     }
@@ -188,6 +194,35 @@ final class SaveEntryVersionTest extends AbstractWebTestCase
         $this->assertStatusCode(404);
         self::assertIsString($data['message'] ?? null);
         self::assertNotSame('', $data['message']);
+        self::assertEquals(0, $this->entriesTable()->fetchOne("SELECT COUNT(*) FROM entries WHERE description = 'stale draft'"));
+    }
+
+    /**
+     * The entry is deleted after the request loaded it and before the locked
+     * version check: still the deletion answer, not a version conflict.
+     */
+    public function testSaveOfAnEntryDeletedAfterItsLoadIsRefusedWith404(): void
+    {
+        $this->logInSession('unittest');
+        $created = $this->saved(['description' => 'gone']);
+        $this->onLoad($created['id'], 'DELETE FROM entries WHERE id = ?');
+
+        $data = $this->save(['id' => $created['id'], 'version' => $created['version'], 'description' => 'stale draft']);
+
+        $this->assertStatusCode(404);
+        self::assertIsString($data['message'] ?? null);
+        self::assertEquals(0, $this->entriesTable()->fetchOne("SELECT COUNT(*) FROM entries WHERE description = 'stale draft'"));
+    }
+
+    public function testSaveWithoutVersionOfAnEntryDeletedAfterItsLoadIsRefusedWith404(): void
+    {
+        $this->logInSession('unittest');
+        $created = $this->saved(['description' => 'gone']);
+        $this->onLoad($created['id'], 'DELETE FROM entries WHERE id = ?');
+
+        $this->save(['id' => $created['id'], 'description' => 'stale draft']);
+
+        $this->assertStatusCode(404);
         self::assertEquals(0, $this->entriesTable()->fetchOne("SELECT COUNT(*) FROM entries WHERE description = 'stale draft'"));
     }
 
