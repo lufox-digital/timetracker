@@ -56,6 +56,9 @@ class WorklogCreateAttempts
      */
     public const int LEASE_SECONDS = 150;
 
+    /** How the lease and try times are written to and compared with DATETIME columns. */
+    private const string DATETIME_FORMAT = 'Y-m-d H:i:s';
+
     private const string MARKER_PATTERN = '/^#(\d+): /';
 
     /**
@@ -267,7 +270,7 @@ class WorklogCreateAttempts
         $now = $this->now();
         $claimed = $this->connection()->executeStatement(
             'UPDATE worklog_create_attempts SET lease_token = ?, lease_until = ?, last_tried_at = ? WHERE id = ? AND (lease_until IS NULL OR lease_until < ?)',
-            [$token, $this->leaseEnd(), $now->format('Y-m-d H:i:s'), $id, $now->format('Y-m-d H:i:s')],
+            [$token, $this->leaseEnd(), $now->format(self::DATETIME_FORMAT), $id, $now->format(self::DATETIME_FORMAT)],
             [ParameterType::STRING, ParameterType::STRING, ParameterType::STRING, ParameterType::INTEGER, ParameterType::STRING],
         );
 
@@ -280,7 +283,7 @@ class WorklogCreateAttempts
      */
     public function triedBefore(OpenWorklogCreate $attempt, int $seconds): bool
     {
-        return null === $attempt->lastTriedAt || $attempt->lastTriedAt <= $this->now()->modify(sprintf('-%d seconds', $seconds))->format('Y-m-d H:i:s');
+        return null === $attempt->lastTriedAt || $attempt->lastTriedAt <= $this->now()->modify(sprintf('-%d seconds', $seconds))->format(self::DATETIME_FORMAT);
     }
 
     /** Extends a held lease before the next Jira call; false when it was lost meanwhile. */
@@ -475,7 +478,7 @@ class WorklogCreateAttempts
 
     private function leaseEnd(): string
     {
-        return $this->now()->modify(sprintf('+%d seconds', self::LEASE_SECONDS))->format('Y-m-d H:i:s');
+        return $this->now()->modify(sprintf('+%d seconds', self::LEASE_SECONDS))->format(self::DATETIME_FORMAT);
     }
 
     private function newToken(): string
