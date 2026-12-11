@@ -47,15 +47,20 @@ use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
 use Symfony\Contracts\Service\Attribute\Required;
 use Throwable;
 
+use function array_diff;
 use function array_map;
 use function assert;
 use function count;
 use function in_array;
 use function is_numeric;
+use function is_string;
 use function sprintf;
 
 final class SaveEntryAction extends BaseTrackingController
 {
+    /** The fields the remap of a mirrored project rewrites. */
+    private const array REMAPPED_TICKET = ['ticket', 'internalJiraTicketOriginalKey'];
+
     private ?EventDispatcherInterface $eventDispatcher = null;
 
     private TicketService $ticketService;
@@ -323,8 +328,35 @@ final class SaveEntryAction extends BaseTrackingController
     {
         $entityManager = $this->managerRegistry->getManager();
         assert($entityManager instanceof EntityManagerInterface);
+        $changed = EntryContent::changedFields($entityManager, $entry);
+        if ([] === $changed) {
+            return true;
+        }
 
-        return [] === EntryContent::changedFields($entityManager, $entry);
+        return [] === array_diff($changed, self::REMAPPED_TICKET) && $this->keepRemappedTicket($entityManager, $entry);
+    }
+
+    /**
+     * The remap of a mirrored project stored the internal ticket and keeps the key
+     * the user typed as the original. A resend of that save still names the typed
+     * key: it is the stored content, and the entry keeps the remap.
+     */
+    private function keepRemappedTicket(EntityManagerInterface $entityManager, Entry $entry): bool
+    {
+        $loaded = $entityManager->getUnitOfWork()->getOriginalEntityData($entry);
+        $originalKey = $loaded['internalJiraTicketOriginalKey'] ?? null;
+        $ticket = $loaded['ticket'] ?? null;
+        if (!is_string($originalKey) || '' === $originalKey || !is_string($ticket)
+            || $entry->getTicket() !== $originalKey
+            || !in_array($entry->getInternalJiraTicketOriginalKey(), [null, $originalKey], true)
+        ) {
+            return false;
+        }
+
+        $entry->setTicket($ticket);
+        $entry->setInternalJiraTicketOriginalKey($originalKey);
+
+        return true;
     }
 
     private function conflictError(): Error

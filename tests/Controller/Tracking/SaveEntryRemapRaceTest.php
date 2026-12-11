@@ -175,6 +175,87 @@ final class SaveEntryRemapRaceTest extends AbstractWebTestCase
         self::assertSame($entry->getVersion(), $data['result']['version'] ?? null);
     }
 
+    /**
+     * The answer to a save of a mirrored project was lost after the remap stored
+     * the internal ticket. The resend still names the external key the user typed:
+     * that is the stored content, not a change made since, and the resend keeps the
+     * remap.
+     */
+    public function testAResentSaveOfARemappedEntryIsNoConflict(): void
+    {
+        $this->logInSession('unittest');
+        $this->stubJiraFindingTheMirrorIssue();
+        $created = $this->saved(['description' => 'A']);
+        $this->mirrorProjectOneToAnInternalJira();
+        $payload = ['id' => $created['id'], 'version' => $created['version'], 'ticket' => 'EXT-1', 'description' => 'B'];
+        $this->save($payload);
+        $this->assertStatusCode(200);
+        $remapped = $this->storedEntry($created['id']);
+        self::assertSame('INT-7', $remapped->getTicket());
+
+        $data = $this->save($payload);
+
+        $this->assertStatusCode(200);
+        self::assertIsArray($data['result'] ?? null);
+        self::assertSame('INT-7', $data['result']['ticket'] ?? null);
+        $entry = $this->storedEntry($created['id']);
+        self::assertSame('INT-7', $entry->getTicket());
+        self::assertSame('EXT-1', $entry->getInternalJiraTicketOriginalKey());
+        self::assertSame($remapped->getVersion(), $entry->getVersion());
+        self::assertSame(42, $entry->getWorklogId(), 'the resend updates the worklog it booked');
+    }
+
+    /** The resend keeps the remap also when the mirror issue is gone by then. */
+    public function testAResentSaveOfARemappedEntryKeepsTheRemapWhenTheMirrorIssueIsGone(): void
+    {
+        $this->logInSession('unittest');
+        $this->stubJiraFindingTheMirrorIssue();
+        $created = $this->saved(['description' => 'A']);
+        $this->mirrorProjectOneToAnInternalJira();
+        $payload = ['id' => $created['id'], 'version' => $created['version'], 'ticket' => 'EXT-1', 'description' => 'B'];
+        $this->save($payload);
+        $this->mirrorIssueGone = true;
+
+        $data = $this->save($payload);
+
+        $this->assertStatusCode(200);
+        self::assertIsArray($data['result'] ?? null);
+        self::assertSame('INT-7', $data['result']['ticket'] ?? null, 'the answer names the stored ticket');
+        $entry = $this->storedEntry($created['id']);
+        self::assertSame('INT-7', $entry->getTicket());
+        self::assertSame('EXT-1', $entry->getInternalJiraTicketOriginalKey());
+    }
+
+    /** A save naming the typed key with other content changed is a change, and the version guards it. */
+    public function testASaveOfARemappedEntryWithOtherContentIsAConflict(): void
+    {
+        $this->logInSession('unittest');
+        $this->stubJiraFindingTheMirrorIssue();
+        $created = $this->saved(['description' => 'A']);
+        $this->mirrorProjectOneToAnInternalJira();
+        $this->save(['id' => $created['id'], 'version' => $created['version'], 'ticket' => 'EXT-1', 'description' => 'B']);
+
+        $this->save(['id' => $created['id'], 'version' => $created['version'], 'ticket' => 'EXT-1', 'description' => 'C']);
+
+        $this->assertStatusCode(409);
+        self::assertSame('B', $this->storedEntry($created['id'])->getDescription());
+    }
+
+    /** A resend naming another external key than the remapped one is a change, and the version guards it. */
+    public function testASaveOfARemappedEntryWithAnotherExternalKeyIsAConflict(): void
+    {
+        $this->logInSession('unittest');
+        $this->stubJiraFindingTheMirrorIssue();
+        $created = $this->saved(['description' => 'A']);
+        $this->mirrorProjectOneToAnInternalJira();
+        $this->save(['id' => $created['id'], 'version' => $created['version'], 'ticket' => 'EXT-1', 'description' => 'B']);
+
+        $this->save(['id' => $created['id'], 'version' => $created['version'], 'ticket' => 'EXT-2', 'description' => 'B']);
+
+        $this->assertStatusCode(409);
+        self::assertSame('INT-7', $this->storedEntry($created['id'])->getTicket());
+    }
+
     public function testAResentSaveWhoseFirstAttemptStoppedBeforeTheDayClassesStoresThem(): void
     {
         $this->logInSession('unittest');
