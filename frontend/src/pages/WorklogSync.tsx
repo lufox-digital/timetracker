@@ -4,7 +4,7 @@
  */
 
 import { useQuery, useQueryClient } from '@tanstack/solid-query'
-import { createSignal, For, Show, type JSX } from 'solid-js'
+import { createSignal, For, Match, Show, Switch, type JSX } from 'solid-js'
 
 import { apiErrorMessage } from '../api/client'
 import { refreshEntriesAndWorktime, ticketSystemsQuery, usersQuery } from '../api/queries'
@@ -19,7 +19,7 @@ import {
 import { ConflictList } from '../components/ConflictList'
 import { LabeledDateField } from '../components/DateField'
 import { SearchableSelect } from '../components/SearchableSelect'
-import { SyncRunSummary } from '../components/SyncRunSummary'
+import { counterLabel, SyncRunSummary } from '../components/SyncRunSummary'
 import { hasRole } from '../config'
 import { isoDate } from '../lib/format'
 import { m } from '../paraglide/messages.js'
@@ -50,6 +50,7 @@ const statusLabels: Record<string, () => string> = {
   running: m.worklogsync_status_running,
   partial: m.worklogsync_status_partial,
   completed: m.worklogsync_status_completed,
+  completed_with_errors: m.worklogsync_status_completed_with_errors,
   failed: m.worklogsync_status_failed,
 }
 const statusLabel = (status: string): string => (statusLabels[status] ?? (() => status))()
@@ -71,14 +72,14 @@ function formatDate(iso: string | null): string {
 }
 
 // A compact one-line counters summary for the history row (the full breakdown is
-// in the run detail's SyncRunSummary). Raw keys — the terse row favours density.
+// in the run detail's SyncRunSummary), with the detail's labels (#1095).
 function countersSummary(counters: Record<string, number>): string {
   const entries = Object.entries(counters)
   if (entries.length === 0) {
     return '—'
   }
 
-  return entries.map(([key, value]) => `${key}: ${value}`).join(', ')
+  return entries.map(([key, value]) => `${counterLabel(key)} ${value}`).join(' · ')
 }
 
 /**
@@ -251,14 +252,20 @@ function WorklogSyncArea(): JSX.Element {
               {(run) => (
                 <div class="sync-result">
                   {/* The run is created with 201 even when it ended failed: only a
-                      completed run is a success status, anything else is an error (#1049). */}
-                  <Show
-                    when={run().status === 'completed'}
-                    fallback={<p role="alert" class="form-status is-error">{statusLabel(run().status)}</p>}
-                  >
-                    <p role="status" class="form-status is-ok">{statusLabel(run().status)}</p>
-                  </Show>
-                  <SyncRunSummary run={run()} />
+                      completed run is a success status (#1049); a run that completed
+                      with item errors is a warning naming their count (#1095);
+                      anything else is an error. */}
+                  <Switch fallback={<p role="alert" class="form-status is-error">{statusLabel(run().status)}</p>}>
+                    <Match when={run().status === 'completed'}>
+                      <p role="status" class="form-status is-ok">{statusLabel(run().status)}</p>
+                    </Match>
+                    <Match when={run().status === 'completed_with_errors'}>
+                      <p role="alert" class="form-status is-warning">
+                        {m.worklogsync_run_with_errors({ count: run().counters.errors ?? 0 })}
+                      </p>
+                    </Match>
+                  </Switch>
+                  <SyncRunSummary run={run()} showStatus={false} />
                 </div>
               )}
             </Show>
@@ -312,7 +319,13 @@ function WorklogSyncArea(): JSX.Element {
                       </button>
                     </td>
                     <td>
-                      <span class={`sync-status is-${run.status}`}>{statusLabel(run.status)}</span>
+                      {/* A run that completed with item errors names their count in the
+                          list, so it never reads like a plain success (#1095). */}
+                      <span class={`sync-status is-${run.status}`}>
+                        {run.status === 'completed_with_errors'
+                          ? m.worklogsync_run_with_errors({ count: run.counters.errors ?? 0 })
+                          : statusLabel(run.status)}
+                      </span>
                     </td>
                     <td>{run.triggered_by ?? '—'}</td>
                     <td>{formatDate(run.started_at)}</td>
@@ -327,6 +340,9 @@ function WorklogSyncArea(): JSX.Element {
         <Show when={selectedRunId() !== null && runDetail.data}>
           {(run) => (
             <div class="sync-run-detail">
+              <h3 class="sync-run-detail-title">
+                {m.worklogsync_run_detail_title({ type: typeLabel(run().type), started: formatDate(run().started_at) })}
+              </h3>
               <SyncRunSummary run={run()} />
             </div>
           )}

@@ -333,6 +333,43 @@ final class EntryRepositorySyncCandidatesTest extends AbstractWebTestCase
     }
 
     /**
+     * An entry whose ticket is empty or "0" has no ticket for the app (SaveEntryAction,
+     * WorklogWriteService::push skips it), so neither sync query may return it: a
+     * candidate that push() skips is counted as an item error on every run (#1095).
+     */
+    #[DataProvider('ticketProvider')]
+    public function testSyncQueriesReturnOnlyEntriesWithAPushableTicket(string $ticket, bool $expectedCandidate): void
+    {
+        $ticketSystemId = $this->ticketSystem->getId();
+        $userId = $this->user->getId();
+        self::assertIsInt($ticketSystemId);
+        self::assertIsInt($userId);
+
+        // The first day of the sync window puts the entry first in the oldest-first,
+        // limited result of findByUserAndTicketSystemToSync() (#1097).
+        $day = $this->daysAgo(self::SYNC_WINDOW_DAYS);
+        $entry = $this->persistEntry($ticket, $day, self::NINE, self::TEN);
+        $this->entityManager->flush();
+
+        $candidates = self::idsOf($this->entryRepository->findJiraSyncCandidates($this->user, $this->ticketSystem, new DateTime($day), new DateTime($day)));
+        $toSync = self::idsOf($this->entryRepository->findByUserAndTicketSystemToSync($userId, $ticketSystemId, 50));
+
+        self::assertSame($expectedCandidate, in_array($entry->getId(), $candidates, true), 'findJiraSyncCandidates');
+        self::assertSame($expectedCandidate, in_array($entry->getId(), $toSync, true), 'findByUserAndTicketSystemToSync');
+    }
+
+    /**
+     * @return iterable<string, array{string, bool}>
+     */
+    public static function ticketProvider(): iterable
+    {
+        yield 'empty ticket' => ['', false];
+        yield 'ticket "0"' => ['0', false];
+        yield 'ordinary ticket' => ['ABC-40', true];
+        yield 'ticket starting with 0' => ['0ABC-1', true];
+    }
+
+    /**
      * #937: the exclusion is scoped to the project with the internal key; another
      * project on the same ticket system that books real INT-* tickets keeps them.
      */

@@ -1284,8 +1284,6 @@ class EntryRepository extends ServiceEntityRepository
 
             ->where('e.user = :userId')
             ->andWhere('p.ticketSystem = :ticketSystemId')
-            ->andWhere('e.ticket IS NOT NULL')
-            ->andWhere('e.ticket != :emptyString')
             ->andWhere('e.internalJiraTicketOriginalKey IS NULL OR e.internalJiraTicketOriginalKey = :emptyString')
             // ADR-025 §7: agent walltime is never booked as a worklog.
             ->andWhere('e.source = :humanSource')
@@ -1303,6 +1301,7 @@ class EntryRepository extends ServiceEntityRepository
             ->addOrderBy('e.start', 'ASC')
             ->addOrderBy('e.id', 'ASC')
             ->setMaxResults($limit);
+        $this->excludeEntriesWithoutTicket($queryBuilder);
         $this->excludeSeparateInternalJiraTickets($queryBuilder, $ticketSystemId);
         $result = $queryBuilder->getQuery()->getResult();
 
@@ -1314,7 +1313,8 @@ class EntryRepository extends ServiceEntityRepository
 
     /**
      * Entries eligible for worklog verification/sync (ADR-023): the user's entries in the
-     * day range whose project books on the given ticket system, with a ticket set.
+     * day range whose project books on the given ticket system, with a ticket set
+     * (neither empty nor "0").
      * Entries booked on a separate internal Jira are excluded: internal-mirror
      * remaps and tickets of the internal project (ADR-023 §7, #937).
      *
@@ -1328,8 +1328,6 @@ class EntryRepository extends ServiceEntityRepository
             ->andWhere(self::WHERE_TICKET_SYSTEM)
             ->andWhere('e.day >= :fromDay')
             ->andWhere('e.day <= :toDay')
-            ->andWhere('e.ticket IS NOT NULL')
-            ->andWhere('e.ticket != :emptyString')
             ->andWhere('e.internalJiraTicketOriginalKey IS NULL OR e.internalJiraTicketOriginalKey = :emptyString')
             // ADR-025 §7: agent walltime is never pushed or reconciled as a worklog.
             ->andWhere('e.source = :humanSource')
@@ -1341,6 +1339,7 @@ class EntryRepository extends ServiceEntityRepository
             ->setParameter('toDay', $to->format('Y-m-d'))
             ->orderBy('e.day', 'ASC')
             ->addOrderBy('e.start', 'ASC');
+        $this->excludeEntriesWithoutTicket($queryBuilder);
         $this->excludeSeparateInternalJiraTickets($queryBuilder, (int) $ticketSystem->getId());
         $result = $queryBuilder->getQuery()->getResult();
 
@@ -1348,6 +1347,19 @@ class EntryRepository extends ServiceEntityRepository
         /** @var list<Entry> $result */
 
         return $result;
+    }
+
+    /**
+     * Excludes entries without a ticket. "0" counts as no ticket, as everywhere the
+     * app reads a ticket (SaveEntryAction, WorklogWriteService::push): a candidate
+     * that push() then skips would be counted as an item error on every run (#1095).
+     */
+    private function excludeEntriesWithoutTicket(QueryBuilder $queryBuilder): void
+    {
+        $queryBuilder
+            ->andWhere('e.ticket IS NOT NULL')
+            ->andWhere('e.ticket NOT IN (:noTicket)')
+            ->setParameter('noTicket', ['', '0']);
     }
 
     /**

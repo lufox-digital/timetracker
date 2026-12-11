@@ -11,8 +11,10 @@ namespace Tests\Command;
 
 use App\Command\TtImportWorklogsCommand;
 use App\Entity\SyncRun;
+use App\Entity\SyncRunItem;
 use App\Entity\TicketSystem;
 use App\Entity\User;
+use App\Enum\SyncItemKind;
 use App\Enum\SyncRunStatus;
 use App\Enum\SyncRunType;
 use App\Service\Sync\ImportWorklogsService;
@@ -93,6 +95,26 @@ final class TtImportWorklogsCommandTest extends TestCase
         self::assertSame(0, $exitCode);
         self::assertStringContainsString('created', $tester->getDisplay());
         self::assertStringContainsString('5', $tester->getDisplay());
+    }
+
+    public function testRunWithItemErrorsExitsZeroAndPrintsTheFailedItems(): void
+    {
+        // Item errors are reported per item; only a FAILED run fails the command,
+        // as in tt:sync-worklogs and the Personio commands (#1095).
+        $run = $this->completedRun()->setStatus(SyncRunStatus::COMPLETED_WITH_ERRORS)->setCounters(['errors' => 1]);
+        $run->addItem(new SyncRunItem()->setKind(SyncItemKind::ERROR)->setIssueKey('ABC-7')->setReason('Jira answered 400: issue is closed')->setPayload(['day' => '2026-07-03']));
+        $tester = $this->commandTester(self::createStub(User::class), self::createStub(TicketSystem::class), $this->importService($run));
+
+        $exitCode = $tester->execute(['username' => 'po', 'ticket-system' => '1', '--default-activity' => '1']);
+
+        self::assertSame(0, $exitCode);
+        $display = $tester->getDisplay();
+        self::assertStringContainsString('completed_with_errors', $display);
+        self::assertStringContainsString('ABC-7', $display);
+        self::assertStringContainsString('Jira answered 400: issue is closed', $display);
+        self::assertStringContainsString('2026-07-03', $display);
+        self::assertStringContainsString('1 item(s) failed', $display);
+        self::assertStringContainsString('run the command again', $display);
     }
 
     public function testMissingDefaultActivityFails(): void

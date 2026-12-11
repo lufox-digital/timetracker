@@ -287,7 +287,7 @@ final class AttendanceExportServiceTest extends TestCase
 
         $run = $this->service->exportUser($user, $this->day('2026-07-01'), $this->day('2026-07-01'));
 
-        self::assertSame(SyncRunStatus::COMPLETED, $run->getStatus());
+        self::assertSame(SyncRunStatus::COMPLETED_WITH_ERRORS, $run->getStatus());
         self::assertSame(1, $run->getCounters()['errors'] ?? 0);
         self::assertTrue($this->runHasItem($run, SyncItemKind::ERROR));
         self::assertSame(['1001'], $state->getPeriodIds());

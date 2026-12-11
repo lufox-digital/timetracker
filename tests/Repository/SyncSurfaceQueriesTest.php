@@ -20,6 +20,7 @@ use App\Enum\WorklogSyncStatus;
 use App\Repository\SyncRunRepository;
 use App\Repository\WorklogSyncStateRepository;
 use DateTimeImmutable;
+use Doctrine\ORM\PersistentCollection;
 use Tests\AbstractWebTestCase;
 use Tests\Traits\CreatesWorklogSyncFixtures;
 
@@ -65,6 +66,46 @@ final class SyncSurfaceQueriesTest extends AbstractWebTestCase
         $limited = $syncRunRepository->findLatest(1);
         self::assertCount(1, $limited);
         self::assertSame($newer->getId(), $limited[0]->getId());
+    }
+
+    /**
+     * #1095: the run detail reads each item's day from its entry. The run, its items
+     * and their entries come in one query: none of them is left for a lazy load,
+     * which would cost one query per item.
+     */
+    public function testFindWithItemsAndEntriesLoadsItemsAndTheirEntriesWithTheRun(): void
+    {
+        $syncRun = $this->createRun($this->ticketSystem, new DateTimeImmutable('2026-07-01 10:00:00'));
+        foreach (['2026-06-15', '2026-06-16', null] as $day) {
+            $syncRun->addItem(new SyncRunItem()
+                ->setKind(SyncItemKind::ERROR)
+                ->setEntry(null === $day ? null : $this->createSyncEntry($this->developer, $day))
+                ->setReason('refused')
+                ->setCreatedAt(new DateTimeImmutable('2026-07-01 10:00:01')));
+        }
+
+        $this->entityManager->flush();
+        $runId = $syncRun->getId();
+        self::assertIsInt($runId);
+        $this->entityManager->clear();
+
+        $syncRunRepository = self::getContainer()->get(SyncRunRepository::class);
+        assert($syncRunRepository instanceof SyncRunRepository);
+
+        $loaded = $syncRunRepository->findWithItemsAndEntries($runId);
+
+        self::assertInstanceOf(SyncRun::class, $loaded);
+        $collection = $loaded->getItems();
+        self::assertTrue($collection instanceof PersistentCollection && $collection->isInitialized(), 'the items must come with the run');
+        $items = $loaded->getItems()->toArray();
+        $unitOfWork = $this->entityManager->getUnitOfWork();
+        foreach ($items as $item) {
+            $entry = $item->getEntry();
+            self::assertFalse(null !== $entry && $unitOfWork->isUninitializedObject($entry), 'each entry must come with its item');
+        }
+
+        self::assertSame(['2026-06-15', '2026-06-16', null], array_map(static fn (SyncRunItem $item): ?string => $item->getDay(), $items));
+        self::assertNull($syncRunRepository->findWithItemsAndEntries($runId + 1000));
     }
 
     public function testFindLatestFiltersByTicketSystem(): void

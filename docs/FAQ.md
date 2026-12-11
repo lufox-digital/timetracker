@@ -138,6 +138,19 @@ Worklog shows the same link in a notice.
   with type `sync` syncs one user under the caller's own token — see
   [worklog-sync.md](worklog-sync.md).
 
+### What does "Finished with errors" mean after a Jira import or sync?
+
+The run went through to the end, but some worklogs did not make it. The
+message says what was done (for example how many worklogs were imported or
+transferred) and lists each failed item with its day, ticket and the reason
+Jira gave, such as a ticket you may not see or a worklog that crosses
+midnight. Fix that cause — in Jira, or by entering the time by hand — and
+start the run again: what the first run already imported or transferred is
+not created a second time. "Failed" instead means the run stopped as a
+whole, for example because your Jira connection is missing; the message
+then names the cause and, when the missing connection is yours, links to
+the page that connects Jira.
+
 ### Can I see TimeTracker times inside Jira?
 
 Yes, with the optional userscript for Jira Cloud — see

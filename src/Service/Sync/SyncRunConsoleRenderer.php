@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace App\Service\Sync;
 
 use App\Entity\SyncRun;
+use App\Enum\SyncRunStatus;
 use Symfony\Component\Console\Style\SymfonyStyle;
 
 use function is_string;
@@ -45,11 +46,21 @@ class SyncRunConsoleRenderer
 
         foreach ($syncRun->getItems() as $item) {
             $symfonyStyle->writeln(sprintf(
-                ' <comment>%-22s</comment> %s %s %s',
+                ' <comment>%-22s</comment> %s %s %s %s',
                 $item->getKind()->value,
+                $item->getDay() ?? '-',
                 $item->getIssueKey() ?? '-',
                 null !== $item->getRemoteWorklogId() ? '(worklog ' . $item->getRemoteWorklogId() . ')' : '',
                 $item->getReason(),
+            ));
+        }
+
+        // The run went to its end, but some items did not make it (#1095): say so after
+        // the item lines that name them, instead of ending on the counters.
+        if (SyncRunStatus::COMPLETED_WITH_ERRORS === $syncRun->getStatus()) {
+            $symfonyStyle->warning(sprintf(
+                '%d item(s) failed; the "error" lines above name each one and the reason. Fix the cause, then run the command again.',
+                $syncRun->getCounters()['errors'] ?? 0,
             ));
         }
     }

@@ -15,13 +15,14 @@ use App\Entity\SyncRunItem;
 use App\Enum\EntrySource;
 use App\Enum\SyncItemKind;
 use App\Enum\SyncRunStatus;
+use App\Exception\Integration\Jira\JiraApiUnauthorizedException;
 use App\Exception\SyncRunAbortedException;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
 use Psr\Clock\ClockInterface;
 use Throwable;
 
-use function substr;
+use function mb_substr;
 
 /**
  * Shared scaffold for worklog sync runs (ADR-023 §4): run lifecycle and item recording.
@@ -35,7 +36,43 @@ abstract class AbstractSyncRunService
     }
 
     /**
+     * Whether the run stopped on a missing or rejected Jira authorization (#1095).
+     */
+    private function isJiraUnauthorized(Throwable $throwable): bool
+    {
+        for ($cause = $throwable; $cause instanceof Throwable; $cause = $cause->getPrevious()) {
+            if ($cause instanceof JiraApiUnauthorizedException) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * The error item of a failed run. A run that stopped on the Jira authorization
+     * records only that fact; the UI links to the connect page of the run's ticket
+     * system. The exception's authorize URL is not stored, in the reason or the
+     * payload: for Jira Cloud it is Atlassian's page with an OAuth state signed for
+     * the user, and every admin can read a run's items.
+     */
+    private function addFailureItem(SyncRun $syncRun, Throwable $throwable): void
+    {
+        if ($this->isJiraUnauthorized($throwable)) {
+            $this->addItem($syncRun, SyncItemKind::ERROR, reason: 'Jira: 401 - Unauthorized.', payload: ['jira_authorization_required' => true]);
+
+            return;
+        }
+
+        $this->addItem($syncRun, SyncItemKind::ERROR, reason: mb_substr($throwable->getMessage(), 0, 255));
+    }
+
+    /**
      * Persists the run, executes $body, finalizes status and timestamps, flushes.
+     *
+     * A body that returns ends the run COMPLETED, or COMPLETED_WITH_ERRORS when it
+     * counted item errors (`counters.errors` > 0): the run finished, but not every
+     * item made it (#1095). A body that throws ends it FAILED.
      *
      * @param callable(): void $body
      */
@@ -47,14 +84,14 @@ abstract class AbstractSyncRunService
 
         try {
             $body();
-            $syncRun->setStatus(SyncRunStatus::COMPLETED);
+            $syncRun->setStatus(($syncRun->getCounters()['errors'] ?? 0) > 0 ? SyncRunStatus::COMPLETED_WITH_ERRORS : SyncRunStatus::COMPLETED);
         } catch (Throwable $throwable) {
             $failure = $throwable;
             $syncRun->setStatus(SyncRunStatus::FAILED);
             // Only touch the (unit-of-work) collection while the manager is still usable —
             // a persist that violated a DB constraint closes the EM mid-run.
             if ($this->entityManager->isOpen()) {
-                $this->addItem($syncRun, SyncItemKind::ERROR, reason: substr($throwable->getMessage(), 0, 255));
+                $this->addFailureItem($syncRun, $throwable);
             }
         }
 

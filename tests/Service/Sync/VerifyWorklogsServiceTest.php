@@ -429,7 +429,7 @@ final class VerifyWorklogsServiceTest extends TestCase
 
         $syncRun = $this->verify();
 
-        self::assertSame(SyncRunStatus::COMPLETED, $syncRun->getStatus());
+        self::assertSame(SyncRunStatus::COMPLETED_WITH_ERRORS, $syncRun->getStatus());
         self::assertSame(1, $syncRun->getCounters()['errors'] ?? 0);
         self::assertSame(SyncItemKind::ERROR, $syncRun->getItems()->toArray()[0]->getKind());
     }
@@ -453,7 +453,7 @@ final class VerifyWorklogsServiceTest extends TestCase
 
         $syncRun = $this->verify();
 
-        self::assertSame(SyncRunStatus::COMPLETED, $syncRun->getStatus());
+        self::assertSame(SyncRunStatus::COMPLETED_WITH_ERRORS, $syncRun->getStatus());
         self::assertSame(1, $syncRun->getCounters()['errors'] ?? 0);
         self::assertSame(1, $syncRun->getCounters()['remote_only'] ?? 0);
         $kinds = array_map(static fn ($item) => $item->getKind(), $syncRun->getItems()->toArray());

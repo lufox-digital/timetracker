@@ -92,6 +92,8 @@ The incremental cursor (see §5) re-reads a small overlap window (~5 min) to avo
 
 Implementation note (Phase 4a): HTTP-triggered runs execute inline and are bounded by date range / cursor delta; `SyncRun.continuation` remains reserved for future chunked execution.
 
+Amendment (#1095): a run that went to its end with item errors reported `completed`. It now ends with the status `completed_with_errors`: the run finished, but `counters.errors` > 0, and the failed items are listed as `error` items. The caller fixes the cause and starts the run again; identity matching by `worklog_id` keeps that re-run from duplicating what the first run transferred or created. `partial` keeps the meaning given above (part of the window processed, the caller re-invokes to continue) and stays reserved for chunked execution; no code path sets it yet. Runs stored before the amendment keep `completed`; there is no data migration. The new value is 21 characters long, so `sync_runs.status` was widened from 16 to 32 characters.
+
 ### 5. Jira I/O: refactored read stack, one lease-checked write path
 
 Reads go through the refactored stack (`JiraHttpClientService` / `JiraWorkLogService`), which gets container-wired (the ADR-003 token-encryption blocker is stale; confirm during implementation). Three read methods:

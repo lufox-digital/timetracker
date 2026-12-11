@@ -28,6 +28,7 @@ final readonly class SyncRunItemDto implements JsonSerializable
         public ?string $issueKey,
         public ?int $remoteWorklogId,
         public ?int $entryId,
+        public ?string $day,
         public ?string $author,
         public string $reason,
         public ?array $payload,
@@ -42,6 +43,7 @@ final readonly class SyncRunItemDto implements JsonSerializable
             issueKey: $item->getIssueKey(),
             remoteWorklogId: $item->getRemoteWorklogId(),
             entryId: $item->getEntry()?->getId(),
+            day: $item->getDay(),
             author: $item->getAuthor(),
             reason: $item->getReason(),
             payload: $item->getPayload(),
@@ -50,7 +52,7 @@ final readonly class SyncRunItemDto implements JsonSerializable
     }
 
     /**
-     * @return array{kind: string, issue_key: string|null, remote_worklog_id: int|null, entry_id: int|null, author: string|null, reason: string, payload: array<string, mixed>|null, created_at: string|null}
+     * @return array{kind: string, issue_key: string|null, remote_worklog_id: int|null, entry_id: int|null, day: string|null, author: string|null, reason: string, payload: array<string, mixed>|null, created_at: string|null}
      */
     public function jsonSerialize(): array
     {
@@ -59,6 +61,7 @@ final readonly class SyncRunItemDto implements JsonSerializable
             'issue_key' => $this->issueKey,
             'remote_worklog_id' => $this->remoteWorklogId,
             'entry_id' => $this->entryId,
+            'day' => $this->day,
             'author' => $this->author,
             'reason' => $this->reason,
             'payload' => $this->payload,

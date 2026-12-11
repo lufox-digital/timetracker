@@ -42,7 +42,7 @@ final readonly class GetWorklogSyncRunAction
             return new JsonResponse(['message' => 'Authentication required'], Response::HTTP_UNAUTHORIZED);
         }
 
-        $syncRun = $this->syncRunRepository->find($id);
+        $syncRun = $this->syncRunRepository->findWithItemsAndEntries($id);
         if (!$syncRun instanceof SyncRun) {
             return new JsonResponse(['message' => 'Run not found.'], Response::HTTP_NOT_FOUND);
         }

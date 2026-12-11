@@ -14,6 +14,8 @@ use App\Model\Base;
 use DateTimeImmutable;
 use Doctrine\ORM\Mapping as ORM;
 
+use function is_string;
+
 #[ORM\Entity]
 #[ORM\Table(name: 'sync_run_items')]
 #[ORM\Index(name: 'idx_sync_run_items_run_kind', columns: ['sync_run_id', 'kind'])]
@@ -155,6 +157,22 @@ class SyncRunItem extends Base
         $this->payload = $payload;
 
         return $this;
+    }
+
+    /**
+     * The day the item concerns, as Y-m-d: the linked entry's day, else the `day` an
+     * item without an entry carries in its payload (an import error names the Jira
+     * worklog's day there, #1095). Null for an item about a whole issue or run.
+     */
+    public function getDay(): ?string
+    {
+        if ($this->entry instanceof Entry) {
+            return $this->entry->getDay()->format('Y-m-d');
+        }
+
+        $day = $this->payload['day'] ?? null;
+
+        return is_string($day) ? $day : null;
     }
 
     public function getCreatedAt(): ?DateTimeImmutable

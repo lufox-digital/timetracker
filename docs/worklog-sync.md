@@ -28,6 +28,8 @@ Each synced target user becomes one `sync_run` (type `sync`, triggered by the to
 - deleted in Jira → the worklog is first read once from the issue its entry names, which the windowed search does not cover: a worklog re-dated outside the window still exists, and its new date is pulled into the entry instead of the entry being deleted. Only when Jira no longer has it there does it count as gone — then move detection first (a matching new worklog re-links the entry); otherwise a clean entry is deleted, a locally modified entry is parked as **orphaned**. A deletion or move is only concluded where the read could see the worklog: when an issue's worklogs could not be fetched or the issue search was capped (reported as `error`/`truncated` items), a missing worklog may sit on any unread issue — whatever issue key its entry still stores — so no entry of that run is deleted, parked or relinked; a worklog Jira returned but that could not be read blocks only the entry that holds it, and blocks the whole run where no local entry holds it at all — such a worklog is of unknown issue, start and duration, so it may be the one Jira created when a missing worklog was moved. Such entries count as `absence_unverified` and stay linked until a run reads them without that gap (a gap that persists, such as a worklog stored without a start, keeps its entry unverified). When the gap spans the run (a failed issue fetch or a capped search), a remote worklog that may be their move (same start and duration) is held back from the import rather than imported as a duplicate, and reported as a `remote_only` item naming every such entry, with the counter `lookalike_held`. A lookalike of a worklog that merely could not be read is imported as usual: that worklog still exists, so it has not moved,
 - worklog with no matching entry → auto-imported when the ticket system has a default import activity, otherwise reported as `remote_only`; a worklog that already belongs to an entry outside this run counts as `already_linked` and is left alone.
 
+Entries without a ticket — an empty ticket or `0`, which the app treats as no ticket — are not sync candidates: they are neither pushed nor verified, and do not count as errors.
+
 Agent walltime entries (ADR-025 §7) are never pushed or reconciled — a Jira worklog is the human labour line. A worklog still linked to an agent entry (booked before that rule) counts as `agent_worklogs` (and in `errors`) and is reported as an `error` item naming the entry, so it can be removed in Jira. Re-attributing a synced entry to the agent removes its worklog on save and drops the entry's sync state. Resolving a parked state of an agent entry, with either winner, only drops the state (action `dropped_agent_state`): nothing is pushed and the entry is not deleted.
 
 There is **no cursor**. Each run rescans a bounded date window; identity matching by worklog id makes re-runs idempotent, so overlapping windows are free and a failed run simply re-reads the same window.
@@ -77,7 +79,7 @@ Without `--from`/`--to` the window is a **rolling 30 days** (`--from` = 30 days 
 docker compose exec app php bin/console tt:sync-worklogs 1
 ```
 
-Options: `--from=Y-m-d`, `--to=Y-m-d`, `--dry-run`. There is no `--since` and no `--user` — the cron always runs the opt-in users plus PO coverage. The command exits non-zero when any run FAILED, and prints a note (and exits 0) when nobody opted in and no PO opted into sync-all for this ticket system.
+Options: `--from=Y-m-d`, `--to=Y-m-d`, `--dry-run`. There is no `--since` and no `--user` — the cron always runs the opt-in users plus PO coverage. The command exits non-zero when any run FAILED (a `completed_with_errors` run, one with item errors, does not fail it), and prints a note (and exits 0) when nobody opted in and no PO opted into sync-all for this ticket system.
 
 ## Keep it fresh with cron
 
@@ -95,7 +97,11 @@ Each target's issue-key search reads pages of up to 500 issues and stops after 1
 
 ## What gets parked, and where to see it
 
-True conflicts are never auto-resolved — they are parked for a human. Every run is persisted as a `sync_run` row with counters, and noteworthy outcomes become `sync_run_item` rows; the command prints both at the end of each run. Parked kinds:
+True conflicts are never auto-resolved — they are parked for a human. Every run is persisted as a `sync_run` row with counters, and noteworthy outcomes become `sync_run_item` rows; the command prints both at the end of each run.
+
+Each run ends in one status: `completed` (every item went through), `completed_with_errors` (the run went to its end, but `counters.errors` > 0: some items failed and are listed as `error` items, each with its day where one is known, its issue and the reason), or `failed` (the run itself aborted, e.g. on a token error; nothing after the abort was processed). Jira refusing a single write (a 4xx answer such as 400 for a closed issue, 403 or 404) is an item error with Jira's own message, and the run goes on with the next entry; a missing or rejected authorization (401), rate limiting (429), Jira failing on its side (5xx), or a write that gets no HTTP answer at all (connection refused, timeout) fails the run, because every further call would fail the same way. A run that failed on the authorization records `payload.jira_authorization_required: true` and the reason `Jira: 401 - Unauthorized.` in its error item, without the authorize URL (for Jira Cloud that is Atlassian's page with an OAuth state signed for the user); the UI links the user whose token the run used (`triggered_by`) to TimeTracker's connect page of the run's ticket system (`/jira/connect/{id}`) and names that user to everyone else. `running` is only seen while a run is in progress; `partial` is reserved for chunked execution (ADR-023 §4) and is not set today. Runs stored before `completed_with_errors` existed keep the status `completed`. The UI shows a `completed_with_errors` run as a warning with its error count, lists the failed items and tells the user to fix the cause and start the run again; the console commands print the same after the item lines and exit 0. A second run does not duplicate what the first one already transferred or created: a pushed entry keeps its worklog id, which is saved right after the write, and an imported worklog counts as `already_linked`.
+
+Parked kinds:
 
 | Item kind | Meaning |
 |---|---|
@@ -115,7 +121,7 @@ Inspect parked items via the command output, the [UI](#ui), the [API & MCP surfa
 The same engine is driven from the SolidJS UI:
 
 - **Settings → Jira worklog sync** (self-service): the opt-in toggles above — *Sync my Jira worklogs* per connected ticket system, plus *Sync all worklogs I can access* for project owners.
-- **Settings → Jira-Zeiten importieren** (self-service): any user imports their own Jira worklogs for a date range with an optional default activity — a dry-run **Preview** first, then **Execute**. Scoped to the signed-in user.
+- **Settings → Jira-Zeiten importieren** (self-service): any user imports their own Jira worklogs for a date range with an optional default activity — a dry-run **Preview** first, then **Execute**. Scoped to the signed-in user. A preview or import that finished with item errors shows a warning naming their count and the failed items; the preview still offers **Execute**, so one unreadable issue does not block the rest.
 - **Administration → Worklog sync** (`/ui/admin/worklog-sync`, ROLE_ADMIN): trigger `verify` / `import` / `sync` runs (for a single named target on `sync`), browse the run history with per-run counters and items, and resolve parked conflicts side by side (keep local or keep remote).
 - **Administration → Ticket systems**: set the per-ticket-system **default import activity** that auto-import uses.
 
@@ -141,7 +147,7 @@ The same operations for agents, guarded by the same scopes and authorization mat
 | Tool | Scope | Purpose |
 |---|---|---|
 | `sync_jira_worklogs(type, ticketSystemId, from?, to?, users?, defaultActivityId?, dryRun?)` | `sync:write` | Trigger a verify / import / sync run; returns the finished run. `sync` targets a single user — yourself by default, or `users[0]` (PL/admin only). |
-| `get_sync_run(runId)` | `sync:read` | Inspect a run's counters and findings. |
+| `get_sync_run(runId)` | `sync:read` | Inspect a run's status, counters and findings; each finding carries `day` (Y-m-d, or null for a finding about a whole issue). |
 | `list_sync_conflicts(user?)` | `sync:read` | List parked conflicts/orphans (`user` filter is admin-only). |
 | `resolve_sync_conflict(conflictId, winner)` | `sync:write` | Resolve one parked conflict; failures raise a tool error with the reason. |
 

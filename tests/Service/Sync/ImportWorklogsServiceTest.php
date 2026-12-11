@@ -472,6 +472,8 @@ final class ImportWorklogsServiceTest extends TestCase
 
         self::assertSame(1, $syncRun->getCounters()['errors'] ?? 0);
         self::assertSame(0, $syncRun->getCounters()['created'] ?? 0);
+        // The error names the worklog's day, so the user can find it (#1095).
+        self::assertSame(['day' => '2026-06-10'], $syncRun->getItems()->toArray()[0]->getPayload());
     }
 
     public function testDryRunCountsWithoutPersisting(): void
@@ -518,7 +520,7 @@ final class ImportWorklogsServiceTest extends TestCase
 
         $syncRun = $this->import();
 
-        self::assertSame(SyncRunStatus::COMPLETED, $syncRun->getStatus());
+        self::assertSame(SyncRunStatus::COMPLETED_WITH_ERRORS, $syncRun->getStatus());
         self::assertSame(1, $syncRun->getCounters()['errors'] ?? 0);
         self::assertSame(1, $syncRun->getCounters()['created'] ?? 0);
     }

@@ -533,7 +533,7 @@ final class SyncWorklogsServiceTest extends TestCase
 
         $syncRun = $this->syncSelf();
 
-        self::assertSame(SyncRunStatus::COMPLETED, $syncRun->getStatus());
+        self::assertSame(SyncRunStatus::COMPLETED_WITH_ERRORS, $syncRun->getStatus());
         self::assertSame(0, $syncRun->getCounters()['deleted_local'] ?? 0);
         self::assertSame(0, $syncRun->getCounters()['orphaned'] ?? 0);
         self::assertSame(1, $syncRun->getCounters()['absence_unverified'] ?? 0);
@@ -760,7 +760,7 @@ final class SyncWorklogsServiceTest extends TestCase
 
         $syncRun = $this->syncSelf();
 
-        self::assertSame(SyncRunStatus::COMPLETED, $syncRun->getStatus());
+        self::assertSame(SyncRunStatus::COMPLETED_WITH_ERRORS, $syncRun->getStatus());
         self::assertSame(1, $syncRun->getCounters()['absence_unverified'] ?? 0);
         self::assertSame(0, $syncRun->getCounters()['deleted_local'] ?? 0);
         self::assertSame(1, $syncRun->getCounters()['errors'] ?? 0);
@@ -837,7 +837,7 @@ final class SyncWorklogsServiceTest extends TestCase
 
         $syncRun = $this->syncSelf();
 
-        self::assertSame(SyncRunStatus::COMPLETED, $syncRun->getStatus());
+        self::assertSame(SyncRunStatus::COMPLETED_WITH_ERRORS, $syncRun->getStatus());
         self::assertSame(11, $human->getWorklogId());
         self::assertSame(0, $syncRun->getCounters()['relinked'] ?? 0);
         self::assertSame(0, $syncRun->getCounters()['remote_only'] ?? 0);

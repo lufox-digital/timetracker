@@ -289,7 +289,7 @@ class ImportWorklogsService extends AbstractSyncRunService
         $times = $this->buildTimes($snapshot);
         if (null === $times) {
             $syncRun->incrementCounter('errors');
-            $this->addItem($syncRun, SyncItemKind::ERROR, issueKey: $issueKey, remoteWorklogId: $jiraWorkLog->id, reason: 'worklog crosses midnight; import manually');
+            $this->addItem($syncRun, SyncItemKind::ERROR, issueKey: $issueKey, remoteWorklogId: $jiraWorkLog->id, reason: 'worklog crosses midnight; import manually', payload: ['day' => $snapshot->startedAtUtc()->format('Y-m-d')]);
 
             return;
         }

@@ -387,6 +387,10 @@ The remaining sections save per action (no shared *Save* button):
   additionally see a *sync all* toggle that pushes every worklog their Jira
   account can access), and opt in to sending your working hours to Personio
   (available once an administrator has configured the connection).
+  When an import finishes with errors on single worklogs, the result names
+  each one (day, ticket, the reason Jira gave) and what was imported anyway;
+  fix the cause and import again — worklogs already imported are not
+  imported twice.
 
 ## Theme, density and layout
 

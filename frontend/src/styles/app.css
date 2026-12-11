@@ -1224,6 +1224,11 @@ main:has(.tracking) {
   color: var(--color-danger-text);
 }
 
+/* Finished, but with item errors (#1095): neither a success nor a failure. */
+.form-status.is-warning {
+  color: var(--color-warning-text);
+}
+
 /* Saved, but Jira refused the user's token (#911): a persistent caution box with
    the connect link, not the transient save toast. Text and links use the warning
    text colour, which carries the contrast on the warning background in both
@@ -5737,7 +5742,8 @@ div.calendar {
   background: var(--color-success-bg);
   color: var(--color-success-text);
 }
-.sync-status.is-partial {
+.sync-status.is-partial,
+.sync-status.is-completed_with_errors {
   background: var(--color-warning-bg);
   color: var(--color-warning-text);
 }
@@ -5751,6 +5757,7 @@ div.calendar {
 }
 
 .sync-counters {
+  align-self: flex-start;
   border-collapse: collapse;
   font-size: 0.85rem;
 }
@@ -5939,6 +5946,27 @@ div.calendar {
 }
 .sync-item-reason {
   color: var(--color-text-muted);
+}
+
+/* Failed items of a run (#1095): date, ticket and the reason the remote system
+   gave, followed by what the user can do. */
+.sync-failed caption {
+  caption-side: top;
+  text-align: start;
+  font-weight: 700;
+  padding-block-end: 0.3rem;
+}
+.sync-next-step,
+.sync-run-error {
+  margin: 0;
+  max-width: 70ch;
+}
+
+/* Names the run the detail below the history belongs to (#1095). */
+.sync-run-detail-title {
+  font-size: 0.9rem;
+  font-weight: 700;
+  margin: 1rem 0 0.4rem;
 }
 
 /* ---- Worklog sync: conflict resolution (ADR-023 §2) ---- */

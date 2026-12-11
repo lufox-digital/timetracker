@@ -79,6 +79,8 @@ class TtVerifyWorklogsCommand extends Command
 
         $this->syncRunConsoleRenderer->render($symfonyStyle, $syncRun, 'Verify');
 
-        return SyncRunStatus::COMPLETED === $syncRun->getStatus() ? Command::SUCCESS : 1;
+        // Only a FAILED run fails the command; a COMPLETED_WITH_ERRORS run reports its
+        // failed items above, as tt:sync-worklogs does.
+        return SyncRunStatus::FAILED === $syncRun->getStatus() ? 1 : Command::SUCCESS;
     }
 }

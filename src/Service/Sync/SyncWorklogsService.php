@@ -25,6 +25,8 @@ use App\Enum\SyncRunType;
 use App\Enum\WorklogField;
 use App\Enum\WorklogSyncStatus;
 use App\Enum\WriteOutcome;
+use App\Exception\Integration\Jira\JiraApiException;
+use App\Exception\Integration\Jira\JiraApiUnauthorizedException;
 use App\Repository\EntryRepository;
 use App\Repository\UserTicketsystemRepository;
 use App\Repository\WorklogSyncStateRepository;
@@ -34,6 +36,8 @@ use App\Service\Tracking\DayClassService;
 use App\ValueObject\Sync\WorklogSnapshot;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
+use GuzzleHttp\Exception\ResponseException;
+use JsonException;
 use Psr\Clock\ClockInterface;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Security\Core\Role\RoleHierarchyInterface;
@@ -42,11 +46,17 @@ use Throwable;
 use function array_map;
 use function array_values;
 use function date;
+use function implode;
 use function in_array;
+use function is_array;
+use function is_string;
+use function json_decode;
+use function mb_substr;
 use function spl_object_id;
 use function sprintf;
 use function substr;
 
+use const JSON_THROW_ON_ERROR;
 use const PHP_INT_MAX;
 
 /**
@@ -473,6 +483,55 @@ class SyncWorklogsService extends AbstractSyncRunService
     }
 
     /**
+     * Jira's own words for a refused write: the errorMessages and field errors of its
+     * answer. The exception message holds Guzzle's summary instead, which spends most
+     * of the 255 characters on the request URL and cuts the body short.
+     */
+    private function refusalReason(JiraApiException $jiraApiException): string
+    {
+        $previous = $jiraApiException->getPrevious();
+        $messages = $previous instanceof ResponseException
+            ? $this->jiraErrorMessages((string) $previous->getResponse()->getBody())
+            : [];
+
+        if ([] !== $messages) {
+            return mb_substr('Jira: ' . implode(' ', $messages), 0, 255);
+        }
+
+        return mb_substr($jiraApiException->getMessage(), 0, 255);
+    }
+
+    /**
+     * The non-empty texts of the errorMessages list and the errors map of a Jira error
+     * answer, in that order. None for an answer that is no JSON object.
+     *
+     * @return list<string>
+     */
+    private function jiraErrorMessages(string $body): array
+    {
+        try {
+            $decoded = json_decode($body, true, 8, JSON_THROW_ON_ERROR);
+        } catch (JsonException) {
+            return [];
+        }
+
+        if (!is_array($decoded)) {
+            return [];
+        }
+
+        $messages = [];
+        foreach ([$decoded['errorMessages'] ?? [], $decoded['errors'] ?? []] as $list) {
+            foreach (is_array($list) ? $list : [] as $message) {
+                if (is_string($message) && '' !== $message) {
+                    $messages[] = $message;
+                }
+            }
+        }
+
+        return $messages;
+    }
+
+    /**
      * Translate a reader notice into a sync-run report item.
      */
     private function onRemoteNotice(SyncRun $syncRun, string $type, ?string $issueKey, ?Throwable $throwable, ?int $worklogId): void
@@ -544,8 +603,36 @@ class SyncWorklogsService extends AbstractSyncRunService
             return;
         }
 
-        $outcome = $this->worklogWriteService->push($context->api, $entry, $context->ticketSystem);
-        $this->handleWriteOutcome($context, $entry, $issueKey, $outcome, 'pushed');
+        $this->pushOne($context, $entry, $issueKey, 'pushed');
+    }
+
+    /**
+     * Pushes one entry. Jira refusing this one entry (a 4xx answer such as 400 for a
+     * closed issue, 403, 404) is an item error and the run goes on with the next entry
+     * (#1095). What would fail every further call the same way still ends the run
+     * FAILED: a missing or rejected authorization (401), rate limiting (429), Jira
+     * failing on its side (5xx), and a failure without any HTTP answer (code 0:
+     * connection refused, DNS, timeout).
+     */
+    private function pushOne(SyncRunContext $context, Entry $entry, string $issueKey, string $successCounter): void
+    {
+        try {
+            $outcome = $this->worklogWriteService->push($context->api, $entry, $context->ticketSystem);
+        } catch (JiraApiUnauthorizedException $jiraApiUnauthorizedException) {
+            throw $jiraApiUnauthorizedException;
+        } catch (JiraApiException $jiraApiException) {
+            $code = $jiraApiException->getCode();
+            if ($code < 400 || $code >= 500 || 429 === $code) {
+                throw $jiraApiException;
+            }
+
+            $context->syncRun->incrementCounter('errors');
+            $this->addItem($context->syncRun, SyncItemKind::ERROR, issueKey: $issueKey, remoteWorklogId: $entry->getWorklogId(), entry: $entry, reason: $this->refusalReason($jiraApiException));
+
+            return;
+        }
+
+        $this->handleWriteOutcome($context, $entry, $issueKey, $outcome, $successCounter);
     }
 
     /**
@@ -598,8 +685,7 @@ class SyncWorklogsService extends AbstractSyncRunService
         $this->queueAffectedDays($context, $entry, $pullResult->affectedDays);
 
         // The lease write re-GETs and refreshes the base itself on WRITTEN.
-        $outcome = $this->worklogWriteService->push($context->api, $entry, $context->ticketSystem);
-        $this->handleWriteOutcome($context, $entry, $issueKey, $outcome, 'merged');
+        $this->pushOne($context, $entry, $issueKey, 'merged');
     }
 
     private function handleWriteOutcome(SyncRunContext $context, Entry $entry, string $issueKey, WriteOutcome $outcome, string $successCounter): void

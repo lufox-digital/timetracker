@@ -41,7 +41,7 @@ docker exec timetracker php bin/console tt:export-personio-attendances --from=20
 
 Schedule the default form on a cron (like `tt:sync-subtickets`); the 14-day rolling window plus the TT-owned-record bookkeeping makes re-runs idempotent — a day whose worklogs are unchanged is skipped, a changed day is patched, an emptied day's TT periods are removed.
 
-Each run is recorded as a `SyncRun` (type `personio_export`, one per user) with per-day counters (`created`, `updated`, `in_sync`, `deleted`, `errors`) and items for anything parked (approved-attendance conflicts, errors). The `--dry-run` form reports `would_create` / `would_update` / `would_delete` without writing.
+Each run is recorded as a `SyncRun` (type `personio_export`, one per user) with per-day counters (`created`, `updated`, `in_sync`, `deleted`, `errors`) and items for anything parked (approved-attendance conflicts, errors). A run with `errors` > 0 ends with status `completed_with_errors` instead of `completed`. The `--dry-run` form reports `would_create` / `would_update` / `would_delete` without writing.
 
 ## Running the absence import
 
