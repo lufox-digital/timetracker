@@ -46,6 +46,7 @@ use Psr\Log\LoggerInterface;
 use Symfony\Component\Security\Core\Role\RoleHierarchyInterface;
 use Throwable;
 
+use function array_filter;
 use function array_keys;
 use function array_map;
 use function array_values;
@@ -577,7 +578,13 @@ class SyncWorklogsService extends AbstractSyncRunService
 
         $targetId = (int) $targetUser->getId();
         if (null !== $this->lostCreatesByAuthor) {
-            $leftOpen = $this->lostCreatesByAuthor[$targetId] ?? [];
+            // Decided by the cron before this run: a create the run's own push tried since was
+            // resolved there, or reported left open by it.
+            $reconciler = $this->worklogCreateReconciler;
+            $leftOpen = array_values(array_filter(
+                $this->lostCreatesByAuthor[$targetId] ?? [],
+                static fn (array $left): bool => !$reconciler->triedAfter($left[0]->id, $triedSince),
+            ));
             unset($this->lostCreatesByAuthor[$targetId]);
         } else {
             $leftOpen = $this->worklogCreateReconciler->settleOldest($context->ticketSystem, $triedSince, self::LOST_CREATES_PER_RUN, $targetId);

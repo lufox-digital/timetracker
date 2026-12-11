@@ -156,6 +156,15 @@ class WorklogCreateReconciler
         return isset($this->decidedWorklogs[$worklogId]);
     }
 
+    /**
+     * Whether a decision tried the create after the given number of tries: a run's push that
+     * did has decided it, or reported it left open, already.
+     */
+    public function triedAfter(int $attemptId, int $triedSince): bool
+    {
+        return ($this->triedAt[$attemptId] ?? 0) > $triedSince;
+    }
+
     /** The number of tries so far, for a sync run to leave out the creates its pushes tried. */
     public function tries(): int
     {
@@ -176,7 +185,7 @@ class WorklogCreateReconciler
     {
         $open = [];
         foreach ($this->worklogCreateAttempts->oldestTried((int) $ticketSystem->getId(), $limit, $authorUserId) as $attempt) {
-            if (($this->triedAt[$attempt->id] ?? 0) > $triedSince) {
+            if ($this->triedAfter($attempt->id, $triedSince)) {
                 // Decided by the run's own push already.
                 continue;
             }

@@ -2631,6 +2631,43 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
     }
 
     /**
+     * #1110 review 3: the cron's pass could not read the issue (a 503) and left the create open;
+     * the developer's run that follows pushes the entry, which takes the worklog over. The run
+     * reports no error for the create its own push resolved.
+     */
+    public function testACronRunDoesNotReportACreateItsOwnPushResolved(): void
+    {
+        $this->ticketSystem->setType(TicketSystemType::JIRA);
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->connect($this->developer);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync();
+        $this->leaseRunsOut();
+        $developersConnection = $this->entityManager->getRepository(UserTicketsystem::class)->findOneBy(['user' => $this->developer->getId(), 'ticketSystem' => $this->ticketSystem->getId()]);
+        self::assertInstanceOf(UserTicketsystem::class, $developersConnection);
+        $developersConnection->setSyncEnabled(true);
+        $this->entityManager->flush();
+        // Only the cron's read fails: the hook clears itself before it throws.
+        $this->onWorklogListRead = function (): never {
+            $this->onWorklogListRead = null;
+
+            throw new ServerException('Service Unavailable', new Request('GET', 'issue/TIM-1/worklog'), new Response(503));
+        };
+        [, $ticketSystem] = $this->freshRunArguments();
+        $service = self::getContainer()->get(SyncWorklogsService::class);
+        self::assertInstanceOf(SyncWorklogsService::class, $service);
+
+        $runs = $service->syncTicketSystem($ticketSystem, new DateTimeImmutable(self::DAY), new DateTimeImmutable(self::DAY));
+
+        self::assertCount(1, $runs);
+        self::assertSame(9001, $this->reloadEntry($entryId)->getWorklogId());
+        self::assertFalse($this->hasOpenCreate($entryId));
+        self::assertSame(SyncRunStatus::COMPLETED, $runs[0]->getStatus(), self::describe($runs[0]));
+    }
+
+    /**
      * A deleted entry whose lost create's worklog Jira will not let be deleted: its create
      * stays open.
      */
