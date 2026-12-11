@@ -473,8 +473,11 @@ class EntryEventSubscriber implements EventSubscriberInterface
             && null !== $previousEntry->getWorklogId()
         ) {
             // false means nothing was attempted (no connection, booking off):
-            // the old worklog still exists, so its id must stay linked.
-            if ($this->worklogWriteService->delete($api, $previousEntry)) {
+            // the old worklog still exists, so its id must stay linked. Only the
+            // withdrawn worklog is unlinked: a link stored since the snapshot (the
+            // takeover of a lost create, #1110) names the worklog the entry books.
+            $withdrawn = $previousEntry->getWorklogId();
+            if ($this->worklogWriteService->delete($api, $previousEntry) && $entry->getWorklogId() === $withdrawn) {
                 $entry->setWorklogId(null);
             }
         }

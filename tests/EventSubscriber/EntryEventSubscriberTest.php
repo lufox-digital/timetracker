@@ -1594,6 +1594,40 @@ final class EntryEventSubscriberTest extends TestCase
         self::assertNull($entry->getWorklogId());
     }
 
+    /**
+     * CodeRabbit on #1130: deciding a lost create can link the entry to the worklog it booked
+     * (WorklogCreateReconciler::takeOver()) after the snapshot was taken and before the ticket
+     * change withdraws the snapshot's worklog. The withdrawal unlinks only that worklog: the
+     * link the takeover stored stays, or the push would book the entry a second time.
+     */
+    public function testATicketChangeKeepsALinkTheEntryGotAfterItsSnapshot(): void
+    {
+        [$entry, $previousEntry] = $this->entryWhoseTicketChangedFromAbc1ToAbc2();
+        $entry->setWorklogId(9001);
+
+        $this->worklogWriteService->expects(self::once())
+            ->method('delete')
+            ->with($this->jiraOAuthApiService, $previousEntry)
+            ->willReturnCallback(static function (JiraOAuthApiService $api, Entry $deleted): bool {
+                $deleted->setWorklogId(null); // what the Jira client does on success
+
+                return true;
+            });
+        $pushedLinks = [];
+        $this->worklogWriteService->expects(self::once())
+            ->method('push')
+            ->willReturnCallback(static function (JiraOAuthApiService $api, Entry $pushed) use (&$pushedLinks): WriteOutcome {
+                $pushedLinks[] = $pushed->getWorklogId();
+
+                return WriteOutcome::WRITTEN;
+            });
+
+        $this->subscriber->onEntryUpdated(new EntryEvent($entry, ['previous' => $previousEntry]));
+
+        self::assertSame([9001], $pushedLinks);
+        self::assertSame(9001, $entry->getWorklogId());
+    }
+
     public function testLeaseLostLogsParkedConflictAndDoesNotThrow(): void
     {
         [$entry, $user, $ticketSystem] = $this->createSyncableEntry(synced: true, worklogId: 12345);
