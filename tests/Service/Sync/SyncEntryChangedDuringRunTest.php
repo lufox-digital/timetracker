@@ -78,6 +78,9 @@ final class SyncEntryChangedDuringRunTest extends AbstractWebTestCase
     /** Jira refuses to delete a worklog. */
     private bool $deleteRefused = false;
 
+    /** How the next delete of a worklog fails. */
+    private ?JiraApiException $deleteFailure = null;
+
     /** Runs while Jira handles the next write: the user saving an entry meanwhile. */
     private ?Closure $duringNextWrite = null;
 
@@ -134,6 +137,10 @@ final class SyncEntryChangedDuringRunTest extends AbstractWebTestCase
         $api->method('deleteIssueWorklog')->willReturnCallback(function (string $issueKey, int $worklogId): void {
             if ($this->deleteRefused) {
                 throw new JiraApiException('Jira refused the delete', 400);
+            }
+
+            if ($this->deleteFailure instanceof JiraApiException) {
+                throw $this->deleteFailure;
             }
 
             unset($this->jiraWorklogs[$worklogId]);
@@ -337,6 +344,28 @@ final class SyncEntryChangedDuringRunTest extends AbstractWebTestCase
         self::assertCount(1, $errors, self::describe($run));
         self::assertSame($entryId, $errors[0]->getEntry()?->getId());
         self::assertStringContainsString('9001', $errors[0]->getReason());
+        self::assertSame(777, $this->storedWorklogId($entryId));
+    }
+
+    /**
+     * Jira rate-limits the delete of the worklog the run booked for an entry linked
+     * elsewhere: every further call would be limited too, so the run stops, and its
+     * failure names the worklog left in Jira.
+     */
+    public function testARateLimitedDeleteOfAWorklogLeftByAnEntryLinkedElsewhereStopsTheRun(): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY)->setStart('08:00:00')->setEnd('09:00:00');
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->duringNextWrite = fn () => $this->linkAsUser($entryId, 777);
+        $this->deleteFailure = new JiraApiException('Too Many Requests', 429);
+
+        $run = $this->sync();
+
+        self::assertSame(SyncRunStatus::FAILED, $run->getStatus(), self::describe($run));
+        $errors = $this->errorItems($run);
+        self::assertNotSame([], $errors, self::describe($run));
+        self::assertStringContainsString('9001', $errors[count($errors) - 1]->getReason());
         self::assertSame(777, $this->storedWorklogId($entryId));
     }
 

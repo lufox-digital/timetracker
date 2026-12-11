@@ -255,10 +255,23 @@ class WorklogWriteService
         } catch (JiraApiUnauthorizedException $jiraApiUnauthorizedException) {
             throw $jiraApiUnauthorizedException;
         } catch (JiraApiException|JsonException $exception) {
-            throw new JiraApiException(sprintf('Entry %d was linked to another worklog during the push; worklog %d it booked on %s could not be deleted, remove it in Jira.', (int) $entry->getId(), $worklogId, $ticket), 409, null, $exception);
+            throw new JiraApiException(sprintf('Entry %d was linked to another worklog during the push; worklog %d it booked on %s could not be deleted, remove it in Jira.', (int) $entry->getId(), $worklogId, $ticket), $this->cleanupFailureCode($exception), null, $exception);
         }
 
         $this->logger?->warning('Worklog booked for an entry linked elsewhere meanwhile deleted again', ['entry' => $entry->getId(), 'worklog' => $worklogId]);
+    }
+
+    /**
+     * The code of a failed delete of a worklog booked for an entry linked elsewhere.
+     * Jira refusing this worklog is an error of this entry (409). A failure every
+     * further call would meet too (rate limiting, Jira failing, no answer at all)
+     * keeps its code, so a sync run stops on it as on any other write.
+     */
+    private function cleanupFailureCode(JiraApiException|JsonException $exception): int
+    {
+        $code = $exception instanceof JiraApiException ? (int) $exception->getCode() : 409;
+
+        return $code < 400 || $code >= 500 || 429 === $code ? $code : 409;
     }
 
     /**

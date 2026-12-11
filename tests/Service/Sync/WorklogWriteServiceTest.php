@@ -449,6 +449,57 @@ final class WorklogWriteServiceTest extends TestCase
         self::assertSame(WriteOutcome::REMOTE_MISSING, $service->push($this->api, $this->entry('ABC-1', 77), $this->ticketSystem));
     }
 
+    /**
+     * The entry was linked elsewhere while this push booked worklog 9001, which is
+     * deleted again; that delete fails. The mock database answers the conditional
+     * link write with no row and the read-back with the other request's link.
+     */
+    private function pushBookingForAnEntryLinkedElsewhere(WorklogWriteService $service, JiraApiException $deleteFailure): JiraApiException
+    {
+        $connection = $this->createMock(Connection::class);
+        $connection->method('executeStatement')->willReturn(0);
+        $connection->method('fetchAssociative')->willReturn(['worklog_id' => 777, 'synced_to_ticketsystem' => 1]);
+        $this->entityManager->method('getConnection')->willReturn($connection);
+        $this->api->method('updateEntryJiraWorkLog')->willReturnCallback(static function (Entry $entry): void {
+            $entry->setWorklogId(9001);
+            $entry->setSyncedToTicketsystem(true);
+        });
+        $this->api->method('deleteIssueWorklog')->willThrowException($deleteFailure);
+
+        try {
+            $service->push($this->api, $this->entry('ABC-1', null)->setId(42), $this->ticketSystem);
+        } catch (JiraApiException $jiraApiException) {
+            return $jiraApiException;
+        }
+
+        self::fail('the failed delete is not reported');
+    }
+
+    /**
+     * A delete Jira refuses for this worklog stays an error of this entry (409); a
+     * failure that every further call would meet too (rate limiting, Jira failing,
+     * no answer at all) keeps its code, so the run stops on it as on any other write.
+     */
+    #[DataProvider('deleteFailureProvider')]
+    public function testAFailedDeleteOfAWorklogBookedForAnEntryLinkedElsewhereKeepsItsClass(int $code, int $reported): void
+    {
+        $refused = $this->pushBookingForAnEntryLinkedElsewhere($this->service, new JiraApiException('Jira said no', $code));
+
+        self::assertSame($reported, $refused->getCode());
+        self::assertStringContainsString('9001', $refused->getMessage());
+        self::assertStringContainsString('ABC-1', $refused->getMessage());
+    }
+
+    /** @return iterable<string, array{int, int}> */
+    public static function deleteFailureProvider(): iterable
+    {
+        yield 'refused for this worklog' => [403, 409];
+        yield 'not found' => [404, 409];
+        yield 'rate limited' => [429, 429];
+        yield 'Jira failing' => [503, 503];
+        yield 'no answer' => [0, 0];
+    }
+
     private function movedRemote(string $updated): JiraWorkLog
     {
         return new JiraWorkLog(id: 77, timeSpentSeconds: 3600, updated: $updated, issueId: '151932');
