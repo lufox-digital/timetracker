@@ -78,6 +78,10 @@ const exactReasons: Record<string, () => string> = {
   'both sides changed the same field(s)': m.worklogsync_reason_changed_same_field,
   'differs but no base to attribute the change': m.worklogsync_reason_no_base,
   'linked remote worklog not found': m.worklogsync_reason_linked_worklog_not_found,
+  // A pull that lost the version check (EntryPullApplier), after 'pull failed: ' or
+  // 'merge pull failed: '.
+  'the entry was changed or held by another write in TimeTracker since it was read; it keeps its stored state, and the next run compares it with Jira again':
+    m.worklogsync_reason_changed_during_pull,
 }
 const prefixReasons: [string, (detail: string) => string][] = [
   ['worklog fetch failed: ', (detail) => m.worklogsync_reason_fetch_failed({ detail })],

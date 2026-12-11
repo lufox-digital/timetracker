@@ -770,6 +770,7 @@
   "worklogsync_reason_lease_lost": "No transferido: el registro cambió en Jira desde la última sincronización; aparcado como conflicto.",
   "worklogsync_reason_remote_missing": "El registro faltaba en Jira durante la transferencia; aparcado como huérfano.",
   "worklogsync_reason_linked_elsewhere": "La entrada se vinculó a otro registro durante la transferencia; la próxima sincronización la compara de nuevo con Jira.",
+  "worklogsync_reason_changed_during_pull": "La entrada fue modificada o bloqueada por otra escritura en TimeTracker desde que se leyó; conserva su estado guardado y la próxima sincronización la compara de nuevo con Jira.",
   "worklogsync_reason_both_changed": "Ambos lados cambiaron los mismos campos; aparcado.",
   "worklogsync_reason_remote_absent_modified": "El registro ya no está en Jira, pero la entrada se modificó aquí; aparcado.",
   "worklogsync_reason_remote_absent_removed": "El registro ya no está en Jira; la entrada se eliminó aquí.",

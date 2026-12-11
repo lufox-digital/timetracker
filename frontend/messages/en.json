@@ -770,6 +770,7 @@
   "worklogsync_reason_lease_lost": "Not transferred: the worklog changed in Jira since the last sync; parked as a conflict.",
   "worklogsync_reason_remote_missing": "The worklog was missing in Jira during the transfer; parked as orphaned.",
   "worklogsync_reason_linked_elsewhere": "The entry was linked to another worklog during the transfer; the next sync compares it with Jira again.",
+  "worklogsync_reason_changed_during_pull": "The entry was changed or held by another write in TimeTracker since it was read; it keeps its saved state, and the next sync compares it with Jira again.",
   "worklogsync_reason_both_changed": "Both sides changed the same fields; parked.",
   "worklogsync_reason_remote_absent_modified": "The worklog is gone from Jira, but the entry was changed here; parked.",
   "worklogsync_reason_remote_absent_removed": "The worklog is gone from Jira; the entry was removed here.",

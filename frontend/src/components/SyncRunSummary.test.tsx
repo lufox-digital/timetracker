@@ -369,6 +369,10 @@ describe('SyncRunSummary', () => {
       'entry linked to another worklog during the push; compared again on the next run',
       'The entry was linked to another worklog during the transfer; the next sync compares it with Jira again.',
     ],
+    [
+      'pull failed: the entry was changed or held by another write in TimeTracker since it was read; it keeps its stored state, and the next run compares it with Jira again',
+      'Could not take over the change from Jira: The entry was changed or held by another write in TimeTracker since it was read; it keeps its saved state, and the next sync compares it with Jira again.',
+    ],
   ])('translates the stored reason %j', (stored, shown) => {
     expect(reasonText(stored)).toBe(shown)
   })
