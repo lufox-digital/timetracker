@@ -15,15 +15,13 @@ use App\Entity\TicketSystem;
 use App\Entity\User;
 use App\Entity\WorklogSyncState;
 use App\Enum\EntrySource;
-use App\Enum\TicketSystemType;
 use App\Enum\WriteOutcome;
 use App\Event\EntryEvent;
 use App\Exception\Integration\Jira\JiraApiException;
 use App\Exception\Integration\Jira\JiraApiUnauthorizedException;
 use App\Service\Integration\Jira\JiraOAuthApiFactory;
+use App\Service\Sync\InternalTicketRemapper;
 use App\Service\Sync\WorklogWriteService;
-use App\Service\Tracking\EntryVersionGuard;
-use App\Service\Util\TicketService;
 use Doctrine\Persistence\ManagerRegistry;
 use Exception;
 use JsonException;
@@ -31,14 +29,8 @@ use Psr\Log\LoggerInterface;
 use Symfony\Component\EventDispatcher\EventSubscriberInterface;
 use Throwable;
 
-use function count;
 use function in_array;
-use function is_array;
-use function is_object;
-use function is_string;
-use function preg_match;
 use function spl_object_id;
-use function sprintf;
 
 /**
  * Handles entry-related events.
@@ -60,6 +52,7 @@ class EntryEventSubscriber implements EventSubscriberInterface
         private readonly JiraOAuthApiFactory $jiraOAuthApiFactory,
         private readonly ManagerRegistry $managerRegistry,
         private readonly WorklogWriteService $worklogWriteService,
+        private readonly InternalTicketRemapper $internalTicketRemapper,
         private readonly ?LoggerInterface $logger = null,
     ) {
     }
@@ -193,24 +186,22 @@ class EntryEventSubscriber implements EventSubscriberInterface
         // v4 "internal ticket system": mirror the external ticket into the
         // internal Jira and book the worklog there.
         $remapLeft = false;
-        if ($project->hasInternalJiraProjectKey()) {
-            $internalTicketSystem = $this->findInternalTicketSystem($project);
-            if ($internalTicketSystem instanceof TicketSystem && $this->canBookOn($internalTicketSystem)) {
-                $this->noticeUnauthorized($entryEvent, $internalTicketSystem, function () use ($entry, $previousEntry, $project, $user, $internalTicketSystem, &$remapLeft): void {
-                    // An entry changed elsewhere during the remap is not remapped:
-                    // its worklog is not booked under the external key either.
-                    if (!$this->remapEntryToInternalTicket($entry, $project, $user, $internalTicketSystem)) {
-                        $remapLeft = true;
+        $internalTicketSystem = $this->internalTicketRemapper->internalTicketSystem($project);
+        if ($internalTicketSystem instanceof TicketSystem) {
+            $this->noticeUnauthorized($entryEvent, $internalTicketSystem, function () use ($entry, $previousEntry, $project, $user, $internalTicketSystem, &$remapLeft): void {
+                // An entry changed elsewhere during the remap is not remapped:
+                // its worklog is not booked under the external key either.
+                if (!$this->internalTicketRemapper->remap($entry, $project, $user, $internalTicketSystem)) {
+                    $remapLeft = true;
 
-                        return;
-                    }
+                    return;
+                }
 
-                    // With the previous snapshot, a changed ticket moves the worklog
-                    // off the old internal issue instead of pushing its id to the
-                    // new one (#936).
-                    $this->bookWorklog($entry, $previousEntry, $user, $internalTicketSystem);
-                });
-            }
+                // With the previous snapshot, a changed ticket moves the worklog
+                // off the old internal issue instead of pushing its id to the
+                // new one (#936).
+                $this->bookWorklog($entry, $previousEntry, $user, $internalTicketSystem);
+            });
         }
 
         // Regular path: the project's own ticket system decides via its
@@ -341,11 +332,9 @@ class EntryEventSubscriber implements EventSubscriberInterface
     {
         $candidates = [];
 
-        if ($project->hasInternalJiraProjectKey()) {
-            $internal = $this->findInternalTicketSystem($project);
-            if ($internal instanceof TicketSystem && $this->canBookOn($internal)) {
-                $candidates[] = $internal;
-            }
+        $internal = $this->internalTicketRemapper->internalTicketSystem($project);
+        if ($internal instanceof TicketSystem) {
+            $candidates[] = $internal;
         }
 
         $own = $project->getTicketSystem();
@@ -433,127 +422,7 @@ class EntryEventSubscriber implements EventSubscriberInterface
 
     private function canBookOn(TicketSystem $ticketSystem): bool
     {
-        return $ticketSystem->getBookTime()
-            && TicketSystemType::JIRA === $ticketSystem->getType();
-    }
-
-    private function findInternalTicketSystem(Project $project): ?TicketSystem
-    {
-        $internalTicketSystemId = (int) $project->getInternalJiraTicketSystem();
-        if (0 === $internalTicketSystemId) {
-            return null;
-        }
-
-        $ticketSystem = $this->managerRegistry
-            ->getRepository(TicketSystem::class)
-            ->find($internalTicketSystemId);
-
-        return $ticketSystem instanceof TicketSystem ? $ticketSystem : null;
-    }
-
-    /**
-     * Finds (by summary) or creates the mirror issue in the internal Jira
-     * project and rewrites the entry to it, keeping the external ticket in
-     * internalJiraTicketOriginalKey (v4: CrudController::handleInternalJiraTicketSystem).
-     *
-     * This runs after the save committed, after Jira calls, so another writer may
-     * have changed the entry meanwhile (#1118). The entry is rewritten only while
-     * it is as this request read it, under a row lock; otherwise it keeps the
-     * other change, and its next save remaps it. Until then the entry itself is
-     * not touched: a change left in it would be written by any later flush of
-     * the request, past the version check, or fail that flush.
-     *
-     * @return bool whether the entry names the mirror issue
-     */
-    private function remapEntryToInternalTicket(
-        Entry $entry,
-        Project $project,
-        User $user,
-        TicketSystem $internalTicketSystem,
-    ): bool {
-        // A ticket of the internal project itself (a continued mirrored entry
-        // without its ext. ticket, or an internal key typed by hand) is the
-        // mirror issue already: searching for it by summary finds nothing and
-        // would create a second internal issue named after it (#898).
-        if (!$entry->hasInternalJiraTicketOriginalKey()
-            && 1 === preg_match(TicketService::TICKET_REGEXP, $entry->getTicket(), $matches)
-            && $project->matchesInternalJiraProject($matches[1])
-        ) {
-            return true;
-        }
-
-        // when an already-mirrored entry is edited, the internal issue must
-        // be looked up by the original external key
-        $externalTicket = $entry->hasInternalJiraTicketOriginalKey()
-            ? (string) $entry->getInternalJiraTicketOriginalKey()
-            : $entry->getTicket();
-
-        $api = $this->jiraOAuthApiFactory->create($user, $internalTicketSystem);
-
-        // The setting may list several internal projects ("A, B"); search all
-        // of them. Both values are user input, so they are quoted as JQL
-        // strings (#935). The ticket is searched as a phrase, so its parts must
-        // stand together ("EXT" and "1" apart elsewhere in a summary do not
-        // match), and the oldest mirror wins when several issues match.
-        $searchResult = $api->searchTicket(
-            sprintf(
-                'project in (%s) AND summary ~ %s ORDER BY created ASC',
-                implode(', ', array_map($this->jqlString(...), $project->getInternalJiraProjectKeys())),
-                $this->jqlString('"' . $externalTicket . '"'),
-            ),
-            ['key', 'summary'],
-            1,
-        );
-
-        // Without an `issues` list the answer does not say whether the mirror
-        // issue exists; creating one could duplicate it.
-        if (!is_object($searchResult) || !property_exists($searchResult, 'issues') || !is_array($searchResult->issues)) {
-            throw new JiraApiException('Jira returned a mirror issue search without issues.', 500);
-        }
-
-        $issues = $searchResult->issues;
-
-        if (count($issues) > 0) {
-            $issue = reset($issues);
-        } else {
-            // issue does not exist in the internal Jira, create it - with
-            // the EXTERNAL key as its summary (relevant when an already
-            // mirrored entry is edited and the mirror issue vanished: the
-            // entry's ticket holds the internal key at this point). A copy
-            // carries it, see above.
-            $mirrored = clone $entry;
-            $mirrored->setTicket($externalTicket);
-            $issue = $api->createTicket($mirrored);
-        }
-
-        if (!is_object($issue) || !property_exists($issue, 'key') || !is_string($issue->key) || '' === $issue->key) {
-            throw new JiraApiException('Unexpected response from Jira when resolving the internal ticket', 500);
-        }
-
-        $internalTicket = $issue->key;
-        $objectManager = $this->managerRegistry->getManager();
-        $remapped = EntryVersionGuard::applyUnlessChanged($objectManager, $entry, static function () use ($entry, $externalTicket, $internalTicket): void {
-            $entry->setInternalJiraTicketOriginalKey($externalTicket);
-            $entry->setTicket($internalTicket);
-        });
-        if (!$remapped) {
-            $this->logger?->warning('Entry changed or held by another write during its internal ticket remap; its next save remaps it', ['entry' => $entry->getId()]);
-
-            return false;
-        }
-
-        $objectManager->flush();
-
-        return true;
-    }
-
-    /**
-     * A JQL string literal: double-quoted, with backslash and double quote
-     * escaped.
-     */
-    private function jqlString(string $value): string
-    {
-        return '"' . str_replace(['\\', '"'], ['\\\\', '\\"'], $value) . '"';
+        return InternalTicketRemapper::booksWorklogs($ticketSystem);
     }
 
     private function bookWorklog(Entry $entry, ?Entry $previousEntry, User $user, TicketSystem $ticketSystem): void

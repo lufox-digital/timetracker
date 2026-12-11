@@ -39,6 +39,7 @@ class ConflictResolutionService
         private readonly EntityManagerInterface $entityManager,
         private readonly JiraOAuthApiFactory $jiraOAuthApiFactory,
         private readonly WorklogWriteService $worklogWriteService,
+        private readonly InternalTicketRemapper $internalTicketRemapper,
         private readonly EntryPullApplier $entryPullApplier,
         private readonly EntryWorklogProjector $entryWorklogProjector,
         private readonly RemoteWorklogNormalizer $remoteWorklogNormalizer,
@@ -106,6 +107,12 @@ class ConflictResolutionService
 
     private function resolveLocalWins(JiraOAuthApiService $api, WorklogSyncState $state, Entry $entry, TicketSystem $ticketSystem): ResolutionResult
     {
+        // The entry waits for its internal ticket remap: its worklog belongs to the
+        // internal Jira, so local cannot win on this one (#1118).
+        if ($this->internalTicketRemapper->isPending($entry)) {
+            return new ResolutionResult(false, '', 'entry waits for its internal ticket remap; its next save books it in the internal Jira');
+        }
+
         $wasOrphaned = WorklogSyncStatus::ORPHANED === $state->getStatus();
 
         $outcome = $this->worklogWriteService->forcePush($api, $entry, $ticketSystem);

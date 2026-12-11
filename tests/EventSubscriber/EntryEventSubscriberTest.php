@@ -24,6 +24,7 @@ use App\Exception\Integration\Jira\JiraApiUnauthorizedException;
 use App\Repository\TicketSystemRepository;
 use App\Service\Integration\Jira\JiraOAuthApiFactory;
 use App\Service\Integration\Jira\JiraOAuthApiService;
+use App\Service\Sync\InternalTicketRemapper;
 use App\Service\Sync\WorklogWriteService;
 use ArrayObject;
 use Doctrine\Persistence\ManagerRegistry;
@@ -70,6 +71,7 @@ final class EntryEventSubscriberTest extends TestCase
             $this->jiraOAuthApiFactory,
             $this->managerRegistry,
             $this->worklogWriteService,
+            new InternalTicketRemapper($this->jiraOAuthApiFactory, $this->managerRegistry, $this->worklogWriteService, $this->logger),
             $this->logger,
         );
     }
@@ -858,6 +860,7 @@ final class EntryEventSubscriberTest extends TestCase
             $this->jiraOAuthApiFactory,
             $this->managerRegistry,
             $this->worklogWriteService,
+            new InternalTicketRemapper($this->jiraOAuthApiFactory, $this->managerRegistry, $this->worklogWriteService),
         );
 
         // Just verify it doesn't throw - logger is optional

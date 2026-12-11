@@ -35,6 +35,7 @@ use App\Service\Sync\EntryPullApplier;
 use App\Service\Sync\EntryWorklogProjector;
 use App\Service\Sync\ImportRunContext;
 use App\Service\Sync\ImportWorklogsService;
+use App\Service\Sync\InternalTicketRemapper;
 use App\Service\Sync\JiraAuthorMapper;
 use App\Service\Sync\ReconciliationService;
 use App\Service\Sync\RemoteReadGapClaimer;
@@ -47,6 +48,7 @@ use App\ValueObject\Sync\PullResult;
 use App\ValueObject\Sync\WorklogSnapshot;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
+use Doctrine\Persistence\ManagerRegistry;
 use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -171,6 +173,7 @@ final class SyncWorklogsServiceTest extends TestCase
             new RemoteReadGapClaimer($this->entryRepository),
             new ReconciliationService(),
             $this->worklogWriteService,
+            new InternalTicketRemapper($apiFactory, self::createStub(ManagerRegistry::class), $this->worklogWriteService),
             $this->entryPullApplier,
             $this->importWorklogsService,
             $this->authorMapper,

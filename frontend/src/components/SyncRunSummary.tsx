@@ -34,6 +34,8 @@ const counterLabels: Record<string, () => string> = {
   conflicts: m.worklogsync_conflicts,
   already_linked: m.worklogsync_already_linked,
   pushed: m.worklogsync_pushed,
+  remapped: m.worklogsync_remapped,
+  would_remap: m.worklogsync_would_remap,
   pulled: m.worklogsync_pulled,
   errors: m.worklogsync_errors,
 }
@@ -82,6 +84,7 @@ const prefixReasons: [string, (detail: string) => string][] = [
   ['merge pull failed: ', (detail) => m.worklogsync_reason_pull_failed({ detail })],
   ['pull failed: ', (detail) => m.worklogsync_reason_pull_failed({ detail })],
   ['relink issue move failed: ', (detail) => m.worklogsync_reason_move_failed({ detail })],
+  ['internal ticket remap failed: ', (detail) => m.worklogsync_reason_remap_failed({ detail })],
   ['auto-import proposal derivation failed: ', (detail) => m.worklogsync_reason_derivation_failed({ detail })],
   ['no TT activity for Personio absence type: ', (detail) => m.worklogsync_reason_no_absence_activity({ detail })],
 ]

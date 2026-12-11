@@ -759,8 +759,17 @@ class Project extends Base
      */
     public function isInternalJiraTicket(string $ticket): bool
     {
+        return $this->hasSeparateInternalJiraTicketSystem() && $this->hasInternalJiraTicketPrefix($ticket);
+    }
+
+    /**
+     * True when the project part of the ticket, the text before its first "-", is
+     * one of the internal Jira project keys (as the sync queries compare it).
+     */
+    public function hasInternalJiraTicketPrefix(string $ticket): bool
+    {
         $dash = strpos($ticket, '-');
-        if (!$this->hasSeparateInternalJiraTicketSystem() || false === $dash || 0 === $dash) {
+        if (false === $dash || 0 === $dash) {
             return false;
         }
 

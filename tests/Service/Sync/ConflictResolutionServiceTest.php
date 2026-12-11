@@ -11,10 +11,12 @@ namespace Tests\Service\Sync;
 
 use App\Dto\Jira\JiraWorkLog;
 use App\Entity\Entry;
+use App\Entity\Project;
 use App\Entity\TicketSystem;
 use App\Entity\User;
 use App\Entity\WorklogSyncState;
 use App\Enum\EntrySource;
+use App\Enum\TicketSystemType;
 use App\Enum\WorklogSyncStatus;
 use App\Enum\WriteOutcome;
 use App\Service\Integration\Jira\JiraOAuthApiFactory;
@@ -22,15 +24,20 @@ use App\Service\Integration\Jira\JiraOAuthApiService;
 use App\Service\Sync\ConflictResolutionService;
 use App\Service\Sync\EntryPullApplier;
 use App\Service\Sync\EntryWorklogProjector;
+use App\Service\Sync\InternalTicketRemapper;
 use App\Service\Sync\RemoteWorklogNormalizer;
 use App\Service\Sync\WorklogWriteService;
 use App\Service\Tracking\DayClassService;
 use App\ValueObject\Sync\PullResult;
 use App\ValueObject\Sync\WorklogSnapshot;
 use Doctrine\ORM\EntityManagerInterface;
+use Doctrine\Persistence\ManagerRegistry;
+use Doctrine\Persistence\ObjectRepository;
 use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\MockObject\MockObject;
+use PHPUnit\Framework\MockObject\Stub;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Clock\MockClock;
 
@@ -48,6 +55,8 @@ final class ConflictResolutionServiceTest extends TestCase
 
     private DayClassService&MockObject $dayClassService;
 
+    private ManagerRegistry&Stub $managerRegistry;
+
     private ConflictResolutionService $service;
 
     private TicketSystem&MockObject $ticketSystem;
@@ -61,6 +70,7 @@ final class ConflictResolutionServiceTest extends TestCase
         $this->worklogWriteService = $this->createMock(WorklogWriteService::class);
         $this->entryPullApplier = $this->createMock(EntryPullApplier::class);
         $this->dayClassService = $this->createMock(DayClassService::class);
+        $this->managerRegistry = self::createStub(ManagerRegistry::class);
 
         $apiFactory = $this->createMock(JiraOAuthApiFactory::class);
         $apiFactory->method('create')->willReturn($this->api);
@@ -73,6 +83,7 @@ final class ConflictResolutionServiceTest extends TestCase
             $this->entityManager,
             $apiFactory,
             $this->worklogWriteService,
+            new InternalTicketRemapper($apiFactory, $this->managerRegistry, $this->worklogWriteService),
             $this->entryPullApplier,
             new EntryWorklogProjector(),
             new RemoteWorklogNormalizer(),
@@ -117,6 +128,39 @@ final class ConflictResolutionServiceTest extends TestCase
             timeSpentSeconds: 7200,
             updated: 'U-LIVE',
         );
+    }
+
+    /**
+     * #1118: an entry that waits for its internal ticket remap books its worklog in
+     * the internal Jira; local winning would push it to the project's own Jira. An
+     * entry that waits for nothing is pushed as before.
+     */
+    #[DataProvider('remapProvider')]
+    public function testLocalWinsOnlyForAnEntryNotWaitingForItsInternalRemap(string $ticket, ?string $originalKey, bool $internalBooks, bool $refused): void
+    {
+        $internal = new TicketSystem()->setType(TicketSystemType::JIRA)->setBookTime($internalBooks);
+        $repository = self::createStub(ObjectRepository::class);
+        $repository->method('find')->willReturn($internal);
+        $this->managerRegistry->method('getRepository')->willReturn($repository);
+        $state = $this->parkedState(WorklogSyncStatus::CONFLICT);
+        $state->getEntry()?->setTicket($ticket)->setInternalJiraTicketOriginalKey($originalKey)
+            ->setProject(new Project()->setInternalJiraProjectKey('INT')->setInternalJiraTicketSystem('9'));
+        $this->worklogWriteService->expects($refused ? self::never() : self::once())->method('forcePush')->willReturn(WriteOutcome::WRITTEN);
+
+        $result = $this->service->resolve($state, 'local', $this->actor);
+
+        self::assertSame($refused ? 'entry waits for its internal ticket remap; its next save books it in the internal Jira' : 'push succeeded but the sync base could not be refreshed; conflict remains parked — re-run resolution', $result->reason);
+    }
+
+    /**
+     * @return iterable<string, array{string, ?string, bool, bool}>
+     */
+    public static function remapProvider(): iterable
+    {
+        yield 'external ticket waiting' => ['TIM-1', null, true, true];
+        yield 'ticket of the internal project' => ['INT-7', null, true, false];
+        yield 'mirrored entry' => ['INT-7', 'TIM-1', true, false];
+        yield 'internal system books no worklogs' => ['TIM-1', null, false, false];
     }
 
     public function testRejectsUnparkedState(): void

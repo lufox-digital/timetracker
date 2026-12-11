@@ -80,6 +80,7 @@ class SyncWorklogsService extends AbstractSyncRunService
         private readonly RemoteReadGapClaimer $remoteReadGapClaimer,
         private readonly ReconciliationService $reconciliationService,
         private readonly WorklogWriteService $worklogWriteService,
+        private readonly InternalTicketRemapper $internalTicketRemapper,
         private readonly EntryPullApplier $entryPullApplier,
         private readonly ImportWorklogsService $importWorklogsService,
         private readonly JiraAuthorMapper $jiraAuthorMapper,
@@ -342,12 +343,41 @@ class SyncWorklogsService extends AbstractSyncRunService
         $this->reportHeldLookalikes($context, $heldLookalikes);
 
         $this->handleUnmatched($context, $targetUser);
+        $this->remapPendingEntries($context, $targetUser, $from, $to);
 
         $this->entityManager->flush();
 
         // Ids exist only after the flush above (same post-flush id rule as import).
         foreach ($context->affectedDays as $affected) {
             $this->dayClassService->recalculate((int) $affected['user']->getId(), $affected['day']);
+        }
+    }
+
+    /**
+     * Entries of a project that mirrors into an internal Jira and still wait for their
+     * remap are no candidates: their worklog belongs to the internal Jira (#1118). The
+     * run remaps them instead, as their save would have, and books the worklog there
+     * under the entry user's token. The internal Jira failing that, its refusal of the
+     * token included, concerns that entry only: it is an error item and the run goes on.
+     */
+    private function remapPendingEntries(SyncRunContext $context, User $targetUser, DateTimeImmutable $from, DateTimeImmutable $to): void
+    {
+        foreach ($this->entryRepository->findPendingInternalRemaps($targetUser, $context->ticketSystem, $from, $to) as $entry) {
+            if ($context->dryRun) {
+                $context->syncRun->incrementCounter('would_remap');
+
+                continue;
+            }
+
+            try {
+                if ($this->internalTicketRemapper->remapPending($entry) instanceof WriteOutcome) {
+                    $context->syncRun->incrementCounter('remapped');
+                }
+            } catch (JiraApiException|JsonException $exception) {
+                $context->syncRun->incrementCounter('errors');
+                $reason = $exception instanceof JiraApiException ? $this->refusalReason($exception) : $exception->getMessage();
+                $this->addItem($context->syncRun, SyncItemKind::ERROR, issueKey: $entry->getTicket(), entry: $entry, reason: mb_substr('internal ticket remap failed: ' . $reason, 0, 255));
+            }
         }
     }
 

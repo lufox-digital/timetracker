@@ -284,6 +284,32 @@ describe('SyncRunSummary', () => {
     unmount()
   })
 
+  it('names the remap of entries waiting for the internal Jira and why one failed (#1118)', () => {
+    const run = makeRun({
+      status: 'completed_with_errors',
+      counters: { remapped: 2, would_remap: 3, errors: 1 },
+      items: [
+        {
+          kind: 'error',
+          issue_key: 'EXT-1',
+          remote_worklog_id: null,
+          entry_id: 7,
+          day: null,
+          author: null,
+          reason: 'internal ticket remap failed: Jira: You do not have permission',
+          payload: null,
+          created_at: '2026-07-10T08:00:30+00:00',
+        },
+      ],
+    })
+    const { getByText, unmount } = render(() => <SyncRunSummary run={run} />)
+
+    expect(getByText('Remapped to the internal Jira')).toBeTruthy()
+    expect(getByText('Would remap to the internal Jira')).toBeTruthy()
+    expect(getByText('Could not book the entry in the internal Jira: Jira: You do not have permission')).toBeTruthy()
+    unmount()
+  })
+
   it('shows the app\u2019s own reasons translated and keeps the remote text (#1095)', () => {
     const item = (reason: string) => ({
       kind: 'error',
