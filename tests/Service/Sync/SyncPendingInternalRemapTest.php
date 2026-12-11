@@ -65,6 +65,9 @@ final class SyncPendingInternalRemapTest extends AbstractWebTestCase
     /** Another request links the entry to a worklog while the internal Jira books it. */
     private bool $linkedDuringBooking = false;
 
+    /** Another request saves the entry while the internal Jira looks up the mirror issue. */
+    private bool $savedDuringRemap = false;
+
     private TicketSystem $internalTicketSystem;
 
     private Connection $dbal;
@@ -140,6 +143,30 @@ final class SyncPendingInternalRemapTest extends AbstractWebTestCase
         self::assertCount(1, $errors);
         self::assertSame($entryId, $errors[0]->getEntry()?->getId());
         self::assertStringStartsWith('internal ticket remap failed: ', $errors[0]->getReason());
+    }
+
+    /**
+     * Another request saves the entry while the run looks up its mirror issue: the
+     * version check leaves the remap, as a save's would. The entry stays pending and
+     * keeps the other change, and the run reports it as an error item instead of
+     * dropping it silently; the next run tries again.
+     */
+    public function testARemapLeftByTheVersionCheckIsAnErrorItem(): void
+    {
+        $entryId = $this->pendingEntry();
+        $this->savedDuringRemap = true;
+
+        $run = $this->sync();
+
+        self::assertSame([], $this->booked);
+        self::assertSame('TIM-1', $this->stored($entryId, 'ticket'));
+        self::assertSame('changed by the user', $this->stored($entryId, 'description'));
+        self::assertArrayNotHasKey('remapped', $run->getCounters());
+        self::assertSame(SyncRunStatus::COMPLETED_WITH_ERRORS, $run->getStatus());
+        $errors = array_values($this->entityManager->getRepository(SyncRunItem::class)->findBy(['syncRun' => $run->getId(), 'kind' => SyncItemKind::ERROR]));
+        self::assertCount(1, $errors);
+        self::assertSame($entryId, $errors[0]->getEntry()?->getId());
+        self::assertStringStartsWith('internal ticket remap failed: the entry was changed or held by another write', $errors[0]->getReason());
     }
 
     /**
@@ -224,6 +251,10 @@ final class SyncPendingInternalRemapTest extends AbstractWebTestCase
         $api->method('searchTicket')->willReturnCallback(function () use ($system): stdClass {
             if ('internal' === $system && $this->internalUnauthorized) {
                 throw new JiraApiUnauthorizedException('Unauthorized', 401);
+            }
+
+            if ('internal' === $system && $this->savedDuringRemap) {
+                $this->dbal->executeStatement("UPDATE entries SET description = 'changed by the user', version = version + 1");
             }
 
             $issue = new stdClass();

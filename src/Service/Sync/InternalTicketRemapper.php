@@ -111,10 +111,12 @@ class InternalTicketRemapper
      * @throws JiraApiException when Jira fails the lookup or the mirror issue
      * @throws JsonException    when a response body is not JSON
      *
-     * @return TicketSystem|null the internal ticket system to book the remapped entry on;
-     *                           null when the entry was not remapped
+     * @return TicketSystem|false|null the internal ticket system to book the remapped entry on;
+     *                                 false when the version check left the remap (another
+     *                                 write changed or held the entry since it was read);
+     *                                 null when the entry is not to be remapped here
      */
-    public function remapPending(Entry $entry): ?TicketSystem
+    public function remapPending(Entry $entry): TicketSystem|false|null
     {
         $user = $entry->getUser();
         $project = $entry->getProject();
@@ -123,11 +125,11 @@ class InternalTicketRemapper
         }
 
         $internalTicketSystem = $this->internalTicketSystem($project);
-        if (!$internalTicketSystem instanceof TicketSystem || !$this->remap($entry, $project, $user, $internalTicketSystem)) {
+        if (!$internalTicketSystem instanceof TicketSystem) {
             return null;
         }
 
-        return $internalTicketSystem;
+        return $this->remap($entry, $project, $user, $internalTicketSystem) ? $internalTicketSystem : false;
     }
 
     /**

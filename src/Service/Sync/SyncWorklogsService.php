@@ -382,13 +382,24 @@ class SyncWorklogsService extends AbstractSyncRunService
     private function remapPendingEntry(SyncRunContext $context, Entry $entry): ?TicketSystem
     {
         try {
-            return $this->internalTicketRemapper->remapPending($entry);
+            $internalTicketSystem = $this->internalTicketRemapper->remapPending($entry);
         } catch (JiraApiException|JsonException $exception) {
             $context->syncRun->incrementCounter('errors');
             $this->addItem($context->syncRun, SyncItemKind::ERROR, issueKey: $entry->getTicket(), entry: $entry, reason: mb_substr('internal ticket remap failed: ' . $this->exceptionReason($exception), 0, 255));
 
             return null;
         }
+
+        // The version check left the remap: the entry stays pending, and the next
+        // run tries again. Reported, so the run does not look complete.
+        if (false === $internalTicketSystem) {
+            $context->syncRun->incrementCounter('errors');
+            $this->addItem($context->syncRun, SyncItemKind::ERROR, issueKey: $entry->getTicket(), entry: $entry, reason: 'internal ticket remap failed: ' . EntryPullApplier::CHANGED_MEANWHILE);
+
+            return null;
+        }
+
+        return $internalTicketSystem;
     }
 
     /**

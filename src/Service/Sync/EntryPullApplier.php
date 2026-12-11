@@ -36,6 +36,9 @@ use function sprintf;
  */
 class EntryPullApplier
 {
+    /** Why a guarded write of a run was left: another write came first. */
+    public const string CHANGED_MEANWHILE = 'the entry was changed or held by another write in TimeTracker since it was read; it keeps its stored state, and the next run compares it with Jira again';
+
     public function __construct(
         private readonly TicketProjectResolver $ticketProjectResolver,
         private readonly EntityManagerInterface $entityManager,
@@ -82,7 +85,7 @@ class EntryPullApplier
             }
         };
         if (!EntryVersionGuard::applyUnlessChanged($this->entityManager, $entry, $mutate)) {
-            return new PullResult(false, 'the entry was changed or held by another write in TimeTracker since it was read; it keeps its stored state, and the next run compares it with Jira again');
+            return new PullResult(false, self::CHANGED_MEANWHILE);
         }
 
         $dayAfter = $entry->getDay()->format('Y-m-d');

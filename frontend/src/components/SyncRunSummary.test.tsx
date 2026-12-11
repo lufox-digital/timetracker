@@ -374,6 +374,10 @@ describe('SyncRunSummary', () => {
       'Could not take over the change from Jira: The entry was changed or held by another write in TimeTracker since it was read; it keeps its saved state, and the next sync compares it with Jira again.',
     ],
     [
+      'internal ticket remap failed: the entry was changed or held by another write in TimeTracker since it was read; it keeps its stored state, and the next run compares it with Jira again',
+      'Could not book the entry in the internal Jira: The entry was changed or held by another write in TimeTracker since it was read; it keeps its saved state, and the next sync compares it with Jira again.',
+    ],
+    [
       'relink failed: the entry was changed or held by another write in TimeTracker since it was read; it keeps its stored state, and the next run compares it with Jira again',
       'Could not link the entry to its new worklog in Jira: The entry was changed or held by another write in TimeTracker since it was read; it keeps its saved state, and the next sync compares it with Jira again.',
     ],
