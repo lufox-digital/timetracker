@@ -820,7 +820,7 @@ class WorklogCreateReconciler
         $this->writeInFlight = false;
 
         $state = $this->entityManager->getRepository(WorklogSyncState::class)->findOneBy(['entry' => $entry]);
-        if (!$this->worklogCreateAttempts->linkAndResolve($attempt, $token, $worklogId, $entry->getTicket(), $this->rebase($entry, $written, $ticketSystem))) {
+        if (!$this->worklogCreateAttempts->linkAndResolve($attempt, $token, $worklogId, $entry->getTicket(), $entry->getVersion(), $this->rebase($entry, $written, $ticketSystem))) {
             throw new WorklogCreateLeftOpen($attempt->state, WorklogCreateAttemptReason::BUSY);
         }
 

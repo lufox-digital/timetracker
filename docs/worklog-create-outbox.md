@@ -55,7 +55,7 @@ Events that need the lease token (the answer of a POST, PUT or DELETE, a stored 
 | several, edited, linked elsewhere, unattributable | deciding | open, `unresolved` with that reason | released | no | same, except that our own PUT counted as an edit (finding 3) and an author that cannot be compared counted as not the sender's (finding 7) |
 | PUT sent | deciding | deciding; the row records the fingerprint of the values sent (`own_write`) first | decider | yes: the PUT | not recorded (finding 3) |
 | PUT ok, link and sync state stored | deciding | none (link, sync state and row deletion in one transaction) | - | no | **sync state changed in the unit of work only**, lost without a later flush (finding 8) |
-| PUT ok, link not stored (linked elsewhere meanwhile, lease lost, or the entry's ticket changed meanwhile) | deciding | open, state unchanged, `busy`; the next decision sees W as our own write by `own_write` | released | no | **W then counted as edited in Jira for ever** (finding 3) |
+| PUT ok, link not stored (linked elsewhere meanwhile, lease lost, or the entry's ticket or version changed meanwhile) | deciding | open, state unchanged, `busy`; the next decision sees W as our own write by `own_write` | released | no | **W then counted as edited in Jira for ever** (finding 3) |
 | PUT refused (4xx other than 408) | deciding | open, `unresolved`, `put_refused` | released | no | same |
 | PUT lost (timeout, 5xx, 408, an unreadable body, or an answer that does not name the worklog) | deciding | cooling, `pending`, `put_failed` | nobody, 150 s from now | yes: the PUT may still land | **`unresolved`, `put_refused`, lease released** (finding 3) |
 | DELETE ok, or 404 (gone already) | deciding | none | - | no | same |

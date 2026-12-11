@@ -386,20 +386,22 @@ class WorklogCreateAttempts
      * transaction, while the lease holds. The link is stored only over the link the row had
      * when the create was sent (link_before): a request that linked the entry since keeps its
      * link. A link already pointing at the worklog counts as stored. Nothing is stored for an
-     * entry that no longer names $ticket, the issue the worklog was just written to: a request
-     * that changed the ticket meanwhile leaves the worklog to the next decision.
+     * entry that no longer names $ticket, the issue the worklog was just written to, or whose
+     * version is no longer $version, the one whose values were just written: a request that
+     * changed the entry meanwhile leaves the worklog to the next decision, which writes the
+     * entry's current values.
      *
      * @param (Closure(Connection): void)|null $withTheLink writes what has to change with the link
      *                                                      (the entry's sync state), in the same
      *                                                      transaction
      */
-    public function linkAndResolve(OpenWorklogCreate $attempt, string $token, int $worklogId, string $ticket, ?Closure $withTheLink = null): bool
+    public function linkAndResolve(OpenWorklogCreate $attempt, string $token, int $worklogId, string $ticket, int $version, ?Closure $withTheLink = null): bool
     {
-        return $this->connection()->transactional(static function (Connection $connection) use ($attempt, $token, $worklogId, $ticket, $withTheLink): bool {
+        return $this->connection()->transactional(static function (Connection $connection) use ($attempt, $token, $worklogId, $ticket, $version, $withTheLink): bool {
             // The entry first, as open() and WorklogWriteService::storeLink() lock them: two
             // transactions locking both tables never wait for each other.
-            $row = $connection->fetchAssociative('SELECT worklog_id, ticket FROM entries WHERE id = ? FOR UPDATE', [$attempt->entryRef], [ParameterType::INTEGER]);
-            if (false === $row || !is_string($row['ticket'] ?? null) || 0 !== strcasecmp($row['ticket'], $ticket)) {
+            $row = $connection->fetchAssociative('SELECT worklog_id, ticket, version FROM entries WHERE id = ? FOR UPDATE', [$attempt->entryRef], [ParameterType::INTEGER]);
+            if (false === $row || !is_string($row['ticket'] ?? null) || 0 !== strcasecmp($row['ticket'], $ticket) || self::intOrNull($row['version'] ?? null) !== $version) {
                 return false;
             }
 

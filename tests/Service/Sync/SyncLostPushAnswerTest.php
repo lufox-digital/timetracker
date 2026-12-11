@@ -2080,7 +2080,7 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         self::assertTrue($attempts->renew($id, $token), 'a renewal within the same second changes no column');
         $open = $attempts->openFor($entryId);
         self::assertCount(1, $open);
-        self::assertFalse($attempts->linkAndResolve($open[0], 'not-the-lease', 9001, 'TIM-1'));
+        self::assertFalse($attempts->linkAndResolve($open[0], 'not-the-lease', 9001, 'TIM-1', $this->reloadEntry($entryId)->getVersion()));
         self::assertNull($this->reloadEntry($entryId)->getWorklogId());
         self::assertTrue($this->hasOpenCreate($entryId));
     }
@@ -2222,6 +2222,45 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         self::assertSame(0, $run->getCounters()['would_delete_local'] ?? 0, self::describe($run));
         self::assertSame(1, $run->getCounters()['absence_lost_push'] ?? 0, self::describe($run));
         self::assertSame(9001, $this->reloadEntry($entryId)->getWorklogId());
+    }
+
+    /**
+     * CodeRabbit on #1130: a save changes the entry while a decision takes the worklog of its
+     * lost create over, after the PUT left with the values the decision loaded. The link is not
+     * stored for an entry that changed since: Jira would keep the old values. The next decision
+     * recognises the PUT as its own write and sends the entry's current values.
+     */
+    public function testATakeOverDoesNotLinkAnEntryThatChangedDuringItsPut(): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync();
+        $this->leaseRunsOut();
+        $connection = $this->entityManager->getConnection();
+        $this->onWorklogPut = static function () use ($connection, $entryId): void {
+            $connection->executeStatement("UPDATE entries SET description = 'changed during the PUT', version = version + 1 WHERE id = ?", [$entryId]);
+        };
+        $reconciler = self::getContainer()->get(WorklogCreateReconciler::class);
+        self::assertInstanceOf(WorklogCreateReconciler::class, $reconciler);
+        $reconciler->settle($entryId, $this->reloadEntry($entryId), requestPath: false);
+
+        self::assertSame(['POST issue/TIM-1/worklog', 'PUT issue/TIM-1/worklog/9001'], $this->writes);
+        self::assertNull($this->reloadEntry($entryId)->getWorklogId());
+        self::assertTrue($this->hasOpenCreate($entryId));
+        $this->leaseRunsOut();
+        $this->entityManager->clear();
+
+        $leftOpen = $reconciler->settle($entryId, $this->reloadEntry($entryId), requestPath: false);
+
+        self::assertSame([], $leftOpen);
+        self::assertSame(['POST issue/TIM-1/worklog', 'PUT issue/TIM-1/worklog/9001', 'PUT issue/TIM-1/worklog/9001'], $this->writes);
+        self::assertSame(9001, $this->reloadEntry($entryId)->getWorklogId());
+        $comment = $this->jiraWorklogs[9001]['worklog']['comment'] ?? null;
+        self::assertIsString($comment);
+        self::assertStringContainsString('changed during the PUT', $comment);
+        self::assertFalse($this->hasOpenCreate($entryId));
     }
 
     /**
