@@ -615,6 +615,16 @@ final class SaveEntryAction extends BaseTrackingController
                 return $this->conflictError();
             }
 
+            // The content is compared with the row as this request loaded it:
+            // another writer may have stored newer content since, which the
+            // Jira sync below must not overwrite with this request's.
+            $entityManager = $this->managerRegistry->getManager();
+            assert($entityManager instanceof EntityManagerInterface);
+            $refused = $this->versionError($this->storedVersion($entityManager->getConnection(), (int) $entry->getId(), false), $entry->getVersion());
+            if ($refused instanceof Error) {
+                return $refused;
+            }
+
             // A resend of the stored content: its first attempt committed, and
             // may have stopped before the steps after the commit (the Jira
             // sync, the remap, the day classes). They run again; the sync

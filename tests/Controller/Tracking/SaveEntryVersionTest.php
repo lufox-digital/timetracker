@@ -274,6 +274,28 @@ final class SaveEntryVersionTest extends AbstractWebTestCase
         self::assertSame($first['version'], $entry->getVersion());
     }
 
+    /**
+     * A resend whose first attempt committed B, while another writer stores C
+     * after this request loaded B: the resend is no replay of the stored row any
+     * more, so it does not run the Jira sync for B again.
+     */
+    public function testResentSaveRacingAnotherWriterIsRefused(): void
+    {
+        $this->logInSession('unittest');
+        $created = $this->saved(['description' => 'A']);
+        $edit = ['id' => $created['id'], 'version' => $created['version'], 'description' => 'B'];
+        $first = $this->saved($edit);
+        $this->bumpOnLoad($created['id']);
+
+        $data = $this->save($edit);
+
+        $this->assertStatusCode(409);
+        self::assertIsString($data['message'] ?? null);
+        $entry = $this->storedEntry($created['id']);
+        self::assertSame('C', $entry->getDescription());
+        self::assertSame($first['version'] + 1, $entry->getVersion());
+    }
+
     public function testResentSaveWithOtherContentThanStoredIsStillRefused(): void
     {
         $this->logInSession('unittest');
