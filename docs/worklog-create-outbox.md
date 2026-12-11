@@ -1,0 +1,68 @@
+# Worklog create outbox: states and transitions
+
+A worklog create is recorded in `worklog_create_attempts` before it is sent (#1110, see [worklog-sync.md](worklog-sync.md)). This page lists how a row changes on each event, who holds its lease afterwards, and where a process may still change Jira or the entry's link for it.
+
+## Invariant
+
+**No process can decide a row while another process may still change Jira or the link for it.**
+
+A process decides a row only after `claim()`, which succeeds only when no lease token is set or the lease has run out (`lease_until` is NULL or in the past). So every event after which a request may still reach Jira (a POST, PUT or DELETE whose answer was not read) or after which a link may still be stored, keeps `lease_until` at least `LEASE_SECONDS` (150 s) in the future. Jira requests of the create and of a decision time out after at most 60 s (10 s of it to connect), so the lease outlives them.
+
+## States
+
+| State | Columns | Meaning |
+|---|---|---|
+| none | no row | No create of the entry is open. |
+| sending | `pending`, no answer, token of the creator, lease running | The create is in flight. |
+| answered | `pending`, `answered_worklog_id` set, token of the creator, lease running | Jira answered with worklog W; the link is not stored yet. |
+| cooling | `pending` or `unresolved`, no token, lease running | A request whose answer was not read may still land (a lost POST, PUT or DELETE). |
+| deciding | any, token of a decider, lease running | A save, delete, push or sync run decides the row. |
+| open | `pending` or `unresolved`, no token, lease NULL or run out | Waiting for the next decision; `reason` says why. |
+
+"Lease running" means `lease_until` lies in the future. A lease that ran out in sending, answered or cooling makes the row open: its holder died, or its request has long timed out.
+
+## Transitions
+
+Events that need the lease token (the answer of a POST, PUT or DELETE, a stored link, a renew) can only happen to the process holding it. For every other state they cannot occur.
+
+| Event | From | To | Lease after | Jira or link may still change? | Before this round |
+|---|---|---|---|---|---|
+| open (create about to be sent) | none | sending | creator, 150 s | yes: the POST | same |
+| open | any other state | refused 409, nothing sent | unchanged | - | same |
+| POST answered (2xx with an id) | sending | answered | creator, unchanged | yes: the link is stored next | **lease released** (finding 2) |
+| POST lost: timeout, connection reset, 5xx, 408, an unreadable body, a 2xx without an id, any other exception | sending | cooling (`pending`) | nobody, 150 s from now | yes: the POST may still land | **lease NULL**, re-claimable at once (finding 1) |
+| POST refused (4xx other than 408) | sending | none | - | no | same |
+| link stored (the push's `storeLink()`, the batch push's flush) | answered | none (row deleted in the link's transaction) | - | no | same |
+| link not stored: the entry was linked elsewhere; W deleted again | answered | none | - | no | same |
+| link not stored, and the delete of W fails, or the process dies or its flush fails | answered | stays answered until the lease runs out, then open | creator until it runs out | no after the lease | lease released at the answer (finding 2) |
+| claim | open | deciding | decider, 150 s | - | same |
+| claim | sending, answered, cooling, deciding | unchanged; the decision reports `busy` | unchanged | yes | **cooling did not exist**: a lost POST was claimable (finding 1) |
+| issue read 404 under the sender's token, and a second usable token (the author's) also gets 404 | deciding | none (the issue is gone, its worklogs with it) | - | no | resolved on the sender's 404 alone (finding 5) |
+| issue read 404 under the sender's token, no second token, or the second token sees the issue or fails | deciding | open, `unresolved`, `not_visible` | released | no | resolved (finding 5) |
+| issue read 404 under the author's token | deciding | open, `unresolved`, `not_visible` | released | no | same |
+| issue read fails otherwise (5xx, timeout, unreadable) | deciding | open, `pending`, `lookup_failed` | released | no (nothing was written) | same |
+| 401 under the sender's token, author differs and is usable | deciding | deciding under the author's token | decider | - | same |
+| 401 under the sender's token, no usable author | deciding | open, `no_token` | released | no | same |
+| 401 under the token of the user whose push, save or run decides | deciding | open, state unchanged; the caller gets the 401 and asks for a reconnect | released | no | same |
+| 401 under another user's token during a push or save | deciding | open, `no_token`; the push is refused with 409 | released | no | **the 401 failed the caller's run as their own authorization** (finding 4) |
+| several, edited, linked elsewhere, unattributable | deciding | open, `unresolved` with that reason | released | no | same, except that our own PUT counted as an edit (finding 3) and an author that cannot be compared counted as not the sender's (finding 7) |
+| PUT sent | deciding | deciding; the row records the fingerprint of the values sent (`own_write`) first | decider | yes: the PUT | not recorded (finding 3) |
+| PUT ok, link and sync state stored | deciding | none (link, sync state and row deletion in one transaction) | - | no | **sync state changed in the unit of work only**, lost without a later flush (finding 8) |
+| PUT ok, link not stored (linked elsewhere meanwhile, lease lost) | deciding | open, state unchanged, `busy`; the next decision sees W as our own write by `own_write` | released | no | **W then counted as edited in Jira for ever** (finding 3) |
+| PUT refused (4xx other than 408) | deciding | open, `unresolved`, `put_refused` | released | no | same |
+| PUT lost (timeout, 5xx, 408, an unreadable body) | deciding | cooling, `pending`, `put_failed` | nobody, 150 s from now | yes: the PUT may still land | **`unresolved`, `put_refused`, lease released** (finding 3) |
+| DELETE ok, or 404 (gone already) | deciding | none | - | no | same |
+| DELETE refused (4xx other than 404, 408) | deciding | open, `unresolved`, `delete_refused` | released | no | same |
+| DELETE lost (timeout, 5xx, 408, an unreadable body) | deciding | cooling, `pending`, `delete_failed` | nobody, 150 s from now | yes: the DELETE may still land | **`unresolved`, `delete_refused`, lease released** (finding 3) |
+| database exception or any other exception before a PUT or DELETE was sent | deciding | open, state unchanged | released | no | same |
+| database exception or any other exception while a PUT or DELETE is unanswered | deciding | cooling, state unchanged | nobody, 150 s from now | yes | **lease released** |
+| exception in the cron's pass over a ticket system's rows | - | the row it hit stays as above; the pass goes on with the next row and the user runs follow | - | - | **the cron's whole pass, and the user runs after it, aborted on anything but a Jira or JSON error** (finding 6) |
+
+## What a run reports
+
+A row left open is an `error` item of the run of the user whose entry it is, and counts in `errors`. A row the run found busy (sending, answered, cooling or deciding) is in flight, not failed: it counts in `lost_push_open` only, and the next run decides it.
+
+## Known limits
+
+- The sender is also the entry's author in most cases, so a 404 under their token has no second token to confirm it. The row stays `not_visible` until the sender regains access to the issue or a person deletes the row; until then every push of that entry is refused.
+- A PUT that never reached Jira and a PUT that landed look the same to `own_write` only when the worklog already held those values; both are then taken over, which is what the PUT would have done.
