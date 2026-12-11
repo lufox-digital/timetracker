@@ -530,6 +530,27 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
     }
 
     /**
+     * An import for other users skips the worklog of a lost push like any other worklog of an
+     * author outside its targets: it is not reported as held in that run (CodeRabbit on #1130).
+     */
+    public function testAnImportRunForOtherUsersDoesNotReportTheHeldWorklogOfAnotherAuthor(): void
+    {
+        $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->flush();
+        $this->loseNextCreateAnswer = true;
+        $this->sync();
+        $this->leaseRunsOut();
+        $service = self::getContainer()->get(ImportWorklogsService::class);
+        self::assertInstanceOf(ImportWorklogsService::class, $service);
+        [$developer, $ticketSystem] = $this->freshRunArguments();
+
+        $run = $service->import($developer, $ticketSystem, new DateTimeImmutable(self::DAY), new DateTimeImmutable(self::DAY), 1, ['unittest']);
+
+        self::assertSame(['skipped_author' => 1], array_filter($run->getCounters(), static fn (int $count): bool => 0 !== $count), self::describe($run));
+        self::assertSame(1, $this->developerEntryCount(), self::describe($run));
+    }
+
+    /**
      * The user follows Jira's move and sets the entry to the issue's new key: it is the issue
      * the create went to, so its worklog is taken over, not deleted and booked again.
      */
