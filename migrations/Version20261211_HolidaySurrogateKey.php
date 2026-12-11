@@ -73,14 +73,15 @@ final class Version20261211_HolidaySurrogateKey extends AbstractMigration
             return;
         }
 
-        $columnType = 'VARCHAR(255)';
-        if (!$tooNarrow) {
-            /** @var string $columnType the live type, e.g. varchar(500) or text */
-            $columnType = $this->connection->fetchOne("SELECT COLUMN_TYPE FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'holidays' AND column_name = 'name'");
-        }
+        // MODIFY rebuilds the whole column definition, so the live type, character
+        // set, collation and comment are carried over rather than reset.
+        /** @var array{COLUMN_TYPE: string, CHARACTER_SET_NAME: string, COLLATION_NAME: string, COLUMN_COMMENT: string} $live */
+        $live = $this->connection->fetchAssociative("SELECT COLUMN_TYPE, CHARACTER_SET_NAME, COLLATION_NAME, COLUMN_COMMENT FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'holidays' AND column_name = 'name'");
+        $columnType = $tooNarrow ? 'VARCHAR(255)' : $live['COLUMN_TYPE'];
+        $comment = '' === $live['COLUMN_COMMENT'] ? '' : ' COMMENT ' . $this->connection->quote($live['COLUMN_COMMENT']);
 
         $this->addSql("UPDATE holidays SET name = '' WHERE name IS NULL");
-        $this->addSql(sprintf("ALTER TABLE holidays MODIFY name %s NOT NULL DEFAULT ''", $columnType));
+        $this->addSql(sprintf("ALTER TABLE holidays MODIFY name %s CHARACTER SET %s COLLATE %s NOT NULL DEFAULT ''%s", $columnType, $live['CHARACTER_SET_NAME'], $live['COLLATION_NAME'], $comment));
     }
 
     private function addSurrogateKey(Schema $schema): void
