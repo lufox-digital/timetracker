@@ -28,7 +28,11 @@ use App\Exception\Integration\Jira\JiraApiUnauthorizedException;
 use App\Repository\EntryRepository;
 use App\Service\Integration\Jira\JiraOAuthApiFactory;
 use App\Service\Integration\Jira\JiraOAuthApiService;
+use Closure;
 use DateTimeImmutable;
+use Doctrine\DBAL\Connection;
+use Doctrine\DBAL\ParameterType;
+use Doctrine\DBAL\Types\Types;
 use Doctrine\ORM\EntityManagerInterface;
 use JsonException;
 use Psr\Clock\ClockInterface;
@@ -726,7 +730,8 @@ class WorklogCreateReconciler
 
         $this->writeInFlight = false;
 
-        if (!$this->worklogCreateAttempts->linkAndResolve($attempt, $token, $worklogId)) {
+        $state = $this->entityManager->getRepository(WorklogSyncState::class)->findOneBy(['entry' => $entry]);
+        if (!$this->worklogCreateAttempts->linkAndResolve($attempt, $token, $worklogId, $this->rebase($entry, $written, $ticketSystem))) {
             throw new WorklogCreateLeftOpen($attempt->state, WorklogCreateAttemptReason::BUSY);
         }
 
@@ -739,34 +744,61 @@ class WorklogCreateReconciler
             $unitOfWork->setOriginalEntityProperty(spl_object_id($entry), 'syncedToTicketsystem', true);
         }
 
-        $this->rebase($entry, $written, $ticketSystem);
+        if ($state instanceof WorklogSyncState) {
+            // Written in the database with the link: the managed copy follows it.
+            $this->followDatabase($state);
+        }
+
         $this->logger?->info('Worklog of a create whose answer was lost taken over', ['entry' => $attempt->entryRef, 'worklog' => $worklogId]);
+    }
+
+    private function followDatabase(WorklogSyncState $state): void
+    {
+        $stillThere = false !== $this->entityManager->getConnection()->fetchOne('SELECT id FROM worklog_sync_state WHERE id = ?', [(int) $state->getId()], [ParameterType::INTEGER]);
+        if ($stillThere) {
+            $this->entityManager->refresh($state);
+
+            return;
+        }
+
+        $this->entityManager->detach($state);
     }
 
     /**
      * Gives the entry's sync state the base of the worklog it now links, as a push does after
      * its write: a state left with the base of a worklog the entry was linked to before would
      * make the next push see an edit in Jira. Without a usable answer the state goes. An entry
-     * without a state gets its base from the next push, as any entry does.
+     * without a state gets its base from the next push, as any entry does. Run in the
+     * transaction that stores the link: a run without a later flush would lose a change made
+     * in memory only.
+     *
+     * @return Closure(Connection): void
      */
-    private function rebase(Entry $entry, JiraWorkLog $written, TicketSystem $ticketSystem): void
+    private function rebase(Entry $entry, JiraWorkLog $written, TicketSystem $ticketSystem): Closure
     {
-        $state = $this->entityManager->getRepository(WorklogSyncState::class)->findOneBy(['entry' => $entry]);
-        if (!$state instanceof WorklogSyncState) {
-            return;
-        }
-
+        $entryId = (int) $entry->getId();
         if (null === $written->started || '' === $written->started || null === $written->updated || '' === $written->updated) {
-            $this->entityManager->remove($state);
-
-            return;
+            return static function (Connection $connection) use ($entryId): void {
+                $connection->executeStatement('DELETE FROM worklog_sync_state WHERE entry_id = ?', [$entryId], [ParameterType::INTEGER]);
+            };
         }
 
-        $state->setTicketSystem($ticketSystem)->setStatus(WorklogSyncStatus::IN_SYNC)
-            ->setBasePayload($this->remoteWorklogNormalizer->normalize($written, $entry->getTicket())->toArray())
-            ->setBaseUpdatedAt($written->updated)
-            ->setConflictRemotePayload(null)
-            ->setLastSyncedAt(DateTimeImmutable::createFromInterface($this->clock->now()));
+        $values = [
+            (int) $ticketSystem->getId(),
+            WorklogSyncStatus::IN_SYNC->value,
+            $this->remoteWorklogNormalizer->normalize($written, $entry->getTicket())->toArray(),
+            $written->updated,
+            DateTimeImmutable::createFromInterface($this->clock->now()),
+            $entryId,
+        ];
+
+        return static function (Connection $connection) use ($values): void {
+            $connection->executeStatement(
+                'UPDATE worklog_sync_state SET ticket_system_id = ?, status = ?, base_payload = ?, base_updated_at = ?, conflict_remote_payload = NULL, last_synced_at = ? WHERE entry_id = ?',
+                $values,
+                [ParameterType::INTEGER, ParameterType::STRING, Types::JSON, ParameterType::STRING, Types::DATETIME_IMMUTABLE, ParameterType::INTEGER],
+            );
+        };
     }
 
     /**

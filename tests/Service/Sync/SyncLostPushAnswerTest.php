@@ -2300,6 +2300,71 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
     }
 
     /**
+     * #1110 review 2, cell "PUT ok, link stored": a decision outside any run that flushes (the
+     * cron's pass with no user run after it, an OAuth callback without entries) takes the lost
+     * create's worklog over. The entry's sync state gets the worklog's base in the database, in
+     * the transaction that stores the link, not only in memory.
+     */
+    public function testATakeOverWritesTheSyncStatesBaseWithTheLinkWithoutAFlush(): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync();
+        $this->leaseRunsOut();
+        $linked = $this->reloadEntry($entryId);
+        $ticketSystem = $this->entityManager->find(TicketSystem::class, $this->ticketSystem->getId());
+        self::assertInstanceOf(TicketSystem::class, $ticketSystem);
+        $this->entityManager->persist(new WorklogSyncState()->setEntry($linked)->setTicketSystem($ticketSystem)->setStatus(WorklogSyncStatus::CONFLICT)->setBasePayload(['issue_key' => 'TIM-1', 'started_ts' => 1_900_000_000, 'duration_minutes' => 60, 'comment' => 'the worklog linked before'])->setBaseUpdatedAt('2020-01-01T00:00:00.000+0000')->setConflictRemotePayload(['comment' => 'x'])->setLastSyncedAt(new DateTimeImmutable('2020-01-01')));
+        $this->entityManager->flush();
+        $reconciler = self::getContainer()->get(WorklogCreateReconciler::class);
+        self::assertInstanceOf(WorklogCreateReconciler::class, $reconciler);
+
+        self::assertSame([], $reconciler->settle($entryId, $this->reloadEntry($entryId), requestPath: false));
+
+        self::assertSame(['POST issue/TIM-1/worklog', 'PUT issue/TIM-1/worklog/9001'], $this->writes);
+        $state = $this->entityManager->getConnection()->fetchAssociative('SELECT status, base_updated_at, conflict_remote_payload FROM worklog_sync_state WHERE entry_id = ?', [$entryId]);
+        self::assertSame(['status' => WorklogSyncStatus::IN_SYNC->value, 'base_updated_at' => '2030-05-14T19:01:00.000+0000', 'conflict_remote_payload' => null], $state);
+        $managed = $this->entityManager->getRepository(WorklogSyncState::class)->findOneBy(['entry' => $entryId]);
+        self::assertInstanceOf(WorklogSyncState::class, $managed);
+        self::assertSame('2030-05-14T19:01:00.000+0000', $managed->getBaseUpdatedAt());
+    }
+
+    /**
+     * The same takeover, but Jira's answer to the update names no "updated" stamp: no base can be
+     * given, so the entry's sync state goes, in the database too, and the managed copy is
+     * detached; the next push gives the entry a new base.
+     */
+    public function testATakeOverWhoseAnswerHasNoStampRemovesTheSyncStateWithoutAFlush(): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync();
+        $this->leaseRunsOut();
+        $linked = $this->reloadEntry($entryId);
+        $ticketSystem = $this->entityManager->find(TicketSystem::class, $this->ticketSystem->getId());
+        self::assertInstanceOf(TicketSystem::class, $ticketSystem);
+        $this->entityManager->persist(new WorklogSyncState()->setEntry($linked)->setTicketSystem($ticketSystem)->setStatus(WorklogSyncStatus::IN_SYNC)->setBasePayload(['issue_key' => 'TIM-1'])->setBaseUpdatedAt('2020-01-01T00:00:00.000+0000')->setLastSyncedAt(new DateTimeImmutable('2020-01-01')));
+        $this->entityManager->flush();
+        $this->onWorklogPut = function (): void {
+            $stored = $this->jiraWorklogs[9001];
+            unset($stored['worklog']['updated']);
+            $this->jiraWorklogs[9001] = $stored;
+        };
+        $reconciler = self::getContainer()->get(WorklogCreateReconciler::class);
+        self::assertInstanceOf(WorklogCreateReconciler::class, $reconciler);
+
+        self::assertSame([], $reconciler->settle($entryId, $this->reloadEntry($entryId), requestPath: false));
+
+        self::assertFalse($this->entityManager->getConnection()->fetchOne('SELECT id FROM worklog_sync_state WHERE entry_id = ?', [$entryId]));
+        $this->entityManager->flush();
+        self::assertNull($this->entityManager->getRepository(WorklogSyncState::class)->findOneBy(['entry' => $entryId]));
+    }
+
+    /**
      * #1110 review: the project mirrors into an internal Jira, and its entry is already linked
      * to the worklog its create on the internal Jira booked (the create's answer arrived, the
      * row is not resolved yet). The pass over the create must see that link and keep the

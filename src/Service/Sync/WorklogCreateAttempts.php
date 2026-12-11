@@ -13,6 +13,7 @@ use App\Entity\Entry;
 use App\Enum\WorklogCreateAttemptReason;
 use App\Enum\WorklogCreateAttemptState;
 use App\Exception\Integration\Jira\JiraApiException;
+use Closure;
 use DateTimeImmutable;
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\ParameterType;
@@ -369,10 +370,14 @@ class WorklogCreateAttempts
      * transaction, while the lease holds. The link is stored only over the link the row had
      * when the create was sent (link_before): a request that linked the entry since keeps its
      * link. A link already pointing at the worklog counts as stored.
+     *
+     * @param (Closure(Connection): void)|null $withTheLink writes what has to change with the link
+     *                                                      (the entry's sync state), in the same
+     *                                                      transaction
      */
-    public function linkAndResolve(OpenWorklogCreate $attempt, string $token, int $worklogId): bool
+    public function linkAndResolve(OpenWorklogCreate $attempt, string $token, int $worklogId, ?Closure $withTheLink = null): bool
     {
-        return $this->connection()->transactional(static function (Connection $connection) use ($attempt, $token, $worklogId): bool {
+        return $this->connection()->transactional(static function (Connection $connection) use ($attempt, $token, $worklogId, $withTheLink): bool {
             if (false === $connection->fetchOne('SELECT id FROM worklog_create_attempts WHERE id = ? AND lease_token = ? FOR UPDATE', [$attempt->id, $token], [ParameterType::INTEGER, ParameterType::STRING])) {
                 return false;
             }
@@ -393,6 +398,10 @@ class WorklogCreateAttempts
                     [$worklogId, $attempt->entryRef],
                     [ParameterType::INTEGER, ParameterType::INTEGER],
                 );
+            }
+
+            if ($withTheLink instanceof Closure) {
+                $withTheLink($connection);
             }
 
             $connection->executeStatement('DELETE FROM worklog_create_attempts WHERE id = ?', [$attempt->id], [ParameterType::INTEGER]);
