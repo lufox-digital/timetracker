@@ -1811,6 +1811,79 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
     }
 
     /**
+     * Round 6: with no Jira id stored for the sender, a Server worklog whose author name is not
+     * the sender's TimeTracker username may still be theirs (a Jira name that differs from the
+     * username, which nothing stores on Server). It is not taken for someone else's, which would
+     * close the create as "booked nothing" and book the time twice: the create stays open.
+     */
+    public function testWithoutAStoredIdAServerWorklogUnderAnotherNameLeavesTheCreateUnattributed(): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->connect($this->developer);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync(asProjectOwner: true);
+        $this->leaseRunsOut();
+        $this->jiraWorklogs[9001]['worklog']['author'] = ['name' => 'jira-name-of-the-sender'];
+        $this->entityManager->clear();
+        $senderRow = $this->entityManager->getRepository(UserTicketsystem::class)->findOneBy(['user' => $this->admin->getId(), 'ticketSystem' => $this->ticketSystem->getId()]);
+        self::assertInstanceOf(UserTicketsystem::class, $senderRow);
+        $senderRow->setRemoteAccountId(null)->setAvoidConnection(true);
+        $this->entityManager->flush();
+
+        $run = $this->sync();
+
+        self::assertSame(['POST issue/TIM-1/worklog'], $this->writes, self::describe($run));
+        self::assertSame(WorklogCreateAttemptReason::UNATTRIBUTABLE->value, $this->entityManager->getConnection()->fetchOne('SELECT reason FROM worklog_create_attempts WHERE entry_ref = ?', [$entryId]), self::describe($run));
+    }
+
+    /**
+     * A worklog whose author another user's connection names as its Jira id (by user name, or by
+     * account id where Jira gives one) is that user's, also when the sender has no stored id: it
+     * is left alone and the create is decided without it.
+     *
+     * @param array<string, string> $author
+     */
+    #[DataProvider('otherUsersAuthorProvider')]
+    public function testWithoutAStoredIdAServerWorklogOfAnotherConnectedUserIsNotTheSenders(array $author, string $storedForTheDeveloper): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->connect($this->developer);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync(asProjectOwner: true);
+        $this->leaseRunsOut();
+        $this->jiraWorklogs[9001]['worklog']['author'] = $author;
+        $this->entityManager->clear();
+        $rows = $this->entityManager->getRepository(UserTicketsystem::class);
+        $senderRow = $rows->findOneBy(['user' => $this->admin->getId(), 'ticketSystem' => $this->ticketSystem->getId()]);
+        $authorRow = $rows->findOneBy(['user' => $this->developer->getId(), 'ticketSystem' => $this->ticketSystem->getId()]);
+        self::assertInstanceOf(UserTicketsystem::class, $senderRow);
+        self::assertInstanceOf(UserTicketsystem::class, $authorRow);
+        $senderRow->setRemoteAccountId(null)->setAvoidConnection(true);
+        $authorRow->setRemoteAccountId($storedForTheDeveloper);
+        $this->entityManager->flush();
+
+        $run = $this->sync();
+
+        self::assertNotContains('PUT issue/TIM-1/worklog/9001', $this->writes, self::describe($run));
+        self::assertNotContains('DELETE issue/10001/worklog/9001', $this->writes, self::describe($run));
+        self::assertNotSame(9001, $this->reloadEntry($entryId)->getWorklogId());
+        self::assertFalse($this->entityManager->getConnection()->fetchOne('SELECT reason FROM worklog_create_attempts WHERE entry_ref = ?', [$entryId]), self::describe($run));
+    }
+
+    /**
+     * @return iterable<string, array{array<string, string>, string}>
+     */
+    public static function otherUsersAuthorProvider(): iterable
+    {
+        yield 'by user name' => [['name' => 'jira-name-of-the-developer'], 'jira-name-of-the-developer'];
+        yield 'by account id' => [['accountId' => 'jira-id-of-the-developer'], 'jira-id-of-the-developer'];
+    }
+
+    /**
      * @return iterable<string, array{bool}>
      */
     public static function usernameClaimProvider(): iterable

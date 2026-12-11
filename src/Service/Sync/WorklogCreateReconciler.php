@@ -667,11 +667,13 @@ class WorklogCreateReconciler
     }
 
     /**
-     * Whether the user wrote the worklog; null when the worklog does not name its author. The
-     * Jira id stored for the user (JiraAuthorMapper stores the account id, on Jira Server the
-     * user name) is the only proof: a Jira user who merely shares the TimeTracker username is
-     * someone else. Without a stored id the TimeTracker username is the user's Jira name, as
-     * JiraAuthorMapper itself matches it, unless another user's connection claims that name.
+     * Whether the user wrote the worklog; null when it cannot be told. The Jira id stored for the
+     * user (JiraAuthorMapper stores the account id, on Jira Server the user name) is the only
+     * proof: a Jira user who merely shares the TimeTracker username is someone else. Without a
+     * stored id the TimeTracker username is the user's Jira name, as JiraAuthorMapper itself
+     * matches it, unless another user's connection claims that name. Another author name proves
+     * nothing then (round 6: a Jira name may differ from the username, and nothing stores it on
+     * Server): the worklog is someone else's only when another user's connection names its author.
      */
     private function isWorklogOf(User $user, ?UserTicketsystem $userTicketSystem, TicketSystem $ticketSystem, JiraWorkLog $workLog): ?bool
     {
@@ -687,13 +689,26 @@ class WorklogCreateReconciler
         }
 
         $username = (string) $user->getUsername();
-        if (null === $name || '' === $username || 0 !== strcasecmp($username, $name)) {
+        if (null !== $name && '' !== $username && 0 === strcasecmp($username, $name)) {
+            return !$this->claimedByAnother($user, $ticketSystem, $name);
+        }
+
+        return $this->claimedByAnother($user, $ticketSystem, $name) || $this->claimedByAnother($user, $ticketSystem, $accountId) ? false : null;
+    }
+
+    /**
+     * Whether another user's connection to the ticket system has this Jira id stored. The user's
+     * own rows do not count: nothing in the schema keeps a user to one row per ticket system.
+     */
+    private function claimedByAnother(User $user, TicketSystem $ticketSystem, ?string $remoteId): bool
+    {
+        if (null === $remoteId) {
             return false;
         }
 
-        $claimed = $this->entityManager->getRepository(UserTicketsystem::class)->findOneBy(['ticketSystem' => $ticketSystem, 'remoteAccountId' => $name]);
+        $claimed = $this->entityManager->getRepository(UserTicketsystem::class)->findOneBy(['ticketSystem' => $ticketSystem, 'remoteAccountId' => $remoteId]);
 
-        return !$claimed instanceof UserTicketsystem || $claimed->getUser()?->getId() === $user->getId();
+        return $claimed instanceof UserTicketsystem && $claimed->getUser()?->getId() !== $user->getId();
     }
 
     /**
