@@ -18,6 +18,7 @@ use App\Enum\EntrySource;
 use App\Enum\WorklogCreateAttemptReason;
 use App\Enum\WorklogSyncStatus;
 use App\Enum\WriteOutcome;
+use App\Exception\Integration\Jira\JiraWorklogCreateOpenException;
 use App\Service\Integration\Jira\JiraOAuthApiFactory;
 use App\Service\Integration\Jira\JiraOAuthApiService;
 use App\Service\Tracking\DayClassService;
@@ -49,6 +50,13 @@ class ConflictResolutionService
      * worklog that create booked; a translation id of the messages catalog.
      */
     public const string WAITS_FOR_LOST_CREATE = 'A worklog create of this entry may have reached Jira without an answer and is not decided yet. Please run a sync and resolve the conflict afterwards.';
+
+    /**
+     * The refusal of "local wins" while a create of the entry is being sent or decided by another
+     * request, or waits out an answer Jira may have lost (#1142); a translation id of the
+     * messages catalog.
+     */
+    public const string CREATE_IN_FLIGHT = 'A worklog create of this entry is being sent or checked right now, or waits for an answer Jira may have lost. Please try again in a few minutes.';
 
     /**
      * What "local wins" tells after closing an open create of the entry (#1130); %reason% is why
@@ -144,10 +152,19 @@ class ConflictResolutionService
 
         // The entry's open creates are decided afresh; one left open is held while the forced push
         // runs, and closed only when the push wrote (#1130), so the answer names why it was open.
-        $held = $this->worklogCreateReconciler?->holdForLocalWins($entry, $api->getUserId()) ?? [];
+        // A create that cannot be held, or one that opens meanwhile, refuses the resolution for
+        // the dialog to show (#1142), not as a Jira error.
+        try {
+            $held = $this->worklogCreateReconciler?->holdForLocalWins($entry, $api->getUserId()) ?? [];
+        } catch (JiraWorklogCreateOpenException $jiraWorklogCreateOpenException) {
+            return new ResolutionResult(false, '', $this->waitsFor($jiraWorklogCreateOpenException));
+        }
+
         $result = null;
         try {
             $result = $this->pushLocal($api, $state, $entry, $ticketSystem, $wasOrphaned);
+        } catch (JiraWorklogCreateOpenException $jiraWorklogCreateOpenException) {
+            $result = new ResolutionResult(false, '', $this->waitsFor($jiraWorklogCreateOpenException));
         } finally {
             $closed = $this->worklogCreateReconciler?->endLocalWins($held, true === $result?->resolved) ?? [];
         }
@@ -155,6 +172,12 @@ class ConflictResolutionService
         return $result->resolved
             ? new ResolutionResult(true, $result->action, closedCreates: array_map(static fn (WorklogCreateAttemptReason $reason): string => $reason->message(), $closed))
             : $result;
+    }
+
+    /** The refusal for an open create of the entry: one that is busy clears up by itself. */
+    private function waitsFor(JiraWorklogCreateOpenException $jiraWorklogCreateOpenException): string
+    {
+        return WorklogCreateAttemptReason::BUSY === $jiraWorklogCreateOpenException->reason ? self::CREATE_IN_FLIGHT : self::WAITS_FOR_LOST_CREATE;
     }
 
     private function pushLocal(JiraOAuthApiService $api, WorklogSyncState $state, Entry $entry, TicketSystem $ticketSystem, bool $wasOrphaned): ResolutionResult
