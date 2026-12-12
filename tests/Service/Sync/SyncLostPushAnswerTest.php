@@ -33,6 +33,7 @@ use App\Exception\Integration\Jira\JiraApiUnauthorizedException;
 use App\Service\Integration\Jira\JiraOAuthApiFactory;
 use App\Service\Integration\Jira\JiraOAuthApiService;
 use App\Service\Security\TokenEncryptionService;
+use App\Service\Sync\ConflictResolutionService;
 use App\Service\Sync\ImportWorklogsService;
 use App\Service\Sync\OpenWorklogCreate;
 use App\Service\Sync\SyncWorklogsService;
@@ -40,6 +41,7 @@ use App\Service\Sync\VerifyWorklogsService;
 use App\Service\Sync\WorklogCreateAttempts;
 use App\Service\Sync\WorklogCreateReconciler;
 use App\Service\Sync\WorklogWriteService;
+use App\ValueObject\Sync\ResolutionResult;
 use ArrayObject;
 use Closure;
 use DateTime;
@@ -2534,6 +2536,112 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
     }
 
     /**
+     * #1130, decided by the maintainer: "local wins" closes a create a fresh decision leaves
+     * unresolved and books the entry. Jira holds a worklog with the entry's marker whose author
+     * cannot be told (its sender was deleted); booking the entry anew may book it twice, a risk
+     * the maintainer accepted.
+     * The answer names why the create was open.
+     */
+    public function testLocalWinsClosesAnUnresolvedCreateAndBooksTheEntry(): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync();
+        $this->leaseRunsOut();
+        // The user who sent the create was deleted: no worklog can be told to be theirs.
+        $this->entityManager->getConnection()->executeStatement('UPDATE worklog_create_attempts SET sent_by_user_id = NULL WHERE entry_ref = ?', [$entryId]);
+        $run = $this->sync();
+        self::assertSame(['state' => 'unresolved', 'reason' => 'unattributable'], $this->openCreateState($entryId), self::describe($run));
+
+        $result = $this->localWins($entryId);
+
+        self::assertTrue($result->resolved, $result->reason);
+        self::assertSame(WorklogCreateAttemptReason::UNATTRIBUTABLE->message(), $result->closedCreate);
+        self::assertSame(['POST issue/TIM-1/worklog', 'POST issue/TIM-1/worklog'], $this->writes);
+        self::assertSame(9002, $this->reloadEntry($entryId)->getWorklogId());
+        self::assertFalse($this->hasOpenCreate($entryId));
+    }
+
+    /**
+     * #1130, decided by the maintainer: "local wins" is the way out for a create whose issue's
+     * worklogs cannot be read, which no decision ever closes (a Jira total higher than the
+     * worklogs it lists, say). The create is closed and the entry booked.
+     */
+    public function testLocalWinsClosesACreateWhoseWorklogsCannotBeReadAndBooksTheEntry(): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync();
+        $this->leaseRunsOut();
+        $this->brokenWorklogLists['TIM-1'] = 500;
+        $run = $this->sync();
+        self::assertSame(['state' => 'pending', 'reason' => 'lookup_failed'], $this->openCreateState($entryId), self::describe($run));
+
+        $result = $this->localWins($entryId);
+
+        self::assertTrue($result->resolved, $result->reason);
+        self::assertSame(WorklogCreateAttemptReason::LOOKUP_FAILED->message(), $result->closedCreate);
+        self::assertSame(['POST issue/TIM-1/worklog', 'POST issue/TIM-1/worklog'], $this->writes);
+        self::assertSame(9002, $this->reloadEntry($entryId)->getWorklogId());
+        self::assertFalse($this->hasOpenCreate($entryId));
+    }
+
+    /**
+     * #1130: a create whose POST may still land (its lease runs) is not closed by "local
+     * wins": the resolution is refused as before, and nothing is booked.
+     */
+    public function testLocalWinsIsRefusedWhileACreateIsBusy(): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync();
+
+        try {
+            $this->localWins($entryId);
+            self::fail('Expected local wins to be refused while the create is busy');
+        } catch (JiraApiException $jiraApiException) {
+            self::assertSame(409, $jiraApiException->getCode());
+            self::assertStringContainsString(WorklogCreateAttemptReason::BUSY->message(), $jiraApiException->getMessage());
+        }
+
+        self::assertSame(['POST issue/TIM-1/worklog'], $this->writes);
+        self::assertTrue($this->hasOpenCreate($entryId));
+    }
+
+    /**
+     * #1130: "local wins" decides an unresolved create afresh before it closes it. The sync
+     * found two worklogs of the sender with the entry's marker; the user deleted the extra one
+     * in Jira, and the entry takes the other over instead of booking a second one.
+     */
+    public function testLocalWinsTakesOverTheWorklogAFreshDecisionFinds(): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync();
+        $this->leaseRunsOut();
+        $this->jiraWorklogs[9005] = ['issueKey' => 'TIM-1', 'author' => 'developer', 'worklog' => ['id' => '9005'] + $this->jiraWorklogs[9001]['worklog']];
+        $run = $this->sync();
+        self::assertSame(['state' => 'unresolved', 'reason' => 'several'], $this->openCreateState($entryId), self::describe($run));
+        unset($this->jiraWorklogs[9005]);
+
+        $result = $this->localWins($entryId);
+
+        self::assertTrue($result->resolved, $result->reason);
+        self::assertSame('', $result->closedCreate);
+        self::assertSame([9001], array_keys($this->jiraWorklogs));
+        self::assertSame(9001, $this->reloadEntry($entryId)->getWorklogId());
+        self::assertFalse($this->hasOpenCreate($entryId));
+    }
+
+    /**
      * #1110 F6: a save reads one page of the issue's worklogs at most and leaves a longer list
      * to the sync run, which reads it whole.
      */
@@ -3498,6 +3606,28 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
     private function lastTriedAt(int $entryId): mixed
     {
         return $this->entityManager->getConnection()->fetchOne('SELECT last_tried_at FROM worklog_create_attempts WHERE entry_ref = ?', [$entryId]);
+    }
+
+    /** Resolves the entry's parked sync state with "local wins", as the conflict list does. */
+    private function localWins(int $entryId): ResolutionResult
+    {
+        [$developer, $ticketSystem] = $this->freshRunArguments();
+        $entry = $this->entityManager->find(Entry::class, $entryId);
+        self::assertInstanceOf(Entry::class, $entry);
+        $state = $this->entityManager->getRepository(WorklogSyncState::class)->findOneBy(['entry' => $entryId]);
+        if (!$state instanceof WorklogSyncState) {
+            $state = new WorklogSyncState()->setEntry($entry)->setTicketSystem($ticketSystem)->setLastSyncedAt(new DateTimeImmutable(self::DAY));
+            $this->entityManager->persist($state);
+        }
+
+        $state->setStatus(WorklogSyncStatus::ORPHANED);
+        $this->entityManager->flush();
+        $service = self::getContainer()->get(ConflictResolutionService::class);
+        self::assertInstanceOf(ConflictResolutionService::class, $service);
+        $result = $service->resolve($state, 'local', $developer);
+        $this->entityManager->flush();
+
+        return $result;
     }
 
     /** Pushes the entry as resolving a sync conflict by force does. */

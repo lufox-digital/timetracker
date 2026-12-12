@@ -48,6 +48,12 @@ class ConflictResolutionService
      */
     public const string WAITS_FOR_LOST_CREATE = 'A worklog create of this entry may have reached Jira without an answer and is not decided yet. Please run a sync and resolve the conflict afterwards.';
 
+    /**
+     * What "local wins" tells after closing an open create of the entry (#1130); %reason% is why
+     * the create was open. A translation id of the messages catalog.
+     */
+    public const string CLOSED_CREATE = 'An earlier worklog create of this entry was still open and has been closed: %reason%. If Jira holds a worklog of that create, delete it there.';
+
     public function __construct(
         private readonly EntityManagerInterface $entityManager,
         private readonly JiraOAuthApiFactory $jiraOAuthApiFactory,
@@ -59,6 +65,7 @@ class ConflictResolutionService
         private readonly DayClassService $dayClassService,
         private readonly ClockInterface $clock,
         private readonly ?WorklogCreateAttempts $worklogCreateAttempts = null,
+        private readonly ?WorklogCreateReconciler $worklogCreateReconciler = null,
     ) {
     }
 
@@ -133,6 +140,10 @@ class ConflictResolutionService
 
         $wasOrphaned = WorklogSyncStatus::ORPHANED === $state->getStatus();
 
+        // A create of the entry left open is decided afresh, and closed unless it is in flight
+        // (#1130); the answer names why it was open.
+        $closed = $this->worklogCreateReconciler?->closeForLocalWins($entry, $api->getUserId()) ?? [];
+
         $outcome = $this->worklogWriteService->forcePush($api, $entry, $ticketSystem);
         if (WriteOutcome::WRITTEN !== $outcome) {
             return new ResolutionResult(false, '', WriteOutcome::LINKED_ELSEWHERE === $outcome
@@ -151,7 +162,7 @@ class ConflictResolutionService
 
         $this->entityManager->flush();
 
-        return new ResolutionResult(true, $wasOrphaned ? 'recreated_local' : 'pushed_local');
+        return new ResolutionResult(true, $wasOrphaned ? 'recreated_local' : 'pushed_local', closedCreate: isset($closed[0]) ? $closed[0]->message() : '');
     }
 
     private function resolveRemoteWins(JiraOAuthApiService $api, WorklogSyncState $state, Entry $entry, TicketSystem $ticketSystem): ResolutionResult

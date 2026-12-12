@@ -11,6 +11,7 @@ namespace Tests\Controller\Api\V2;
 
 use App\Entity\User;
 use App\Entity\WorklogSyncState;
+use App\Enum\WorklogCreateAttemptReason;
 use App\Enum\WorklogSyncStatus;
 use App\Service\Sync\ConflictResolutionService;
 use App\ValueObject\Sync\ResolutionResult;
@@ -192,6 +193,28 @@ final class WorklogSyncConflictActionsTest extends AbstractWebTestCase
 
         $this->assertStatusCode(422);
         self::assertSame('Der Eintrag muss noch in das interne Jira verschoben werden. Bitte den Eintrag speichern, damit er verschoben wird.', $this->responseData()['message']);
+    }
+
+    /**
+     * #1130: "local wins" closed an open create of the entry; the answer names why it was open,
+     * in the user's language, so the dialog can show it.
+     */
+    public function testTheAnswerNamesWhyAClosedCreateWasOpen(): void
+    {
+        $this->admin->setLocale('de');
+        $state = $this->createSyncState($this->createSyncEntry($this->admin, '2026-06-15'), WorklogSyncStatus::ORPHANED);
+        $this->entityManager->flush();
+
+        $resolutionMock = $this->createMock(ConflictResolutionService::class);
+        $resolutionMock->expects(self::once())
+            ->method('resolve')
+            ->willReturn(new ResolutionResult(true, 'recreated_local', closedCreate: WorklogCreateAttemptReason::LOOKUP_FAILED->message()));
+        self::getContainer()->set(ConflictResolutionService::class, $resolutionMock);
+
+        $this->postResolve((int) $state->getId(), ['winner' => 'local']);
+
+        $this->assertStatusCode(200);
+        self::assertSame('Eine frühere Worklog-Anlage dieses Eintrags war noch offen und wurde geschlossen: die Worklogs des Vorgangs konnten nicht gelesen werden. Falls Jira einen Worklog dieser Anlage enthält, bitte dort löschen.', $this->responseData()['closed_create']);
     }
 
     public function testResolveRequiresWriteScope(): void

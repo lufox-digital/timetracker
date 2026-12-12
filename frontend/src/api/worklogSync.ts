@@ -173,12 +173,20 @@ export function createSyncRun(payload: CreateRunPayload): Promise<SyncRun> {
   return postJson<SyncRun>('/api/v2/worklog-sync/runs', { ...payload })
 }
 
+/**
+ * The answer to a resolve. `closed_create` says why a create of the entry that keeping
+ * the local side closed was open (#1130), in the user's language.
+ */
+export interface ResolveAnswer {
+  resolved: boolean
+  action: string
+  conflict_id: number
+  closed_create?: string
+}
+
 /** POST /api/v2/worklog-sync/conflicts/{id}/resolve — keep the local or remote side. */
-export function resolveConflict(
-  id: number,
-  winner: 'local' | 'remote',
-): Promise<{ resolved: boolean; action: string; conflict_id: number }> {
-  return postJson<{ resolved: boolean; action: string; conflict_id: number }>(
+export function resolveConflict(id: number, winner: 'local' | 'remote'): Promise<ResolveAnswer> {
+  return postJson<ResolveAnswer>(
     `/api/v2/worklog-sync/conflicts/${id}/resolve`,
     { winner },
   )

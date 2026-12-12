@@ -324,6 +324,20 @@ class WorklogCreateAttempts
         return 1 === $renewed || false !== $this->connection()->fetchOne('SELECT id FROM worklog_create_attempts WHERE id = ? AND lease_token = ?', [$id, $token], [ParameterType::INTEGER, ParameterType::STRING]);
     }
 
+    /**
+     * Closes an open row undecided, unless its lease runs (a create, PUT or DELETE in flight, or
+     * a decider): "local wins" on a sync conflict (#1130). False when the lease runs or the row
+     * is gone.
+     */
+    public function closeUnlessLeased(int $id): bool
+    {
+        return 1 === $this->connection()->executeStatement(
+            'DELETE FROM worklog_create_attempts WHERE id = ? AND (lease_until IS NULL OR lease_until < ?)',
+            [$id, $this->now()->format(self::DATETIME_FORMAT)],
+            [ParameterType::INTEGER, ParameterType::STRING],
+        );
+    }
+
     /** The create's outcome is known: the row goes. */
     public function resolve(int $id, string $token): bool
     {

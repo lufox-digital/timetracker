@@ -144,7 +144,7 @@ class WorklogWriteService
         if ([] !== $open) {
             [$attempt, $reason] = $open[0];
 
-            throw new JiraApiException(sprintf('Entry %d is not booked: an earlier worklog create on %s may have reached Jira without an answer and is not resolved: %s.', $entryId, $attempt->issueKey, $reason->message()), 409);
+            throw WorklogCreateReconciler::notBooked($entryId, $attempt, $reason);
         }
 
         return $entry->getWorklogId() !== $loadedLink && null !== $entry->getWorklogId();

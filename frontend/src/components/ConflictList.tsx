@@ -31,6 +31,8 @@ export function ConflictList(props: { user?: string } = {}): JSX.Element {
   const [busyId, setBusyId] = createSignal<number | null>(null)
   const [error, setError] = createSignal('')
   const [resolved, setResolved] = createSignal(false)
+  // Why a create of the entry that keeping the local side closed was open (#1130).
+  const [closedCreate, setClosedCreate] = createSignal('')
 
   const list = (): SyncConflict[] => conflicts.data?.conflicts ?? []
 
@@ -40,8 +42,10 @@ export function ConflictList(props: { user?: string } = {}): JSX.Element {
     // Clear the previous success so the live region re-announces (and doesn't
     // linger from an earlier resolve masking a later failure).
     setResolved(false)
+    setClosedCreate('')
     try {
-      await resolveConflict(id, winner)
+      const answer = await resolveConflict(id, winner)
+      setClosedCreate(answer.closed_create ?? '')
       setResolved(true)
       // The resolved conflict is gone server-side; refetch drops it from the list.
       void queryClient.invalidateQueries({ queryKey: worklogSyncKeys.conflicts })
@@ -60,7 +64,9 @@ export function ConflictList(props: { user?: string } = {}): JSX.Element {
     <div class="conflict-region">
       {/* Polite success + assertive failure live regions, announced once per action. */}
       <Show when={resolved()}>
-        <p role="status" class="form-status is-ok">{m.worklogsync_resolved()}</p>
+        <p role="status" class="form-status is-ok">
+          {closedCreate() === '' ? m.worklogsync_resolved() : `${m.worklogsync_resolved()} ${closedCreate()}`}
+        </p>
       </Show>
       <Show when={error()}>
         <p role="alert" class="form-status is-error">{error()}</p>

@@ -117,6 +117,19 @@ describe('ConflictList', () => {
     await waitFor(() => expect(resolveConflict).toHaveBeenCalledWith(5, 'local'))
   })
 
+  it('names why a create that keeping the local side closed was open (#1130)', async () => {
+    const closedCreate =
+      "An earlier worklog create of this entry was still open and has been closed: the issue's worklogs could not be read. If Jira holds a worklog of that create, delete it there."
+    conflictsQueryFn.mockResolvedValue({ conflicts: [makeConflict()], count: 1 })
+    resolveConflict.mockResolvedValue({ resolved: true, action: 'recreated_local', conflict_id: 5, closed_create: closedCreate })
+
+    renderWithProviders(() => <ConflictList />)
+
+    await waitFor(() => expect(screen.getByText('Local work')).toBeInTheDocument())
+    fireEvent.click(screen.getByRole('button', { name: 'Keep local: ABC-1' }))
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(`Conflict resolved. ${closedCreate}`))
+  })
+
   it('shows the empty state when there are no conflicts', async () => {
     conflictsQueryFn.mockResolvedValue({ conflicts: [], count: 0 })
 

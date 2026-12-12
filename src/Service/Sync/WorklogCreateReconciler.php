@@ -48,6 +48,7 @@ use function hash;
 use function in_array;
 use function json_encode;
 use function spl_object_id;
+use function sprintf;
 use function strcasecmp;
 
 use const JSON_THROW_ON_ERROR;
@@ -143,6 +144,42 @@ class WorklogCreateReconciler
         }
 
         return $open;
+    }
+
+    /**
+     * "Local wins" on a sync conflict (#1130, decided by the maintainer): decides the entry's
+     * open creates afresh, reading each issue's worklogs whole, and closes every create the
+     * decision leaves open unless its lease runs (a create, PUT or DELETE in flight, or another
+     * decider), so the forced push that follows books the entry. A worklog of a closed create
+     * that the decision could not tell as the create's stays in Jira: the entry may then be
+     * booked twice, a risk the maintainer accepted.
+     *
+     * @throws JiraApiException             409 while a create's lease runs; 429 when Jira limits the rate
+     * @throws JiraApiUnauthorizedException when Jira refuses the token used
+     *
+     * @return list<WorklogCreateAttemptReason> why each closed create was open
+     */
+    public function closeForLocalWins(Entry $entry, ?int $actingUserId): array
+    {
+        $entryId = (int) $entry->getId();
+        $closed = [];
+        // The whole list, not a save's one page: a create whose worklog lies beyond it would be
+        // left to the sync and closed here, and the entry booked twice.
+        foreach ($this->settle($entryId, $entry, false, false, $actingUserId) as [$attempt, $reason]) {
+            if (WorklogCreateAttemptReason::BUSY === $reason || !$this->worklogCreateAttempts->closeUnlessLeased($attempt->id)) {
+                throw self::notBooked($entryId, $attempt, WorklogCreateAttemptReason::BUSY);
+            }
+
+            $closed[] = $reason;
+        }
+
+        return $closed;
+    }
+
+    /** The refusal to book an entry while a create of it is open (409). */
+    public static function notBooked(int $entryId, OpenWorklogCreate $attempt, WorklogCreateAttemptReason $reason): JiraApiException
+    {
+        return new JiraApiException(sprintf('Entry %d is not booked: an earlier worklog create on %s may have reached Jira without an answer and is not resolved: %s.', $entryId, $attempt->issueKey, $reason->message()), 409);
     }
 
     /**

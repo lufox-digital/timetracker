@@ -64,6 +64,12 @@ final readonly class ResolveWorklogSyncConflictAction
             return new JsonResponse(['message' => $this->translator->trans($resolutionResult->reason)], Response::HTTP_UNPROCESSABLE_ENTITY);
         }
 
-        return new JsonResponse(['resolved' => true, 'action' => $resolutionResult->action, 'conflict_id' => $id]);
+        $answer = ['resolved' => true, 'action' => $resolutionResult->action, 'conflict_id' => $id];
+        if ('' !== $resolutionResult->closedCreate) {
+            // #1130: "local wins" closed an open create of the entry; the dialog shows why it was open.
+            $answer['closed_create'] = $this->translator->trans(ConflictResolutionService::CLOSED_CREATE, ['%reason%' => $this->translator->trans($resolutionResult->closedCreate)]);
+        }
+
+        return new JsonResponse($answer);
     }
 }
