@@ -143,15 +143,36 @@ export function AdminCrudShell(props: {
   }
   // A refused save leaves the record as the other writer stored it; the list is
   // fetched again so a reset of the row, or a reopened form, starts from there.
-  async function refreshOnConflict(caught: unknown): Promise<void> {
-    if (caught instanceof ApiError && caught.status === 409) {
+  // The answer this page noted for the record is forgotten then, and when the
+  // record is deleted: a holiday deleted or imported again under the same id
+  // (its day) starts over at version 1.
+  function forgetOnConflict(caught: unknown, id: number): boolean {
+    if (!(caught instanceof ApiError && caught.status === 409)) {
+      return false
+    }
+    answeredVersions.delete(id)
+
+    return true
+  }
+  async function refreshOnConflict(caught: unknown, id: number): Promise<void> {
+    if (forgetOnConflict(caught, id)) {
       await refreshAfterMutation()
     }
   }
 
   const [editing, setEditing] = createSignal<FormValues | null>(null)
-  // The version of the record the open form was opened from (#1134).
+  // The record the open form was opened from, and its version (#1134).
+  let editingRowId = 0
   let editingVersion: number | undefined
+  // The dialog saves from the version it opened from. A save of the same row this
+  // page started before (the inline edit the dialog took over) may answer only
+  // after the dialog opened: that answer is the dialog's base too. A newer listed
+  // version is not: it is another writer's, and the save must be refused.
+  function formVersion(): number | undefined {
+    const answered = answeredVersions.get(editingRowId)
+
+    return editingVersion === undefined || answered === undefined ? editingVersion : Math.max(editingVersion, answered)
+  }
   // A store (not a signal) so typing in one field updates only that field's
   // control instead of recreating the whole object and re-evaluating every
   // FieldControl on each keystroke.
@@ -412,7 +433,13 @@ export function AdminCrudShell(props: {
   function bulkSetActive(active: boolean) {
     const { saveEndpoint, toForm, toPayload } = props.descriptor
     void runBulk(async (row) => {
-      noteAnsweredVersion(await postJson<unknown>(saveEndpoint, withVersion(toPayload({ ...toForm(row), active }), versionOf(row))))
+      try {
+        noteAnsweredVersion(await postJson<unknown>(saveEndpoint, withVersion(toPayload({ ...toForm(row), active }), versionOf(row))))
+      } catch (caught) {
+        // runBulk fetches the list again once every row is done.
+        forgetOnConflict(caught, Number(row.id))
+        throw caught
+      }
     }, () => m.admin_saved())
   }
   function bulkDelete() {
@@ -422,7 +449,10 @@ export function AdminCrudShell(props: {
     // Hoist the (reactive) descriptor reads out of the per-row closure; most
     // entities delete by numeric id, holidays and the like by deletePayload.
     const { deleteEndpoint, deletePayload } = props.descriptor
-    void runBulk((row) => postJson(deleteEndpoint, deletePayload?.(row) ?? { id: row.id }), () => m.admin_deleted())
+    void runBulk(async (row) => {
+      await postJson(deleteEndpoint, deletePayload?.(row) ?? { id: row.id })
+      answeredVersions.delete(Number(row.id))
+    }, () => m.admin_deleted())
   }
 
   const fieldFor = (colKey: string): FieldDef | undefined => props.descriptor.fields.find((field) => field.name === colKey)
@@ -452,7 +482,7 @@ export function AdminCrudShell(props: {
       try {
         saved = await postJson<unknown>(props.descriptor.saveEndpoint, payload)
       } catch (caught) {
-        await refreshOnConflict(caught)
+        await refreshOnConflict(caught, Number(row.id))
         throw caught
       }
       noteAnsweredVersion(saved)
@@ -574,6 +604,7 @@ export function AdminCrudShell(props: {
     // editor so the inline and modal paths can't both save the same row.
     const rowId = row !== null ? Number(row.id) : 0
     // Read before takeDraft: a taken-over draft saves from the row it was opened on.
+    editingRowId = rowId
     editingVersion = row !== null ? versionOf(editor.editedFrom(row)) : undefined
     const draft = rowId ? editor.takeDraft(rowId) : undefined
     const form = draft ?? props.descriptor.toForm(row)
@@ -626,12 +657,12 @@ export function AdminCrudShell(props: {
 
     setSaving(true)
     try {
-      noteAnsweredVersion(await postJson<unknown>(props.descriptor.saveEndpoint, withVersion(props.descriptor.toPayload({ ...values }), editingVersion)))
+      noteAnsweredVersion(await postJson<unknown>(props.descriptor.saveEndpoint, withVersion(props.descriptor.toPayload({ ...values }), formVersion())))
       await refreshAfterMutation()
       setEditing(null)
       flashNotice(m.admin_saved())
     } catch (caught) {
-      await refreshOnConflict(caught)
+      await refreshOnConflict(caught, editingRowId)
       setError(apiErrorMessage(caught, m.app_load_error()))
     } finally {
       setSaving(false)
@@ -645,6 +676,7 @@ export function AdminCrudShell(props: {
     const rowId = Number(row.id)
     try {
       await postJson(props.descriptor.deleteEndpoint, props.descriptor.deletePayload?.(row) ?? { id: row.id })
+      answeredVersions.delete(rowId)
       await refreshAfterMutation()
       // Drop any pending inline edit for the row that no longer exists.
       editor.takeDraft(rowId)
@@ -1033,8 +1065,11 @@ export function AdminCrudShell(props: {
                         <DiskIcon />
                       </button>
                       {/* Drops the row's unsaved edit and shows the row as listed: the way back
-                          from a save refused because the record changed meanwhile (#1134). */}
-                      <button type="button" class="link-button is-icon is-reset" classList={{ 'action-slot-hidden': !editor.isDirty(Number(row.id)) }} disabled={editor.savingRows[Number(row.id)]} aria-label={m.admin_reset_row({ label: props.descriptor.rowLabel(row) })} title={m.tracking_reset()} onClick={() => editor.resetRow(Number(row.id))}>
+                          from a save refused because the record changed meanwhile (#1134). A mouse
+                          press keeps focus in the cell: the grid reads focus leaving the cell as
+                          leaving the row and saves it first, which disables this button before
+                          the click lands. */}
+                      <button type="button" class="link-button is-icon is-reset" classList={{ 'action-slot-hidden': !editor.isDirty(Number(row.id)) }} disabled={editor.savingRows[Number(row.id)]} aria-label={m.admin_reset_row({ label: props.descriptor.rowLabel(row) })} title={m.tracking_reset()} onMouseDown={(event) => event.preventDefault()} onClick={() => editor.resetRow(Number(row.id))}>
                         <ResetIcon />
                       </button>
                     </td>

@@ -216,6 +216,33 @@ test.describe('Admin inline cell editing', () => {
     }
   });
 
+  test('a dialog opened while the inline edit it took over is saving saves on top of that save (#1134)', async ({ page }) => {
+    const name = await createThrowawayCustomer(page);
+    try {
+      const row = adminRow(page, name);
+      await row.locator('td[data-col-key="name"]').focus();
+      await page.keyboard.press('Enter');
+      await page.locator('td[data-inline-editing] input.inline-editor').first().fill(`${name}-draft`);
+      // Edit commits the open editor: the row saves in the background while the
+      // dialog opens on it.
+      const inlineSaved = page.waitForResponse((response) => response.url().endsWith('/customer/save'));
+      await row.getByRole('button', { name: EDIT }).click();
+      const input = page.locator('.modal input[type="text"]').first();
+      await expect(input).toHaveValue(`${name}-draft`);
+      expect((await inlineSaved).status()).toBe(200);
+
+      await input.fill(`${name}-dialog`);
+      const dialogSaved = page.waitForResponse((response) => response.url().endsWith('/customer/save'));
+      await page.locator('.modal form.stack-form button[type="submit"]').filter({ hasText: SAVE }).click();
+
+      expect((await dialogSaved).status()).toBe(200);
+      await expect(page.locator('.modal')).toHaveCount(0);
+      await expect(adminRow(page, `${name}-dialog`)).toHaveCount(1);
+    } finally {
+      await deleteThrowawayCustomers(page, name);
+    }
+  });
+
   test('opening and closing the editor neither resizes the cell nor moves its border', async ({ page }) => {
     const cell = page.locator('td[data-col-key="name"]').first();
     const before = await cell.boundingBox();
@@ -252,6 +279,44 @@ test.describe('Admin inline cell editing', () => {
     // The editor stays within the cell (never overflows it).
     expect(inputBox!.x).toBeGreaterThanOrEqual(before!.x - 1);
     expect(inputBox!.x + inputBox!.width).toBeLessThanOrEqual(before!.x + before!.width + 1);
+  });
+
+  test('a save refused because another admin saved first is discarded at the first click (#1134)', async ({ page }) => {
+    const name = await createThrowawayCustomer(page);
+    try {
+      const listed = (await (await page.request.get('/getAllCustomers')).json()) as { customer: { id: number; name: string } }[];
+      const id = listed.find((row) => row.customer.name === name)!.customer.id;
+      // Another admin saves the customer after this page listed it.
+      const other = await page.request.post('/customer/save', { data: { id, name: `${name}-other`, active: true, global: true, teams: [], version: 1 } });
+      expect(other.status()).toBe(200);
+
+      const cell = adminRow(page, name).locator('td[data-col-key="name"]').first();
+      await cell.focus();
+      await page.keyboard.press('Enter');
+      await page.locator('td[data-inline-editing] input.inline-editor').first().fill(`${name}-mine`);
+      const refused = page.waitForResponse((response) => response.url().endsWith('/customer/save'));
+      await page.keyboard.press('Enter');
+      expect((await refused).status()).toBe(409);
+      const row = adminRow(page, `${name}-mine`);
+      await expect(row.locator('xpath=following-sibling::tr[1]').getByRole('alert')).toBeVisible();
+
+      // Count every save the discard sends, not only answered ones.
+      const saves: string[] = [];
+      page.on('request', (request) => {
+        if (request.method() === 'POST' && request.url().endsWith('/customer/save')) {
+          saves.push(request.postData() ?? '');
+        }
+      });
+      // The click moves focus out of the row's cell: that must not save the row
+      // (and so disable the button) before the click lands.
+      await row.getByRole('button', { name: /^(Änderungen verwerfen|Discard changes): / }).click();
+
+      await expect(adminRow(page, `${name}-other`)).toHaveCount(1);
+      await expect(adminRow(page, `${name}-mine`)).toHaveCount(0);
+      expect(saves).toEqual([]);
+    } finally {
+      await deleteThrowawayCustomers(page, name);
+    }
   });
 
   test('revealing the disk (force-save) icon shifts neither the Edit icon nor the cell width', async ({ page }) => {

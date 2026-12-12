@@ -1778,6 +1778,30 @@ describe('Admin stale saves (#1134)', () => {
     unmount()
   })
 
+  it('the edit dialog opened while the own inline save of its row runs names the version that save answered, not a newer listed one', async () => {
+    const customer = mockCustomerAt(3)
+    let answerInlineSave: (answer: unknown) => void = () => undefined
+    postJson.mockImplementationOnce(() => new Promise((resolve) => { answerInlineSave = resolve }))
+      .mockResolvedValue({ 0: 1, version: 5 })
+    const { getByRole, unmount } = renderAdmin()
+    await waitFor(() => expect(getByRole('gridcell', { name: 'ACME' })).toBeInTheDocument())
+    await editAcmeName(getByRole, 'ACME', 'ACME2')
+    await waitFor(() => expect(savedNames()).toHaveLength(1))
+
+    fireEvent.click(getByRole('button', { name: /^Edit: / }))
+    const name = (await screen.findByRole('textbox')) as HTMLInputElement
+    // The inline save lands, and another admin saves after it: the list shows 9.
+    customer.list(9, 'ACME2')
+    answerInlineSave({ 0: 1, version: 4 })
+    await waitFor(() => expect(getJson.mock.calls.filter(([path]) => path === '/getAllCustomers').length).toBeGreaterThan(1))
+    fireEvent.input(name, { target: { value: 'ACME3' } })
+    fireEvent.submit(name.closest('form') as HTMLFormElement)
+
+    await waitFor(() => expect(savedNames()).toHaveLength(2))
+    expect(savedNames()[1]).toMatchObject({ name: 'ACME3', version: 4 })
+    unmount()
+  })
+
   it('a bulk deactivation names the listed version of each row', async () => {
     mockCustomerAt(3)
     postJson.mockResolvedValue({ 0: 1, version: 4 })
@@ -1788,6 +1812,37 @@ describe('Admin stale saves (#1134)', () => {
     fireEvent.click(getByRole('button', { name: 'Deactivate' }))
 
     await waitFor(() => expect(postJson).toHaveBeenCalledWith('/customer/save', expect.objectContaining({ id: 1, active: false, version: 3 })))
+    unmount()
+  })
+
+  it('a holiday deleted and stored again on its day is saved from its new version, not the one a save of the old one answered', async () => {
+    mockEndpoints()
+    let holiday: Record<string, unknown> = { id: 20260101, day: '2026-01-01', name: 'New Year', version: 1 }
+    const others = getJson.getMockImplementation() as (path: string) => Promise<unknown>
+    getJson.mockImplementation((path: string) => (path === '/getAllHolidays' ? Promise.resolve([{ holiday }]) : others(path)))
+    postJson.mockImplementation((path: string, payload: Record<string, unknown>) => {
+      if (path === '/holiday/delete') {
+        // Another admin (or the iCal import) stores it again at once: version 1.
+        holiday = { id: 20260101, day: '2026-01-01', name: 'New Year', version: 1 }
+
+        return Promise.resolve({ success: true })
+      }
+      holiday = { id: 20260101, day: '2026-01-01', name: payload.name, version: 2 }
+
+      return Promise.resolve({ ...holiday })
+    })
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const { getByRole, unmount } = renderAdmin('/admin/holidays')
+    await waitFor(() => expect(getByRole('gridcell', { name: 'New Year' })).toBeInTheDocument())
+
+    await editAcmeName(getByRole, 'New Year', 'Neujahr')
+    await waitFor(() => expect(getByRole('gridcell', { name: 'Neujahr' })).toBeInTheDocument())
+    fireEvent.click(getByRole('button', { name: /^Delete: / }))
+    await waitFor(() => expect(getByRole('gridcell', { name: 'New Year' })).toBeInTheDocument())
+    await editAcmeName(getByRole, 'New Year', 'Neujahrstag')
+
+    await waitFor(() => expect(postJson.mock.calls.filter(([path]) => path === '/holiday/save')).toHaveLength(2))
+    expect(postJson.mock.calls.filter(([path]) => path === '/holiday/save')[1]?.[1]).toMatchObject({ name: 'Neujahrstag', version: 1 })
     unmount()
   })
 
