@@ -137,7 +137,13 @@ final class AdminVersionListener
         return false;
     }
 
-    /** Whether a change set pair holds two values the database stores differently. */
+    /**
+     * Whether a change set pair holds two values the database stores
+     * differently, compared strictly as EntryContent does for time entries:
+     * text such as "0815" against "815" is a change. The float fields (activity
+     * factor, contract hours) hold floats on both sides, which !== compares as
+     * numbers.
+     */
     private function valueChanged(mixed $pair, ?Type $type, AbstractPlatform $platform): bool
     {
         if (!is_array($pair)) {
@@ -145,10 +151,8 @@ final class AdminVersionListener
         }
 
         [$before, $after] = $pair;
-        $before = EntryContent::stored($type, $before, $platform);
-        $after = EntryContent::stored($type, $after, $platform);
 
-        return is_numeric($before) && is_numeric($after) ? (float) $before !== (float) $after : $before !== $after;
+        return EntryContent::stored($type, $before, $platform) !== EntryContent::stored($type, $after, $platform);
     }
 
     /**

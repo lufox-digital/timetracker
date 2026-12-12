@@ -67,6 +67,40 @@ final class AdminStaleSaveTest extends AbstractWebTestCase
         self::assertSame($created + 1, $this->storedVersion($entity, $id));
     }
 
+    /**
+     * A text field is compared as text: a name changed between two spellings
+     * of the same number is a change, so the version moves and a save started
+     * from the old version is refused instead of writing the old name back.
+     */
+    #[DataProvider('numberLikeNames')]
+    public function testNumberLikeTextChangeMovesTheVersion(string $loaded, string $changed): void
+    {
+        $created = $this->post('/activity/save', ['name' => $loaded, 'needsTicket' => false, 'factor' => 1.0]);
+        $this->assertStatusCode(200);
+        $id = $created['id'] ?? $created[0] ?? null;
+        self::assertIsInt($id);
+        $version = $created['version'] ?? null;
+        self::assertIsInt($version);
+
+        $newer = $this->post('/activity/save', ['id' => $id, 'name' => $changed, 'needsTicket' => false, 'factor' => 1.0, 'version' => $version]);
+        $this->assertStatusCode(200);
+        self::assertSame($version + 1, $newer['version'] ?? null);
+
+        $this->post('/activity/save', ['id' => $id, 'name' => $loaded, 'needsTicket' => false, 'factor' => 1.0, 'version' => $version]);
+
+        $this->assertStatusCode(409);
+        self::assertSame($changed, $this->db()->fetchOne('SELECT name FROM activities WHERE id = ?', [$id]));
+    }
+
+    /** @return iterable<string, array{string, string}> */
+    public static function numberLikeNames(): iterable
+    {
+        yield 'leading zero' => ['0815', '815'];
+        yield 'decimal places' => ['1.00', '1.0'];
+        yield 'exponent' => ['100', '1e2'];
+        yield 'last of 18 digits' => ['123456789012345678', '123456789012345679'];
+    }
+
     /** A save naming the current version is written and answers the next one. */
     #[DataProvider('entities')]
     public function testSaveNamingTheCurrentVersionAnswersTheNextVersion(string $entity): void
@@ -227,6 +261,45 @@ final class AdminStaleSaveTest extends AbstractWebTestCase
     }
 
     /**
+     * A password change does not move the user's version (maintainer decision
+     * on #1134): an admin save opened before it is accepted, and the new
+     * password stays, because the admin save leaves an empty password alone.
+     */
+    public function testOwnPasswordChangeLeavesAnOpenAdminSaveValid(): void
+    {
+        $this->setStoredPassword(2, password_hash('oldpass12', PASSWORD_DEFAULT));
+        $loaded = $this->storedVersion('user', 2);
+        $this->logInSession('developer');
+        $this->client->request('POST', '/settings/password', ['currentPassword' => 'oldpass12', 'newPassword' => 'brandnew34'], [], ['HTTP_ACCEPT' => 'application/json']);
+        $this->assertStatusCode(200);
+        self::assertSame($loaded, $this->storedVersion('user', 2));
+        $this->entityManager()->clear();
+        $this->logInSession();
+
+        $this->save('user', ['id' => 2, 'username' => 'developer', 'abbr' => 'NPL', 'type' => 'DEV', 'locale' => 'de', 'active' => true, 'teams' => [2]], $loaded);
+
+        $this->assertStatusCode(200);
+        $stored = $this->db()->fetchOne('SELECT password FROM users WHERE id = 2');
+        self::assertIsString($stored);
+        self::assertTrue(password_verify('brandnew34', $stored), 'the new password stays');
+    }
+
+    /** A password an admin sets in the user form does not move the version either. */
+    public function testAdminPasswordChangeKeepsTheVersion(): void
+    {
+        $loaded = $this->storedVersion('user', 2);
+
+        $saved = $this->save('user', ['id' => 2, 'username' => 'developer', 'abbr' => 'NPL', 'type' => 'DEV', 'locale' => 'de', 'active' => true, 'teams' => [2], 'password' => 'adminset99', 'authSource' => 'local'], $loaded);
+
+        $this->assertStatusCode(200);
+        self::assertSame($loaded, $saved['version'] ?? null);
+        self::assertSame($loaded, $this->storedVersion('user', 2));
+        $stored = $this->db()->fetchOne('SELECT password FROM users WHERE id = 2');
+        self::assertIsString($stored);
+        self::assertTrue(password_verify('adminset99', $stored), 'the password is set');
+    }
+
+    /**
      * @return iterable<string, array{string, mixed, int}>
      */
     public static function ownSettingsChanges(): iterable
@@ -237,9 +310,8 @@ final class AdminStaleSaveTest extends AbstractWebTestCase
 
     /**
      * A user's own locale or password is written over an admin save that
-     * committed after the request loaded the user: both changes stay, and the
-     * version moves for each. Without the locked read the write failed with
-     * an error page.
+     * committed after the request loaded the user: both changes stay. Without
+     * the locked read the write failed with an error page.
      */
     public function testOwnLocaleSaveRacingAnAdminSaveKeepsBoth(): void
     {

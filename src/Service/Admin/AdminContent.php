@@ -11,6 +11,7 @@ namespace App\Service\Admin;
 
 use App\Dto\ActivitySaveDto;
 use App\Dto\Attribute\NotAnEntityField;
+use App\Dto\Attribute\NotVersioned;
 use App\Dto\ContractSaveDto;
 use App\Dto\CustomerSaveDto;
 use App\Dto\HolidaySaveDto;
@@ -49,7 +50,8 @@ use function ucwords;
  * entity field directly, in snake_case, or as the id of an association
  * (`lead_user_id` is `leadUser`). A property that is no field of its own
  * carries #[NotAnEntityField]; any other property that names no field is an
- * error, not a field silently left out.
+ * error, not a field silently left out. A field whose change does not move the
+ * version (the password) carries #[NotVersioned].
  */
 final class AdminContent
 {
@@ -99,7 +101,7 @@ final class AdminContent
         $fields = [];
         foreach (new ReflectionClass($dtoClass)->getConstructor()?->getParameters() ?? [] as $parameter) {
             $property = $parameter->getName();
-            if (in_array($property, self::NOT_CONTENT, true) || [] !== $parameter->getAttributes(NotAnEntityField::class)) {
+            if (in_array($property, self::NOT_CONTENT, true) || [] !== $parameter->getAttributes(NotAnEntityField::class) || [] !== $parameter->getAttributes(NotVersioned::class)) {
                 continue;
             }
 
