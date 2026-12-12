@@ -25,7 +25,6 @@ use Psr\Clock\ClockInterface;
 use Throwable;
 use UnexpectedValueException;
 
-use function array_any;
 use function array_filter;
 use function array_map;
 use function array_values;
@@ -114,8 +113,9 @@ class WorklogCreateAttempts
                 throw new JiraWorklogCreateOpenException(sprintf('Entry %d was linked to worklog %d meanwhile; no second worklog is booked.', $entryId, (int) $stored));
             }
 
-            if ($this->hasRowNotSetAside($connection, $entryId)) {
-                throw new JiraWorklogCreateOpenException(sprintf('An earlier worklog create of entry %d may have reached Jira without an answer and is not resolved; nothing is booked until it is.', $entryId));
+            $open = $this->rowNotSetAside($connection, $entryId);
+            if (null !== $open) {
+                throw new JiraWorklogCreateOpenException(sprintf('An earlier worklog create of entry %d may have reached Jira without an answer and is not resolved; nothing is booked until it is.', $entryId), $open);
             }
 
             $token = $this->newToken();
@@ -223,13 +223,17 @@ class WorklogCreateAttempts
         return is_string($leaseToken) && ($this->setAside[$id] ?? null) === $leaseToken;
     }
 
-    /** Whether the entry has a row other than those set aside under their lease (setAside()). */
-    private function hasRowNotSetAside(Connection $connection, int $entryId): bool
+    /** A row of the entry other than those set aside under their lease (setAside()), for the refusal to name (#1154). */
+    private function rowNotSetAside(Connection $connection, int $entryId): ?int
     {
-        return array_any(
-            $connection->fetchAllAssociative('SELECT id, lease_token FROM worklog_create_attempts WHERE entry_ref = ?', [$entryId], [ParameterType::INTEGER]),
-            fn (array $row): bool => !$this->isSetAside(self::int($row['id'] ?? null), $row['lease_token'] ?? null),
-        );
+        foreach ($connection->fetchAllAssociative('SELECT id, lease_token FROM worklog_create_attempts WHERE entry_ref = ?', [$entryId], [ParameterType::INTEGER]) as $row) {
+            $id = self::int($row['id'] ?? null);
+            if (!$this->isSetAside($id, $row['lease_token'] ?? null)) {
+                return $id;
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -315,14 +319,15 @@ class WorklogCreateAttempts
     }
 
     /**
-     * Whether the row waits out a lost answer: it holds its lease without a token. A row another
-     * request works on (a create or a decision in flight) holds it under a token, and one that
-     * request has closed meanwhile is gone (#1144).
+     * Whether another request works on the row right now: a create or a decision in flight holds
+     * its lease under a token (#1144). A row waiting out a lost answer holds its lease without a
+     * token; one released, or whose lease ran out, is held by nobody; one closed meanwhile is
+     * gone (#1154).
      */
-    public function waitsOutLostAnswer(int $id): bool
+    public function isWorkedOnNow(int $id): bool
     {
         return false !== $this->connection()->fetchOne(
-            'SELECT id FROM worklog_create_attempts WHERE id = ? AND lease_token IS NULL AND lease_until >= ?',
+            'SELECT id FROM worklog_create_attempts WHERE id = ? AND lease_token IS NOT NULL AND lease_until >= ?',
             [$id, $this->now()->format(self::DATETIME_FORMAT)],
             [ParameterType::INTEGER, ParameterType::STRING],
         );

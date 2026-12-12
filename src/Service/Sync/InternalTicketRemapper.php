@@ -138,17 +138,20 @@ class InternalTicketRemapper
      * Books the worklog of an entry remapPending() remapped in the internal Jira, under
      * the entry user's token, as the save does.
      *
+     * @param bool $requestPath false for a sync run, which decides the entry's open creates
+     *                          also when a save would leave them as they are (#1154)
+     *
      * @throws JiraApiException when Jira fails the worklog
      * @throws JsonException    when a response body is not JSON
      */
-    public function bookRemapped(Entry $entry, TicketSystem $internalTicketSystem): WriteOutcome
+    public function bookRemapped(Entry $entry, TicketSystem $internalTicketSystem, bool $requestPath = true): WriteOutcome
     {
         $user = $entry->getUser();
         if (!$user instanceof User) {
             return WriteOutcome::SKIPPED;
         }
 
-        $outcome = $this->worklogWriteService->push($this->jiraOAuthApiFactory->create($user, $internalTicketSystem), $entry, $internalTicketSystem);
+        $outcome = $this->worklogWriteService->push($this->jiraOAuthApiFactory->create($user, $internalTicketSystem), $entry, $internalTicketSystem, $requestPath);
         $this->managerRegistry->getManager()->flush();
 
         return $outcome;

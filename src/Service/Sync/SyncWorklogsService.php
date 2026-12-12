@@ -459,7 +459,7 @@ class SyncWorklogsService extends AbstractSyncRunService
     private function bookRemappedEntry(SyncRunContext $context, Entry $entry, TicketSystem $internalTicketSystem): void
     {
         try {
-            $outcome = $this->internalTicketRemapper->bookRemapped($entry, $internalTicketSystem);
+            $outcome = $this->internalTicketRemapper->bookRemapped($entry, $internalTicketSystem, false);
         } catch (JiraApiException|JsonException $exception) {
             // Another request books the remapped entry right now (#1144), as in pushOne().
             if ($exception instanceof JiraWorklogCreateOpenException && $this->isWorkedOnElsewhere($exception)) {
@@ -468,6 +468,7 @@ class SyncWorklogsService extends AbstractSyncRunService
                 return;
             }
 
+            $this->reportedWithThePush($exception);
             $context->syncRun->incrementCounter('errors');
             $this->addItem($context->syncRun, SyncItemKind::ERROR, issueKey: $entry->getTicket(), entry: $entry, reason: $this->exceptionReason($exception));
 
@@ -844,6 +845,7 @@ class SyncWorklogsService extends AbstractSyncRunService
                 return;
             }
 
+            $this->reportedWithThePush($jiraApiException);
             $context->syncRun->incrementCounter('errors');
             $this->addItem($context->syncRun, SyncItemKind::ERROR, issueKey: $issueKey, remoteWorklogId: $entry->getWorklogId(), entry: $entry, reason: $this->refusalReason($jiraApiException));
 
@@ -854,21 +856,36 @@ class SyncWorklogsService extends AbstractSyncRunService
     }
 
     /**
-     * Whether the push was refused for a create another request works on right now, or one that
-     * linked the entry meanwhile (#1144). A refusal without a reason comes from the create's own
-     * outbox write, after the push decided the entry's open creates: another request opened its
-     * create since.
+     * The run reports the create its push was refused for with that refusal, not a second time
+     * as left open (#1144); also the one the refusal of the push's own create names (#1154).
+     */
+    private function reportedWithThePush(Throwable $throwable): void
+    {
+        if ($throwable instanceof JiraWorklogCreateOpenException && null !== $throwable->attemptId) {
+            $this->worklogCreateReconciler?->markTried($throwable->attemptId);
+        }
+    }
+
+    /**
+     * Whether the push was refused for a create another request works on right now, or because
+     * another request's create linked the entry meanwhile (#1144). A create counts as worked on
+     * only while a lease is held under a token, checked now: one waiting out a lost answer, one
+     * released, or one whose lease ran out since the push looked is nobody's, and an error of
+     * this run (#1154). A refusal without a reason comes from the create's own outbox write, after
+     * the push decided the entry's open creates: it names the row opened since, or none when the
+     * entry was linked.
      */
     private function isWorkedOnElsewhere(JiraWorklogCreateOpenException $jiraWorklogCreateOpenException): bool
     {
-        if (!$jiraWorklogCreateOpenException->reason instanceof WorklogCreateAttemptReason) {
-            return true;
+        $reason = $jiraWorklogCreateOpenException->reason;
+        $attemptId = $jiraWorklogCreateOpenException->attemptId;
+        if (null === $attemptId) {
+            return !$reason instanceof WorklogCreateAttemptReason;
         }
 
-        return WorklogCreateAttemptReason::BUSY === $jiraWorklogCreateOpenException->reason
-            && null !== $jiraWorklogCreateOpenException->attemptId
+        return (!$reason instanceof WorklogCreateAttemptReason || WorklogCreateAttemptReason::BUSY === $reason)
             && $this->worklogCreateAttempts instanceof WorklogCreateAttempts
-            && !$this->worklogCreateAttempts->waitsOutLostAnswer($jiraWorklogCreateOpenException->attemptId);
+            && $this->worklogCreateAttempts->isWorkedOnNow($attemptId);
     }
 
     /**
