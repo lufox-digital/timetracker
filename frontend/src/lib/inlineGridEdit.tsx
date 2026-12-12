@@ -1307,13 +1307,16 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
     return draftId
   }
 
-  // A save that answered without a row, nothing changed since, with an editor
-  // still open on the row. The listed row is all the grid knows of what the
-  // server holds, and it can carry what another user stored meanwhile; whether
-  // the host's refetch already holds this save is unknown. So the draft keeps
-  // only the fields the user edited (the server has them from this save) over
-  // the listed row, and the next commit cannot send stale siblings back.
-  function keepEditsOverListedRow(id: number, sentJson: string): void {
+  // A save that answered without a row, its draft kept (an editor is open on
+  // the row, or it was edited during the save). The listed row is all the grid
+  // knows of what the server holds, and it can carry what another user stored
+  // meanwhile; whether the host's refetch already holds this save is unknown. So
+  // the draft keeps only the fields the user edited, over the listed row: those
+  // that differ from the row as it was opened or from what was sent (an edit
+  // back to the opening value still counts). The seed is what was sent, over the
+  // listed row the same way, so an edit made during the save is still saved and
+  // the next save cannot send stale siblings back.
+  function keepEditsOverListedRow(id: number, sent: FormValues, sentJson: string): void {
     const opened = originalRows.get(id)
     const listed = config.rows().find((row) => idOf(row) === id)
     if (opened === undefined || listed === undefined) {
@@ -1323,15 +1326,20 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
     }
     const kept = { ...drafts[id] }
     const openedWith = config.seedDraft(opened)
-    const next = config.seedDraft(listed)
-    for (const [key, value] of Object.entries(kept)) {
-      if (!sameValue(value, openedWith[key])) {
-        next[key] = value
+    const overListed = (values: FormValues): FormValues => {
+      const next = config.seedDraft(listed)
+      for (const [key, value] of Object.entries(values)) {
+        if (!sameValue(value, openedWith[key]) || !sameValue(value, sent[key])) {
+          next[key] = value
+        }
       }
+
+      return next
     }
+    const next = overListed(kept)
     originalRows.set(id, listed)
     setDrafts(id, next)
-    setSeed(id, JSON.stringify(next))
+    setSeed(id, JSON.stringify(overListed(sent)))
     reopenOnChangedValue(id, kept, next)
   }
 
@@ -1351,15 +1359,10 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
       clearDraftState(id)
     } else if (unchanged && persisted !== undefined && rekeyed) {
       draftId = followEditorToSaved(id, persisted)
-    } else if (unchanged && persisted === undefined) {
-      keepEditsOverListedRow(id, sentJson)
+    } else if (drafts[id] !== undefined && persisted === undefined) {
+      keepEditsOverListedRow(id, sent, sentJson)
     } else if (rekeyed && persisted !== undefined) {
       draftId = rekeyRetainedDraft(id, persisted, sent)
-    } else if (drafts[id] !== undefined && persisted === undefined) {
-      // The server holds what was sent now: an edit made during the save is
-      // measured against that, so one back to the value the row was opened
-      // with still counts as a change.
-      setSeed(id, sentJson)
     } else if (drafts[id] !== undefined && persisted !== undefined) {
       // The same against the row the save answered with, which can hold values
       // another write of the app stored meanwhile (Prolong's end): the edit, or the

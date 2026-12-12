@@ -1525,7 +1525,7 @@ describe('a save answered without a row while an editor stays open on it', () =>
 
   // Saves the name B, holds that save while an editor opens on openOn, then
   // answers without a row after a refetch in which another user set it inactive.
-  async function savedWithoutRow(openOn: string) {
+  async function savedWithoutRow(openOn: string, duringSave: (edit: ReturnType<typeof createInlineGridEdit<FlagRow>>) => void = () => undefined) {
     let finishFirst: () => void = () => undefined
     const [rows, setRows] = createSignal<FlagRow[]>([{ id: 1, name: 'a', active: true }])
     const saveRow = vi.fn()
@@ -1551,6 +1551,7 @@ describe('a save answered without a row while an editor stays open on it', () =>
     edit.commitCell('b') // the save starts and is held open
     edit.beginEdit(1, openOn) // opened while it runs, nothing changed yet
     const { opened, stop } = watchOpenedValues(edit)
+    duringSave(edit)
     finishFirst()
     await settle()
     stop()
@@ -1565,6 +1566,22 @@ describe('a save answered without a row while an editor stays open on it', () =>
     dispose()
 
     expect(saveRow).toHaveBeenLastCalledWith({ name: 'c', active: false }, { id: 1, name: 'b', active: false })
+  })
+
+  it('sends an edit made during the save over the refetched row, not over the fields as they were before', async () => {
+    const { dispose, saveRow } = await savedWithoutRow('name', (edit) => edit.commitCell('c'))
+    dispose()
+
+    expect(saveRow).toHaveBeenCalledTimes(2)
+    expect(saveRow).toHaveBeenLastCalledWith({ name: 'c', active: false }, { id: 1, name: 'b', active: false })
+  })
+
+  it('sends an edit back to the opening value made during the save, though the refetched row holds the save', async () => {
+    const { dispose, saveRow } = await savedWithoutRow('name', (edit) => edit.commitCell('a'))
+    dispose()
+
+    expect(saveRow).toHaveBeenCalledTimes(2)
+    expect(saveRow).toHaveBeenLastCalledWith({ name: 'a', active: false }, { id: 1, name: 'b', active: false })
   })
 
   it('reopens an editor on a field the refetched row changed, so committing what it shows keeps that value', async () => {
