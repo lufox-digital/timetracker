@@ -39,7 +39,7 @@ final class WorklogCreateAttemptsLockOrderTest extends TestCase
     {
         $this->attempts(['worklog_id' => null], false)->open($this->entry(), 1, 'TIM-1', null, 2, null);
 
-        self::assertSame(['entries', 'worklog_create_attempts'], $this->tablesInOrder());
+        $this->assertEntryLockedBeforeTheOutbox();
     }
 
     public function testLinkAndResolveLocksTheEntryBeforeTheOutboxRow(): void
@@ -47,7 +47,7 @@ final class WorklogCreateAttemptsLockOrderTest extends TestCase
         $linked = $this->attempts(['worklog_id' => null, 'ticket' => 'TIM-1', 'version' => 3], 1)->linkAndResolve($this->openCreate(), 'token', 9001, 'TIM-1', 3);
 
         self::assertTrue($linked);
-        self::assertSame(['entries', 'worklog_create_attempts'], $this->tablesInOrder());
+        $this->assertEntryLockedBeforeTheOutbox();
     }
 
     public function testResolveUnlessEntryReturnedLocksTheEntryBeforeTheOutboxRow(): void
@@ -55,7 +55,7 @@ final class WorklogCreateAttemptsLockOrderTest extends TestCase
         $resolved = $this->attempts(['ticket' => 'TIM-2', 'version' => 3], 1)->resolveUnlessEntryReturned($this->openCreate(), 'token', 3);
 
         self::assertTrue($resolved);
-        self::assertSame(['entries', 'worklog_create_attempts'], $this->tablesInOrder());
+        $this->assertEntryLockedBeforeTheOutbox();
     }
 
     public function testForgetLinkedTouchesTheEntryBeforeTheOutbox(): void
@@ -63,6 +63,30 @@ final class WorklogCreateAttemptsLockOrderTest extends TestCase
         $this->attempts(['worklog_id' => 9001], false)->forgetLinked(7);
 
         self::assertSame(['entries', 'worklog_create_attempts'], $this->tablesInOrder());
+    }
+
+    /**
+     * The entry's row lock is taken before the first statement that locks or writes an outbox
+     * row; a read of either table without a lock may come earlier.
+     */
+    private function assertEntryLockedBeforeTheOutbox(): void
+    {
+        $entryLock = null;
+        $outbox = null;
+        foreach ($this->statements as $at => $sql) {
+            self::assertFalse(str_contains($sql, 'worklog_create_attempts') && 1 === preg_match('/\bentries\b/', $sql), 'one statement touches both tables: ' . $sql);
+            if (null === $entryLock && 1 === preg_match('/\bentries\b.*\bFOR UPDATE\b/s', $sql)) {
+                $entryLock = $at;
+            }
+
+            if (null === $outbox && str_contains($sql, 'worklog_create_attempts') && 1 === preg_match('/\bFOR UPDATE\b|\bLOCK IN SHARE MODE\b|^\s*(INSERT|UPDATE|DELETE)\b/i', $sql)) {
+                $outbox = $at;
+            }
+        }
+
+        self::assertNotNull($entryLock, 'the entry is never locked');
+        self::assertNotNull($outbox, 'no outbox row is locked or written');
+        self::assertLessThan($outbox, $entryLock, 'the entry is locked after an outbox row: ' . $this->statements[$outbox]);
     }
 
     /**

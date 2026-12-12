@@ -1432,7 +1432,9 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
 
         self::assertSame(['POST issue/TIM-1/worklog', 'PUT issue/TIM-1/worklog/9001'], $this->writes);
         self::assertSame($expected, $this->openCreateState($entryId));
-        self::assertSame($leased, false !== $this->entityManager->getConnection()->fetchOne('SELECT id FROM worklog_create_attempts WHERE entry_ref = ? AND lease_until > NOW()', [$entryId]));
+        // Against the application's clock, which wrote lease_until, not the database's.
+        $now = self::getContainer()->get(ClockInterface::class)->now()->format('Y-m-d H:i:s');
+        self::assertSame($leased, false !== $this->entityManager->getConnection()->fetchOne('SELECT id FROM worklog_create_attempts WHERE entry_ref = ? AND lease_until > ?', [$entryId, $now]));
     }
 
     /**

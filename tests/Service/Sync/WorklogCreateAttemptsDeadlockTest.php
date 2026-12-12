@@ -42,7 +42,8 @@ final class WorklogCreateAttemptsDeadlockTest extends TestCase
 
     /**
      * The other request, run by "php -r" in its own process with its own connection: it locks
-     * the entry, says so, and a second later deletes the outbox row and commits.
+     * the entry, says so, waits until the test's connection waits for the entry's lock (its
+     * statement locking the entry is still running), then deletes the outbox row and commits.
      */
     private const string OTHER_REQUEST = <<<'PHP'
         require $argv[1];
@@ -51,7 +52,14 @@ final class WorklogCreateAttemptsDeadlockTest extends TestCase
         $connection->beginTransaction();
         $connection->fetchOne('SELECT id FROM entries WHERE id = ? FOR UPDATE', [(int) $argv[4]]);
         echo "locked\n";
-        usleep(1000000);
+        $waited = 0;
+        while (0 === (int) $connection->fetchOne("SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE ID = ? AND INFO LIKE '%FROM entries%FOR UPDATE%'", [(int) $argv[5]])) {
+            if (++$waited > 1000) {
+                echo "the test never waited for the entry\n";
+                break;
+            }
+            usleep(10000);
+        }
         try {
             $deleted = $connection->executeStatement('DELETE FROM worklog_create_attempts WHERE id = ?', [(int) $argv[3]]);
             $connection->commit();
@@ -73,7 +81,9 @@ final class WorklogCreateAttemptsDeadlockTest extends TestCase
             'link_before' => $fixture['worklog_id'], 'lease_token' => 'held', 'lease_until' => '2099-01-01 00:00:00',
         ]);
         $attemptId = (int) $connection->lastInsertId();
-        $other = new Process([PHP_BINARY, '-r', self::OTHER_REQUEST, '--', dirname(__DIR__, 3) . '/vendor/autoload.php', $this->url(), (string) $attemptId, (string) self::ENTRY]);
+        $thread = $connection->fetchOne('SELECT CONNECTION_ID()');
+        self::assertIsNumeric($thread);
+        $other = new Process([PHP_BINARY, '-r', self::OTHER_REQUEST, '--', dirname(__DIR__, 3) . '/vendor/autoload.php', $this->url(), (string) $attemptId, (string) self::ENTRY, (string) $thread]);
 
         try {
             $other->start();
