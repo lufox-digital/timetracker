@@ -721,7 +721,7 @@ final class SaveEntryAction extends BaseTrackingController
             $data['result']['extTicket'] = $entry->getInternalJiraTicketOriginalKey();
         }
 
-        if ('' !== $entrySaveDto->description && '0' !== $entrySaveDto->description) {
+        if ('' !== $entrySaveDto->description) {
             $data['result']['description'] = $entry->getDescription();
         }
 
