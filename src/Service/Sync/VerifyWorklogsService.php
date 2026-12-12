@@ -31,8 +31,8 @@ use Psr\Clock\ClockInterface;
 use Throwable;
 
 use function array_map;
+use function mb_substr;
 use function sprintf;
-use function substr;
 
 /**
  * ADR-023 verify: the reconciliation engine with all writes disabled. Reads TT and Jira,
@@ -253,11 +253,11 @@ class VerifyWorklogsService extends AbstractSyncRunService
 
         $syncRun->incrementCounter('errors');
         if (null === $worklogId) {
-            $this->addItem($syncRun, SyncItemKind::ERROR, issueKey: $issueKey, reason: substr('worklog fetch failed: ' . ($throwable instanceof Throwable ? $this->itemReason($throwable) : ''), 0, 255));
+            $this->addItem($syncRun, SyncItemKind::ERROR, issueKey: $issueKey, reason: mb_substr('worklog fetch failed: ' . ($throwable instanceof Throwable ? $this->itemReason($throwable) : ''), 0, 255));
 
             return;
         }
 
-        $this->addItem($syncRun, SyncItemKind::ERROR, issueKey: $issueKey, remoteWorklogId: $worklogId, reason: substr($throwable instanceof Throwable ? $this->itemReason($throwable) : '', 0, 255));
+        $this->addItem($syncRun, SyncItemKind::ERROR, issueKey: $issueKey, remoteWorklogId: $worklogId, reason: mb_substr($throwable instanceof Throwable ? $this->itemReason($throwable) : '', 0, 255));
     }
 }

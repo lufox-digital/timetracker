@@ -25,6 +25,8 @@ use App\Enum\SyncItemKind;
 use App\Enum\SyncRunStatus;
 use App\Enum\SyncRunType;
 use App\Enum\WorklogSyncStatus;
+use App\Exception\Integration\Jira\JiraApiException;
+use App\Exception\Integration\Jira\JiraApiUnauthorizedException;
 use App\Repository\EntryRepository;
 use App\Repository\UserRepository;
 use App\Service\Integration\Jira\JiraOAuthApiFactory;
@@ -34,6 +36,7 @@ use DateTime;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
 use InvalidArgumentException;
+use JsonException;
 use Psr\Clock\ClockInterface;
 use Throwable;
 
@@ -47,7 +50,6 @@ use function spl_object_id;
 use function sprintf;
 use function str_replace;
 use function strstr;
-use function substr;
 use function trim;
 
 /**
@@ -144,26 +146,46 @@ class ImportWorklogsService extends AbstractSyncRunService
             dryRun: $dryRun,
             rangeFrom: $from->setTime(0, 0)->getTimestamp(),
             rangeTo: $to->setTime(23, 59, 59)->getTimestamp(),
+            api: $api,
         );
 
-        foreach ($searchResult->keys as $issueKey) {
-            try {
-                $issueWorklogs = $api->getIssueWorklogs($issueKey);
-            } catch (Throwable $throwable) {
-                $syncRun->incrementCounter('errors');
-                $this->addItem($syncRun, SyncItemKind::ERROR, issueKey: $issueKey, reason: substr('worklog fetch failed: ' . $this->itemReason($throwable), 0, 255));
-                continue;
-            }
+        // A refused token ends the run (#1139); the days it imported until then are still
+        // classified.
+        try {
+            foreach ($searchResult->keys as $issueKey) {
+                try {
+                    $issueWorklogs = $api->getIssueWorklogs($issueKey);
+                } catch (Throwable $throwable) {
+                    $syncRun->incrementCounter('errors');
+                    $this->addItem($syncRun, SyncItemKind::ERROR, issueKey: $issueKey, reason: mb_substr('worklog fetch failed: ' . $this->itemReason($throwable), 0, 255));
+                    continue;
+                }
 
-            foreach ($issueWorklogs as $jiraWorkLog) {
-                $this->processWorklog($importRunContext, $issueKey, $jiraWorkLog);
+                foreach ($issueWorklogs as $jiraWorkLog) {
+                    $this->processWorklog($importRunContext, $issueKey, $jiraWorkLog);
+                }
             }
+        } finally {
+            $this->classifyAffectedDays($importRunContext->affectedDays);
+        }
+    }
+
+    /**
+     * Flushes the run's entries and recalculates the classes of the days they changed. Ids
+     * exist only after the flush; freshly created shadow users have none before. A manager a
+     * rejected row closed saves nothing more.
+     *
+     * @param array<string, array{user: User, day: string}> $affectedDays
+     */
+    private function classifyAffectedDays(array $affectedDays): void
+    {
+        if (!$this->entityManager->isOpen()) {
+            return;
         }
 
         $this->entityManager->flush();
 
-        // Ids exist only after the flush above — freshly created shadow users have none before.
-        foreach ($importRunContext->affectedDays as $affected) {
+        foreach ($affectedDays as $affected) {
             $this->dayClassService->recalculate((int) $affected['user']->getId(), $affected['day']);
         }
     }
@@ -256,7 +278,7 @@ class ImportWorklogsService extends AbstractSyncRunService
             $snapshot = $this->remoteWorklogNormalizer->normalize($jiraWorkLog, $issueKey);
         } catch (InvalidArgumentException $exception) {
             $syncRun->incrementCounter('errors');
-            $this->addItem($syncRun, SyncItemKind::ERROR, issueKey: $issueKey, remoteWorklogId: $jiraWorkLog->id, reason: substr($exception->getMessage(), 0, 255));
+            $this->addItem($syncRun, SyncItemKind::ERROR, issueKey: $issueKey, remoteWorklogId: $jiraWorkLog->id, reason: mb_substr($exception->getMessage(), 0, 255));
 
             return;
         }
@@ -339,7 +361,52 @@ class ImportWorklogsService extends AbstractSyncRunService
             return;
         }
 
+        if (!$this->stillInJira($importRunContext, $issueKey, $jiraWorkLog->id)) {
+            return;
+        }
+
         $this->createEntry($importRunContext, $user, $project, $jiraWorkLog, $snapshot, $times);
+    }
+
+    /**
+     * Whether Jira still holds a worklog the run read earlier (#1139). Deleting an entry removes
+     * its worklog in Jira and then the entry, and a ticket change removes the worklog before it
+     * unlinks the entry: a worklog read before such a change has no linked entry afterwards but
+     * is gone. Jira is asked after the link was looked up, so one of the two sees the change.
+     *
+     * A worklog Jira no longer has counts in gone_before_import. Jira refusing this one read (a
+     * 4xx answer such as 403) is an item error with Jira's own words, and the next run imports
+     * the worklog. What would fail every further read the same way (a refused token, 429, 5xx,
+     * no answer) ends the run, as on a write, instead of sending one failing read per worklog
+     * left to import.
+     *
+     * @throws JiraApiException
+     */
+    private function stillInJira(ImportRunContext $importRunContext, string $issueKey, int $worklogId): bool
+    {
+        try {
+            if ($importRunContext->api->getIssueWorklog($issueKey, $worklogId) instanceof JiraWorkLog) {
+                return true;
+            }
+
+            $importRunContext->syncRun->incrementCounter('gone_before_import');
+
+            return false;
+        } catch (JiraApiException $jiraApiException) {
+            $code = $jiraApiException->getCode();
+            if ($jiraApiException instanceof JiraApiUnauthorizedException || $code < 400 || $code >= 500 || 429 === $code) {
+                throw $jiraApiException;
+            }
+
+            $reason = $this->refusalReason($jiraApiException);
+        } catch (JsonException $jsonException) {
+            $reason = $this->itemReason($jsonException);
+        }
+
+        $importRunContext->syncRun->incrementCounter('errors');
+        $this->addItem($importRunContext->syncRun, SyncItemKind::ERROR, issueKey: $issueKey, remoteWorklogId: $worklogId, reason: mb_substr('worklog not imported, Jira failed its read: ' . $reason, 0, 255));
+
+        return false;
     }
 
     /**
@@ -439,7 +506,7 @@ class ImportWorklogsService extends AbstractSyncRunService
         $importRunContext->syncRun->incrementCounter('unresolved_project');
         if (!isset($importRunContext->unresolvedAnnounced[$issueKey])) {
             $importRunContext->unresolvedAnnounced[$issueKey] = true;
-            $this->addItem($importRunContext->syncRun, SyncItemKind::UNRESOLVED_PROJECT, issueKey: $issueKey, reason: substr($resolution->reason, 0, 255));
+            $this->addItem($importRunContext->syncRun, SyncItemKind::UNRESOLVED_PROJECT, issueKey: $issueKey, reason: mb_substr($resolution->reason, 0, 255));
         }
 
         return null;
@@ -502,7 +569,7 @@ class ImportWorklogsService extends AbstractSyncRunService
                 $importRunContext->syncRun,
                 SyncItemKind::ERROR,
                 issueKey: $prefix,
-                reason: substr('auto-import proposal derivation failed: ' . $this->itemReason($throwable), 0, 255),
+                reason: mb_substr('auto-import proposal derivation failed: ' . $this->itemReason($throwable), 0, 255),
             );
 
             return null;
@@ -548,7 +615,7 @@ class ImportWorklogsService extends AbstractSyncRunService
             $importRunContext->syncRun,
             SyncItemKind::PROJECT_AUTO_IMPORTED,
             issueKey: $prefix,
-            reason: substr(sprintf('auto-created project %s -> customer "%s" (%s)', $prefix, $customerName, $proposal->derivationSource), 0, 255),
+            reason: mb_substr(sprintf('auto-created project %s -> customer "%s" (%s)', $prefix, $customerName, $proposal->derivationSource), 0, 255),
         );
 
         return $project;

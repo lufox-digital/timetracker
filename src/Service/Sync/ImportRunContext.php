@@ -15,6 +15,7 @@ use App\Entity\Project;
 use App\Entity\SyncRun;
 use App\Entity\TicketSystem;
 use App\Entity\User;
+use App\Service\Integration\Jira\JiraOAuthApiService;
 
 /**
  * Per-run parameters and accumulating state of one import run (ADR-023 Phase 2).
@@ -65,6 +66,8 @@ final class ImportRunContext
         public readonly bool $dryRun,
         public readonly int $rangeFrom,
         public readonly int $rangeTo,
+        // The run's Jira: a worklog is read there again right before it is imported (#1139).
+        public readonly JiraOAuthApiService $api,
     ) {
     }
 }

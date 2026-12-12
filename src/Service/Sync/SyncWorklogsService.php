@@ -41,7 +41,6 @@ use App\ValueObject\Sync\PullResult;
 use App\ValueObject\Sync\WorklogSnapshot;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
-use GuzzleHttp\Exception\ResponseException;
 use JsonException;
 use Psr\Clock\ClockInterface;
 use Psr\Log\LoggerInterface;
@@ -53,17 +52,11 @@ use function array_keys;
 use function array_map;
 use function array_values;
 use function date;
-use function implode;
 use function in_array;
-use function is_array;
-use function is_string;
-use function json_decode;
 use function mb_substr;
 use function spl_object_id;
 use function sprintf;
-use function substr;
 
-use const JSON_THROW_ON_ERROR;
 use const PHP_INT_MAX;
 
 /**
@@ -369,24 +362,40 @@ class SyncWorklogsService extends AbstractSyncRunService
         $entries = $this->entryRepository->findJiraSyncCandidates($targetUser, $context->ticketSystem, $from, $to);
         $this->remoteReadGapClaimer->claimOwned($gaps, $entries, $context->ticketSystem);
 
-        $absentWorklogIds = $this->reconcileOwnedEntries($context, $entries, $remoteByWorklogId, $onNotice);
-        $this->poolUnmatchedRemote($context, $remoteByWorklogId);
+        // A refused token ends the run; the days it changed until then are still classified.
+        try {
+            $absentWorklogIds = $this->reconcileOwnedEntries($context, $entries, $remoteByWorklogId, $onNotice);
+            $this->poolUnmatchedRemote($context, $remoteByWorklogId);
 
-        $heldLookalikes = [];
-        foreach ($absentWorklogIds as $worklogId) {
-            $this->processDeletedWorklog($context, $worklogId, $gaps, $heldLookalikes);
+            $heldLookalikes = [];
+            foreach ($absentWorklogIds as $worklogId) {
+                $this->processDeletedWorklog($context, $worklogId, $gaps, $heldLookalikes);
+            }
+
+            $this->reportHeldLookalikes($context, $heldLookalikes);
+
+            $this->handleUnmatched($context, $targetUser);
+            $this->remapPendingEntries($context, $targetUser, $from, $to);
+
+            $this->settleLostCreates($context, $targetUser, $triedSince);
+        } finally {
+            $this->classifyAffectedDays($context);
         }
+    }
 
-        $this->reportHeldLookalikes($context, $heldLookalikes);
-
-        $this->handleUnmatched($context, $targetUser);
-        $this->remapPendingEntries($context, $targetUser, $from, $to);
-
-        $this->settleLostCreates($context, $targetUser, $triedSince);
+    /**
+     * Flushes the run's changes and recalculates the classes of the days they touched. Ids
+     * exist only after the flush (same post-flush id rule as import). A manager a rejected row
+     * closed saves nothing more.
+     */
+    private function classifyAffectedDays(SyncRunContext $context): void
+    {
+        if (!$this->entityManager->isOpen()) {
+            return;
+        }
 
         $this->entityManager->flush();
 
-        // Ids exist only after the flush above (same post-flush id rule as import).
         foreach ($context->affectedDays as $affected) {
             $this->dayClassService->recalculate((int) $affected['user']->getId(), $affected['day']);
         }
@@ -725,61 +734,6 @@ class SyncWorklogsService extends AbstractSyncRunService
     }
 
     /**
-     * Jira's own words for a refused write: the errorMessages and field errors of its
-     * answer. The exception message holds Guzzle's summary instead, which spends most
-     * of the 255 characters on the request URL and cuts the body short.
-     */
-    private function refusalReason(JiraApiException $jiraApiException): string
-    {
-        // A refused authorization, also one wrapped by another exception, carries the
-        // authorize URL in its message.
-        if ($this->isJiraUnauthorized($jiraApiException)) {
-            return self::UNAUTHORIZED_REASON;
-        }
-
-        $previous = $jiraApiException->getPrevious();
-        $messages = $previous instanceof ResponseException
-            ? $this->jiraErrorMessages((string) $previous->getResponse()->getBody())
-            : [];
-
-        if ([] !== $messages) {
-            return mb_substr('Jira: ' . implode(' ', $messages), 0, 255);
-        }
-
-        return mb_substr($jiraApiException->getMessage(), 0, 255);
-    }
-
-    /**
-     * The non-empty texts of the errorMessages list and the errors map of a Jira error
-     * answer, in that order. None for an answer that is no JSON object.
-     *
-     * @return list<string>
-     */
-    private function jiraErrorMessages(string $body): array
-    {
-        try {
-            $decoded = json_decode($body, true, 8, JSON_THROW_ON_ERROR);
-        } catch (JsonException) {
-            return [];
-        }
-
-        if (!is_array($decoded)) {
-            return [];
-        }
-
-        $messages = [];
-        foreach ([$decoded['errorMessages'] ?? [], $decoded['errors'] ?? []] as $list) {
-            foreach (is_array($list) ? $list : [] as $message) {
-                if (is_string($message) && '' !== $message) {
-                    $messages[] = $message;
-                }
-            }
-        }
-
-        return $messages;
-    }
-
-    /**
      * Translate a reader notice into a sync-run report item.
      */
     private function onRemoteNotice(SyncRun $syncRun, string $type, ?string $issueKey, ?Throwable $throwable, ?int $worklogId): void
@@ -791,7 +745,7 @@ class SyncWorklogsService extends AbstractSyncRunService
         }
 
         $syncRun->incrementCounter('errors');
-        $this->addItem($syncRun, SyncItemKind::ERROR, issueKey: $issueKey, remoteWorklogId: $worklogId, reason: substr($throwable instanceof Throwable ? $this->itemReason($throwable) : '', 0, 255));
+        $this->addItem($syncRun, SyncItemKind::ERROR, issueKey: $issueKey, remoteWorklogId: $worklogId, reason: mb_substr($throwable instanceof Throwable ? $this->itemReason($throwable) : '', 0, 255));
     }
 
     /**
@@ -1274,14 +1228,17 @@ class SyncWorklogsService extends AbstractSyncRunService
             dryRun: $context->dryRun,
             rangeFrom: 0,
             rangeTo: PHP_INT_MAX,
+            api: $context->api,
         );
 
-        foreach ($context->unmatchedRemote as $candidate) {
-            $this->importWorklogsService->processWorklog($importRunContext, $candidate['issueKey'], $candidate['worklog']);
-        }
-
-        foreach ($importRunContext->affectedDays as $key => $affected) {
-            $context->affectedDays[$key] = $affected;
+        try {
+            foreach ($context->unmatchedRemote as $candidate) {
+                $this->importWorklogsService->processWorklog($importRunContext, $candidate['issueKey'], $candidate['worklog']);
+            }
+        } finally {
+            foreach ($importRunContext->affectedDays as $key => $affected) {
+                $context->affectedDays[$key] = $affected;
+            }
         }
     }
 
