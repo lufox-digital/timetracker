@@ -369,6 +369,8 @@ export function InlineEditor(props: {
 }
 
 const idOf = (row: object): number => Number((row as { id?: unknown }).id)
+// Draft values compare as they are sent (JSON), like the drafts themselves.
+const sameValue = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b)
 
 export interface InlineGridEditConfig<R extends object> {
   /** Reactive list of the rows currently shown (keyed by a numeric `id`). */
@@ -609,6 +611,16 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
     }
   }
 
+  // An edit starts from the row as it is: seed its draft unless one is open.
+  function seedDraftOnce(id: number, row: R): void {
+    if (drafts[id] === undefined) {
+      const seed = config.seedDraft(row)
+      setDrafts(id, seed)
+      setSeed(id, JSON.stringify(seed))
+      originalRows.set(id, row)
+    }
+  }
+
   function beginEdit(id: number, colKey: string, char?: string): boolean {
     if (!config.isInlineEditable(colKey)) {
       return false
@@ -622,12 +634,7 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
     if (isEditing(id, colKey)) {
       return true
     }
-    if (drafts[id] === undefined) {
-      const seed = config.seedDraft(row)
-      setDrafts(id, seed)
-      setSeed(id, JSON.stringify(seed))
-      originalRows.set(id, row)
-    }
+    seedDraftOnce(id, row)
     setPendingInput(false)
     pendingValue = null
     const field = config.fieldFor(colKey)
@@ -818,6 +825,17 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
   function commitCell(value: FormValues[string], direction?: CommitDirection): void {
     const cell = editCell()
     if (cell === null) {
+      return
+    }
+    // A flush may have dropped the clean draft while the editor stayed open
+    // (e.g. the page was hidden): the commit starts a new one.
+    const openRow = rowById(cell.rowId)
+    if (openRow !== undefined) {
+      seedDraftOnce(cell.rowId, openRow)
+    }
+    if (drafts[cell.rowId] === undefined) {
+      setEditCell(null)
+
       return
     }
     setDrafts(cell.rowId, cell.colKey, value)
@@ -1078,19 +1096,61 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
   function rekeyRetainedDraft(id: number, persistedRow: R, sent: FormValues): number {
     const persistedId = idOf(persistedRow)
     const draft = drafts[id]
-    if (draft === undefined || drafts[persistedId] !== undefined) {
+    if (draft === undefined) {
       return id
     }
-    const rebased = rebaseOnPersisted(draft, sent, persistedRow)
+    const opened = drafts[persistedId] === undefined ? undefined : { ...drafts[persistedId] }
+    const moved = opened === undefined ? rebaseOnPersisted(draft, sent, persistedRow) : mergeIntoOpened(draft, sent, persistedRow, opened)
     clearDraftState(id)
     setRowErrors(produce((store) => { delete store[id] }))
     // The row first: the leave-page guard reads it when the draft appears, and
     // the map is not reactive, so a later insertion would go unseen.
-    originalRows.set(persistedId, persistedRow)
-    setDrafts(persistedId, rebased)
+    if (opened === undefined) {
+      originalRows.set(persistedId, persistedRow)
+    }
+    setDrafts(persistedId, moved)
     const openCell = editCell()
     if (openCell !== null && openCell.rowId === id) {
       setEditCell({ rowId: persistedId, colKey: openCell.colKey })
+    } else if (opened !== undefined) {
+      reopenOnChangedValue(persistedId, opened, moved)
+    }
+    if (lastFocusedRowId === id) {
+      lastFocusedRowId = persistedId
+    }
+
+    return persistedId
+  }
+
+  // An editor open on the row shows the value it opened with: when the row's
+  // draft now holds another value for that field, reopen the editor on it, or
+  // its commit would put the old one back. Text typed into it is the later edit
+  // and stays.
+  function reopenOnChangedValue(rowId: number, shown: FormValues, now: FormValues): void {
+    const open = editCell()
+    if (open?.rowId === rowId && !pendingInput() && !sameValue(now[open.colKey], shown[open.colKey])) {
+      setEditCell(null)
+      beginEdit(rowId, open.colKey)
+    }
+  }
+
+  // A save that re-keyed its row while an editor stayed open on it, nothing
+  // changed: the editor moves to the persisted row, on a draft seeded from the
+  // saved row (or the one the user opened there), so its commit updates that
+  // row instead of posting the temp id again. Returns the persisted id.
+  function followEditorToSaved(id: number, persistedRow: R): number {
+    const persistedId = idOf(persistedRow)
+    const colKey = editCell()?.colKey
+    clearDraftState(id)
+    setRowErrors(produce((store) => { delete store[id] }))
+    if (drafts[persistedId] === undefined) {
+      const seed = config.seedDraft(persistedRow)
+      originalRows.set(persistedId, persistedRow)
+      setDrafts(persistedId, seed)
+      setSeed(persistedId, JSON.stringify(seed))
+    }
+    if (colKey !== undefined) {
+      setEditCell({ rowId: persistedId, colKey })
     }
     if (lastFocusedRowId === id) {
       lastFocusedRowId = persistedId
@@ -1108,12 +1168,38 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
     const rebased: FormValues = { ...draft }
     for (const key of Object.keys(rebased)) {
       const seeded = seed[key]
-      if (seeded !== undefined && JSON.stringify(rebased[key]) === JSON.stringify(sent[key])) {
+      if (seeded !== undefined && sameValue(rebased[key], sent[key])) {
         rebased[key] = seeded
       }
     }
 
     return rebased
+  }
+
+  // The host can list the persisted row before the save is done, and the user
+  // can open it meanwhile (#1117): the draft edited during the save then joins
+  // the draft already open there, which keeps its own edits. A field edited
+  // during the save (it differs from what was sent) is taken over where the
+  // opened draft still holds the value it was opened with. A field edited on
+  // both keeps the opened draft's value: the persisted row is listed only once
+  // the save has answered, and the new row leaves the list in the same step, so
+  // an edit there is the later one. Text typed into the editor open on a field
+  // is later still: the editor keeps it (see reopenOnChangedValue) and its
+  // commit replaces the value taken over, while Escape leaves that value in the
+  // draft. The seed stays as the row was opened, so what was taken over
+  // still reads as unsaved and is saved. Linked fields (a ticket and the project
+  // it implies) are taken over one by one, like the others.
+  function mergeIntoOpened(draft: FormValues, sent: FormValues, persistedRow: R, opened: FormValues): FormValues {
+    const persistedId = idOf(persistedRow)
+    const openedWith = JSON.parse(seeds.get(persistedId) ?? JSON.stringify(config.seedDraft(rowById(persistedId) ?? persistedRow))) as FormValues
+    const merged: FormValues = { ...opened }
+    for (const [key, value] of Object.entries(draft)) {
+      if (!sameValue(value, sent[key]) && sameValue(opened[key], openedWith[key])) {
+        merged[key] = value
+      }
+    }
+
+    return merged
   }
 
   // What a successful save settles, in order: consume the resume intent, drop the
@@ -1126,12 +1212,68 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
     // draft; it may come from THIS call or from an earlier flush this save
     // superseded (see resumePending) — a successful save always consumes it.
     const resume = resumePending.delete(id)
+    const rekeyed = persisted !== undefined && persistedId !== id
+    const draftId = settleDraftOfSavedRow(id, persisted, sent, sentJson, rekeyed)
+    // A draft kept under its id is saved next from the row this save answered
+    // with (its version, #1118), not from the row as the edit opened it.
+    if (persisted !== undefined && !rekeyed && drafts[id] !== undefined) {
+      originalRows.set(id, persisted)
+    }
+    config.onSaved?.(persistedId)
+    if (resume && persistedId !== id) {
+      resumeEditAfterRekey(id, persistedId)
+    }
+
+    return draftId
+  }
+
+  // A save that answered without a row, nothing changed since, with an editor
+  // still open on the row. The listed row is all the grid knows of what the
+  // server holds, and it can carry what another user stored meanwhile; whether
+  // the host's refetch already holds this save is unknown. So the draft keeps
+  // only the fields the user edited (the server has them from this save) over
+  // the listed row, and the next commit cannot send stale siblings back.
+  function keepEditsOverListedRow(id: number, sentJson: string): void {
+    const opened = originalRows.get(id)
+    const listed = config.rows().find((row) => idOf(row) === id)
+    if (opened === undefined || listed === undefined) {
+      setSeed(id, sentJson)
+
+      return
+    }
+    const kept = { ...drafts[id] }
+    const openedWith = config.seedDraft(opened)
+    const next = config.seedDraft(listed)
+    for (const [key, value] of Object.entries(kept)) {
+      if (!sameValue(value, openedWith[key])) {
+        next[key] = value
+      }
+    }
+    originalRows.set(id, listed)
+    setDrafts(id, next)
+    setSeed(id, JSON.stringify(next))
+    reopenOnChangedValue(id, kept, next)
+  }
+
+  // The draft of a row a save succeeded for: dropped when nothing changed since
+  // it was sent and no editor is open on the row, else kept and measured
+  // against what was saved. Returns the id it lives under.
+  function settleDraftOfSavedRow(id: number, persisted: R | void, sent: FormValues, sentJson: string, rekeyed: boolean): number {
     // Refetch has the saved values now, so dropping the draft shows no flash —
     // but only when nothing changed since (else the newer edits would be lost).
     let draftId = id
-    if (drafts[id] !== undefined && JSON.stringify({ ...drafts[id] }) === sentJson) {
+    const unchanged = drafts[id] !== undefined && JSON.stringify({ ...drafts[id] }) === sentJson
+    // An editor still open on the row commits into its draft: keep the draft,
+    // measured against what was saved, and on a re-keyed row move it with the
+    // editor to the persisted id, so the commit never posts the temp id again.
+    const editorOpen = editCell()?.rowId === id
+    if (unchanged && !editorOpen) {
       clearDraftState(id)
-    } else if (persisted !== undefined && persistedId !== id) {
+    } else if (unchanged && persisted !== undefined && rekeyed) {
+      draftId = followEditorToSaved(id, persisted)
+    } else if (unchanged && persisted === undefined) {
+      keepEditsOverListedRow(id, sentJson)
+    } else if (rekeyed && persisted !== undefined) {
       draftId = rekeyRetainedDraft(id, persisted, sent)
     } else if (drafts[id] !== undefined && persisted === undefined) {
       // The server holds what was sent now: an edit made during the save is
@@ -1140,17 +1282,15 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
       setSeed(id, sentJson)
     } else if (drafts[id] !== undefined && persisted !== undefined) {
       // The same against the row the save answered with, which can hold values
-      // another write of the app stored meanwhile (Prolong's end): the edit takes
-      // them for the fields it did not change, or its follow-up would send the
-      // old values back. The follow-up starts from that row (its version, #1118),
+      // another write of the app stored meanwhile (Prolong's end): the edit, or the
+      // unchanged draft of an editor left open, takes them for the fields it did
+      // not change, or its follow-up would send the old values back. The follow-up starts from that row (its version, #1118),
       // not from the row as the edit opened it.
-      setDrafts(id, rebaseOnPersisted({ ...drafts[id] }, sent, persisted))
+      const kept = { ...drafts[id] }
+      const rebased = rebaseOnPersisted(kept, sent, persisted)
+      setDrafts(id, rebased)
       setSeed(id, JSON.stringify(rebaseOnPersisted(sent, sent, persisted)))
-      originalRows.set(id, persisted)
-    }
-    config.onSaved?.(persistedId)
-    if (resume && persistedId !== id) {
-      resumeEditAfterRekey(id, persistedId)
+      reopenOnChangedValue(id, kept, rebased)
     }
 
     return draftId
@@ -1239,8 +1379,10 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
     const sentJson = JSON.stringify(snapshot)
     const label = describeRow(id, snapshot, row)
     let draftId = id
+    let saved = false
     try {
       draftId = settleSavedRow(id, await config.saveRow(snapshot, row), snapshot, sentJson)
+      saved = true
     } catch (caught) {
       takeSentAsStoredWhenUnknown(id, caught, snapshot, sentJson)
       showFailedSave(id, label, caught, resumeEdit, sentJson)
@@ -1251,7 +1393,12 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
     // state (recomputes hints; auto-saves again only if still complete). The
     // grid may be gone by now: the unmount skipped this row as saving, so the
     // newer state goes the way the unmount would have sent it.
-    if (changedSince(draftId, sentJson)) {
+    // A saved draft compares with the seed the save left it (what the server
+    // holds now, which can differ from what was sent); a draft re-keyed to the
+    // persisted row with what that row was seeded with there. A failed save
+    // compares with what was sent.
+    const settledAs = saved ? seeds.get(draftId) ?? sentJson : sentJson
+    if (changedSince(draftId, settledAs)) {
       if (disposed) {
         saveOnLeave(draftId)
       } else {
