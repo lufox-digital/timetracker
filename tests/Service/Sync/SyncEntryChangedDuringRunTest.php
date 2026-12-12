@@ -41,6 +41,9 @@ use DateTimeImmutable;
 use Doctrine\DBAL\Connection;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\OptimisticLockException;
+use GuzzleHttp\Exception\ClientException;
+use GuzzleHttp\Psr7\Request;
+use GuzzleHttp\Psr7\Response;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psr\Clock\ClockInterface;
 use Tests\AbstractWebTestCase;
@@ -104,6 +107,12 @@ final class SyncEntryChangedDuringRunTest extends AbstractWebTestCase
 
     /** How Jira fails the next read of one worklog. */
     private ?JiraApiException $worklogReadFailure = null;
+
+    /** How Jira fails every read of one worklog. */
+    private ?JiraApiException $everyWorklogReadFailure = null;
+
+    /** Reads of one worklog sent to Jira. */
+    private int $worklogReads = 0;
 
     private Connection $dbal;
 
@@ -186,7 +195,8 @@ final class SyncEntryChangedDuringRunTest extends AbstractWebTestCase
             $during();
         }
 
-        $failure = $this->worklogReadFailure;
+        ++$this->worklogReads;
+        $failure = $this->worklogReadFailure ?? $this->everyWorklogReadFailure;
         $this->worklogReadFailure = null;
         if ($failure instanceof JiraApiException) {
             throw $failure;
@@ -802,16 +812,17 @@ final class SyncEntryChangedDuringRunTest extends AbstractWebTestCase
     }
 
     /**
-     * #1139: Jira refusing or failing to read the worklog again leaves it out of this run, or of
-     * a standalone import, as an error item, and the run goes on; the next run imports it.
+     * #1139: Jira refusing to read the worklog again (a 4xx answer such as 403) leaves it out of
+     * this run, or of a standalone import, as an error item with Jira's own words, and the run
+     * goes on; the next run imports it.
      */
-    #[DataProvider('provideReadFailures')]
-    public function testAWorklogJiraFailsToReadAgainIsNotImportedAndReported(int $code, bool $standalone): void
+    #[DataProvider('provideStandaloneImport')]
+    public function testAWorklogJiraRefusesToReadAgainIsNotImportedAndReported(bool $standalone): void
     {
         $this->connectDeveloper();
-        $started = (int) strtotime('2030-05-14 13:00:00 UTC');
-        $this->publish(777, $started, 30, 'booked in Jira only');
-        $this->worklogReadFailure = new JiraApiException('Jira failed the read', $code);
+        $this->publish(777, (int) strtotime('2030-05-14 13:00:00 UTC'), 30, 'booked in Jira only');
+        $url = 'https://jira.example.com/rest/api/2/issue/TIM-1/worklog/777';
+        $this->worklogReadFailure = new JiraApiException('Client error: GET ' . $url . ' resulted in a 403 Forbidden response', 403, null, new ClientException('Forbidden', new Request('GET', $url), new Response(403, [], '{"errorMessages":["You do not have the permission to see the specified issue."]}')));
 
         $run = $standalone ? $this->import() : $this->sync();
 
@@ -819,33 +830,62 @@ final class SyncEntryChangedDuringRunTest extends AbstractWebTestCase
         $errors = $this->errorItems($run);
         self::assertCount(1, $errors, self::describe($run));
         self::assertSame(777, $errors[0]->getRemoteWorklogId());
-        self::assertStringStartsWith('worklog not imported, Jira failed its read: ', $errors[0]->getReason());
+        self::assertSame('worklog not imported, Jira failed its read: Jira: You do not have the permission to see the specified issue.', $errors[0]->getReason());
         self::assertSame(SyncRunStatus::COMPLETED_WITH_ERRORS, $run->getStatus());
     }
 
     /**
-     * @return iterable<string, array{int, bool}>
+     * #1139: a reason longer than its column is cut between characters, never inside one, so
+     * the item is stored and the run ends as it should.
      */
-    public static function provideReadFailures(): iterable
-    {
-        yield 'sync, 403' => [403, false];
-        yield 'sync, 503' => [503, false];
-        yield 'import, 429' => [429, true];
-        yield 'import, no answer' => [0, true];
-    }
-
-    /** #1139: a refused token on the read again ends the run, as on any other read. */
-    public function testARunEndsWhenJiraRefusesTheTokenOnTheReadAgain(): void
+    #[DataProvider('provideStandaloneImport')]
+    public function testALongRefusalOfTheReadAgainIsCutBetweenCharacters(bool $standalone): void
     {
         $this->connectDeveloper();
-        $started = (int) strtotime('2030-05-14 13:00:00 UTC');
-        $this->publish(777, $started, 30, 'booked in Jira only');
-        $this->worklogReadFailure = new JiraApiUnauthorizedException('Jira: 401 - Unauthorized.', 401);
+        $this->publish(777, (int) strtotime('2030-05-14 13:00:00 UTC'), 30, 'booked in Jira only');
+        // The item reason's prefix and "Jira: " leave the multibyte characters across byte 255.
+        $this->worklogReadFailure = new JiraApiException(str_repeat('a', 204) . str_repeat('ä', 20), 403);
 
-        $run = $this->sync();
+        $run = $standalone ? $this->import() : $this->sync();
+
+        $errors = $this->errorItems($run);
+        self::assertCount(1, $errors, self::describe($run));
+        self::assertTrue(mb_check_encoding($errors[0]->getReason(), 'UTF-8'));
+        self::assertSame(255, mb_strlen($errors[0]->getReason()));
+        self::assertSame(SyncRunStatus::COMPLETED_WITH_ERRORS, $run->getStatus(), self::describe($run));
+    }
+
+    /**
+     * #1139: what would fail every further read the same way (a refused token, 429, 5xx, no
+     * answer) ends the run, as on a write; the run does not send one failing read per worklog
+     * left to import.
+     */
+    #[DataProvider('provideRunEndingReadFailures')]
+    public function testARunEndsWhenJiraFailsTheReadAgainForEveryFurtherCall(JiraApiException $failure, bool $standalone): void
+    {
+        $this->connectDeveloper();
+        $this->publish(777, (int) strtotime('2030-05-14 13:00:00 UTC'), 30, 'first');
+        $this->publish(778, (int) strtotime('2030-05-14 15:00:00 UTC'), 30, 'second');
+        $this->everyWorklogReadFailure = $failure;
+
+        $run = $standalone ? $this->import() : $this->sync();
 
         self::assertSame(0, $this->developerEntryCount(), self::describe($run));
         self::assertSame(SyncRunStatus::FAILED, $run->getStatus(), self::describe($run));
+        self::assertSame(1, $this->worklogReads, self::describe($run));
+    }
+
+    /**
+     * @return iterable<string, array{JiraApiException, bool}>
+     */
+    public static function provideRunEndingReadFailures(): iterable
+    {
+        foreach (['sync' => false, 'import' => true] as $name => $standalone) {
+            yield $name . ', 401' => [new JiraApiUnauthorizedException('Jira: 401 - Unauthorized.', 401), $standalone];
+            yield $name . ', 429' => [new JiraApiException('Too Many Requests', 429), $standalone];
+            yield $name . ', 503' => [new JiraApiException('Service Unavailable', 503), $standalone];
+            yield $name . ', no answer' => [new JiraApiException('cURL error 28: timed out', 0), $standalone];
+        }
     }
 
     /**

@@ -40,7 +40,6 @@ use App\ValueObject\Sync\PullResult;
 use App\ValueObject\Sync\WorklogSnapshot;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
-use GuzzleHttp\Exception\ResponseException;
 use JsonException;
 use Psr\Clock\ClockInterface;
 use Psr\Log\LoggerInterface;
@@ -52,17 +51,11 @@ use function array_keys;
 use function array_map;
 use function array_values;
 use function date;
-use function implode;
 use function in_array;
-use function is_array;
-use function is_string;
-use function json_decode;
 use function mb_substr;
 use function spl_object_id;
 use function sprintf;
-use function substr;
 
-use const JSON_THROW_ON_ERROR;
 use const PHP_INT_MAX;
 
 /**
@@ -733,61 +726,6 @@ class SyncWorklogsService extends AbstractSyncRunService
     }
 
     /**
-     * Jira's own words for a refused write: the errorMessages and field errors of its
-     * answer. The exception message holds Guzzle's summary instead, which spends most
-     * of the 255 characters on the request URL and cuts the body short.
-     */
-    private function refusalReason(JiraApiException $jiraApiException): string
-    {
-        // A refused authorization, also one wrapped by another exception, carries the
-        // authorize URL in its message.
-        if ($this->isJiraUnauthorized($jiraApiException)) {
-            return self::UNAUTHORIZED_REASON;
-        }
-
-        $previous = $jiraApiException->getPrevious();
-        $messages = $previous instanceof ResponseException
-            ? $this->jiraErrorMessages((string) $previous->getResponse()->getBody())
-            : [];
-
-        if ([] !== $messages) {
-            return mb_substr('Jira: ' . implode(' ', $messages), 0, 255);
-        }
-
-        return mb_substr($jiraApiException->getMessage(), 0, 255);
-    }
-
-    /**
-     * The non-empty texts of the errorMessages list and the errors map of a Jira error
-     * answer, in that order. None for an answer that is no JSON object.
-     *
-     * @return list<string>
-     */
-    private function jiraErrorMessages(string $body): array
-    {
-        try {
-            $decoded = json_decode($body, true, 8, JSON_THROW_ON_ERROR);
-        } catch (JsonException) {
-            return [];
-        }
-
-        if (!is_array($decoded)) {
-            return [];
-        }
-
-        $messages = [];
-        foreach ([$decoded['errorMessages'] ?? [], $decoded['errors'] ?? []] as $list) {
-            foreach (is_array($list) ? $list : [] as $message) {
-                if (is_string($message) && '' !== $message) {
-                    $messages[] = $message;
-                }
-            }
-        }
-
-        return $messages;
-    }
-
-    /**
      * Translate a reader notice into a sync-run report item.
      */
     private function onRemoteNotice(SyncRun $syncRun, string $type, ?string $issueKey, ?Throwable $throwable, ?int $worklogId): void
@@ -799,7 +737,7 @@ class SyncWorklogsService extends AbstractSyncRunService
         }
 
         $syncRun->incrementCounter('errors');
-        $this->addItem($syncRun, SyncItemKind::ERROR, issueKey: $issueKey, remoteWorklogId: $worklogId, reason: substr($throwable instanceof Throwable ? $this->itemReason($throwable) : '', 0, 255));
+        $this->addItem($syncRun, SyncItemKind::ERROR, issueKey: $issueKey, remoteWorklogId: $worklogId, reason: mb_substr($throwable instanceof Throwable ? $this->itemReason($throwable) : '', 0, 255));
     }
 
     /**

@@ -50,7 +50,6 @@ use function spl_object_id;
 use function sprintf;
 use function str_replace;
 use function strstr;
-use function substr;
 use function trim;
 
 /**
@@ -158,7 +157,7 @@ class ImportWorklogsService extends AbstractSyncRunService
                     $issueWorklogs = $api->getIssueWorklogs($issueKey);
                 } catch (Throwable $throwable) {
                     $syncRun->incrementCounter('errors');
-                    $this->addItem($syncRun, SyncItemKind::ERROR, issueKey: $issueKey, reason: substr('worklog fetch failed: ' . $this->itemReason($throwable), 0, 255));
+                    $this->addItem($syncRun, SyncItemKind::ERROR, issueKey: $issueKey, reason: mb_substr('worklog fetch failed: ' . $this->itemReason($throwable), 0, 255));
                     continue;
                 }
 
@@ -279,7 +278,7 @@ class ImportWorklogsService extends AbstractSyncRunService
             $snapshot = $this->remoteWorklogNormalizer->normalize($jiraWorkLog, $issueKey);
         } catch (InvalidArgumentException $exception) {
             $syncRun->incrementCounter('errors');
-            $this->addItem($syncRun, SyncItemKind::ERROR, issueKey: $issueKey, remoteWorklogId: $jiraWorkLog->id, reason: substr($exception->getMessage(), 0, 255));
+            $this->addItem($syncRun, SyncItemKind::ERROR, issueKey: $issueKey, remoteWorklogId: $jiraWorkLog->id, reason: mb_substr($exception->getMessage(), 0, 255));
 
             return;
         }
@@ -375,12 +374,13 @@ class ImportWorklogsService extends AbstractSyncRunService
      * unlinks the entry: a worklog read before such a change has no linked entry afterwards but
      * is gone. Jira is asked after the link was looked up, so one of the two sees the change.
      *
-     * A worklog Jira no longer has counts in gone_before_import. Jira refusing or failing this
-     * one read (a 4xx, 429, 5xx or no answer) is an item error and the run goes on, as for a
-     * failed read of an issue's worklogs; the next run imports the worklog. A refused token
-     * ends the run.
+     * A worklog Jira no longer has counts in gone_before_import. Jira refusing this one read (a
+     * 4xx answer such as 403) is an item error with Jira's own words, and the next run imports
+     * the worklog. What would fail every further read the same way (a refused token, 429, 5xx,
+     * no answer) ends the run, as on a write, instead of sending one failing read per worklog
+     * left to import.
      *
-     * @throws JiraApiUnauthorizedException
+     * @throws JiraApiException
      */
     private function stillInJira(ImportRunContext $importRunContext, string $issueKey, int $worklogId): bool
     {
@@ -392,14 +392,21 @@ class ImportWorklogsService extends AbstractSyncRunService
             $importRunContext->syncRun->incrementCounter('gone_before_import');
 
             return false;
-        } catch (JiraApiUnauthorizedException $jiraApiUnauthorizedException) {
-            throw $jiraApiUnauthorizedException;
-        } catch (JiraApiException|JsonException $failure) {
-            $importRunContext->syncRun->incrementCounter('errors');
-            $this->addItem($importRunContext->syncRun, SyncItemKind::ERROR, issueKey: $issueKey, remoteWorklogId: $worklogId, reason: substr('worklog not imported, Jira failed its read: ' . $this->itemReason($failure), 0, 255));
+        } catch (JiraApiException $jiraApiException) {
+            $code = $jiraApiException->getCode();
+            if ($jiraApiException instanceof JiraApiUnauthorizedException || $code < 400 || $code >= 500 || 429 === $code) {
+                throw $jiraApiException;
+            }
 
-            return false;
+            $reason = $this->refusalReason($jiraApiException);
+        } catch (JsonException $jsonException) {
+            $reason = $this->itemReason($jsonException);
         }
+
+        $importRunContext->syncRun->incrementCounter('errors');
+        $this->addItem($importRunContext->syncRun, SyncItemKind::ERROR, issueKey: $issueKey, remoteWorklogId: $worklogId, reason: mb_substr('worklog not imported, Jira failed its read: ' . $reason, 0, 255));
+
+        return false;
     }
 
     /**
@@ -499,7 +506,7 @@ class ImportWorklogsService extends AbstractSyncRunService
         $importRunContext->syncRun->incrementCounter('unresolved_project');
         if (!isset($importRunContext->unresolvedAnnounced[$issueKey])) {
             $importRunContext->unresolvedAnnounced[$issueKey] = true;
-            $this->addItem($importRunContext->syncRun, SyncItemKind::UNRESOLVED_PROJECT, issueKey: $issueKey, reason: substr($resolution->reason, 0, 255));
+            $this->addItem($importRunContext->syncRun, SyncItemKind::UNRESOLVED_PROJECT, issueKey: $issueKey, reason: mb_substr($resolution->reason, 0, 255));
         }
 
         return null;
@@ -562,7 +569,7 @@ class ImportWorklogsService extends AbstractSyncRunService
                 $importRunContext->syncRun,
                 SyncItemKind::ERROR,
                 issueKey: $prefix,
-                reason: substr('auto-import proposal derivation failed: ' . $this->itemReason($throwable), 0, 255),
+                reason: mb_substr('auto-import proposal derivation failed: ' . $this->itemReason($throwable), 0, 255),
             );
 
             return null;
@@ -608,7 +615,7 @@ class ImportWorklogsService extends AbstractSyncRunService
             $importRunContext->syncRun,
             SyncItemKind::PROJECT_AUTO_IMPORTED,
             issueKey: $prefix,
-            reason: substr(sprintf('auto-created project %s -> customer "%s" (%s)', $prefix, $customerName, $proposal->derivationSource), 0, 255),
+            reason: mb_substr(sprintf('auto-created project %s -> customer "%s" (%s)', $prefix, $customerName, $proposal->derivationSource), 0, 255),
         );
 
         return $project;

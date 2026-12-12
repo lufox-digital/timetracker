@@ -35,7 +35,7 @@ use Psr\Log\LoggerInterface;
 use function count;
 use function date_default_timezone_get;
 use function max;
-use function substr;
+use function mb_substr;
 
 /**
  * Exports opted-in users' TT worklogs to Personio as daily WORK attendance periods (ADR-024 §3).
@@ -310,7 +310,7 @@ class AttendanceExportService extends AbstractSyncRunService
 
         $this->logger?->warning('Personio attendance write failed', ['status' => $status, 'period' => $periodId]);
         $syncRun->incrementCounter('errors');
-        $this->addItem($syncRun, SyncItemKind::ERROR, reason: substr($personioApiException->getMessage(), 0, 255), payload: $payload);
+        $this->addItem($syncRun, SyncItemKind::ERROR, reason: mb_substr($personioApiException->getMessage(), 0, 255), payload: $payload);
     }
 
     /**
