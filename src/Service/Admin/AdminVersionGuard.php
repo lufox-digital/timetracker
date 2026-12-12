@@ -13,6 +13,7 @@ use App\Entity\AdminVersioned;
 use App\Response\Error;
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\Exception\LockWaitTimeoutException;
+use Doctrine\DBAL\LockMode;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\OptimisticLockException;
 use Symfony\Component\HttpFoundation\Response;
@@ -87,6 +88,28 @@ final readonly class AdminVersionGuard
         } catch (OptimisticLockException) {
             return null !== $id && null === $this->storedVersion($connection, $table, $id, false) ? $this->goneError() : $this->conflictError();
         }
+    }
+
+    /**
+     * Runs a write that names no version (a user's own settings or password,
+     * the API v2 and MCP admin tools) on the record as stored now: the row is
+     * read again under its lock in the transaction of the flush, so the write
+     * lands on top of a save that committed after the request loaded the
+     * record, instead of failing on it or writing older fields back.
+     *
+     * @template T
+     *
+     * @param callable(): T $write changes the record; runs after the read
+     *
+     * @return T
+     */
+    public function writeLatest(EntityManagerInterface $entityManager, AdminVersioned $adminVersioned, callable $write): mixed
+    {
+        return $entityManager->wrapInTransaction(static function () use ($entityManager, $adminVersioned, $write): mixed {
+            $entityManager->refresh($adminVersioned, LockMode::PESSIMISTIC_WRITE);
+
+            return $write();
+        });
     }
 
     public function conflictError(): Error

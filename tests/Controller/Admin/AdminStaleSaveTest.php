@@ -18,6 +18,7 @@ use Doctrine\ORM\EntityManagerInterface;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\HttpFoundation\Request;
 use Tests\AbstractWebTestCase;
+use Tests\Traits\LocalPasswordTestTrait;
 
 use function is_array;
 use function is_numeric;
@@ -25,6 +26,7 @@ use function json_decode;
 use function json_encode;
 
 use const JSON_THROW_ON_ERROR;
+use const PASSWORD_DEFAULT;
 
 /**
  * Optimistic locking of the admin saves (#1134). Every admin page saves a whole
@@ -41,6 +43,8 @@ use const JSON_THROW_ON_ERROR;
  */
 final class AdminStaleSaveTest extends AbstractWebTestCase
 {
+    use LocalPasswordTestTrait;
+
     /**
      * Admin B saves first, admin A's save still names the version both started
      * from: A's save is refused and B's change stays.
@@ -229,6 +233,95 @@ final class AdminStaleSaveTest extends AbstractWebTestCase
     {
         yield 'locale' => ['locale', 'en', 409];
         yield 'suggest time' => ['suggest_time', false, 200];
+    }
+
+    /**
+     * A user's own locale or password is written over an admin save that
+     * committed after the request loaded the user: both changes stay, and the
+     * version moves for each. Without the locked read the write failed with
+     * an error page.
+     */
+    public function testOwnLocaleSaveRacingAnAdminSaveKeepsBoth(): void
+    {
+        $this->logInSession('developer');
+        $before = $this->storedVersion('user', 2);
+        $this->onNextSaveLoad("UPDATE users SET version = version + 1, abbr = 'RAC' WHERE id = ?", 2, User::class);
+
+        $this->client->jsonRequest('PATCH', '/api/v2/settings', ['locale' => 'en']);
+
+        $this->assertStatusCode(200);
+        self::assertSame(['en', 'RAC'], array_values((array) $this->db()->fetchAssociative('SELECT locale, abbr FROM users WHERE id = 2')));
+        self::assertSame($before + 2, $this->storedVersion('user', 2));
+    }
+
+    public function testOwnPasswordChangeRacingAnAdminSaveKeepsBoth(): void
+    {
+        $this->setStoredPassword(1, password_hash('oldpass12', PASSWORD_DEFAULT));
+        $this->logInSession('unittest');
+        $this->onNextSaveLoad("UPDATE users SET version = version + 1, abbr = 'RAC' WHERE id = ?", 1, User::class);
+
+        $this->client->request('POST', '/settings/password', ['currentPassword' => 'oldpass12', 'newPassword' => 'brandnew34'], [], ['HTTP_ACCEPT' => 'application/json']);
+
+        $this->assertStatusCode(200);
+        $stored = $this->db()->fetchAssociative('SELECT password, abbr FROM users WHERE id = 1');
+        self::assertIsArray($stored);
+        self::assertIsString($stored['password']);
+        self::assertTrue(password_verify('brandnew34', $stored['password']), 'the new password is stored');
+        self::assertSame('RAC', $stored['abbr']);
+        $this->client->request('GET', '/api/v2/settings');
+        $this->assertStatusCode(200);
+    }
+
+    /**
+     * The API v2 offboarding toggles name no version: they apply the active
+     * flag over an admin save that committed after the record was loaded,
+     * instead of failing on it.
+     */
+    /** @param class-string $class */
+    #[DataProvider('activeToggles')]
+    public function testActiveToggleRacingAnAdminSaveKeepsBoth(string $path, string $table, string $column, int $id, string $class): void
+    {
+        $this->onNextSaveLoad('UPDATE ' . $table . ' SET version = version + 1, ' . $column . " = 'RAC' WHERE id = ?", $id, $class);
+
+        $this->client->request('POST', $path);
+
+        $this->assertStatusCode(200);
+        self::assertEquals(['active' => 0, $column => 'RAC'], $this->db()->fetchAssociative('SELECT active, ' . $column . ' FROM ' . $table . ' WHERE id = ?', [$id]));
+    }
+
+    /** @return iterable<string, array{string, string, string, int, class-string}> */
+    public static function activeToggles(): iterable
+    {
+        yield 'project' => ['/api/v2/projects/1/deactivate', 'projects', 'name', 1, Project::class];
+        yield 'customer' => ['/api/v2/customers/1/deactivate', 'customers', 'name', 1, Customer::class];
+        yield 'user' => ['/api/v2/users/2/deactivate', 'users', 'abbr', 2, User::class];
+    }
+
+    public function testProjectUpdateRacingAnAdminSaveKeepsBoth(): void
+    {
+        $this->onNextSaveLoad("UPDATE projects SET version = version + 1, name = 'Racing other save' WHERE id = ?", 1, Project::class);
+
+        $service = self::getContainer()->get(\App\Service\AdminOnboardingService::class);
+        self::assertInstanceOf(\App\Service\AdminOnboardingService::class, $service);
+        $service->updateProject(new \App\Dto\ProjectUpdateDto(id: 1, global: true));
+
+        self::assertEquals(['global' => 1, 'name' => 'Racing other save'], $this->db()->fetchAssociative('SELECT global, name FROM projects WHERE id = 1'));
+    }
+
+    /**
+     * A new contract ends the user's open one; when an admin saved that one
+     * after this request loaded it, the save is refused like any stale admin
+     * save: a 409, and neither contract is written.
+     */
+    public function testNewContractEndingAnOpenOneThatChangedMeanwhileIsRefusedWith409(): void
+    {
+        $this->onNextSaveLoad('UPDATE contracts SET version = version + 1 WHERE id = ?', 4, \App\Entity\Contract::class);
+
+        $this->post('/contract/save', ['user_id' => 2, 'start' => '2031-01-01', 'end' => null, 'hours_0' => 0.0, 'hours_1' => 8.0, 'hours_2' => 8.0, 'hours_3' => 8.0, 'hours_4' => 8.0, 'hours_5' => 8.0, 'hours_6' => 0.0]);
+
+        $this->assertStatusCode(409);
+        self::assertNull($this->db()->fetchOne('SELECT end FROM contracts WHERE id = 4'));
+        self::assertEquals(1, $this->db()->fetchOne('SELECT COUNT(*) FROM contracts WHERE user_id = 2'));
     }
 
     /**
@@ -456,22 +549,27 @@ final class AdminStaleSaveTest extends AbstractWebTestCase
         $manager->clear();
     }
 
-    /** Runs $statement once, right after the next request loads row $id. */
-    private function onNextSaveLoad(string $statement, int $id): void
+    /**
+     * Runs $statement once, right after the next request loads row $id of $class.
+     *
+     * @param class-string $class
+     */
+    private function onNextSaveLoad(string $statement, int $id, string $class = \App\Entity\Activity::class): void
     {
         $manager = $this->entityManager();
         $manager->clear();
-        $manager->getEventManager()->addEventListener(\Doctrine\ORM\Events::postLoad, new class($manager->getConnection(), $id, $statement) {
+        $manager->getEventManager()->addEventListener(\Doctrine\ORM\Events::postLoad, new class($manager->getConnection(), $id, $statement, $class) {
             private bool $done = false;
 
-            public function __construct(private readonly Connection $connection, private readonly int $id, private readonly string $statement)
+            /** @param class-string $class */
+            public function __construct(private readonly Connection $connection, private readonly int $id, private readonly string $statement, private readonly string $class)
             {
             }
 
             public function postLoad(\Doctrine\ORM\Event\PostLoadEventArgs $postLoadEventArgs): void
             {
                 $entity = $postLoadEventArgs->getObject();
-                if ($this->done || !$entity instanceof \App\Entity\Activity || $entity->getId() !== $this->id) {
+                if ($this->done || !$entity instanceof $this->class || !method_exists($entity, 'getId') || $entity->getId() !== $this->id) {
                     return;
                 }
 

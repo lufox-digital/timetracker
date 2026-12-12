@@ -214,6 +214,7 @@ Activities, contracts, customers, holidays, Personio configurations, presets, pr
 - The version matches: the save goes through and answers the next version.
 - Another save changed the record since: `409 Conflict` with a message. The record keeps what the other save stored.
 - No `version` sent: the save is not compared with one. It is still refused with 409 when another save of the same record commits while it runs.
+- The API v2 activate/deactivate endpoints, the MCP admin tools, a user's own settings and password change name no version and are not refused: they are applied to the record as stored when they write, on top of an admin save that committed meanwhile.
 
 The version moves only when a field of the entity's admin form changes, so logins, settings, subticket sync, Personio import or export and token refreshes leave it alone. A user's own locale change moves it, because the admin form edits the locale too.
 

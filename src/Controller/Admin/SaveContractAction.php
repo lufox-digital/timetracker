@@ -21,6 +21,7 @@ use App\Service\Admin\AdminVersionGuard;
 use DateInterval;
 use DateTime;
 use Doctrine\ORM\EntityManagerInterface;
+use Doctrine\ORM\OptimisticLockException;
 use Exception;
 use InvalidArgumentException;
 use Symfony\Component\HttpFoundation\Exception\BadRequestException;
@@ -125,15 +126,21 @@ final class SaveContractAction extends BaseController
 
         $objectManager->persist($contract);
 
-        $responseMessage = $this->updateOldContract($user, $dateStart, $dateEnd);
-        if ('' !== $responseMessage && '0' !== $responseMessage) {
-            $response = new Response($responseMessage);
-            $response->setStatusCode(\Symfony\Component\HttpFoundation\Response::HTTP_UNPROCESSABLE_ENTITY);
+        try {
+            $responseMessage = $this->updateOldContract($user, $dateStart, $dateEnd);
+            if ('' !== $responseMessage && '0' !== $responseMessage) {
+                $response = new Response($responseMessage);
+                $response->setStatusCode(\Symfony\Component\HttpFoundation\Response::HTTP_UNPROCESSABLE_ENTITY);
 
-            return $response;
+                return $response;
+            }
+
+            $objectManager->flush();
+        } catch (OptimisticLockException) {
+            // The open contract this one ends was saved after the overlap
+            // checks above read it (#1134); neither contract is written.
+            return $this->adminVersionGuard->conflictError();
         }
-
-        $objectManager->flush();
 
         return $this->savedResponse($contract);
     }
