@@ -9,7 +9,9 @@ declare(strict_types=1);
 
 namespace Tests\Service\Sync;
 
+use App\Controller\Api\V2\ResolveWorklogSyncConflictAction;
 use App\Controller\Tracking\DeleteEntryAction;
+use App\Dto\ResolveConflictDto;
 use App\Entity\Activity;
 use App\Entity\Entry;
 use App\Entity\Project;
@@ -63,7 +65,9 @@ use Symfony\Component\Clock\MockClock;
 use Symfony\Component\HttpFoundation\Request as HttpRequest;
 use Symfony\Component\HttpFoundation\Response as HttpResponse;
 use Symfony\Component\Routing\RouterInterface;
+use Symfony\Component\Translation\LocaleSwitcher;
 use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
+use Symfony\Contracts\Translation\TranslatorInterface;
 use Tests\AbstractWebTestCase;
 use Tests\Traits\CreatesWorklogSyncFixtures;
 
@@ -2704,13 +2708,11 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         $userId = (int) $this->developer->getId();
         $connection->insert('worklog_create_attempts', ['entry_ref' => $entryId, 'ticket_system_id' => (int) $this->ticketSystem->getId(), 'issue_key' => 'TIM-1', 'sent_by_user_id' => $userId, 'author_user_id' => $userId, 'state' => 'pending', 'lease_token' => 'held-elsewhere', 'lease_until' => '2999-01-01 00:00:00']);
 
-        try {
-            $this->localWins($entryId);
-            self::fail('Expected local wins to be refused while a create is busy');
-        } catch (JiraApiException $jiraApiException) {
-            self::assertSame(409, $jiraApiException->getCode());
-        }
+        $result = $this->localWins($entryId);
 
+        // #1142: a refusal the conflict dialog shows, not a Jira error.
+        self::assertFalse($result->resolved);
+        self::assertSame(ConflictResolutionService::CREATE_IN_FLIGHT, $result->reason);
         self::assertSame(['state' => 'unresolved', 'reason' => 'unattributable'], $connection->fetchAssociative('SELECT state, reason FROM worklog_create_attempts WHERE id = ?', [$openId]));
         self::assertCount(2, $connection->fetchFirstColumn('SELECT id FROM worklog_create_attempts WHERE entry_ref = ?', [$entryId]));
         self::assertSame(['POST issue/TIM-1/worklog'], $this->writes);
@@ -2728,16 +2730,80 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         $this->loseNextCreateAnswer = true;
         $this->sync();
 
-        try {
-            $this->localWins($entryId);
-            self::fail('Expected local wins to be refused while the create is busy');
-        } catch (JiraApiException $jiraApiException) {
-            self::assertSame(409, $jiraApiException->getCode());
-            self::assertStringContainsString(WorklogCreateAttemptReason::BUSY->message(), $jiraApiException->getMessage());
-        }
+        $result = $this->localWins($entryId);
 
+        // #1142: a refusal the conflict dialog shows, not a Jira error.
+        self::assertFalse($result->resolved);
+        self::assertSame(ConflictResolutionService::CREATE_IN_FLIGHT, $result->reason);
         self::assertSame(['POST issue/TIM-1/worklog'], $this->writes);
         self::assertTrue($this->hasOpenCreate($entryId));
+    }
+
+    /**
+     * #1142: the conflict dialog's request is answered with 422 and the refusal in the user's
+     * language, not with 502 and Jira's English message.
+     */
+    public function testLocalWinsAnswersARefusalInTheUsersLanguageWhileACreateIsBusy(): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync();
+        $localeSwitcher = self::getContainer()->get(LocaleSwitcher::class);
+        self::assertInstanceOf(LocaleSwitcher::class, $localeSwitcher);
+        $localeSwitcher->setLocale('de');
+        $translator = self::getContainer()->get(TranslatorInterface::class);
+        self::assertInstanceOf(TranslatorInterface::class, $translator);
+        $german = $translator->trans(ConflictResolutionService::CREATE_IN_FLIGHT, locale: 'de');
+
+        $response = $this->resolveThroughTheAction($entryId, 'local');
+
+        self::assertNotSame(ConflictResolutionService::CREATE_IN_FLIGHT, $german);
+        self::assertSame(422, $response->getStatusCode(), (string) $response->getContent());
+        self::assertSame(['message' => $german], json_decode((string) $response->getContent(), true, 4, JSON_THROW_ON_ERROR));
+        self::assertSame(['POST issue/TIM-1/worklog'], $this->writes);
+    }
+
+    /**
+     * #1142: a create of the entry opened by another request after "local wins" decided the
+     * entry's creates, or one that linked the entry meanwhile, refuses the forced push the same
+     * way.
+     */
+    #[DataProvider('createOfAnotherRequestProvider')]
+    public function testLocalWinsIsRefusedWhenACreateOfTheEntryOpensMeanwhile(string $meanwhile): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $userId = (int) $this->developer->getId();
+        $connection = $this->entityManager->getConnection();
+        $this->onIssueRead = function () use ($connection, $entryId, $userId, $meanwhile): void {
+            $this->onIssueRead = null;
+            if ('linked' === $meanwhile) {
+                $connection->executeStatement('UPDATE entries SET worklog_id = 7777 WHERE id = ?', [$entryId]);
+
+                return;
+            }
+
+            $connection->insert('worklog_create_attempts', ['entry_ref' => $entryId, 'ticket_system_id' => (int) $this->ticketSystem->getId(), 'issue_key' => 'TIM-1', 'sent_by_user_id' => $userId, 'author_user_id' => $userId, 'state' => 'pending', 'lease_token' => 'held-elsewhere', 'lease_until' => '2999-01-01 00:00:00']);
+        };
+
+        $result = $this->localWins($entryId);
+
+        self::assertNull($this->onIssueRead, 'the forced push read the issue before its create');
+        self::assertFalse($result->resolved);
+        self::assertSame(ConflictResolutionService::CREATE_IN_FLIGHT, $result->reason);
+        self::assertSame([], $this->writes);
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function createOfAnotherRequestProvider(): iterable
+    {
+        yield 'create opened' => ['opened'];
+        yield 'entry linked' => ['linked'];
     }
 
     /**
@@ -3756,6 +3822,22 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
     /** Resolves the entry's parked sync state with "local wins", as the conflict list does. */
     private function localWins(int $entryId): ResolutionResult
     {
+        [$developer, $state] = $this->parkedState($entryId);
+        $service = self::getContainer()->get(ConflictResolutionService::class);
+        self::assertInstanceOf(ConflictResolutionService::class, $service);
+        $result = $service->resolve($state, 'local', $developer);
+        $this->entityManager->flush();
+
+        return $result;
+    }
+
+    /**
+     * The entry's sync state, parked as orphaned, as the conflict list shows it.
+     *
+     * @return array{User, WorklogSyncState} the entry's user and the state
+     */
+    private function parkedState(int $entryId): array
+    {
         [$developer, $ticketSystem] = $this->freshRunArguments();
         $entry = $this->entityManager->find(Entry::class, $entryId);
         self::assertInstanceOf(Entry::class, $entry);
@@ -3767,12 +3849,18 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
 
         $state->setStatus(WorklogSyncStatus::ORPHANED);
         $this->entityManager->flush();
-        $service = self::getContainer()->get(ConflictResolutionService::class);
-        self::assertInstanceOf(ConflictResolutionService::class, $service);
-        $result = $service->resolve($state, 'local', $developer);
-        $this->entityManager->flush();
 
-        return $result;
+        return [$developer, $state];
+    }
+
+    /** Resolves the entry's parked sync state through the conflict dialog's request. */
+    private function resolveThroughTheAction(int $entryId, string $winner): HttpResponse
+    {
+        [$developer, $state] = $this->parkedState($entryId);
+        $action = self::getContainer()->get(ResolveWorklogSyncConflictAction::class);
+        self::assertInstanceOf(ResolveWorklogSyncConflictAction::class, $action);
+
+        return $action((int) $state->getId(), new ResolveConflictDto($winner), $developer);
     }
 
     /** Pushes the entry as resolving a sync conflict by force does. */
