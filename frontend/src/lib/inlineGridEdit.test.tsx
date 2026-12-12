@@ -872,33 +872,29 @@ describe('createInlineGridEdit save after the grid is left (#1096)', () => {
     expect(saveRow).toHaveBeenCalledTimes(1)
   })
 
-  it('saves a commit in an editor that a Tab during the create left open on the new row', async () => {
-    const { edit, dispose, saveRow, finishFirst } = rowSavingGrid({ id: -1, name: 'a' })
-    edit.commitCell('10:00', 'right') // Tab takes the end and stays in the row ...
-    edit.beginEdit(-1, 'name') // ... in the next cell's editor
-    finishFirst({ id: 7, name: 'b' })
-    await settle()
-    edit.commitCell('c')
-    await settle()
-    dispose()
+  type GridEdit = ReturnType<typeof createInlineGridEdit<Row>>
+  const editorsLeftOpen: [string, (edit: GridEdit) => void, (edit: GridEdit) => void][] = [
+    ['an editor that a Tab during the create left open on the new row', (edit) => {
+      edit.commitCell('10:00', 'right') // Tab takes the end and stays in the row ...
+      edit.beginEdit(-1, 'name') // ... in the next cell's editor
+    }, () => undefined],
+    ['the created row\'s open editor after the create-time edit joined it', (edit) => edit.commitCell('10:00'), (edit) => edit.beginEdit(7, 'name')],
+  ]
+  for (const [where, duringCreate, onCreatedRow] of editorsLeftOpen) {
+    it(`saves a commit in ${where}`, async () => {
+      const { edit, dispose, saveRow, finishFirst } = rowSavingGrid({ id: -1, name: 'a' })
+      duringCreate(edit)
+      finishFirst({ id: 7, name: 'b' })
+      onCreatedRow(edit)
+      await settle()
+      edit.commitCell('c')
+      await settle()
+      dispose()
 
-    expect(saveRow).toHaveBeenCalledTimes(3) // the create, the update with the end, the commit
-    expect(saveRow).toHaveBeenLastCalledWith({ name: 'c', end: '10:00' }, { id: 7, name: 'b' })
-  })
-
-  it('saves a commit in the created row\'s open editor after the create-time edit joined it', async () => {
-    const { edit, dispose, saveRow, finishFirst } = rowSavingGrid({ id: -1, name: 'a' })
-    edit.commitCell('10:00')
-    finishFirst({ id: 7, name: 'b' })
-    edit.beginEdit(7, 'name')
-    await settle()
-    edit.commitCell('c')
-    await settle()
-    dispose()
-
-    expect(saveRow).toHaveBeenCalledTimes(3) // the create, the update with the end, the commit
-    expect(saveRow).toHaveBeenLastCalledWith({ name: 'c', end: '10:00' }, { id: 7, name: 'b' })
-  })
+      expect(saveRow).toHaveBeenCalledTimes(3) // the create, the update with the end, the commit
+      expect(saveRow).toHaveBeenLastCalledWith({ name: 'c', end: '10:00' }, { id: 7, name: 'b' })
+    })
+  }
 
   it('reopens an editor on the created row when the create-time edit of its field joins it', async () => {
     const { edit, dispose, saveRow, finishFirst } = rowSavingGrid({ id: -1, name: 'a' })
