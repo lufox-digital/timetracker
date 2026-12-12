@@ -1183,18 +1183,18 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
   // opened draft still holds the value it was opened with. A field edited on
   // both keeps the opened draft's value: the persisted row is listed only once
   // the save has answered, and the new row leaves the list in the same step, so
-  // an edit there is the later one, and so is text typed into the editor open
-  // on that field. The seed stays as the row was opened, so what was taken over
+  // an edit there is the later one. Text typed into the editor open on a field
+  // is later still: the editor keeps it (see reopenOnChangedValue) and its
+  // commit replaces the value taken over, while Escape leaves that value in the
+  // draft. The seed stays as the row was opened, so what was taken over
   // still reads as unsaved and is saved. Linked fields (a ticket and the project
   // it implies) are taken over one by one, like the others.
   function mergeIntoOpened(draft: FormValues, sent: FormValues, persistedRow: R, opened: FormValues): FormValues {
     const persistedId = idOf(persistedRow)
     const openedWith = JSON.parse(seeds.get(persistedId) ?? JSON.stringify(config.seedDraft(rowById(persistedId) ?? persistedRow))) as FormValues
     const merged: FormValues = { ...opened }
-    const open = editCell()
-    const typedInto = open?.rowId === persistedId && pendingInput() ? open.colKey : undefined
     for (const [key, value] of Object.entries(draft)) {
-      if (key !== typedInto && !sameValue(value, sent[key]) && sameValue(opened[key], openedWith[key])) {
+      if (!sameValue(value, sent[key]) && sameValue(opened[key], openedWith[key])) {
         merged[key] = value
       }
     }

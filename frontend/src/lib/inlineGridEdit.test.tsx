@@ -924,14 +924,29 @@ describe('createInlineGridEdit save after the grid is left (#1096)', () => {
     edit.notePendingInput(true, '11:00') // typed, not committed yet
     const { opened, stop } = watchOpenedValues(edit)
     await settle()
-    expect(opened).toEqual(['09:00'])
-    expect(edit.draftValue(7, 'end')).toBe('09:00')
+    expect(opened).toEqual(['09:00']) // the editor keeps the typed text
+    expect(edit.draftValue(7, 'end')).toBe('10:00') // the draft took the create-time edit
     edit.commitCell('11:00')
     await settle()
     stop()
     dispose()
 
     expect(saveRow).toHaveBeenLastCalledWith({ name: 'b', end: '11:00' }, { id: 7, name: 'b' })
+  })
+
+  it('keeps the create-time edit of a field when the text typed into the created row\'s open editor on it is dropped', async () => {
+    const { edit, dispose, saveRow, finishFirst } = rowSavingGrid({ id: -1, name: 'a' })
+    edit.commitCell('10:00')
+    finishFirst({ id: 7, name: 'b' })
+    edit.beginEdit(7, 'end')
+    edit.notePendingInput(true, '11:00') // typed, not committed yet
+    await settle()
+    edit.cancelCell() // Escape drops the typed text
+    await edit.flushRow(7) // the user leaves the row
+    await settle()
+    dispose()
+
+    expect(saveRow).toHaveBeenLastCalledWith({ name: 'b', end: '10:00' }, { id: 7, name: 'b' })
   })
 
   it('keeps the saved identity of a moved row opened during its save, and takes only the edited field', async () => {
