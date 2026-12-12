@@ -73,6 +73,9 @@ final class ImportWorklogsServiceTest extends TestCase
     /** @var list<object> */
     private array $persisted = [];
 
+    /** Whether Jira still holds a worklog it listed when the import reads it again (#1139). */
+    private bool $jiraStillHoldsListedWorklogs = true;
+
     protected function setUp(): void
     {
         $this->entityManager = $this->createMock(EntityManagerInterface::class);
@@ -88,6 +91,9 @@ final class ImportWorklogsServiceTest extends TestCase
         $apiFactory = $this->createMock(JiraOAuthApiFactory::class);
         $apiFactory->method('create')->willReturn($this->api);
         $this->api->method('getMyself')->willReturn(new JiraUserIdentity(accountId: 'po'));
+        $this->api->method('getIssueWorklog')->willReturnCallback(
+            fn (string $issueKey, int $worklogId): ?JiraWorkLog => $this->jiraStillHoldsListedWorklogs ? $this->worklog($worklogId) : null,
+        );
 
         $this->activity = self::createStub(Activity::class);
         $this->activity->method('getId')->willReturn(1);
@@ -220,6 +226,26 @@ final class ImportWorklogsServiceTest extends TestCase
         $syncRun = $this->service->import($this->triggeredBy, $this->ticketSystem, new DateTimeImmutable('2026-06-01'), new DateTimeImmutable('2026-06-30'), 99);
 
         self::assertSame(SyncRunStatus::FAILED, $syncRun->getStatus());
+    }
+
+    /**
+     * #1139: a worklog deleted in Jira after the import listed it is not imported.
+     */
+    public function testAWorklogJiraNoLongerHoldsIsNotImported(): void
+    {
+        $this->stubRemote(['TIM-1'], ['TIM-1' => [$this->worklog()]]);
+        $this->projectResolver->method('resolve')->willReturn(new ProjectResolution($this->project, 'prefix'));
+        $this->authorMapper->method('remoteKey')->willReturn('acc-jdoe');
+        $this->authorMapper->method('find')->willReturn($this->author);
+        $this->entryRepository->method('findOneByWorklogIdAndTicketSystem')->willReturn(null);
+        $this->entryRepository->method('findUnlinkedDuplicate')->willReturn(null);
+        $this->jiraStillHoldsListedWorklogs = false;
+
+        $syncRun = $this->import();
+
+        self::assertSame(SyncRunStatus::COMPLETED, $syncRun->getStatus());
+        self::assertArrayNotHasKey('created', $syncRun->getCounters());
+        self::assertSame([], array_values(array_filter($this->persisted, static fn (object $o): bool => $o instanceof Entry)));
     }
 
     public function testImportsWorklogAsPreSyncedEntryWithSyncState(): void

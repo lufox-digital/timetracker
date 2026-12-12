@@ -18,6 +18,7 @@ use App\Entity\SyncRun;
 use App\Entity\SyncRunItem;
 use App\Entity\TicketSystem;
 use App\Entity\User;
+use App\Entity\UserTicketsystem;
 use App\Entity\WorklogSyncState;
 use App\Enum\SyncItemKind;
 use App\Enum\SyncRunStatus;
@@ -29,6 +30,7 @@ use App\Service\Integration\Jira\JiraOAuthApiFactory;
 use App\Service\Integration\Jira\JiraOAuthApiService;
 use App\Service\Sync\ConflictResolutionService;
 use App\Service\Sync\EntryWorklogProjector;
+use App\Service\Sync\ImportWorklogsService;
 use App\Service\Sync\SyncWorklogsService;
 use App\Service\Sync\WorklogCreateAttempts;
 use App\Service\Sync\WorklogWriteService;
@@ -93,6 +95,15 @@ final class SyncEntryChangedDuringRunTest extends AbstractWebTestCase
     /** Runs while Jira answers the next read of one worklog. */
     private ?Closure $duringNextWorklogRead = null;
 
+    /** Runs right after Jira answered the next read of one worklog. */
+    private ?Closure $afterNextWorklogRead = null;
+
+    /** Runs right after Jira listed the worklogs of an issue: the user acting while the run goes on. */
+    private ?Closure $afterNextIssueRead = null;
+
+    /** How Jira fails the next read of one worklog. */
+    private ?JiraApiException $worklogReadFailure = null;
+
     private Connection $dbal;
 
     protected function setUp(): void
@@ -113,16 +124,8 @@ final class SyncEntryChangedDuringRunTest extends AbstractWebTestCase
         $api->method('searchIssueKeysWithWorklogs')->willReturnCallback(
             fn (): JiraIssueKeySearchResult => new JiraIssueKeySearchResult($this->issueKeys(), false),
         );
-        $api->method('getIssueWorklogs')->willReturnCallback($this->worklogsOnIssue(...));
-        $api->method('getIssueWorklog')->willReturnCallback(function (string $issueKey, int $worklogId): ?JiraWorkLog {
-            $during = $this->duringNextWorklogRead;
-            $this->duringNextWorklogRead = null;
-            if ($during instanceof Closure) {
-                $during();
-            }
-
-            return ($this->jiraWorklogs[$worklogId]['issueKey'] ?? null) === $issueKey ? $this->jiraWorklogs[$worklogId]['worklog'] : null;
-        });
+        $api->method('getIssueWorklogs')->willReturnCallback(fn (string $issueKey): array => $this->listWorklogs($issueKey));
+        $api->method('getIssueWorklog')->willReturnCallback(fn (string $issueKey, int $worklogId): ?JiraWorkLog => $this->readWorklog($issueKey, $worklogId));
         $api->method('updateEntryJiraWorkLog')->willReturnCallback(function (Entry $entry): void {
             $worklogId = $entry->getWorklogId();
             if (null === $worklogId) {
@@ -154,6 +157,48 @@ final class SyncEntryChangedDuringRunTest extends AbstractWebTestCase
         $factory = self::createStub(JiraOAuthApiFactory::class);
         $factory->method('create')->willReturn($api);
         self::getContainer()->set(JiraOAuthApiFactory::class, $factory);
+    }
+
+    /**
+     * Jira's list of an issue's worklogs, then what the user does right after the read.
+     *
+     * @return list<JiraWorkLog>
+     */
+    private function listWorklogs(string $issueKey): array
+    {
+        $worklogs = $this->worklogsOnIssue($issueKey);
+        $after = $this->afterNextIssueRead;
+        $this->afterNextIssueRead = null;
+        if ($after instanceof Closure) {
+            $after();
+        }
+
+        return $worklogs;
+    }
+
+    /** Jira's answer to the read of one worklog, with what the user does during and after it. */
+    private function readWorklog(string $issueKey, int $worklogId): ?JiraWorkLog
+    {
+        $during = $this->duringNextWorklogRead;
+        $this->duringNextWorklogRead = null;
+        if ($during instanceof Closure) {
+            $during();
+        }
+
+        $failure = $this->worklogReadFailure;
+        $this->worklogReadFailure = null;
+        if ($failure instanceof JiraApiException) {
+            throw $failure;
+        }
+
+        $worklog = ($this->jiraWorklogs[$worklogId]['issueKey'] ?? null) === $issueKey ? $this->jiraWorklogs[$worklogId]['worklog'] : null;
+        $after = $this->afterNextWorklogRead;
+        $this->afterNextWorklogRead = null;
+        if ($after instanceof Closure) {
+            $after();
+        }
+
+        return $worklog;
     }
 
     /**
@@ -678,6 +723,131 @@ final class SyncEntryChangedDuringRunTest extends AbstractWebTestCase
     }
 
     /**
+     * #1139: the user deletes a linked entry after the run read Jira. The delete removes the
+     * worklog in Jira and then the entry, so the run finds no entry for the worklog it read;
+     * the worklog is gone, and the run must not import it as a new entry.
+     */
+    public function testARunDoesNotImportTheWorklogOfAnEntryDeletedAfterItsRead(): void
+    {
+        $this->connectDeveloper();
+        $entryId = (int) $this->linkedEntryInSyncWithJira(501)->getId();
+        $this->afterNextIssueRead = function () use ($entryId): void {
+            $this->deleteAsUser($entryId, 501);
+        };
+
+        $run = $this->sync();
+
+        self::assertSame(0, $this->developerEntryCount(), self::describe($run));
+        self::assertArrayNotHasKey('created', $run->getCounters(), self::describe($run));
+        self::assertSame(1, $run->getCounters()['gone_before_import'] ?? 0, self::describe($run));
+        self::assertSame(SyncRunStatus::COMPLETED, $run->getStatus(), self::describe($run));
+    }
+
+    /**
+     * #1139: a save moves the entry to another ticket after the run read Jira. The save
+     * deletes the old worklog and unlinks the entry, which the run then books anew; the
+     * old worklog is gone and must not come back as a second entry.
+     */
+    public function testARunDoesNotImportTheWorklogASaveWithdrewAfterItsRead(): void
+    {
+        $this->connectDeveloper();
+        $entryId = (int) $this->linkedEntryInSyncWithJira(501)->getId();
+        $this->afterNextIssueRead = function () use ($entryId): void {
+            unset($this->jiraWorklogs[501]);
+            $this->dbal->executeStatement('UPDATE entries SET worklog_id = NULL, synced_to_ticketsystem = 0, version = version + 1 WHERE id = ?', [$entryId]);
+        };
+
+        $run = $this->sync();
+
+        self::assertSame(1, $this->developerEntryCount(), self::describe($run));
+        self::assertArrayNotHasKey('created', $run->getCounters(), self::describe($run));
+        self::assertNotSame(501, $this->storedWorklogId($entryId));
+    }
+
+    /**
+     * #1139: the import reads an issue's worklogs and then imports them one by one. A worklog
+     * whose entry the user deletes in between is gone and is not imported.
+     */
+    public function testAnImportDoesNotImportTheWorklogOfAnEntryDeletedAfterItsRead(): void
+    {
+        $entryId = (int) $this->linkedEntryInSyncWithJira(501)->getId();
+        $this->afterNextIssueRead = function () use ($entryId): void {
+            $this->deleteAsUser($entryId, 501);
+        };
+
+        $run = $this->import();
+
+        self::assertSame(0, $this->developerEntryCount(), self::describe($run));
+        self::assertArrayNotHasKey('created', $run->getCounters(), self::describe($run));
+    }
+
+    /**
+     * #1139: the delete removes the worklog in Jira before the entry. The import therefore
+     * checks the link first and reads Jira after: a delete that lands between the two would
+     * otherwise pass both checks.
+     */
+    public function testAnImportReadsJiraAfterItFoundNoEntryForTheWorklog(): void
+    {
+        $entryId = (int) $this->linkedEntryInSyncWithJira(501)->getId();
+        $this->afterNextWorklogRead = function () use ($entryId): void {
+            $this->deleteAsUser($entryId, 501);
+        };
+
+        $run = $this->import();
+
+        self::assertSame(1, $run->getCounters()['already_linked'] ?? 0, self::describe($run));
+        self::assertArrayNotHasKey('created', $run->getCounters(), self::describe($run));
+        self::assertSame(1, $this->developerEntryCount(), self::describe($run));
+    }
+
+    /**
+     * #1139: Jira refusing or failing to read the worklog again leaves it out of this run, or of
+     * a standalone import, as an error item, and the run goes on; the next run imports it.
+     */
+    #[DataProvider('provideReadFailures')]
+    public function testAWorklogJiraFailsToReadAgainIsNotImportedAndReported(int $code, bool $standalone): void
+    {
+        $this->connectDeveloper();
+        $started = (int) strtotime('2030-05-14 13:00:00 UTC');
+        $this->publish(777, $started, 30, 'booked in Jira only');
+        $this->worklogReadFailure = new JiraApiException('Jira failed the read', $code);
+
+        $run = $standalone ? $this->import() : $this->sync();
+
+        self::assertSame(0, $this->developerEntryCount(), self::describe($run));
+        $errors = $this->errorItems($run);
+        self::assertCount(1, $errors, self::describe($run));
+        self::assertSame(777, $errors[0]->getRemoteWorklogId());
+        self::assertStringStartsWith('worklog not imported, Jira failed its read: ', $errors[0]->getReason());
+        self::assertSame(SyncRunStatus::COMPLETED_WITH_ERRORS, $run->getStatus());
+    }
+
+    /**
+     * @return iterable<string, array{int, bool}>
+     */
+    public static function provideReadFailures(): iterable
+    {
+        yield 'sync, 403' => [403, false];
+        yield 'sync, 503' => [503, false];
+        yield 'import, 429' => [429, true];
+        yield 'import, no answer' => [0, true];
+    }
+
+    /** #1139: a refused token on the read again ends the run, as on any other read. */
+    public function testARunEndsWhenJiraRefusesTheTokenOnTheReadAgain(): void
+    {
+        $this->connectDeveloper();
+        $started = (int) strtotime('2030-05-14 13:00:00 UTC');
+        $this->publish(777, $started, 30, 'booked in Jira only');
+        $this->worklogReadFailure = new JiraApiUnauthorizedException('Jira: 401 - Unauthorized.', 401);
+
+        $run = $this->sync();
+
+        self::assertSame(0, $this->developerEntryCount(), self::describe($run));
+        self::assertSame(SyncRunStatus::FAILED, $run->getStatus(), self::describe($run));
+    }
+
+    /**
      * #1140: a person resolves a conflict whose worklog Jira deleted with "remote wins": the entry
      * and its sync state are deleted, and a later flush of the same request does not fail on the
      * removed entry.
@@ -949,6 +1119,40 @@ final class SyncEntryChangedDuringRunTest extends AbstractWebTestCase
         self::assertCount(1, $errors, self::describe($run));
         self::assertStringStartsWith($reason, $errors[0]->getReason());
         self::assertSame('changed by the user', $this->storedDescription($entryId));
+    }
+
+    /**
+     * The user deletes the entry as DeleteEntryAction does: its worklog in Jira first, then the
+     * entry and its sync state.
+     */
+    private function deleteAsUser(int $entryId, int $worklogId): void
+    {
+        unset($this->jiraWorklogs[$worklogId]);
+        $this->dbal->executeStatement('DELETE FROM worklog_sync_state WHERE entry_id = ?', [$entryId]);
+        $this->dbal->executeStatement('DELETE FROM entries WHERE id = ?', [$entryId]);
+    }
+
+    /**
+     * The developer's Jira connection with the account id Jira names them by: the run maps the
+     * worklogs it imports to the developer through it.
+     */
+    private function connectDeveloper(): void
+    {
+        $this->entityManager->persist(new UserTicketsystem()->setUser($this->developer)->setTicketSystem($this->ticketSystem)->setAccessToken('token')->setTokenSecret('')->setRemoteAccountId('acc-developer'));
+        $this->entityManager->flush();
+    }
+
+    private function import(): SyncRun
+    {
+        $service = self::getContainer()->get(ImportWorklogsService::class);
+        self::assertInstanceOf(ImportWorklogsService::class, $service);
+        $this->entityManager->clear();
+        $developer = $this->entityManager->find(User::class, $this->developer->getId());
+        $ticketSystem = $this->entityManager->find(TicketSystem::class, $this->ticketSystem->getId());
+        self::assertInstanceOf(User::class, $developer);
+        self::assertInstanceOf(TicketSystem::class, $ticketSystem);
+
+        return $service->import($developer, $ticketSystem, new DateTimeImmutable(self::DAY), new DateTimeImmutable(self::DAY), 1, ['developer']);
     }
 
     private function developerEntryCount(): int
