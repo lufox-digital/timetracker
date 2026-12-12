@@ -144,8 +144,7 @@ export function AdminCrudShell(props: {
   // A refused save leaves the record as the other writer stored it; the list is
   // fetched again so a reset of the row, or a reopened form, starts from there.
   // The answer this page noted for the record is forgotten then, and when the
-  // record is deleted: a holiday deleted or imported again under the same id
-  // (its day) starts over at version 1.
+  // record is deleted.
   function forgetOnConflict(caught: unknown, id: number): boolean {
     if (!(caught instanceof ApiError && caught.status === 409)) {
       return false
@@ -488,12 +487,12 @@ export function AdminCrudShell(props: {
       noteAnsweredVersion(saved)
       const persistedId = (saved as { id?: unknown } | null | undefined)?.id
       const persisted = typeof persistedId === 'number' ? { ...row, ...(saved as Row) } : undefined
-      // A save that re-keys its row (a holiday moved to another day, #1074) lists
-      // it under the new id at once, from the save's own answer: if the refetch
-      // below fails, the grid must not keep the row under the id it left, where
-      // the next edit would update a holiday that is gone. Only a re-keyed row is
-      // written: the other save endpoints answer in shapes that differ from their
-      // list rows, and their id does not change, so the stale row stays editable.
+      // A save that re-keys its row (a new row's temporary id) lists it under the
+      // new id at once, from the save's own answer: if the refetch below fails,
+      // the grid must not keep the row under the id it left, where the next edit
+      // would name a record that does not exist. Only a re-keyed row is written:
+      // the save endpoints answer in shapes that differ from their list rows, and
+      // an existing record keeps its id, so the stale row stays editable.
       const rekeyed = persisted !== undefined && persistedId !== Number(row.id)
       if (rekeyed) {
         replaceListedRow(Number(row.id), persisted)

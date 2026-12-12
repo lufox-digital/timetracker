@@ -101,6 +101,64 @@ final class AdminStaleSaveTest extends AbstractWebTestCase
         yield 'last of 18 digits' => ['123456789012345678', '123456789012345679'];
     }
 
+    /**
+     * A holiday deleted and stored again on its day is another record, though
+     * its version starts at 1 again: a save of the deleted one names its id and
+     * is refused instead of overwriting the new holiday.
+     */
+    public function testSaveOfADeletedHolidayDoesNotOverwriteOneStoredAgainOnItsDay(): void
+    {
+        [$id, $created] = $this->create('holiday');
+        $this->post('/holiday/delete', ['day' => '2031-05-05']);
+        $this->assertStatusCode(200);
+        $this->post('/holiday/save', $this->created('holiday'));
+        $this->assertStatusCode(200);
+        $again = $this->db()->fetchAssociative("SELECT id, version FROM holidays WHERE day = '2031-05-05'");
+        self::assertIsArray($again);
+        self::assertNotEquals($id, $again['id']);
+        self::assertEquals($created, $again['version']);
+
+        $this->save('holiday', $this->changed('holiday', $id, 'A'), $created);
+
+        $this->assertStatusCode(404);
+        self::assertSame('Stale holiday C', $this->db()->fetchOne("SELECT name FROM holidays WHERE day = '2031-05-05'"));
+    }
+
+    /**
+     * The id names the holiday an edit changes, whatever originalDay says: an
+     * edit started before the holiday moved to another day names the day it
+     * left, and still updates it there.
+     */
+    public function testHolidaySaveWithAnIdIgnoresAStaleOriginalDay(): void
+    {
+        [$id, $created] = $this->create('holiday');
+        $moved = $this->save('holiday', ['day' => '2031-05-06'] + $this->changed('holiday', $id, 'C'), $created);
+        $this->assertStatusCode(200);
+        self::assertSame($id, $moved['id'] ?? null);
+
+        $this->save('holiday', ['day' => '2031-05-06'] + $this->changed('holiday', $id, 'A'), $created + 1);
+
+        $this->assertStatusCode(200);
+        self::assertSame([['day' => '2031-05-06', 'name' => 'Stale holiday A']], $this->db()->fetchAllAssociative('SELECT day, name FROM holidays WHERE id = ?', [$id]));
+    }
+
+    /** The holiday list and a holiday save answer the holiday's own id. */
+    public function testHolidayListAndSaveAnswerTheRowId(): void
+    {
+        $saved = $this->post('/holiday/save', $this->created('holiday'));
+        $this->assertStatusCode(200);
+        $id = $this->db()->fetchOne("SELECT id FROM holidays WHERE day = '2031-05-05'");
+        self::assertEquals($id, $saved['id'] ?? null);
+
+        $this->client->request('GET', '/getAllHolidays');
+        $this->assertStatusCode(200);
+        $listed = array_values(array_filter($this->getJsonResponse($this->client->getResponse()), static fn (mixed $row): bool => is_array($row) && is_array($row['holiday'] ?? null) && '2031-05-05' === ($row['holiday']['day'] ?? null)));
+        self::assertCount(1, $listed);
+        self::assertIsArray($listed[0]);
+        self::assertIsArray($listed[0]['holiday']);
+        self::assertEquals($id, $listed[0]['holiday']['id'] ?? null);
+    }
+
     /** A save naming the current version is written and answers the next one. */
     #[DataProvider('entities')]
     public function testSaveNamingTheCurrentVersionAnswersTheNextVersion(string $entity): void
@@ -539,7 +597,7 @@ final class AdminStaleSaveTest extends AbstractWebTestCase
             'activity' => ['name' => $name, 'needsTicket' => false, 'factor' => 1.0],
             'contract' => ['user_id' => 5, 'start' => '2031-01-01', 'end' => '2031-12-31', 'hours_0' => 0.0, 'hours_1' => ['A' => 1.0, 'B' => 2.0, 'C' => 8.0][$mark], 'hours_2' => 8.0, 'hours_3' => 8.0, 'hours_4' => 8.0, 'hours_5' => 8.0, 'hours_6' => 0.0],
             'customer' => ['name' => $name, 'active' => true, 'global' => false, 'teams' => [1]],
-            'holiday' => ['day' => '2031-05-05', 'name' => $name, 'originalDay' => 0 === $id ? '' : '2031-05-05'],
+            'holiday' => ['id' => $id, 'day' => '2031-05-05', 'name' => $name, 'originalDay' => 0 === $id ? '' : '2031-05-05'],
             'personio' => ['name' => $name, 'baseUrl' => 'https://api.personio.test', 'clientId' => 'client', 'clientSecret' => 0 === $id ? 'secret' : '', 'active' => false],
             'preset' => ['name' => $name, 'customer' => 1, 'project' => 1, 'activity' => 1, 'description' => 'Preset'],
             'project' => ['name' => $name, 'customer' => 1, 'active' => true, 'global' => false],

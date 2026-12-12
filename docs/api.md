@@ -544,10 +544,15 @@ The project must be global or belong to the customer, otherwise `422` with a mes
 **Request Body** (HolidaySaveDto):
 ```json
 {
+  "id": 7,               // Edit: the id the list answered (omit for a new holiday)
   "day": "2026-01-01",   // Required, valid date
-  "name": "New Year"      // Required
+  "name": "New Year",    // Required
+  "originalDay": "2026-01-01", // Edit without id: the day the holiday is stored on
+  "version": 1           // Edit: the version the edit started from
 }
 ```
+
+An edit names the holiday by its `id`, which stays the same when the holiday moves to another day; `originalDay` is not read then. A holiday deleted and stored again on its day is another record with another id, so a save of the deleted one answers 404 instead of overwriting the new one. An edit without an `id` is found by `originalDay`, and cannot tell those two records apart.
 
 #### POST /holiday/delete
 **Purpose**: Delete a holiday

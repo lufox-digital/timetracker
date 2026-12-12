@@ -29,18 +29,18 @@ final class GetAllHolidaysAction extends BaseController
         // Direct SQL, like the other holiday endpoints: the list needs only day and name.
         /** @var Connection $connection */
         $connection = $this->doctrineRegistry->getConnection();
-        $rows = $connection->fetchAllAssociative('SELECT day, name, version FROM holidays ORDER BY day ASC');
+        $rows = $connection->fetchAllAssociative('SELECT id, day, name, version FROM holidays ORDER BY day ASC');
 
         // Row-wrapped to match the other admin list endpoints ({customer:…}, {project:…}).
-        // The API exposes no database id for holidays; the day (as Ymd) is a stable synthetic id that lets
-        // the admin grid track selection/rows, while `day` drives the keyed delete.
+        // The id is the holiday's own: an edit names it, so a holiday deleted and
+        // stored again on its day is another record (#1134); `day` drives the keyed delete.
         $data = [];
         foreach ($rows as $row) {
             $dayValue = $row['day'] ?? null;
             $nameValue = $row['name'] ?? null;
             $day = substr(is_string($dayValue) ? $dayValue : '', 0, 10);
             $data[] = ['holiday' => [
-                'id' => (int) str_replace('-', '', $day),
+                'id' => is_numeric($row['id'] ?? null) ? (int) $row['id'] : 0,
                 'day' => $day,
                 'name' => is_string($nameValue) ? $nameValue : '',
                 'version' => is_numeric($row['version'] ?? null) ? (int) $row['version'] : 1,

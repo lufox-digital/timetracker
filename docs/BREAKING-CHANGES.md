@@ -9,10 +9,11 @@ The ten admin entities (activities, contracts, customers, holidays, Personio con
 - The answers of `/activity/save`, `/contract/save`, `/customer/save`, `/project/save`, `/team/save` and `/user/save` were JSON arrays. They are JSON objects now, with the same fields under the keys `"0"`, `"1"`, … and a `version` key. Index access (`answer[0]`) still works; `Array.isArray`, `.length` and array destructuring do not. The MCP tools `save_team` and `save_contract` pass the answer on, so their `team` and `contract` results change the same way.
 - The admin lists, the answers of `/preset/save`, `/ticketsystem/save`, `/holiday/save` and the Personio configuration save, and `GET /getAllProjects` gain a `version` field.
 - A client that sends no `version` keeps the old behaviour, except that its save is refused with 409 when another save of the same record commits while it runs.
+- `GET /getAllHolidays` and `/holiday/save` answer the holiday's database id as `id`, instead of its day written as a number (`20260101`). The id stays the same when a holiday moves to another day; a holiday deleted and stored again on its day gets a new one.
 
 ### Migration
 
-Read the id with `answer[0]` or `answer.id`, not by destructuring. To be protected against overwriting, send back the `version` the list row or the last save answer carried, and treat 409 as a failed save: load the record again before retrying.
+Read the id with `answer[0]` or `answer.id`, not by destructuring. To be protected against overwriting, send back the `version` the list row or the last save answer carried, and treat 409 as a failed save: load the record again before retrying. A holiday edit sends the listed `id` with it; a holiday edit without one is found by `originalDay`, so its version check cannot tell a holiday from one deleted and stored again on the same day.
 
 ## 2026-12-08 — next release: `GET /syncentries/jira` removed
 

@@ -163,18 +163,19 @@ describe('admin entity descriptors', () => {
     expect(lead.render?.({ project_lead: 0 }, users)).toBe('')
   })
 
-  it('holidays are editable, delete by day, and an edit names the holiday by its stored day (#1074)', () => {
+  it('holidays are editable, delete by day, and an edit names the holiday by its id and stored day (#1074, #1134)', () => {
     const holidays = byKey('holidays')
     expect(holidays.editable).not.toBe(false)
-    // Delete keys on the day (the entity PK), not the synthetic numeric id.
-    expect(holidays.deletePayload?.({ id: 20260101, day: '2026-01-01', name: 'New Year' })).toEqual({ day: '2026-01-01' })
+    // Delete keys on the day, not the id.
+    expect(holidays.deletePayload?.({ id: 7, day: '2026-01-01', name: 'New Year' })).toEqual({ day: '2026-01-01' })
     // A new holiday carries no originalDay: the backend creates it.
     expect(holidays.toForm(null)).toMatchObject({ day: '', name: '', originalDay: '' })
     expect(holidays.toPayload(holidays.toForm(null))).toEqual({ day: '', name: '', originalDay: '' })
-    // An edit keeps the stored day as originalDay, so the backend updates that
-    // holiday instead of rejecting the unchanged day as a duplicate of itself.
-    const form = holidays.toForm({ id: 20260101, day: '2026-01-01', name: 'Nwe Year' })
-    expect(holidays.toPayload({ ...form, name: 'New Year' })).toEqual({ day: '2026-01-01', name: 'New Year', originalDay: '2026-01-01' })
+    // An edit names the holiday by its id, so the backend updates that holiday
+    // instead of rejecting the unchanged day as a duplicate of itself, and one
+    // deleted and stored again on its day is not taken for it (#1134).
+    const form = holidays.toForm({ id: 7, day: '2026-01-01', name: 'Nwe Year' })
+    expect(holidays.toPayload({ ...form, name: 'New Year' })).toEqual({ id: 7, day: '2026-01-01', name: 'New Year' })
   })
 
   it('customers, projects and users expose a last_activity column (raw ISO date, no custom render)', () => {

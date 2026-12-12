@@ -49,6 +49,9 @@ final class SaveHolidayActionRaceTest extends TestCase
 
     private string $body = '';
 
+    /** The day of the row the locked read returned; the update names it by id. */
+    private string $lockedDay = '';
+
     public function testRenameOfAHolidayDeletedAfterTheExistenceCheckIsNotFound(): void
     {
         $this->holidays = [self::DAY => 'Old'];
@@ -166,7 +169,7 @@ final class SaveHolidayActionRaceTest extends TestCase
      *
      * @param array<mixed> $params
      *
-     * @return array{name: string, version: int}|false
+     * @return array{id: int, day: string, name: string, version: int}|false
      */
     private function lockedRead(array $params, bool $deleteBeforeUpdate, bool $replaceOriginal): array|false
     {
@@ -176,7 +179,8 @@ final class SaveHolidayActionRaceTest extends TestCase
             unset($this->holidays[$from]); // another admin, between the check and the update
         }
 
-        $stored = array_key_exists($from, $this->holidays) ? ['name' => $this->holidays[$from], 'version' => 1] : false;
+        $this->lockedDay = $from;
+        $stored = array_key_exists($from, $this->holidays) ? ['id' => 1, 'day' => $from, 'name' => $this->holidays[$from], 'version' => 1] : false;
         if ($replaceOriginal) {
             $this->holidays[$from] = 'Other'; // stored after this read
         }
@@ -185,17 +189,18 @@ final class SaveHolidayActionRaceTest extends TestCase
     }
 
     /**
-     * The fake connection's update of the holidays table: day, name, original day.
+     * The fake connection's update of the holidays table: day, name, and the id
+     * of the row the locked read returned.
      *
      * @param array<mixed> $params
      */
     private function update(array $params): int
     {
-        [$day, $name, $from] = $params;
+        [$day, $name, $id] = $params;
         self::assertIsString($day);
         self::assertIsString($name);
-        self::assertIsString($from);
-        unset($this->holidays[$from]);
+        self::assertSame(1, $id);
+        unset($this->holidays[$this->lockedDay]);
         $this->holidays[$day] = $name;
 
         return 1;
