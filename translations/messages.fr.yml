@@ -116,3 +116,4 @@
 "You are not allowed to perform this action.": "Vous n'êtes pas autorisé à effectuer cette action."
 "You cannot reset your own two-factor authentication. Use the security settings instead.": "Vous ne pouvez pas réinitialiser votre propre authentification à deux facteurs. Utilisez les paramètres de sécurité."
 "The entry still has to be moved to the internal Jira. Please save the entry to move it.": "L'entrée doit encore être déplacée vers le Jira interne. Veuillez enregistrer l'entrée pour la déplacer."
+"A worklog create of this entry may have reached Jira without an answer and is not decided yet. Please run a sync and resolve the conflict afterwards.": "Une création de worklog de cette entrée a peut-être atteint Jira sans réponse et n'est pas encore décidée. Veuillez lancer une synchronisation, puis résoudre le conflit."

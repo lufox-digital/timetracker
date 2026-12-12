@@ -729,6 +729,34 @@ final class SyncEntryChangedDuringRunTest extends AbstractWebTestCase
     }
 
     /**
+     * Code review on #1130: "local wins" recreated an orphaned entry's worklog and lost the
+     * answer, so a create of the entry stays open. "Remote wins" then found no worklog and
+     * deleted the entry, and the next decision of the create deleted the worklog Jira holds.
+     * The resolution is refused while the create is open.
+     */
+    public function testRemoteWinsIsRefusedWhileACreateOfTheEntryIsOpen(): void
+    {
+        $entryId = $this->entryWhoseWorklogIsGone();
+        $this->dbal->executeStatement('UPDATE worklog_sync_state SET status = ? WHERE entry_id = ?', [WorklogSyncStatus::ORPHANED->value, $entryId]);
+        $userId = (int) $this->developer->getId();
+        $this->dbal->insert('worklog_create_attempts', ['entry_ref' => $entryId, 'ticket_system_id' => (int) $this->ticketSystem->getId(), 'issue_key' => 'TIM-1', 'sent_by_user_id' => $userId, 'author_user_id' => $userId, 'state' => 'pending', 'link_before' => 501]);
+        $this->entityManager->clear();
+        $state = $this->entityManager->getRepository(WorklogSyncState::class)->findOneBy(['entry' => $entryId]);
+        self::assertInstanceOf(WorklogSyncState::class, $state);
+        $developer = $this->entityManager->find(User::class, $this->developer->getId());
+        self::assertInstanceOf(User::class, $developer);
+        $service = self::getContainer()->get(ConflictResolutionService::class);
+        self::assertInstanceOf(ConflictResolutionService::class, $service);
+
+        $result = $service->resolve($state, 'remote', $developer);
+        $this->entityManager->flush();
+
+        self::assertFalse($result->resolved, $result->action);
+        self::assertSame(ConflictResolutionService::WAITS_FOR_LOST_CREATE, $result->reason);
+        self::assertSame(501, $this->storedWorklogId($entryId));
+    }
+
+    /**
      * @return iterable<string, array{WorklogSyncStatus}>
      */
     public static function provideParkedStatuses(): iterable

@@ -120,3 +120,4 @@
 "You are not allowed to perform this action.": "You are not allowed to perform this action."
 "You cannot reset your own two-factor authentication. Use the security settings instead.": "You cannot reset your own two-factor authentication. Use the security settings instead."
 "The entry still has to be moved to the internal Jira. Please save the entry to move it.": "The entry still has to be moved to the internal Jira. Please save the entry to move it."
+"A worklog create of this entry may have reached Jira without an answer and is not decided yet. Please run a sync and resolve the conflict afterwards.": "A worklog create of this entry may have reached Jira without an answer and is not decided yet. Please run a sync and resolve the conflict afterwards."

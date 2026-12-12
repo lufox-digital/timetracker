@@ -116,3 +116,4 @@
 "You are not allowed to perform this action.": "У вас нет прав для выполнения этого действия."
 "You cannot reset your own two-factor authentication. Use the security settings instead.": "Нельзя сбросить собственную двухфакторную аутентификацию здесь. Используйте настройки безопасности."
 "The entry still has to be moved to the internal Jira. Please save the entry to move it.": "Запись ещё нужно перенести во внутреннюю Jira. Сохраните запись, чтобы перенести её."
+"A worklog create of this entry may have reached Jira without an answer and is not decided yet. Please run a sync and resolve the conflict afterwards.": "Создание ворклога для этой записи могло дойти до Jira без ответа и ещё не решено. Запустите синхронизацию и затем разрешите конфликт."

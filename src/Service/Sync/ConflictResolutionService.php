@@ -20,6 +20,7 @@ use App\Enum\WriteOutcome;
 use App\Service\Integration\Jira\JiraOAuthApiFactory;
 use App\Service\Integration\Jira\JiraOAuthApiService;
 use App\Service\Tracking\DayClassService;
+use App\Service\Tracking\EntryVersionGuard;
 use App\ValueObject\Sync\ResolutionResult;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
@@ -41,6 +42,12 @@ class ConflictResolutionService
      */
     public const string WAITS_FOR_REMAP = 'The entry still has to be moved to the internal Jira. Please save the entry to move it.';
 
+    /**
+     * The refusal to delete an entry while a create of it is open (#1110): Jira may hold the
+     * worklog that create booked; a translation id of the messages catalog.
+     */
+    public const string WAITS_FOR_LOST_CREATE = 'A worklog create of this entry may have reached Jira without an answer and is not decided yet. Please run a sync and resolve the conflict afterwards.';
+
     public function __construct(
         private readonly EntityManagerInterface $entityManager,
         private readonly JiraOAuthApiFactory $jiraOAuthApiFactory,
@@ -51,6 +58,7 @@ class ConflictResolutionService
         private readonly RemoteWorklogNormalizer $remoteWorklogNormalizer,
         private readonly DayClassService $dayClassService,
         private readonly ClockInterface $clock,
+        private readonly ?WorklogCreateAttempts $worklogCreateAttempts = null,
     ) {
     }
 
@@ -200,11 +208,44 @@ class ConflictResolutionService
         $owner = $entry->getUser();
         $day = $entry->getDay()->format('Y-m-d');
 
-        $this->entityManager->remove($entry); // sync state cascades on delete
-        $this->entityManager->flush();
+        $refusal = $this->removeUnlessACreateIsOpen($entry);
+        if (null !== $refusal) {
+            return new ResolutionResult(false, '', $refusal);
+        }
+
         $this->recalculateDays($owner, [$day]);
 
         return new ResolutionResult(true, 'deleted_local');
+    }
+
+    /**
+     * Removes the entry, its sync state cascading on delete. Under the entry's row lock and only
+     * while no create of it is open (#1110): that create may have booked a worklog Jira holds,
+     * and its decision would delete that worklog once the entry is gone. open() takes the same
+     * lock before it writes its row. Returns the refusal, or null once the entry is removed.
+     */
+    private function removeUnlessACreateIsOpen(Entry $entry): ?string
+    {
+        if (!$this->worklogCreateAttempts instanceof WorklogCreateAttempts) {
+            $this->entityManager->remove($entry);
+            $this->entityManager->flush();
+
+            return null;
+        }
+
+        $attempts = $this->worklogCreateAttempts;
+        $openCreate = false;
+        $removed = EntryVersionGuard::applyUnlessChanged($this->entityManager, $entry, function () use ($entry, $attempts, &$openCreate): void {
+            $openCreate = $attempts->hasOpenLocked((int) $entry->getId());
+            if (!$openCreate) {
+                $this->entityManager->remove($entry);
+            }
+        });
+        if (!$removed) {
+            return EntryPullApplier::CHANGED_MEANWHILE;
+        }
+
+        return $openCreate ? self::WAITS_FOR_LOST_CREATE : null;
     }
 
     /**
