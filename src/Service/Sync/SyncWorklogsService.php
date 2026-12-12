@@ -1239,6 +1239,7 @@ class SyncWorklogsService extends AbstractSyncRunService
             dryRun: $context->dryRun,
             rangeFrom: 0,
             rangeTo: PHP_INT_MAX,
+            api: $context->api,
         );
 
         foreach ($context->unmatchedRemote as $candidate) {

@@ -25,6 +25,8 @@ use App\Enum\SyncItemKind;
 use App\Enum\SyncRunStatus;
 use App\Enum\SyncRunType;
 use App\Enum\WorklogSyncStatus;
+use App\Exception\Integration\Jira\JiraApiException;
+use App\Exception\Integration\Jira\JiraApiUnauthorizedException;
 use App\Repository\EntryRepository;
 use App\Repository\UserRepository;
 use App\Service\Integration\Jira\JiraOAuthApiFactory;
@@ -34,6 +36,7 @@ use DateTime;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
 use InvalidArgumentException;
+use JsonException;
 use Psr\Clock\ClockInterface;
 use Throwable;
 
@@ -144,6 +147,7 @@ class ImportWorklogsService extends AbstractSyncRunService
             dryRun: $dryRun,
             rangeFrom: $from->setTime(0, 0)->getTimestamp(),
             rangeTo: $to->setTime(23, 59, 59)->getTimestamp(),
+            api: $api,
         );
 
         foreach ($searchResult->keys as $issueKey) {
@@ -339,7 +343,46 @@ class ImportWorklogsService extends AbstractSyncRunService
             return;
         }
 
+        if (!$this->stillInJira($importRunContext, $issueKey, $jiraWorkLog->id)) {
+            return;
+        }
+
         $this->createEntry($importRunContext, $user, $project, $jiraWorkLog, $snapshot, $times);
+    }
+
+    /**
+     * Whether Jira still holds a worklog the run read earlier (#1139). Deleting an entry removes
+     * its worklog in Jira and then the entry, and a ticket change removes the worklog before it
+     * unlinks the entry: a worklog read before such a change has no linked entry afterwards but
+     * is gone. Jira is asked after the link was looked up, so one of the two sees the change.
+     *
+     * Jira refusing this one read (a 4xx answer such as 403) is an item error, and the next run
+     * imports the worklog; what would fail every further call the same way (401, 429, 5xx, no
+     * answer) ends the run, as a push does.
+     *
+     * @throws JiraApiException
+     */
+    private function stillInJira(ImportRunContext $importRunContext, string $issueKey, int $worklogId): bool
+    {
+        try {
+            return $importRunContext->api->getIssueWorklog($issueKey, $worklogId) instanceof JiraWorkLog;
+        } catch (JiraApiUnauthorizedException $jiraApiUnauthorizedException) {
+            throw $jiraApiUnauthorizedException;
+        } catch (JiraApiException $jiraApiException) {
+            $code = $jiraApiException->getCode();
+            if ($code < 400 || $code >= 500 || 429 === $code) {
+                throw $jiraApiException;
+            }
+
+            $failure = $jiraApiException;
+        } catch (JsonException $jsonException) {
+            $failure = $jsonException;
+        }
+
+        $importRunContext->syncRun->incrementCounter('errors');
+        $this->addItem($importRunContext->syncRun, SyncItemKind::ERROR, issueKey: $issueKey, remoteWorklogId: $worklogId, reason: substr('worklog not imported, Jira did not answer its read: ' . $this->itemReason($failure), 0, 255));
+
+        return false;
     }
 
     /**
