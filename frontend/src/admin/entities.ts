@@ -280,11 +280,10 @@ export function adminEntities(): EntityDescriptor[] {
       rowKey: 'holiday',
       saveEndpoint: '/holiday/save',
       deleteEndpoint: '/holiday/delete',
-      // Delete keys on day. An edit names the holiday it changes by its id, which
+      // An edit and a delete name the holiday by its id (#1159), which
       // a move to another day keeps: a holiday deleted and stored again on its
       // day has another id, so a stale edit is refused (#1134). A new holiday
       // sends no id and an empty originalDay.
-      deletePayload: (row) => ({ day: str(row.day) }),
       importAction: {
         endpoint: '/holiday/import-ical',
         fileAccept: '.ics,text/calendar',

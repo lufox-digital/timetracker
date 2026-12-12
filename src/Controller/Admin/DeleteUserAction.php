@@ -10,36 +10,43 @@ declare(strict_types=1);
 namespace App\Controller\Admin;
 
 use App\Controller\BaseController;
-use App\Dto\IdDto;
+use App\Dto\AdminDeleteDto;
 use App\Entity\User;
-use App\Exception\EntityAlreadyDeletedException;
 use App\Model\JsonResponse;
 use App\Model\Response;
 use App\Response\Error;
+use App\Service\Admin\AdminVersionGuard;
+use Doctrine\ORM\EntityManagerInterface;
 use Exception;
 use Symfony\Component\HttpKernel\Attribute\MapRequestPayload;
 use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Component\Security\Http\Attribute\IsGranted;
 
+use function assert;
+
 final class DeleteUserAction extends BaseController
 {
+    public function __construct(private readonly AdminVersionGuard $adminVersionGuard)
+    {
+    }
+
     #[Route(path: '/user/delete', name: 'deleteUser_attr', methods: ['POST'])]
     #[IsGranted('ROLE_ADMIN')]
     #[IsGranted('IS_AUTHENTICATED_FULLY')]
-    public function __invoke(#[MapRequestPayload] IdDto $idDto): JsonResponse|Error|Response
+    public function __invoke(#[MapRequestPayload] AdminDeleteDto $adminDeleteDto): JsonResponse|Error|Response
     {
         try {
-            $id = $idDto->id;
+            $id = $adminDeleteDto->id;
             $doctrine = $this->doctrineRegistry;
 
             $user = $doctrine->getRepository(User::class)->find($id);
 
             $em = $doctrine->getManager();
-            if ($user instanceof User) {
-                $em->remove($user);
-                $em->flush();
-            } else {
-                throw new EntityAlreadyDeletedException('Already deleted');
+            assert($em instanceof EntityManagerInterface);
+            // The version the list showed (#1159): a record changed since is not removed.
+            $refused = $this->adminVersionGuard->remove($em, $user, $adminDeleteDto->version);
+            if ($refused instanceof Error) {
+                return $refused;
             }
         } catch (Exception $exception) {
             $reason = '';

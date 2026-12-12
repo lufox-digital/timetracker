@@ -624,8 +624,8 @@ public int $id = 0                       // Entity ID
 ```
 
 **Usage Context**:
-- **Controller**: Delete operations (`DeleteActivityAction`, `DeleteCustomerAction`, `DeleteProjectAction`, `DeleteTeamAction`, `DeleteUserAction`, `DeletePresetAction`, `DeleteContractAction`, `DeleteTicketSystemAction`) via `#[MapRequestPayload]`
-- **HTTP Method**: POST (all delete routes use `methods: ['POST']`)
+- **Controller**: `ResetUserTwoFactorAction` via `#[MapRequestPayload]`. The admin deletes (`DeleteActivityAction`, `DeleteContractAction`, `DeleteCustomerAction`, `DeletePersonioConfigAction`, `DeletePresetAction`, `DeleteProjectAction`, `DeleteTeamAction`, `DeleteTicketSystemAction`, `DeleteUserAction`) take `AdminDeleteDto` instead: the `id` plus the optional `version` the list showed (#1159), refused with 409 when the record changed since and with 404 when it is gone.
+- **HTTP Method**: POST
 
 **Example JSON Payload**:
 ```json

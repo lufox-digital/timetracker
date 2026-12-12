@@ -10,38 +10,44 @@ declare(strict_types=1);
 namespace App\Controller\Admin;
 
 use App\Controller\BaseController;
-use App\Dto\IdDto;
+use App\Dto\AdminDeleteDto;
 use App\Entity\Project;
-use App\Exception\EntityAlreadyDeletedException;
 use App\Model\JsonResponse;
 use App\Model\Response;
 use App\Response\Error;
+use App\Service\Admin\AdminVersionGuard;
+use Doctrine\ORM\EntityManagerInterface;
 use Exception;
 use Symfony\Component\HttpKernel\Attribute\MapRequestPayload;
 use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Component\Security\Http\Attribute\IsGranted;
 
+use function assert;
 use function sprintf;
 
 final class DeleteProjectAction extends BaseController
 {
+    public function __construct(private readonly AdminVersionGuard $adminVersionGuard)
+    {
+    }
+
     #[Route(path: '/project/delete', name: 'deleteProject_attr', methods: ['POST'])]
     #[IsGranted('ROLE_ADMIN')]
     #[IsGranted('IS_AUTHENTICATED_FULLY')]
-    public function __invoke(#[MapRequestPayload] IdDto $idDto): JsonResponse|Error|Response
+    public function __invoke(#[MapRequestPayload] AdminDeleteDto $adminDeleteDto): JsonResponse|Error|Response
     {
         try {
-            $id = $idDto->id;
+            $id = $adminDeleteDto->id;
             $doctrine = $this->doctrineRegistry;
 
             $project = $doctrine->getRepository(Project::class)->find($id);
 
             $em = $doctrine->getManager();
-            if ($project instanceof Project) {
-                $em->remove($project);
-                $em->flush();
-            } else {
-                throw new EntityAlreadyDeletedException('Already deleted');
+            assert($em instanceof EntityManagerInterface);
+            // The version the list showed (#1159): a record changed since is not removed.
+            $refused = $this->adminVersionGuard->remove($em, $project, $adminDeleteDto->version);
+            if ($refused instanceof Error) {
+                return $refused;
             }
         } catch (Exception $exception) {
             $reason = '';

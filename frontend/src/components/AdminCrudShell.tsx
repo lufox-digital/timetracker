@@ -153,6 +153,16 @@ export function AdminCrudShell(props: {
 
     return true
   }
+  // A delete refused because the record changed (409) or is gone (404) since
+  // the list was loaded (#1159): the list is fetched again to show it as stored.
+  function forgetOnStaleDelete(caught: unknown, id: number): boolean {
+    if (!(caught instanceof ApiError && (caught.status === 409 || caught.status === 404))) {
+      return false
+    }
+    answeredVersions.delete(id)
+
+    return true
+  }
   async function refreshOnConflict(caught: unknown, id: number): Promise<void> {
     if (forgetOnConflict(caught, id)) {
       await refreshAfterMutation()
@@ -446,10 +456,17 @@ export function AdminCrudShell(props: {
       return
     }
     // Hoist the (reactive) descriptor reads out of the per-row closure; most
-    // entities delete by numeric id, holidays and the like by deletePayload.
+    // entities delete by numeric id, others by deletePayload. Each names the
+    // version its row was listed with (#1159).
     const { deleteEndpoint, deletePayload } = props.descriptor
     void runBulk(async (row) => {
-      await postJson(deleteEndpoint, deletePayload?.(row) ?? { id: row.id })
+      try {
+        await postJson(deleteEndpoint, withVersion(deletePayload?.(row) ?? { id: row.id }, versionOf(row)))
+      } catch (caught) {
+        // runBulk fetches the list again once every row is done.
+        forgetOnStaleDelete(caught, Number(row.id))
+        throw caught
+      }
       answeredVersions.delete(Number(row.id))
     }, () => m.admin_deleted())
   }
@@ -674,13 +691,18 @@ export function AdminCrudShell(props: {
     }
     const rowId = Number(row.id)
     try {
-      await postJson(props.descriptor.deleteEndpoint, props.descriptor.deletePayload?.(row) ?? { id: row.id })
+      // The version the row was listed with (#1159): a record another admin
+      // changed or deleted since is refused instead of removed.
+      await postJson(props.descriptor.deleteEndpoint, withVersion(props.descriptor.deletePayload?.(row) ?? { id: row.id }, versionOf(row)))
       answeredVersions.delete(rowId)
       await refreshAfterMutation()
       // Drop any pending inline edit for the row that no longer exists.
       editor.takeDraft(rowId)
       flashNotice(m.admin_deleted())
     } catch (caught) {
+      if (forgetOnStaleDelete(caught, rowId)) {
+        await refreshAfterMutation()
+      }
       setError(apiErrorMessage(caught, m.app_load_error()))
     }
   }

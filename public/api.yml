@@ -54,8 +54,16 @@ paths:
         content:
           application/x-www-form-urlencoded:
             schema:
-              $ref: '#/components/schemas/DeleteParameter'
+              $ref: '#/components/schemas/AdminDeleteParameter'
       responses:
+        '409':
+          $ref: '#/components/responses/StaleVersion'
+        '404':
+          description: The delete named a version and the record is gone (#1159)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NoEntryForId'
         '403':
           description: Error Forbidden
           content:
@@ -168,8 +176,16 @@ paths:
         content:
           application/x-www-form-urlencoded:
             schema:
-              $ref: '#/components/schemas/DeleteParameter'
+              $ref: '#/components/schemas/AdminDeleteParameter'
       responses:
+        '409':
+          $ref: '#/components/responses/StaleVersion'
+        '404':
+          description: The delete named a version and the record is gone (#1159)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NoEntryForId'
         '403':
           description: Error Forbidden
           content:
@@ -318,8 +334,16 @@ paths:
         content:
           application/x-www-form-urlencoded:
             schema:
-             $ref: '#/components/schemas/DeleteParameter'
+             $ref: '#/components/schemas/AdminDeleteParameter'
       responses:
+        '409':
+          $ref: '#/components/responses/StaleVersion'
+        '404':
+          description: The delete named a version and the record is gone (#1159)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NoEntryForId'
         '403':
           description: Error Forbidden
           content:
@@ -1815,8 +1839,16 @@ paths:
         content:
           application/x-www-form-urlencoded:
             schema:
-             $ref: '#/components/schemas/DeleteParameter'
+             $ref: '#/components/schemas/AdminDeleteParameter'
       responses:
+        '409':
+          $ref: '#/components/responses/StaleVersion'
+        '404':
+          description: The delete named a version and the record is gone (#1159)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NoEntryForId'
         '403':
           description: Error Forbidden
           content:
@@ -1855,8 +1887,16 @@ paths:
         content:
           application/x-www-form-urlencoded:
             schema:
-              $ref: '#/components/schemas/DeleteParameter'
+              $ref: '#/components/schemas/AdminDeleteParameter'
       responses:
+        '409':
+          $ref: '#/components/responses/StaleVersion'
+        '404':
+          description: The delete named a version and the record is gone (#1159)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NoEntryForId'
         '403':
           description: Error Forbidden
           content:
@@ -2121,8 +2161,16 @@ paths:
         content:
           application/x-www-form-urlencoded:
             schema:
-              $ref: '#/components/schemas/DeleteParameter'
+              $ref: '#/components/schemas/AdminDeleteParameter'
       responses:
+        '409':
+          $ref: '#/components/responses/StaleVersion'
+        '404':
+          description: The delete named a version and the record is gone (#1159)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NoEntryForId'
         '403':
           description: Error Forbidden
           content:
@@ -2225,8 +2273,16 @@ paths:
         content:
           application/x-www-form-urlencoded:
             schema:
-             $ref: '#/components/schemas/DeleteParameter'
+             $ref: '#/components/schemas/AdminDeleteParameter'
       responses:
+        '409':
+          $ref: '#/components/responses/StaleVersion'
+        '404':
+          description: The delete named a version and the record is gone (#1159)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NoEntryForId'
         '403':
           description: Error Forbidden
           content:
@@ -2629,8 +2685,16 @@ paths:
         content:
           application/x-www-form-urlencoded:
             schema:
-             $ref: '#/components/schemas/DeleteParameter'
+             $ref: '#/components/schemas/AdminDeleteParameter'
       responses:
+        '409':
+          $ref: '#/components/responses/StaleVersion'
+        '404':
+          description: The delete named a version and the record is gone (#1159)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NoEntryForId'
         '403':
           description: Error Forbidden
           content:
@@ -2891,6 +2955,19 @@ components:
               duration:
                 type: string
                 example: "00:55"
+
+    AdminDeleteParameter:
+      type: object
+      description: The id of an admin record and the version the list showed (#1159). A delete naming a version the record no longer has is refused with 409, one of a record that is gone with 404; a delete naming no version is not checked.
+      properties:
+        id:
+          type: integer
+          example: 1
+        version:
+          type: integer
+          example: 3
+      required:
+        - id
 
     DeleteParameter:
       type: object
