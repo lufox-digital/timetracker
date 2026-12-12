@@ -725,14 +725,19 @@ class WorklogCreateReconciler
             if ($accountId === $storedId || (null !== $name && 0 === strcasecmp($storedId, $name))) {
                 return true;
             }
-        } else {
-            $username = (string) $user->getUsername();
-            if (null !== $name && '' !== $username && 0 === strcasecmp($username, $name)) {
-                return !$this->claimedByAnother($user, $ticketSystem, $name);
-            }
+        } elseif ($this->isTheUsersName($user, $name)) {
+            return !$this->claimedByAnother($user, $ticketSystem, $name);
         }
 
         return $this->claimedByAnother($user, $ticketSystem, $name) || $this->claimedByAnother($user, $ticketSystem, $accountId) ? false : null;
+    }
+
+    /** Whether the Jira user name is the user's TimeTracker username, as JiraAuthorMapper matches it. */
+    private function isTheUsersName(User $user, ?string $name): bool
+    {
+        $username = (string) $user->getUsername();
+
+        return null !== $name && '' !== $username && 0 === strcasecmp($username, $name);
     }
 
     /**
