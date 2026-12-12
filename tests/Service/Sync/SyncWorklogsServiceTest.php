@@ -143,6 +143,9 @@ final class SyncWorklogsServiceTest extends TestCase
         $this->entryRepository->method('findJiraSyncCandidates')->willReturnCallback(
             fn (): array => $this->candidates,
         );
+        $this->entryRepository->method('stillLinkedTo')->willReturnCallback(
+            static fn (Entry $entry, int $worklogId): bool => $entry->getWorklogId() === $worklogId,
+        );
         $this->syncStateRepository->method('findOneBy')->willReturnCallback(
             function (array $criteria): ?WorklogSyncState {
                 $entry = $criteria['entry'] ?? null;

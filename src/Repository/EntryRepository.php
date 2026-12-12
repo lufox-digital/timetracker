@@ -1541,6 +1541,17 @@ class EntryRepository extends ServiceEntityRepository
     }
 
     /**
+     * Whether the stored entry still names the worklog, read from the database: another request
+     * may have deleted the entry or linked it to another worklog since it was loaded.
+     */
+    public function stillLinkedTo(Entry $entry, int $worklogId): bool
+    {
+        $storedWorklogId = $this->getEntityManager()->getConnection()->fetchOne('SELECT worklog_id FROM entries WHERE id = ?', [(int) $entry->getId()]);
+
+        return is_numeric($storedWorklogId) && (int) $storedWorklogId === $worklogId;
+    }
+
+    /**
      * Entry already linked to the given Jira worklog on this ticket system, if any (import dedupe),
      * including a mirrored entry whose worklog lives here (#1135).
      */

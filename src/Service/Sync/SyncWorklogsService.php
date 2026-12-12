@@ -891,7 +891,7 @@ class SyncWorklogsService extends AbstractSyncRunService
         }
 
         if ($state instanceof WorklogSyncState) {
-            $this->refreshState($state, $remoteSnapshot, $worklog->updated ?? '');
+            $this->refreshState($state, $context->ticketSystem, $remoteSnapshot, $worklog->updated ?? '');
         }
 
         $context->syncRun->incrementCounter('pulled');
@@ -983,6 +983,13 @@ class SyncWorklogsService extends AbstractSyncRunService
         // The entry the run reconciled, never a lookup by worklog id: another entry may hold the
         // same id, and the absence concerns this one.
         $deletedWorklogId = (int) $entry->getWorklogId();
+
+        // The user may have deleted the entry, or linked it to another worklog, since the run
+        // loaded it; deleting an entry deletes its worklog in Jira, so the read found none. The
+        // absence then no longer concerns the entry, and nothing is done.
+        if (!$this->entryRepository->stillLinkedTo($entry, $deletedWorklogId)) {
+            return;
+        }
 
         // A create of this entry whose answer may have been lost (#1110) may have booked the
         // worklog that replaces this one, which is held back above: until that create is
@@ -1158,7 +1165,7 @@ class SyncWorklogsService extends AbstractSyncRunService
 
         $state = $this->worklogSyncStateRepository->findOneBy(['entry' => $entry]);
         if ($state instanceof WorklogSyncState) {
-            $this->refreshState($state, $candidate['snapshot'], $candidate['worklog']->updated ?? '');
+            $this->refreshState($state, $context->ticketSystem, $candidate['snapshot'], $candidate['worklog']->updated ?? '');
         } else {
             $this->seedState($context, $entry, $candidate['snapshot'], $candidate['worklog']->updated ?? '');
         }
@@ -1243,15 +1250,20 @@ class SyncWorklogsService extends AbstractSyncRunService
 
     private function seedState(SyncRunContext $context, Entry $entry, WorklogSnapshot $snapshot, string $updated): void
     {
-        $state = new WorklogSyncState()->setEntry($entry)->setTicketSystem($context->ticketSystem);
-        $this->refreshState($state, $snapshot, $updated);
+        $state = new WorklogSyncState()->setEntry($entry);
+        $this->refreshState($state, $context->ticketSystem, $snapshot, $updated);
         $state->setLastSyncRun($context->syncRun);
         $this->entityManager->persist($state);
     }
 
-    private function refreshState(WorklogSyncState $state, WorklogSnapshot $snapshot, string $updated): void
+    /**
+     * The state follows the worklog it was refreshed from, including the Jira it sits on: the
+     * linked-entry lookups trust that Jira (#1135).
+     */
+    private function refreshState(WorklogSyncState $state, TicketSystem $ticketSystem, WorklogSnapshot $snapshot, string $updated): void
     {
-        $state->setStatus(WorklogSyncStatus::IN_SYNC)
+        $state->setTicketSystem($ticketSystem)
+            ->setStatus(WorklogSyncStatus::IN_SYNC)
             ->setBasePayload($snapshot->toArray())
             ->setBaseUpdatedAt($updated)
             ->setConflictRemotePayload(null)
