@@ -1398,3 +1398,63 @@ describe('an edit made during a save that answered with newer values', () => {
   })
 })
 
+// Some saves answer with no row (an admin endpoint answering in another shape):
+// the grid then has only its refetched list, which can hold what another user
+// stored meanwhile.
+describe('a save answered without a row while an editor stays open on it', () => {
+  type FlagRow = { id: number; name: string; active: boolean }
+
+  // Saves the name B, holds that save while an editor opens on openOn, then
+  // answers without a row after a refetch in which another user set it inactive.
+  async function savedWithoutRow(openOn: string) {
+    let finishFirst: () => void = () => undefined
+    const [rows, setRows] = createSignal<FlagRow[]>([{ id: 1, name: 'a', active: true }])
+    const saveRow = vi.fn()
+      .mockImplementationOnce(() => new Promise<void>((resolve) => {
+        finishFirst = () => {
+          setRows([{ id: 1, name: 'b', active: false }])
+          resolve()
+        }
+      }))
+      .mockImplementation(() => Promise.resolve())
+    const { edit, dispose } = createRoot((dispose) => ({
+      edit: createInlineGridEdit<FlagRow>({
+        rows,
+        fieldFor: (key) => ({ name: key, label: () => key, type: 'text' }),
+        isInlineEditable: () => true,
+        seedDraft: (row) => ({ name: row.name, active: row.active }),
+        saveRow,
+        invalidFields: () => [],
+      }),
+      dispose,
+    }))
+    edit.beginEdit(1, 'name')
+    edit.commitCell('b') // the save starts and is held open
+    edit.beginEdit(1, openOn) // opened while it runs, nothing changed yet
+    const { opened, stop } = watchOpenedValues(edit)
+    finishFirst()
+    await settle()
+    stop()
+
+    return { edit, dispose, saveRow, opened }
+  }
+
+  it('takes the refetched row into the draft, so the next commit does not send stale fields back', async () => {
+    const { edit, dispose, saveRow } = await savedWithoutRow('name')
+    edit.commitCell('c')
+    await settle()
+    dispose()
+
+    expect(saveRow).toHaveBeenLastCalledWith({ name: 'c', active: false }, { id: 1, name: 'b', active: false })
+  })
+
+  it('reopens an editor on a field the refetched row changed, so committing what it shows keeps that value', async () => {
+    const { edit, dispose, saveRow, opened } = await savedWithoutRow('active')
+    edit.commitCell(opened.at(-1) as boolean) // the editor commits the value it shows
+    await settle()
+    dispose()
+
+    expect(opened).toEqual([true, false])
+    expect(saveRow).toHaveBeenCalledTimes(1) // nothing changed against the refetched row
+  })
+})

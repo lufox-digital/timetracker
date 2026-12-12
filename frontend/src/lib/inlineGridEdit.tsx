@@ -1227,6 +1227,34 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
     return draftId
   }
 
+  // A save that answered without a row, nothing changed since, with an editor
+  // still open on the row. The listed row is all the grid knows of what the
+  // server holds, and it can carry what another user stored meanwhile; whether
+  // the host's refetch already holds this save is unknown. So the draft keeps
+  // only the fields the user edited (the server has them from this save) over
+  // the listed row, and the next commit cannot send stale siblings back.
+  function keepEditsOverListedRow(id: number, sentJson: string): void {
+    const opened = originalRows.get(id)
+    const listed = config.rows().find((row) => idOf(row) === id)
+    if (opened === undefined || listed === undefined) {
+      setSeed(id, sentJson)
+
+      return
+    }
+    const kept = { ...drafts[id] }
+    const openedWith = config.seedDraft(opened)
+    const next = config.seedDraft(listed)
+    for (const [key, value] of Object.entries(kept)) {
+      if (!sameValue(value, openedWith[key])) {
+        next[key] = value
+      }
+    }
+    originalRows.set(id, listed)
+    setDrafts(id, next)
+    setSeed(id, JSON.stringify(next))
+    reopenOnChangedValue(id, kept, next)
+  }
+
   // The draft of a row a save succeeded for: dropped when nothing changed since
   // it was sent and no editor is open on the row, else kept and measured
   // against what was saved. Returns the id it lives under.
@@ -1244,7 +1272,7 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
     } else if (unchanged && persisted !== undefined && rekeyed) {
       draftId = followEditorToSaved(id, persisted)
     } else if (unchanged && persisted === undefined) {
-      setSeed(id, sentJson)
+      keepEditsOverListedRow(id, sentJson)
     } else if (rekeyed && persisted !== undefined) {
       draftId = rekeyRetainedDraft(id, persisted, sent)
     } else if (drafts[id] !== undefined && persisted === undefined) {
