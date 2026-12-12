@@ -20,6 +20,7 @@ use App\Entity\TicketSystem;
 use App\Entity\User;
 use App\Entity\UserTicketsystem;
 use App\Entity\WorklogSyncState;
+use App\Enum\EntryClass;
 use App\Enum\SyncItemKind;
 use App\Enum\SyncRunStatus;
 use App\Enum\WorklogSyncStatus;
@@ -845,6 +846,38 @@ final class SyncEntryChangedDuringRunTest extends AbstractWebTestCase
 
         self::assertSame(0, $this->developerEntryCount(), self::describe($run));
         self::assertSame(SyncRunStatus::FAILED, $run->getStatus(), self::describe($run));
+    }
+
+    /**
+     * #1139: a refused token on the read again ends the run after it imported an earlier
+     * worklog. The day of that entry is still classified, as at the end of a run that went
+     * through.
+     */
+    #[DataProvider('provideStandaloneImport')]
+    public function testARunEndedByTheReadAgainClassifiesTheDaysItImported(bool $standalone): void
+    {
+        $this->connectDeveloper();
+        $this->publish(777, (int) strtotime('2030-05-14 13:00:00 UTC'), 30, 'imported first');
+        $this->publish(778, (int) strtotime('2030-05-14 15:00:00 UTC'), 30, 'read refused');
+        $this->duringNextWorklogRead = function (): void {
+            $this->duringNextWorklogRead = function (): void {
+                $this->worklogReadFailure = new JiraApiUnauthorizedException('Jira: 401 - Unauthorized.', 401);
+            };
+        };
+
+        $run = $standalone ? $this->import() : $this->sync();
+
+        self::assertSame(SyncRunStatus::FAILED, $run->getStatus(), self::describe($run));
+        self::assertSame([['worklog_id' => 777, 'class' => EntryClass::DAYBREAK->value]], $this->dbal->fetchAllAssociative('SELECT worklog_id, class FROM entries WHERE user_id = ? AND day = ?', [$this->developer->getId(), self::DAY]), self::describe($run));
+    }
+
+    /**
+     * @return iterable<string, array{bool}>
+     */
+    public static function provideStandaloneImport(): iterable
+    {
+        yield 'sync run' => [false];
+        yield 'standalone import' => [true];
     }
 
     /**

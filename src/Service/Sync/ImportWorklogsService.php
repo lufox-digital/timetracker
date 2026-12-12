@@ -150,24 +150,43 @@ class ImportWorklogsService extends AbstractSyncRunService
             api: $api,
         );
 
-        foreach ($searchResult->keys as $issueKey) {
-            try {
-                $issueWorklogs = $api->getIssueWorklogs($issueKey);
-            } catch (Throwable $throwable) {
-                $syncRun->incrementCounter('errors');
-                $this->addItem($syncRun, SyncItemKind::ERROR, issueKey: $issueKey, reason: substr('worklog fetch failed: ' . $this->itemReason($throwable), 0, 255));
-                continue;
-            }
+        // A refused token ends the run (#1139); the days it imported until then are still
+        // classified.
+        try {
+            foreach ($searchResult->keys as $issueKey) {
+                try {
+                    $issueWorklogs = $api->getIssueWorklogs($issueKey);
+                } catch (Throwable $throwable) {
+                    $syncRun->incrementCounter('errors');
+                    $this->addItem($syncRun, SyncItemKind::ERROR, issueKey: $issueKey, reason: substr('worklog fetch failed: ' . $this->itemReason($throwable), 0, 255));
+                    continue;
+                }
 
-            foreach ($issueWorklogs as $jiraWorkLog) {
-                $this->processWorklog($importRunContext, $issueKey, $jiraWorkLog);
+                foreach ($issueWorklogs as $jiraWorkLog) {
+                    $this->processWorklog($importRunContext, $issueKey, $jiraWorkLog);
+                }
             }
+        } finally {
+            $this->classifyAffectedDays($importRunContext->affectedDays);
+        }
+    }
+
+    /**
+     * Flushes the run's entries and recalculates the classes of the days they changed. Ids
+     * exist only after the flush; freshly created shadow users have none before. A manager a
+     * rejected row closed saves nothing more.
+     *
+     * @param array<string, array{user: User, day: string}> $affectedDays
+     */
+    private function classifyAffectedDays(array $affectedDays): void
+    {
+        if (!$this->entityManager->isOpen()) {
+            return;
         }
 
         $this->entityManager->flush();
 
-        // Ids exist only after the flush above — freshly created shadow users have none before.
-        foreach ($importRunContext->affectedDays as $affected) {
+        foreach ($affectedDays as $affected) {
             $this->dayClassService->recalculate((int) $affected['user']->getId(), $affected['day']);
         }
     }

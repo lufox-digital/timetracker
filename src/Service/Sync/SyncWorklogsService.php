@@ -368,24 +368,40 @@ class SyncWorklogsService extends AbstractSyncRunService
         $entries = $this->entryRepository->findJiraSyncCandidates($targetUser, $context->ticketSystem, $from, $to);
         $this->remoteReadGapClaimer->claimOwned($gaps, $entries, $context->ticketSystem);
 
-        $absentWorklogIds = $this->reconcileOwnedEntries($context, $entries, $remoteByWorklogId, $onNotice);
-        $this->poolUnmatchedRemote($context, $remoteByWorklogId);
+        // A refused token ends the run; the days it changed until then are still classified.
+        try {
+            $absentWorklogIds = $this->reconcileOwnedEntries($context, $entries, $remoteByWorklogId, $onNotice);
+            $this->poolUnmatchedRemote($context, $remoteByWorklogId);
 
-        $heldLookalikes = [];
-        foreach ($absentWorklogIds as $worklogId) {
-            $this->processDeletedWorklog($context, $worklogId, $gaps, $heldLookalikes);
+            $heldLookalikes = [];
+            foreach ($absentWorklogIds as $worklogId) {
+                $this->processDeletedWorklog($context, $worklogId, $gaps, $heldLookalikes);
+            }
+
+            $this->reportHeldLookalikes($context, $heldLookalikes);
+
+            $this->handleUnmatched($context, $targetUser);
+            $this->remapPendingEntries($context, $targetUser, $from, $to);
+
+            $this->settleLostCreates($context, $targetUser, $triedSince);
+        } finally {
+            $this->classifyAffectedDays($context);
         }
+    }
 
-        $this->reportHeldLookalikes($context, $heldLookalikes);
-
-        $this->handleUnmatched($context, $targetUser);
-        $this->remapPendingEntries($context, $targetUser, $from, $to);
-
-        $this->settleLostCreates($context, $targetUser, $triedSince);
+    /**
+     * Flushes the run's changes and recalculates the classes of the days they touched. Ids
+     * exist only after the flush (same post-flush id rule as import). A manager a rejected row
+     * closed saves nothing more.
+     */
+    private function classifyAffectedDays(SyncRunContext $context): void
+    {
+        if (!$this->entityManager->isOpen()) {
+            return;
+        }
 
         $this->entityManager->flush();
 
-        // Ids exist only after the flush above (same post-flush id rule as import).
         foreach ($context->affectedDays as $affected) {
             $this->dayClassService->recalculate((int) $affected['user']->getId(), $affected['day']);
         }
@@ -1242,12 +1258,14 @@ class SyncWorklogsService extends AbstractSyncRunService
             api: $context->api,
         );
 
-        foreach ($context->unmatchedRemote as $candidate) {
-            $this->importWorklogsService->processWorklog($importRunContext, $candidate['issueKey'], $candidate['worklog']);
-        }
-
-        foreach ($importRunContext->affectedDays as $key => $affected) {
-            $context->affectedDays[$key] = $affected;
+        try {
+            foreach ($context->unmatchedRemote as $candidate) {
+                $this->importWorklogsService->processWorklog($importRunContext, $candidate['issueKey'], $candidate['worklog']);
+            }
+        } finally {
+            foreach ($importRunContext->affectedDays as $key => $affected) {
+                $context->affectedDays[$key] = $affected;
+            }
         }
     }
 
