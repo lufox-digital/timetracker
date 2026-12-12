@@ -374,7 +374,7 @@ final class SyncPendingInternalRemapTest extends AbstractWebTestCase
 
         self::assertSame(1, $run->getCounters()['already_linked'] ?? null);
         self::assertArrayNotHasKey('remote_only', $run->getCounters());
-        self::assertArrayNotHasKey('imported', $run->getCounters());
+        self::assertArrayNotHasKey('created', $run->getCounters());
         self::assertSame($entries, $this->dbal->fetchOne('SELECT COUNT(*) FROM entries'));
         self::assertSame([], $this->booked);
     }
