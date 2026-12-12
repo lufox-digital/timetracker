@@ -56,6 +56,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use Psr\Clock\ClockInterface;
 use Psr\Http\Message\ResponseInterface;
 use RuntimeException;
+use Symfony\Component\Clock\MockClock;
 use Symfony\Component\HttpFoundation\Request as HttpRequest;
 use Symfony\Component\HttpFoundation\Response as HttpResponse;
 use Symfony\Component\Routing\RouterInterface;
@@ -1454,6 +1455,7 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
     #[DataProvider('updateFailureProvider')]
     public function testATakeOverUpdateFailingWithAStatusIsKeptByWhatTheStatusTells(int $status, array $expected, bool $leased): void
     {
+        $clock = $this->freezeTheOutboxClock();
         $entry = $this->createSyncEntry($this->developer, self::DAY);
         $this->entityManager->flush();
         $entryId = (int) $entry->getId();
@@ -1466,8 +1468,8 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
 
         self::assertSame(['POST issue/TIM-1/worklog', 'PUT issue/TIM-1/worklog/9001'], $this->writes);
         self::assertSame($expected, $this->openCreateState($entryId));
-        // Against the application's clock, which wrote lease_until, not the database's.
-        $now = self::getContainer()->get(ClockInterface::class)->now()->format('Y-m-d H:i:s');
+        // Against the frozen clock that wrote lease_until, not the database's or a later reading.
+        $now = $clock->now()->format('Y-m-d H:i:s');
         self::assertSame($leased, false !== $this->entityManager->getConnection()->fetchOne('SELECT id FROM worklog_create_attempts WHERE entry_ref = ? AND lease_until > ?', [$entryId, $now]));
     }
 
@@ -3912,6 +3914,22 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
      * The lease of every open create runs out, as it does LEASE_SECONDS after a create or a
      * decision whose request may still land (#1110): the next decision may claim it.
      */
+    /**
+     * Gives the outbox a clock that stands still, so a lease it writes is compared with the time
+     * it was written at, however long the test runs.
+     */
+    private function freezeTheOutboxClock(): MockClock
+    {
+        $entityManager = self::getContainer()->get(EntityManagerInterface::class);
+        self::assertInstanceOf(EntityManagerInterface::class, $entityManager);
+        $allowed = self::getContainer()->getParameter('app.worklog_create_attempts.allowed_outer_transactions');
+        self::assertIsNumeric($allowed);
+        $clock = new MockClock();
+        self::getContainer()->set(WorklogCreateAttempts::class, new WorklogCreateAttempts($entityManager, $clock, (int) $allowed));
+
+        return $clock;
+    }
+
     private function leaseRunsOut(): void
     {
         $this->entityManager->getConnection()->executeStatement("UPDATE worklog_create_attempts SET lease_token = NULL, lease_until = '2000-01-01 00:00:00' WHERE lease_until IS NOT NULL");
