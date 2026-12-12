@@ -12,9 +12,10 @@ namespace App\Exception\Integration\Jira;
 use App\Enum\WorklogCreateAttemptReason;
 
 /**
- * The refusal to book an entry while an earlier worklog create of it is open (#1110): Jira may
- * hold the worklog that create booked. A 409 as before; the row and the reason let a caller
- * answer the refusal itself (#1142, #1144).
+ * The refusal to book an entry while another worklog create of it is open (#1110), or after
+ * another request's create linked it meanwhile: Jira may hold that create's worklog. A 409 as
+ * before; the row and the reason, when known, let a caller answer the refusal itself (#1142,
+ * #1144).
  */
 final class JiraWorklogCreateOpenException extends JiraApiException
 {

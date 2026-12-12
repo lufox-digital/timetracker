@@ -111,7 +111,7 @@ class WorklogCreateAttempts
 
             $stored = self::intOrNull($row['worklog_id'] ?? null);
             if ($stored !== $loadedLink) {
-                throw new JiraApiException(sprintf('Entry %d was linked to worklog %d meanwhile; no second worklog is booked.', $entryId, (int) $stored), 409);
+                throw new JiraWorklogCreateOpenException(sprintf('Entry %d was linked to worklog %d meanwhile; no second worklog is booked.', $entryId, (int) $stored));
             }
 
             if ($this->hasRowNotSetAside($connection, $entryId)) {
