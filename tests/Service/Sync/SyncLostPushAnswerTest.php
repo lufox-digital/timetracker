@@ -176,6 +176,9 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
     /** Runs once Jira applied a worklog DELETE, as a request running meanwhile would. */
     private ?Closure $onWorklogDelete = null;
 
+    /** Runs once when Jira next answers an issue read, as a request running meanwhile would. */
+    private ?Closure $onIssueRead = null;
+
     /** The status Jira answers the next worklog PUT with, without applying it. */
     private ?int $putStatus = null;
 
@@ -1122,6 +1125,36 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         self::assertSame(['POST issue/TIM-1/worklog'], $this->writes);
         self::assertSame([9001], array_keys($this->jiraWorklogs));
         self::assertTrue($this->hasOpenCreate($entryId));
+    }
+
+    /**
+     * CodeRabbit on #1130: a decision about to delete the worklog a lost create left on TIM-1
+     * looks up the issue the entry moved to; meanwhile its lease runs out and another process
+     * claims the row. The decision does not send its DELETE: the other one decides the row.
+     */
+    public function testADecisionWhoseLeaseWasTakenDuringItsLookupsSendsNoDelete(): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync();
+        $this->leaseRunsOut();
+        $this->reloadEntry($entryId)->setTicket('TIM-2');
+        $this->entityManager->flush();
+        $connection = $this->entityManager->getConnection();
+        $this->onIssueRead = static function () use ($connection, $entryId): void {
+            $connection->executeStatement("UPDATE worklog_create_attempts SET lease_token = 'another', lease_until = '2099-01-01 00:00:00' WHERE entry_ref = ?", [$entryId]);
+        };
+        $reconciler = self::getContainer()->get(WorklogCreateReconciler::class);
+        self::assertInstanceOf(WorklogCreateReconciler::class, $reconciler);
+
+        $reconciler->settle($entryId, $this->reloadEntry($entryId), requestPath: false);
+
+        self::assertNull($this->onIssueRead, 'the decision looked up the issue the entry names');
+        self::assertSame(['POST issue/TIM-1/worklog'], $this->writes);
+        self::assertSame([9001], array_keys($this->jiraWorklogs));
+        self::assertSame('another', $connection->fetchOne('SELECT lease_token FROM worklog_create_attempts WHERE entry_ref = ?', [$entryId]));
     }
 
     /**
@@ -3401,6 +3434,12 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
 
     private function issue(string $method, string $url, string $issueIdOrKey): ResponseInterface
     {
+        if ($this->onIssueRead instanceof Closure) {
+            $hook = $this->onIssueRead;
+            $this->onIssueRead = null;
+            $hook();
+        }
+
         $status = $this->brokenIssues[$issueIdOrKey] ?? null;
         if (null !== $status) {
             throw $status >= 500 ? new ServerException('Bad Gateway', new Request($method, $url), new Response($status)) : new ClientException('Forbidden', new Request($method, $url), new Response($status));

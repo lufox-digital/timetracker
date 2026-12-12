@@ -296,7 +296,11 @@ class WorklogCreateAttempts
         return null === $attempt->lastTriedAt || $attempt->lastTriedAt <= $this->now()->modify(sprintf('-%d seconds', $seconds))->format(self::DATETIME_FORMAT);
     }
 
-    /** Extends a held lease before the next Jira call; false when it was lost meanwhile. */
+    /**
+     * Extends a held lease before the next Jira call; false when it was lost meanwhile.
+     *
+     * @phpstan-impure another process may have taken the lease since the last call
+     */
     public function renew(int $id, string $token): bool
     {
         $renewed = $this->connection()->executeStatement(

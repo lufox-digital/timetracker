@@ -435,6 +435,11 @@ class WorklogCreateReconciler
             return;
         }
 
+        // The entry's lookups may have taken a while: the DELETE needs the lease again.
+        if (!$this->worklogCreateAttempts->renew($attempt->id, $token)) {
+            throw new WorklogCreateLeftOpen($attempt->state, WorklogCreateAttemptReason::BUSY);
+        }
+
         $this->deleteWorklog($attempt, $worklog, $api);
         // A save that moved the entry back to the issue meanwhile: the next decision books it there.
         if ($entry instanceof Entry && !$this->worklogCreateAttempts->resolveUnlessEntryReturned($attempt, $token, $entry->getVersion())) {

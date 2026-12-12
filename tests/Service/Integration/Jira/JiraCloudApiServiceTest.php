@@ -251,6 +251,24 @@ final class JiraCloudApiServiceTest extends TestCase
         self::assertSame('Bearer fresh-access', $headers['Authorization'] ?? null);
     }
 
+    /**
+     * CodeRabbit on #1130: a refresh runs inside a decision that holds a lease of 150 s; the
+     * token endpoint gets the same time limits as the Jira requests.
+     */
+    public function testTheTokenEndpointClientLimitsItsTime(): void
+    {
+        $this->givenStoredTokens('stale-access', 'refresh-1', '-1 minute');
+        $this->ticketSystem->setCloudId('cloud-id-9');
+        $this->authResponseBody = (string) json_encode(['access_token' => 'fresh-access', 'refresh_token' => 'fresh-refresh', 'expires_in' => 3600]);
+
+        $this->invokeGetClient($this->createService());
+
+        $auth = array_values(array_filter($this->clientConfigs, static fn (array $config): bool => is_string($config['base_uri'] ?? null) && str_starts_with($config['base_uri'], 'https://auth.atlassian.com')));
+        self::assertCount(1, $auth);
+        self::assertSame(JiraCloudApiService::CONNECT_TIMEOUT, $auth[0]['connect_timeout'] ?? null);
+        self::assertSame(JiraCloudApiService::REQUEST_TIMEOUT, $auth[0]['timeout'] ?? null);
+    }
+
     public function testRejectedRefreshClearsTokensAndRestartsAuthorization(): void
     {
         $this->givenStoredTokens('stale-access', 'refresh-1', '-1 minute');
