@@ -99,7 +99,7 @@ class EntryEventSubscriber implements EventSubscriberInterface
         // agent entries, nothing else would ever take it down.
         if ($previousEntry instanceof Entry && $this->becameAgentWalltime($entry, $previousEntry)) {
             try {
-                if ($this->withdrawWorklog($entry, $previousEntry)) {
+                if ($this->withdrawWorklog($entryEvent, $entry, $previousEntry)) {
                     $this->logger?->info('JIRA worklog withdrawn from agent walltime entry');
                 } else {
                     // Error, not warning (see onEntryDeleted): the worklog is still booked
@@ -145,7 +145,7 @@ class EntryEventSubscriber implements EventSubscriberInterface
         // Delete from JIRA if synced
         if ($entry->getSyncedToTicketsystem() && null !== $entry->getWorklogId()) {
             try {
-                $this->deleteWorklog($entry);
+                $this->deleteWorklog($entryEvent, $entry);
                 $this->logger?->info('JIRA worklog deleted');
             } catch (Exception $e) {
                 // Error, not warning: prod's fingers_crossed handler only flushes
@@ -278,7 +278,7 @@ class EntryEventSubscriber implements EventSubscriberInterface
      * @return bool whether the worklog is gone: deleted on one system, or reported
      *              missing by every system tried
      */
-    private function deleteWorklog(Entry $entry): bool
+    private function deleteWorklog(EntryEvent $entryEvent, Entry $entry): bool
     {
         $user = $entry->getUser();
         $project = $entry->getProject();
@@ -306,8 +306,11 @@ class EntryEventSubscriber implements EventSubscriberInterface
             }
 
             try {
-                $api = $this->jiraOAuthApiFactory->create($user, $ticketSystem);
-                $goneEverywhereTried = $this->worklogWriteService->delete($api, $entry) && $goneEverywhereTried;
+                // A refusal is recorded on the event like every other Jira call here (#1137).
+                $this->noticeUnauthorized($entryEvent, $ticketSystem, function () use ($user, $ticketSystem, $entry, &$goneEverywhereTried): void {
+                    $api = $this->jiraOAuthApiFactory->create($user, $ticketSystem);
+                    $goneEverywhereTried = $this->worklogWriteService->delete($api, $entry) && $goneEverywhereTried;
+                });
             } catch (JiraApiException|JsonException $exception) {
                 // Keep trying the remaining systems — a failure on one (auth,
                 // network, wrong instance, a response body that is not JSON) must
@@ -402,7 +405,7 @@ class EntryEventSubscriber implements EventSubscriberInterface
      *
      * @return bool whether the worklog is gone
      */
-    private function withdrawWorklog(Entry $entry, Entry $previousEntry): bool
+    private function withdrawWorklog(EntryEvent $entryEvent, Entry $entry, Entry $previousEntry): bool
     {
         $objectManager = $this->managerRegistry->getManager();
         $syncState = $this->managerRegistry->getRepository(WorklogSyncState::class)->findOneBy(['entry' => $entry]);
@@ -411,7 +414,7 @@ class EntryEventSubscriber implements EventSubscriberInterface
             $objectManager->flush();
         }
 
-        if (!$this->deleteWorklog($previousEntry)) {
+        if (!$this->deleteWorklog($entryEvent, $previousEntry)) {
             return false;
         }
 
