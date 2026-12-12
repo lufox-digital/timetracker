@@ -27,6 +27,7 @@ use App\Repository\ProjectRepository;
 use App\Response\Error;
 use App\Security\ApiToken\ApiAccessToken;
 use App\Security\ApiToken\RequireScope;
+use App\Service\Tracking\DeferredEntryEvents;
 use App\Service\Tracking\EntryContent;
 use App\Service\Util\TicketService;
 use BadMethodCallException;
@@ -64,6 +65,8 @@ final class SaveEntryAction extends BaseTrackingController
 
     private ?EventDispatcherInterface $eventDispatcher = null;
 
+    private ?DeferredEntryEvents $deferredEntryEvents = null;
+
     private TicketService $ticketService;
 
     private TokenStorageInterface $tokenStorage;
@@ -74,6 +77,12 @@ final class SaveEntryAction extends BaseTrackingController
     public function setEventDispatcher(EventDispatcherInterface $eventDispatcher): void
     {
         $this->eventDispatcher = $eventDispatcher;
+    }
+
+    #[Required]
+    public function setDeferredEntryEvents(DeferredEntryEvents $deferredEntryEvents): void
+    {
+        $this->deferredEntryEvents = $deferredEntryEvents;
     }
 
     #[Required]
@@ -601,10 +610,20 @@ final class SaveEntryAction extends BaseTrackingController
         }
 
         $entryEvent = new EntryEvent($entry, ['previous' => $previousEntry]);
-        $this->eventDispatcher->dispatch(
-            $entryEvent,
-            $isNewEntry ? EntryEvent::CREATED : EntryEvent::UPDATED,
-        );
+        $eventName = $isNewEntry ? EntryEvent::CREATED : EntryEvent::UPDATED;
+        $eventDispatcher = $this->eventDispatcher;
+
+        // Inside a caller's transaction (the MCP log_time pair) the event waits for its
+        // commit (#1110); the caller offers the reconnect links (jiraAuthorizationLinks()).
+        if ($this->deferredEntryEvents?->defer(static function () use ($eventDispatcher, $entryEvent, $eventName): array {
+            $eventDispatcher->dispatch($entryEvent, $eventName);
+
+            return $entryEvent->getTicketSystemsNeedingAuthorization();
+        }) ?? false) {
+            return [];
+        }
+
+        $eventDispatcher->dispatch($entryEvent, $eventName);
 
         return $entryEvent->getTicketSystemsNeedingAuthorization();
     }
@@ -729,17 +748,29 @@ final class SaveEntryAction extends BaseTrackingController
         // refused the user's token (#911): tell the UI where to (re)connect.
         // A sibling of `result`, which the UI writes into its cache as-is.
         if ([] !== $unauthorizedTicketSystems) {
-            $data['jiraAuthorization'] = array_map(
-                fn (TicketSystem $ticketSystem): array => [
-                    'ticketSystemId' => $ticketSystem->getId(),
-                    'ticketSystemName' => $ticketSystem->getName(),
-                    'url' => $this->generateUrl('jiraConnect', ['ticketSystem' => $ticketSystem->getId()]),
-                ],
-                $unauthorizedTicketSystems,
-            );
+            $data['jiraAuthorization'] = $this->jiraAuthorizationLinks($unauthorizedTicketSystems);
         }
 
         return new JsonResponse($data);
+    }
+
+    /**
+     * Where to (re)connect each Jira that refused the user's token (#911).
+     *
+     * @param list<TicketSystem> $ticketSystems
+     *
+     * @return list<array{ticketSystemId: int|null, ticketSystemName: string, url: string}>
+     */
+    public function jiraAuthorizationLinks(array $ticketSystems): array
+    {
+        return array_map(
+            fn (TicketSystem $ticketSystem): array => [
+                'ticketSystemId' => $ticketSystem->getId(),
+                'ticketSystemName' => $ticketSystem->getName(),
+                'url' => $this->generateUrl('jiraConnect', ['ticketSystem' => $ticketSystem->getId()]),
+            ],
+            $ticketSystems,
+        );
     }
 
     /**

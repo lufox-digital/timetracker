@@ -31,6 +31,7 @@ final readonly class JiraWorkLog
         public ?string $authorName = null,
         public ?string $authorEmail = null,
         public ?string $issueId = null,
+        public ?string $created = null,
     ) {
     }
 
@@ -58,6 +59,7 @@ final readonly class JiraWorkLog
             authorName: self::stringOrNull($author, 'name'),
             authorEmail: self::stringOrNull($author, 'emailAddress'),
             issueId: self::scalarAsStringOrNull($data, 'issueId'),
+            created: self::stringOrNull($data, 'created'),
         );
     }
 

@@ -22,6 +22,7 @@ use App\Enum\SyncAction;
 use App\Enum\SyncItemKind;
 use App\Enum\SyncRunStatus;
 use App\Enum\SyncRunType;
+use App\Enum\WorklogCreateAttemptReason;
 use App\Enum\WorklogField;
 use App\Enum\WorklogSyncStatus;
 use App\Enum\WriteOutcome;
@@ -34,6 +35,7 @@ use App\Repository\WorklogSyncStateRepository;
 use App\Service\Integration\Jira\JiraOAuthApiFactory;
 use App\Service\Integration\Jira\JiraOAuthApiService;
 use App\Service\Tracking\DayClassService;
+use App\Service\Tracking\EntryVersionGuard;
 use App\ValueObject\Sync\PullResult;
 use App\ValueObject\Sync\WorklogSnapshot;
 use DateTimeImmutable;
@@ -45,6 +47,8 @@ use Psr\Log\LoggerInterface;
 use Symfony\Component\Security\Core\Role\RoleHierarchyInterface;
 use Throwable;
 
+use function array_filter;
+use function array_keys;
 use function array_map;
 use function array_values;
 use function date;
@@ -72,6 +76,17 @@ use const PHP_INT_MAX;
  */
 class SyncWorklogsService extends AbstractSyncRunService
 {
+    /** Open worklog creates (#1110) a run decides besides those of its own pushes. */
+    private const int LOST_CREATES_PER_RUN = 50;
+
+    /**
+     * The open creates the cron decided once for its ticket system, by the user whose entries
+     * they are; null outside the cron (#1110).
+     *
+     * @var array<int, list<array{OpenWorklogCreate, WorklogCreateAttemptReason}>>|null
+     */
+    private ?array $lostCreatesByAuthor = null;
+
     public function __construct(
         EntityManagerInterface $entityManager,
         private readonly EntryRepository $entryRepository,
@@ -91,6 +106,8 @@ class SyncWorklogsService extends AbstractSyncRunService
         private readonly RoleHierarchyInterface $roleHierarchy,
         ClockInterface $clock,
         private readonly ?LoggerInterface $logger = null,
+        private readonly ?WorklogCreateReconciler $worklogCreateReconciler = null,
+        private readonly ?WorklogCreateAttempts $worklogCreateAttempts = null,
     ) {
         parent::__construct($entityManager, $clock);
     }
@@ -129,6 +146,21 @@ class SyncWorklogsService extends AbstractSyncRunService
      * @return list<SyncRun>
      */
     public function syncTicketSystem(TicketSystem $ticketSystem, DateTimeImmutable $from, DateTimeImmutable $to, bool $dryRun = false): array
+    {
+        // The open creates are decided once for the ticket system, not once per user run;
+        // each user run reports those of its own user's entries (#1110).
+        $this->lostCreatesByAuthor = $dryRun ? null : $this->decideLostCreates($ticketSystem);
+        try {
+            return $this->syncTicketSystemUsers($ticketSystem, $from, $to, $dryRun);
+        } finally {
+            $this->lostCreatesByAuthor = null;
+        }
+    }
+
+    /**
+     * @return list<SyncRun>
+     */
+    private function syncTicketSystemUsers(TicketSystem $ticketSystem, DateTimeImmutable $from, DateTimeImmutable $to, bool $dryRun): array
     {
         $runs = [];
 
@@ -318,6 +350,8 @@ class SyncWorklogsService extends AbstractSyncRunService
         // can hide worklogs that still exist in Jira; their entries must then not be concluded
         // deleted (or moved) in Jira.
         $gaps = new RemoteReadGaps();
+        $triedSince = $this->worklogCreateReconciler?->tries() ?? 0;
+        $this->worklogCreateReconciler?->forgetDecidedWorklogs();
         $onNotice = function (string $type, ?string $issueKey = null, ?Throwable $throwable = null, ?int $worklogId = null) use ($context, $gaps): void {
             $gaps->record($type, $worklogId);
             $this->onRemoteNotice($context->syncRun, $type, $issueKey, $throwable, $worklogId);
@@ -346,6 +380,8 @@ class SyncWorklogsService extends AbstractSyncRunService
 
         $this->handleUnmatched($context, $targetUser);
         $this->remapPendingEntries($context, $targetUser, $from, $to);
+
+        $this->settleLostCreates($context, $targetUser, $triedSince);
 
         $this->entityManager->flush();
 
@@ -434,9 +470,9 @@ class SyncWorklogsService extends AbstractSyncRunService
      * for one that never synced). Matched remote worklogs are removed from $remoteByWorklogId;
      * the ids whose worklog is absent from the read — and still absent on its own issue — are returned.
      *
-     * @param list<Entry>                                                                                       $entries
-     * @param array<int, array{snapshot: WorklogSnapshot, updated: ?string, author: ?string, issueKey: string}> $remoteByWorklogId
-     * @param callable(string, ?string=, ?Throwable=, ?int=): void                                              $onNotice
+     * @param list<Entry>                                                                                                                             $entries
+     * @param array<int, array{snapshot: WorklogSnapshot, updated: ?string, author: ?string, issueKey: string, comment?: ?string, issueId?: ?string}> $remoteByWorklogId
+     * @param callable(string, ?string=, ?Throwable=, ?int=): void                                                                                    $onNotice
      *
      * @return list<int>
      */
@@ -447,8 +483,11 @@ class SyncWorklogsService extends AbstractSyncRunService
         foreach ($entries as $entry) {
             $worklogId = $entry->getWorklogId();
             if (null === $worklogId || $worklogId <= 0) {
-                // Never synced: create the worklog remotely under the token owner.
+                // Never synced: create the worklog remotely under the token owner. A worklog
+                // this run read and the push took over from a lost create (#1110) is the
+                // entry's: no import candidate.
                 $this->handlePush($context, $entry, (string) $entry->getTicket());
+                $this->forgetWorklogsOfLostCreates($context, $entry, $remoteByWorklogId);
 
                 continue;
             }
@@ -478,13 +517,117 @@ class SyncWorklogsService extends AbstractSyncRunService
     }
 
     /**
+     * The worklog the pushed entry is linked to, and those a decision on one of its lost
+     * creates took over or deleted (#1110), are no import candidates. Any other worklog
+     * carrying the entry's marker stays: while a create of the entry stays open the import's
+     * hold-back reports it, else the import sees it as any other worklog.
+     *
+     * @param array<int, array{snapshot: WorklogSnapshot, updated: ?string, author: ?string, issueKey: string, comment?: ?string, issueId?: ?string}> $remoteByWorklogId
+     */
+    private function forgetWorklogsOfLostCreates(SyncRunContext $context, Entry $entry, array &$remoteByWorklogId): void
+    {
+        unset($remoteByWorklogId[(int) $entry->getWorklogId()]);
+        if (!$this->worklogCreateReconciler instanceof WorklogCreateReconciler) {
+            return;
+        }
+
+        foreach (array_keys($remoteByWorklogId) as $worklogId) {
+            if ($this->worklogCreateReconciler->decidedWorklog((int) $context->ticketSystem->getId(), $worklogId)) {
+                unset($remoteByWorklogId[$worklogId]);
+            }
+        }
+    }
+
+    /**
+     * The cron's one pass over the open worklog creates of a ticket system (#1110), those tried
+     * longest ago first, grouped by the user whose entries they are. A failure ends the pass
+     * only: each user run still goes on.
+     *
+     * @return array<int, list<array{OpenWorklogCreate, WorklogCreateAttemptReason}>>
+     */
+    private function decideLostCreates(TicketSystem $ticketSystem): array
+    {
+        $byAuthor = [];
+        if (!$this->worklogCreateReconciler instanceof WorklogCreateReconciler) {
+            return $byAuthor;
+        }
+
+        try {
+            foreach ($this->worklogCreateReconciler->settleOldest($ticketSystem, $this->worklogCreateReconciler->tries(), self::LOST_CREATES_PER_RUN) as $left) {
+                $byAuthor[$left[0]->authorUserId ?? 0][] = $left;
+            }
+        } catch (Throwable $throwable) {
+            // Reading the creates to decide failed (the database, most likely): the user runs
+            // still go on.
+            $this->logger?->error('Deciding the worklog creates whose answer may have been lost failed', ['ticket_system' => $ticketSystem->getId(), 'exception' => $throwable]);
+        }
+
+        return $byAuthor;
+    }
+
+    /**
+     * Reports the open worklog creates of the target user's entries (#1110): the ones the cron
+     * decided for the ticket system, or outside the cron those this run decides, tried longest
+     * ago first, so creates a person has to resolve do not starve newer ones. Each one left
+     * open is an error item; lost_push_open counts every open create of the ticket system.
+     * A run reports only its own user's entries: whoever may read the run may see those.
+     */
+    private function settleLostCreates(SyncRunContext $context, User $targetUser, int $triedSince): void
+    {
+        if ($context->dryRun || !$this->worklogCreateReconciler instanceof WorklogCreateReconciler || !$this->worklogCreateAttempts instanceof WorklogCreateAttempts) {
+            return;
+        }
+
+        $targetId = (int) $targetUser->getId();
+        if (null !== $this->lostCreatesByAuthor) {
+            // Decided by the cron before this run: a create the run's own push tried since was
+            // resolved there, or reported left open by it.
+            $reconciler = $this->worklogCreateReconciler;
+            $leftOpen = array_values(array_filter(
+                $this->lostCreatesByAuthor[$targetId] ?? [],
+                static fn (array $left): bool => !$reconciler->triedAfter($left[0]->id, $triedSince),
+            ));
+            unset($this->lostCreatesByAuthor[$targetId]);
+        } else {
+            $leftOpen = $this->worklogCreateReconciler->settleOldest($context->ticketSystem, $triedSince, self::LOST_CREATES_PER_RUN, $targetId);
+        }
+
+        foreach ($leftOpen as [$attempt, $reason]) {
+            $context->syncRun->incrementCounter('lost_push_unresolved');
+            $context->syncRun->incrementCounter('errors');
+            $entry = $this->entryRepository->find($attempt->entryRef);
+            $this->addItem(
+                $context->syncRun,
+                SyncItemKind::ERROR,
+                issueKey: $attempt->issueKey,
+                remoteWorklogId: $attempt->answeredWorklogId,
+                entry: $entry instanceof Entry ? $entry : null,
+                reason: mb_substr(sprintf('worklog create of entry %d may have reached Jira without an answer and is not resolved: %s', $attempt->entryRef, $reason->message()), 0, 255),
+            );
+        }
+
+        $open = $this->worklogCreateAttempts->countOpen((int) $context->ticketSystem->getId());
+        if ($open > 0) {
+            $context->syncRun->setCounters(['lost_push_open' => $open] + $context->syncRun->getCounters());
+        }
+    }
+
+    /**
      * Whatever remains on the remote side has no matching entry — pool it for move-detection
      * (delete-by-absence relink) and unattended import.
      *
-     * @param array<int, array{snapshot: WorklogSnapshot, updated: ?string, author: ?string, issueKey: string}> $remoteByWorklogId
+     * @param array<int, array{snapshot: WorklogSnapshot, updated: ?string, author: ?string, issueKey: string, comment?: ?string, issueId?: ?string}> $remoteByWorklogId
      */
     private function poolUnmatchedRemote(SyncRunContext $context, array $remoteByWorklogId): void
     {
+        // The rows of creates whose answer may have been lost (#1110) are read before the
+        // links: a decision that takes a worklog over stores the link and deletes the row in
+        // one transaction, so one of the two reads sees it.
+        $holdings = [];
+        foreach ($remoteByWorklogId as $worklogId => $record) {
+            $holdings[$worklogId] = $this->worklogCreateAttempts?->holdingAttempt((int) $context->ticketSystem->getId(), $record['issueKey'], $record['issueId'] ?? null, $record['comment'] ?? null);
+        }
+
         $linkedEntries = $this->entryRepository->findByWorklogIdsAndTicketSystem(array_keys($remoteByWorklogId), $context->ticketSystem);
         foreach ($remoteByWorklogId as $worklogId => $record) {
             // A worklog that already belongs to a local entry outside the candidates (e.g.
@@ -493,6 +636,17 @@ class SyncWorklogsService extends AbstractSyncRunService
             $linkedEntry = $linkedEntries[$worklogId] ?? null;
             if ($linkedEntry instanceof Entry) {
                 $this->reportLinkedRemoteWorklog($context->syncRun, $linkedEntry, $worklogId, $record['issueKey']);
+
+                continue;
+            }
+
+            // A worklog a create whose answer may have been lost (#1110) may have booked is
+            // that entry's: neither a move target for an entry of this run nor an import
+            // candidate.
+            $holding = $holdings[$worklogId];
+            if ($holding instanceof OpenWorklogCreate) {
+                $context->syncRun->incrementCounter('lost_push_held');
+                $this->addItem($context->syncRun, SyncItemKind::REMOTE_ONLY, issueKey: $record['issueKey'], remoteWorklogId: $worklogId, author: $record['author'], reason: $holding->heldReason(), payload: ['remote' => $record['snapshot']->toArray(), 'updated' => $record['updated']]);
 
                 continue;
             }
@@ -543,7 +697,7 @@ class SyncWorklogsService extends AbstractSyncRunService
      * Rebuild a JiraWorkLog from a reader record so the shared handlers (which are worklog-centric)
      * can run without a second remote fetch.
      *
-     * @param array{snapshot: WorklogSnapshot, updated: ?string, author: ?string, issueKey: string} $record
+     * @param array{snapshot: WorklogSnapshot, updated: ?string, author: ?string, issueKey: string, comment?: ?string, issueId?: ?string} $record
      */
     private function synthesizeWorklog(int $worklogId, array $record): JiraWorkLog
     {
@@ -551,12 +705,14 @@ class SyncWorklogsService extends AbstractSyncRunService
 
         return new JiraWorkLog(
             id: $worklogId,
-            comment: $snapshot->comment,
+            // The raw comment keeps the "#<entry id>: " marker the import checks (#1110).
+            comment: $record['comment'] ?? $snapshot->comment,
             started: date('Y-m-d\TH:i:s.000O', $snapshot->startedTimestamp),
             timeSpentSeconds: $snapshot->durationMinutes * 60,
             updated: $record['updated'],
             authorAccountId: $record['author'],
             authorName: $record['author'],
+            issueId: $record['issueId'] ?? null,
         );
     }
 
@@ -701,7 +857,7 @@ class SyncWorklogsService extends AbstractSyncRunService
     private function pushOne(SyncRunContext $context, Entry $entry, string $issueKey, string $successCounter): void
     {
         try {
-            $outcome = $this->worklogWriteService->push($context->api, $entry, $context->ticketSystem);
+            $outcome = $this->worklogWriteService->push($context->api, $entry, $context->ticketSystem, false);
         } catch (JiraApiUnauthorizedException $jiraApiUnauthorizedException) {
             // The run stops for the reconnect; a worklog the push left in Jira is named
             // in the report, which the user reads (the log is for operators).
@@ -840,6 +996,15 @@ class SyncWorklogsService extends AbstractSyncRunService
             return; // never knew this worklog
         }
 
+        // A create of this entry whose answer may have been lost (#1110) may have booked the
+        // worklog that replaces this one, which is held back above: until that create is
+        // decided, the old worklog's absence says nothing about the entry.
+        if ($this->hasOpenCreate($entry)) {
+            $context->syncRun->incrementCounter('absence_lost_push');
+
+            return;
+        }
+
         $projection = $this->entryWorklogProjector->project($entry);
         $mayConclude = $gaps->allowsConclusionAbout($deletedWorklogId);
 
@@ -877,27 +1042,56 @@ class SyncWorklogsService extends AbstractSyncRunService
         $base = $state instanceof WorklogSyncState ? WorklogSnapshot::fromArray($state->getBasePayload()) : null;
 
         if ($base instanceof WorklogSnapshot && $projection->equals($base)) {
-            $this->deleteLocalEntry($context, $entry, $deletedWorklogId);
+            $this->deleteLocalEntry($context, $entry, $state, $deletedWorklogId);
 
             return;
         }
 
         // Local dirty or no base: park instead of deleting local work.
+        $this->parkOrphaned($context, $entry, $state, $deletedWorklogId);
+    }
+
+    private function parkOrphaned(SyncRunContext $context, Entry $entry, ?WorklogSyncState $state, int $deletedWorklogId): void
+    {
         if ($context->dryRun) {
             $context->syncRun->incrementCounter('would_orphan');
 
             return;
         }
 
-        if ($state instanceof WorklogSyncState) {
-            $state->setStatus(WorklogSyncStatus::ORPHANED);
+        // Written at once under the entry's row lock, and only while the entry is as the run read
+        // it, still linked to the absent worklog, and no create of it is open: a save, a link or
+        // a create since then keeps it from being parked, as for the deletion.
+        $openCreate = false;
+        $parked = EntryVersionGuard::applyUnlessChanged($this->entityManager, $entry, function () use ($entry, $state, &$openCreate): void {
+            $openCreate = $this->worklogCreateAttempts?->hasOpenLocked((int) $entry->getId()) ?? false;
+            if (!$openCreate && $state instanceof WorklogSyncState) {
+                $state->setStatus(WorklogSyncStatus::ORPHANED);
+            }
+        });
+        if (!$parked) {
+            $context->syncRun->incrementCounter('errors');
+            $this->addItem($context->syncRun, SyncItemKind::ERROR, issueKey: $entry->getTicket(), remoteWorklogId: $deletedWorklogId, entry: $entry, reason: 'park failed: ' . EntryPullApplier::CHANGED_MEANWHILE);
+
+            return;
+        }
+
+        if ($openCreate) {
+            $context->syncRun->incrementCounter('absence_lost_push');
+
+            return;
         }
 
         $context->syncRun->incrementCounter('orphaned');
         $this->addItem($context->syncRun, SyncItemKind::LOCAL_ONLY, issueKey: $entry->getTicket(), remoteWorklogId: $deletedWorklogId, entry: $entry, reason: 'remote worklog absent; local entry modified — parked');
     }
 
-    private function deleteLocalEntry(SyncRunContext $context, Entry $entry, int $deletedWorklogId): void
+    private function hasOpenCreate(Entry $entry): bool
+    {
+        return [] !== ($this->worklogCreateAttempts?->openFor((int) $entry->getId()) ?? []);
+    }
+
+    private function deleteLocalEntry(SyncRunContext $context, Entry $entry, WorklogSyncState $state, int $deletedWorklogId): void
     {
         if ($context->dryRun) {
             $context->syncRun->incrementCounter('would_delete_local');
@@ -906,13 +1100,41 @@ class SyncWorklogsService extends AbstractSyncRunService
         }
 
         $user = $entry->getUser();
+        $day = $entry->getDay()->format('Y-m-d');
+        $ticket = $entry->getTicket();
+        // Removed under the entry's row lock, and only while the entry is as the run read it: a
+        // save or a decision on a lost create that linked it since keeps it. A create opened
+        // since keeps it too: open() locks the same row before it writes its outbox row.
+        $openCreate = false;
+        $removed = EntryVersionGuard::applyUnlessChanged($this->entityManager, $entry, function () use ($entry, $state, &$openCreate): void {
+            $openCreate = $this->worklogCreateAttempts?->hasOpenLocked((int) $entry->getId()) ?? false;
+            if ($openCreate) {
+                return;
+            }
+
+            // The state too, which the database deletes with the entry: a managed object that
+            // names a removed entry fails the run's next flush, and so would the item with it.
+            $this->entityManager->remove($state);
+            $this->entityManager->remove($entry);
+        });
+        if (!$removed) {
+            $context->syncRun->incrementCounter('errors');
+            $this->addItem($context->syncRun, SyncItemKind::ERROR, issueKey: $ticket, remoteWorklogId: $deletedWorklogId, entry: $entry, reason: 'delete failed: ' . EntryPullApplier::CHANGED_MEANWHILE);
+
+            return;
+        }
+
+        if ($openCreate) {
+            $context->syncRun->incrementCounter('absence_lost_push');
+
+            return;
+        }
+
         if ($user instanceof User) {
-            $day = $entry->getDay()->format('Y-m-d');
             $context->affectedDays[spl_object_id($user) . '|' . $day] = ['user' => $user, 'day' => $day];
         }
 
-        $this->addItem($context->syncRun, SyncItemKind::LOCAL_ONLY, issueKey: $entry->getTicket(), remoteWorklogId: $deletedWorklogId, entry: $entry, reason: 'remote worklog absent; local entry removed');
-        $this->entityManager->remove($entry); // sync state cascades on delete
+        $this->addItem($context->syncRun, SyncItemKind::LOCAL_ONLY, issueKey: $ticket, remoteWorklogId: $deletedWorklogId, reason: 'remote worklog absent; local entry removed');
         $context->syncRun->incrementCounter('deleted_local');
     }
 

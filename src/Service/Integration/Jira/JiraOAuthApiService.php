@@ -21,13 +21,17 @@ use App\Entity\Project;
 use App\Entity\TicketSystem;
 use App\Entity\User;
 use App\Entity\UserTicketsystem;
+use App\Enum\DeploymentType;
 use App\Exception\Integration\Jira\JiraApiException;
 use App\Exception\Integration\Jira\JiraApiInvalidResourceException;
 use App\Exception\Integration\Jira\JiraApiUnauthorizedException;
 use App\Repository\EntryRepository;
+use App\Repository\UserTicketsystemRepository;
 use App\Service\Security\TokenEncryptionService;
+use App\Service\Sync\WorklogCreateAttempts;
 use DateTime;
 use DateTimeImmutable;
+use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\Persistence\ManagerRegistry;
 use Exception;
 use GuzzleHttp\Client;
@@ -44,9 +48,12 @@ use Symfony\Component\Routing\RouterInterface;
 use Throwable;
 use UnexpectedValueException;
 
+use function array_push;
 use function assert;
 use function count;
+use function in_array;
 use function is_array;
+use function is_int;
 use function is_numeric;
 use function is_object;
 use function is_string;
@@ -65,6 +72,22 @@ class JiraOAuthApiService
     private const string MSG_RESOURCE_NOT_AVAILABLE = '404 - Resource is not available: (';
 
     private const string MSG_UNKNOWN_GUZZLE_EXCEPTION = 'Unknown Guzzle exception: ';
+
+    /**
+     * Seconds to connect to Jira for a time-bounded request: a worklog create, and the requests
+     * of an API in bounded mode (boundRequests()). Other requests keep Guzzle's default of no
+     * limit, as a search or a page of 1000 worklogs may legitimately take long.
+     */
+    public const int CONNECT_TIMEOUT = 10;
+
+    /** Seconds for a whole time-bounded request, connect included (#1110: a lease outlives it). */
+    public const int REQUEST_TIMEOUT = 60;
+
+    /** Whether every getResponse() request carries the time limits (boundRequests()). */
+    private bool $boundRequests = false;
+
+    /** Outbox of worklog creates (#1110); null for an API not built by JiraOAuthApiFactory. */
+    protected ?WorklogCreateAttempts $worklogCreateAttempts = null;
 
     protected string $oAuthCallbackUrl;
 
@@ -382,6 +405,11 @@ class JiraOAuthApiService
                 $objectManager->flush();
             }
 
+            // The flush stored the link of a create this loop sent: its outbox row is done (#1110).
+            if (null !== $entry->getId()) {
+                $this->worklogCreateAttempts?->forgetLinked((int) $entry->getId());
+            }
+
             if ($entry->getSyncedToTicketsystem() && null !== $entry->getWorklogId()) {
                 ++$synced;
             }
@@ -410,7 +438,8 @@ class JiraOAuthApiService
             return;
         }
 
-        if (!$this->doesTicketExist($sTicket)) {
+        $issue = $this->readIssue($sTicket);
+        if (!$issue instanceof JiraIssue) {
             return;
         }
 
@@ -422,27 +451,16 @@ class JiraOAuthApiService
             return;
         }
 
+        // The link as this request loaded it, before a stale id is cleared below (#1110).
+        $loadedLink = $this->loadedLink($entry);
         if (null !== $entry->getWorklogId() && !$this->doesWorkLogExist($sTicket, $entry->getWorklogId())) {
             $entry->setWorklogId(null);
         }
 
-        $arData = [
-            'comment' => $this->getTicketSystemWorkLogComment($entry),
-            'started' => $this->getTicketSystemWorkLogStartDate($entry),
-            'timeSpentSeconds' => $entry->getDuration() * 60,
-        ];
-
         $workLogId = $entry->getWorklogId();
-        if (null !== $workLogId) {
-            $response = $this->put(
-                sprintf(JiraWorkLogService::WORKLOG_ITEM_URL_TEMPLATE, $sTicket, $workLogId),
-                $arData,
-            );
-        } else {
-            $response = $this->post(sprintf('issue/%s/worklog', $sTicket), $arData);
-        }
-
-        $workLog = JiraWorkLog::fromApiResponse($response);
+        $workLog = null !== $workLogId
+            ? $this->updateIssueWorklog($entry, $sTicket, $workLogId)
+            : $this->createWorklog($entry, $sTicket, null !== $issue->id ? (string) $issue->id : null, $loadedLink);
 
         if (!$workLog->hasValidId()) {
             throw new JiraApiException('Unexpected response from Jira when updating worklog', 500);
@@ -450,6 +468,197 @@ class JiraOAuthApiService
 
         $entry->setWorklogId($workLog->id);
         $entry->setSyncedToTicketsystem(true);
+
+        // Only a create's answer names the token owner as author; an update answers with the
+        // worklog's original author, who may be another user.
+        if (null === $workLogId) {
+            $this->rememberOwnAccountId($workLog->authorAccountId);
+        }
+    }
+
+    /**
+     * Writes the entry's current values to one of its worklogs.
+     *
+     * @param string $issueIdOrKey the issue key, or the numeric issue id Jira reports
+     *
+     * @throws JiraApiException
+     * @throws JiraApiInvalidResourceException
+     * @throws JsonException                   when a response body is not JSON
+     */
+    public function updateIssueWorklog(Entry $entry, string $issueIdOrKey, int $worklogId): JiraWorkLog
+    {
+        return JiraWorkLog::fromApiResponse($this->put(
+            sprintf(JiraWorkLogService::WORKLOG_ITEM_URL_TEMPLATE, $issueIdOrKey, $worklogId),
+            $this->worklogPayload($entry),
+        ));
+    }
+
+    /**
+     * Books the entry's worklog (#1110). The create is written to the outbox
+     * (WorklogCreateAttempts) and committed before it is sent: if Jira books it and the answer
+     * is lost, the row says so, and nothing books the entry again until it is resolved. A
+     * refusal (a 4xx other than a timeout) booked nothing and removes the row; any other failure
+     * leaves it for the reconciler. Only an API built by JiraOAuthApiFactory has the outbox.
+     *
+     * @throws JiraApiException
+     * @throws JsonException    when a response body is not JSON
+     */
+    private function createWorklog(Entry $entry, string $issueKey, ?string $issueId, ?int $loadedLink): JiraWorkLog
+    {
+        $url = sprintf('issue/%s/worklog', $issueKey);
+        if (!$this->worklogCreateAttempts instanceof WorklogCreateAttempts || null === $entry->getId()) {
+            return JiraWorkLog::fromApiResponse($this->post($url, $this->worklogPayload($entry)));
+        }
+
+        // The client first: a Jira Cloud token refresh is a request of its own and must not use
+        // up the lease of the create.
+        $this->getClient();
+        [$attemptId, $leaseToken] = $this->worklogCreateAttempts->open($entry, $this->ticketSystemId(), $issueKey, $issueId, $this->user->getId(), $loadedLink);
+
+        try {
+            // Bounded: the create's lease must outlive the request.
+            $workLog = JiraWorkLog::fromApiResponse($this->getResponse('POST', $url, $this->worklogPayload($entry), true));
+        } catch (JiraApiException $jiraApiException) {
+            if (WorklogCreateAttempts::isRefusal($jiraApiException)) {
+                $this->worklogCreateAttempts->refused($attemptId, $leaseToken);
+            } else {
+                $this->worklogCreateAttempts->answerLost($attemptId, $leaseToken);
+            }
+
+            throw $jiraApiException;
+        } catch (Throwable $throwable) {
+            $this->worklogCreateAttempts->answerLost($attemptId, $leaseToken);
+
+            throw $throwable;
+        }
+
+        if ($workLog->hasValidId()) {
+            $this->worklogCreateAttempts->answered($attemptId, $leaseToken, (int) $workLog->id);
+        } else {
+            $this->worklogCreateAttempts->answerLost($attemptId, $leaseToken);
+        }
+
+        return $workLog;
+    }
+
+    /** The id of the user whose token this API uses. */
+    public function getUserId(): ?int
+    {
+        return $this->user->getId();
+    }
+
+    /**
+     * The fingerprint (WorklogCreateAttempts::fingerprint()) of the values a write of the entry's
+     * worklog sends.
+     */
+    public function worklogFingerprint(Entry $entry): ?string
+    {
+        $payload = $this->worklogPayload($entry);
+
+        return WorklogCreateAttempts::fingerprint($payload['comment'] ?? null, $payload['started'] ?? null, $payload['timeSpentSeconds'] ?? null);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function worklogPayload(Entry $entry): array
+    {
+        return [
+            'comment' => $this->getTicketSystemWorkLogComment($entry),
+            'started' => $this->getTicketSystemWorkLogStartDate($entry),
+            'timeSpentSeconds' => $entry->getDuration() * 60,
+        ];
+    }
+
+    /**
+     * The worklog link the entry's row holds as far as this request knows: the unit of work's
+     * original data, which a caller's in-memory clearing does not change; for an unmanaged
+     * entity its current value.
+     */
+    private function loadedLink(Entry $entry): ?int
+    {
+        $manager = $this->managerRegistry->getManagerForClass(Entry::class);
+        if (!$manager instanceof EntityManagerInterface || !$manager->getUnitOfWork()->isInIdentityMap($entry)) {
+            return $entry->getWorklogId();
+        }
+
+        $worklogId = $manager->getUnitOfWork()->getOriginalEntityData($entry)['worklogId'] ?? null;
+
+        return is_int($worklogId) ? $worklogId : null;
+    }
+
+    /**
+     * Wires the outbox of worklog creates (#1110); JiraOAuthApiFactory does it for every API it
+     * builds.
+     */
+    public function setWorklogCreateAttempts(?WorklogCreateAttempts $worklogCreateAttempts): void
+    {
+        $this->worklogCreateAttempts = $worklogCreateAttempts;
+    }
+
+    /**
+     * The issue, or null when this Jira does not have it.
+     *
+     * @throws JiraApiException
+     * @throws JsonException    when a response body is not JSON
+     */
+    private function readIssue(string $issueKey): ?JiraIssue
+    {
+        try {
+            $response = $this->get(sprintf('issue/%s', $issueKey));
+        } catch (JiraApiInvalidResourceException) {
+            return null;
+        }
+
+        return is_object($response) ? JiraIssue::fromApiResponse($response) : new JiraIssue();
+    }
+
+    /**
+     * The id of an issue, which still names it after a move to another project; null when this
+     * Jira does not have the issue or reports no id.
+     *
+     * @throws JiraApiException
+     * @throws JsonException    when a response body is not JSON
+     */
+    public function getIssueId(string $issueKey): ?string
+    {
+        $id = $this->readIssue($issueKey)?->id;
+
+        return null !== $id ? (string) $id : null;
+    }
+
+    /**
+     * Stores the token owner's Jira Cloud account id on their row, once (#1110). On Jira Cloud
+     * a worklog names its author by account id only, and connecting Jira stores none; with it
+     * stored, a later check under another token can tell that this user wrote a worklog. The
+     * id comes from what Jira said about the token owner: the author of the worklog a create
+     * booked, or the identity a sync run or a check read.
+     */
+    public function rememberOwnAccountId(?string $accountId): void
+    {
+        if (DeploymentType::CLOUD !== $this->ticketSystem->getDeploymentType() || null === $accountId || '' === $accountId) {
+            return;
+        }
+
+        $repository = $this->managerRegistry->getRepository(UserTicketsystem::class);
+        $ownRow = $repository->findOneBy(['user' => $this->user, 'ticketSystem' => $this->ticketSystem]);
+        if (!$ownRow instanceof UserTicketsystem || !in_array($ownRow->getRemoteAccountId(), [null, ''], true)) {
+            return;
+        }
+
+        // An id another row holds (a shadow user an import created) is not stored twice, or
+        // the import could no longer tell whose worklogs carry it.
+        if ($repository->findOneBy(['ticketSystem' => $this->ticketSystem, 'remoteAccountId' => $accountId]) instanceof UserTicketsystem) {
+            return;
+        }
+
+        assert($repository instanceof UserTicketsystemRepository);
+        $repository->recordRemoteAccountId($ownRow, $accountId);
+    }
+
+    private function ticketSystemId(): int
+    {
+        return (int) $this->ticketSystem->getId();
     }
 
     /**
@@ -785,31 +994,93 @@ class JiraOAuthApiService
      */
     public function getIssueWorklogs(string $issueKey): array
     {
+        return $this->readIssueWorklogs($issueKey, null) ?? [];
+    }
+
+    /**
+     * The issue's worklogs, reading at most $maxPages pages of 1000. The list ends at the first
+     * empty page, also one short of Jira's total.
+     *
+     * @throws JiraApiException
+     * @throws JiraApiInvalidResourceException when the issue does not exist
+     * @throws JsonException                   when a response body is not JSON
+     *
+     * @return list<JiraWorkLog>|null null when more pages remain than $maxPages
+     */
+    public function readIssueWorklogs(string $issueKey, ?int $maxPages): ?array
+    {
+        return $this->readIssueWorklogsCounted($issueKey, $maxPages)[0] ?? null;
+    }
+
+    /**
+     * The issue's worklogs as readIssueWorklogs() reads them, and whether Jira listed as many as
+     * its total (not when it reported none). An empty page can come before the total: Jira leaves out the worklogs the
+     * token's user may not see, and its documentation does not say whether the total counts
+     * them. A caller that concludes from a worklog's absence (#1110) needs the list complete.
+     *
+     * @throws JiraApiException
+     * @throws JiraApiInvalidResourceException when the issue does not exist
+     * @throws JsonException                   when a response body is not JSON
+     *
+     * @return array{list<JiraWorkLog>, bool}|null null when more pages remain than $maxPages
+     */
+    public function readIssueWorklogsCounted(string $issueKey, ?int $maxPages): ?array
+    {
         $workLogs = [];
         $startAt = 0;
+        $pages = 0;
 
         do {
-            $response = $this->get(sprintf('issue/%s/worklog?maxResults=1000&startAt=%d', $issueKey, $startAt));
-
-            // A page without `worklogs` is no answer; read as "no worklogs" it
-            // would make the issue's worklogs look deleted to sync and verify.
-            if (!is_object($response) || !isset($response->worklogs) || !is_array($response->worklogs)) {
-                throw new JiraApiException(sprintf('Jira returned the worklogs of %s without a worklog list.', $issueKey));
+            if (null !== $maxPages && $pages >= $maxPages) {
+                return null;
             }
 
-            $pageSize = 0;
-            foreach ($response->worklogs as $workLog) {
-                ++$pageSize;
-                if (is_object($workLog)) {
-                    $workLogs[] = JiraWorkLog::fromApiResponse($workLog);
-                }
-            }
-
-            $total = isset($response->total) && is_numeric($response->total) ? (int) $response->total : null;
+            ++$pages;
+            [$page, $pageSize, $total] = $this->readWorklogPage($issueKey, $startAt);
+            array_push($workLogs, ...$page);
             $startAt += $pageSize;
         } while ($pageSize > 0 && null !== $total && $startAt < $total);
 
-        return $workLogs;
+        // Without a total the read ends after one page and cannot tell whether more follow.
+        return [$workLogs, null !== $total && $startAt >= $total];
+    }
+
+    /**
+     * One page of an issue's worklogs: the worklogs, the number of items the page listed, and
+     * the total Jira reports (null when it reports none).
+     *
+     * @throws JiraApiException
+     * @throws JiraApiInvalidResourceException
+     * @throws JsonException
+     *
+     * @return array{list<JiraWorkLog>, int, ?int}
+     */
+    private function readWorklogPage(string $issueKey, int $startAt): array
+    {
+        $response = $this->get(sprintf('issue/%s/worklog?maxResults=1000&startAt=%d', $issueKey, $startAt));
+
+        // A page without `worklogs` is no answer; read as "no worklogs" it
+        // would make the issue's worklogs look deleted to sync and verify.
+        // Its code is 502, an invalid answer from upstream, never a transport error.
+        if (!is_object($response) || !isset($response->worklogs) || !is_array($response->worklogs)) {
+            throw new JiraApiException(sprintf('Jira returned the worklogs of %s without a worklog list.', $issueKey), 502);
+        }
+
+        $workLogs = [];
+        foreach ($response->worklogs as $workLog) {
+            $read = is_object($workLog) ? JiraWorkLog::fromApiResponse($workLog) : null;
+            // An item that is no worklog with an id is no answer either: left out, the page
+            // would count as complete without it (#1110).
+            if (!$read instanceof JiraWorkLog || !$read->hasValidId()) {
+                throw new JiraApiException(sprintf('Jira returned a worklog of %s that cannot be read.', $issueKey), 502);
+            }
+
+            $workLogs[] = $read;
+        }
+
+        $total = isset($response->total) && is_numeric($response->total) ? (int) $response->total : null;
+
+        return [$workLogs, count($response->worklogs), $total];
     }
 
     /**
@@ -1060,6 +1331,28 @@ class JiraOAuthApiService
     }
 
     /**
+     * Puts every later getResponse() request of this API (the GET, POST, PUT and DELETE of the
+     * REST resources) under CONNECT_TIMEOUT and REQUEST_TIMEOUT, for a caller working under a
+     * lease (#1110: the reconciler of lost worklog creates).
+     */
+    public function boundRequests(): static
+    {
+        $this->boundRequests = true;
+
+        return $this;
+    }
+
+    /**
+     * The request options limiting its time, when bounded.
+     *
+     * @return array{connect_timeout?: int, timeout?: int}
+     */
+    private function timeLimits(bool $bounded = false): array
+    {
+        return $bounded || $this->boundRequests ? ['connect_timeout' => self::CONNECT_TIMEOUT, 'timeout' => self::REQUEST_TIMEOUT] : [];
+    }
+
+    /**
      * Execute GET request and return response as simple object.
      *
      * @throws JiraApiException
@@ -1118,11 +1411,11 @@ class JiraOAuthApiService
      * @throws JiraApiInvalidResourceException
      * @throws JsonException                   when a response body is not JSON
      */
-    protected function getResponse(string $method, string $url, array $data = []): object
+    protected function getResponse(string $method, string $url, array $data = [], bool $bounded = false): object
     {
-        $additionalParameter = [];
+        $additionalParameter = $this->timeLimits($bounded);
         if ([] !== $data) {
-            $additionalParameter = [
+            $additionalParameter += [
                 'headers' => [
                     'Content-Type' => 'application/json',
                 ],

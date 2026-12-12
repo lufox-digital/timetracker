@@ -15,9 +15,13 @@ use App\Enum\DeploymentType;
 use App\Service\FrozenClock;
 use App\Service\Integration\Jira\JiraCloudApiService;
 use App\Service\Integration\Jira\JiraOAuthApiFactory;
+use App\Service\Integration\Jira\JiraOAuthApiService;
+use App\Service\Sync\WorklogCreateAttempts;
 use Doctrine\Persistence\ManagerRegistry;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use ReflectionProperty;
 use Symfony\Component\Routing\RouterInterface;
 use Tests\Traits\TokenEncryptionTestTrait;
 
@@ -73,6 +77,32 @@ final class JiraOAuthApiFactoryTest extends TestCase
         $service = $factory->create($user, $ticketSystem);
 
         self::assertInstanceOf(JiraCloudApiService::class, $service);
+    }
+
+    /**
+     * #1110: every API the factory builds writes its worklog creates to the outbox.
+     *
+     * @return iterable<string, array{DeploymentType}>
+     */
+    public static function deploymentTypeProvider(): iterable
+    {
+        yield 'server' => [DeploymentType::SERVER];
+        yield 'cloud' => [DeploymentType::CLOUD];
+    }
+
+    #[DataProvider('deploymentTypeProvider')]
+    public function testEveryApiCreatedWritesItsCreatesToTheOutbox(DeploymentType $deploymentType): void
+    {
+        $factory = $this->createFactory();
+        $attempts = self::createStub(WorklogCreateAttempts::class);
+        $factory->setWorklogCreateAttempts($attempts);
+        $ticketSystem = self::createStub(TicketSystem::class);
+        $ticketSystem->method('getUrl')->willReturn('https://jira.example.com');
+        $ticketSystem->method('getDeploymentType')->willReturn($deploymentType);
+
+        $service = $factory->create(self::createStub(User::class), $ticketSystem);
+
+        self::assertSame($attempts, new ReflectionProperty(JiraOAuthApiService::class, 'worklogCreateAttempts')->getValue($service));
     }
 
     private function createFactory(): JiraOAuthApiFactory

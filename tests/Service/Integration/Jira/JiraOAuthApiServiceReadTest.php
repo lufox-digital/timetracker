@@ -18,6 +18,7 @@ use App\Service\Integration\Jira\JiraOAuthApiService;
 use App\Service\Security\TokenEncryptionService;
 use Doctrine\Persistence\ManagerRegistry;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use stdClass;
 use Symfony\Component\Routing\RouterInterface;
@@ -118,6 +119,8 @@ final class JiraOAuthApiServiceReadTest extends TestCase
      * issue's worklogs would be missing from the remote read, and sync and
      * verify count a missing remote worklog as deleted unless the read reported
      * a gap (RemoteReadGaps). The exception makes RemoteWorklogReader report one.
+     * Its code is 502, an invalid answer from upstream, so callers that sort Jira
+     * failures by code never take it for a transport error (code 0).
      */
     public function testGetIssueWorklogsRejectsAResponseWithoutAWorklogList(): void
     {
@@ -125,7 +128,31 @@ final class JiraOAuthApiServiceReadTest extends TestCase
 
         $this->expectException(JiraApiException::class);
         $this->expectExceptionMessageIsOrContains('without a worklog list');
+        $this->expectExceptionCode(502);
         $service->getIssueWorklogs('ABC-1');
+    }
+
+    /**
+     * #1110: a listed item that is no worklog with an id, read as missing, would make the
+     * page look complete without it, and a lost create's worklog look absent.
+     */
+    #[DataProvider('unreadableWorklogItemProvider')]
+    public function testGetIssueWorklogsRejectsAPageWithAnUnreadableWorklog(mixed $item): void
+    {
+        $service = $this->serviceWithCannedResponses(['issue/ABC-1/worklog?maxResults=1000&startAt=0' => (object) ['total' => 1, 'worklogs' => [$item]]]);
+
+        $this->expectException(JiraApiException::class);
+        $this->expectExceptionCode(502);
+        $service->readIssueWorklogsCounted('ABC-1', null);
+    }
+
+    /**
+     * @return iterable<string, array{mixed}>
+     */
+    public static function unreadableWorklogItemProvider(): iterable
+    {
+        yield 'null' => [null];
+        yield 'without an id' => [(object) ['comment' => '#7: work', 'timeSpentSeconds' => 3600]];
     }
 
     public function testGetIssueWorklogsPaginatesUntilTotal(): void
@@ -150,6 +177,52 @@ final class JiraOAuthApiServiceReadTest extends TestCase
 
         self::assertCount(3, $workLogs);
         self::assertSame([1, 2, 3], array_map(static fn (JiraWorkLog $workLog): ?int => $workLog->id, $workLogs));
+    }
+
+    /**
+     * An empty page before the reported total ends the list: Jira's total may count worklogs the
+     * token cannot see (a visibility restriction), so sync and verify read on as before. The
+     * counted read says the list is short of the total, for a lost create's decision (#1110).
+     */
+    public function testGetIssueWorklogsStopsAtAnEmptyPageBeforeTheTotal(): void
+    {
+        $service = $this->serviceWithCannedResponses([
+            'issue/ABC-1/worklog?maxResults=1000&startAt=0' => (object) [
+                'total' => 3,
+                'worklogs' => [
+                    (object) ['id' => '1', 'started' => '2026-07-08T09:00:00.000+0200', 'timeSpentSeconds' => 3600],
+                    (object) ['id' => '2', 'started' => '2026-07-08T11:00:00.000+0200', 'timeSpentSeconds' => 1800],
+                ],
+            ],
+            'issue/ABC-1/worklog?maxResults=1000&startAt=2' => (object) ['total' => 3, 'worklogs' => []],
+        ]);
+
+        self::assertSame([1, 2], array_map(static fn (JiraWorkLog $workLog): ?int => $workLog->id, $service->getIssueWorklogs('ABC-1')));
+        self::assertSame([[1, 2], false], (static function (?array $read): array {
+            self::assertNotNull($read);
+
+            return [array_map(static fn (JiraWorkLog $workLog): ?int => $workLog->id, $read[0]), $read[1]];
+        })($service->readIssueWorklogsCounted('ABC-1', null)));
+    }
+
+    /**
+     * Code review on #1130: a page without a total ends the read after it, so the counted read
+     * cannot tell the list complete; a lost create's decision would otherwise miss a worklog of
+     * a later page.
+     */
+    public function testACountedReadOfAPageWithoutATotalIsNotComplete(): void
+    {
+        $service = $this->serviceWithCannedResponses([
+            'issue/ABC-1/worklog?maxResults=1000&startAt=0' => (object) [
+                'worklogs' => [(object) ['id' => '1', 'started' => '2026-07-08T09:00:00.000+0200', 'timeSpentSeconds' => 3600]],
+            ],
+        ]);
+
+        self::assertSame([[1], false], (static function (?array $read): array {
+            self::assertNotNull($read);
+
+            return [array_map(static fn (JiraWorkLog $workLog): ?int => $workLog->id, $read[0]), $read[1]];
+        })($service->readIssueWorklogsCounted('ABC-1', null)));
     }
 
     public function testSearchIssueKeysCollectsKeysAndDetectsTruncation(): void

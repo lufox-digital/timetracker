@@ -15,12 +15,14 @@ namespace App\ValueObject\Sync;
 final readonly class ResolutionResult
 {
     /**
-     * @param string $action one of pushed_local|pulled_remote|recreated_local|deleted_local|dropped_agent_state, '' when unresolved
+     * @param string       $action        one of pushed_local|pulled_remote|recreated_local|deleted_local|dropped_agent_state, '' when unresolved
+     * @param list<string> $closedCreates why each create of the entry that "local wins" closed was open (#1130)
      */
     public function __construct(
         public bool $resolved,
         public string $action,
         public string $reason = '',
+        public array $closedCreates = [],
     ) {
     }
 }

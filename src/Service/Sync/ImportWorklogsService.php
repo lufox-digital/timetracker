@@ -69,6 +69,7 @@ class ImportWorklogsService extends AbstractSyncRunService
         private readonly ProjectImportProposalService $projectImportProposalService,
         private readonly CustomerUpserter $customerUpserter,
         ClockInterface $clock,
+        private readonly ?WorklogCreateAttempts $worklogCreateAttempts = null,
     ) {
         parent::__construct($entityManager, $clock);
     }
@@ -270,8 +271,29 @@ class ImportWorklogsService extends AbstractSyncRunService
             return;
         }
 
+        // A create whose answer may have been lost (#1110) may have booked this worklog: it
+        // is that entry's, and importing it would book the time a second time. A run for other
+        // authors skips it below, as it skips their other worklogs. Its row is read before the
+        // link: a decision that takes the worklog over stores the link and deletes the row in
+        // one transaction, so one of the two reads sees it.
+        $holding = $this->worklogCreateAttempts?->holdingAttempt((int) $importRunContext->ticketSystem->getId(), $issueKey, $jiraWorkLog->issueId, $jiraWorkLog->comment);
         if ($this->entryRepository->findOneByWorklogIdAndTicketSystem($jiraWorkLog->id, $importRunContext->ticketSystem) instanceof Entry) {
             $syncRun->incrementCounter('already_linked');
+
+            return;
+        }
+
+        if ($holding instanceof OpenWorklogCreate && $this->isTargetAuthor($importRunContext, $jiraWorkLog)) {
+            $syncRun->incrementCounter('lost_push_held');
+            $this->addItem(
+                $syncRun,
+                SyncItemKind::REMOTE_ONLY,
+                issueKey: $issueKey,
+                remoteWorklogId: $jiraWorkLog->id,
+                author: $this->jiraAuthorMapper->remoteKey($jiraWorkLog),
+                reason: $holding->heldReason(),
+                payload: ['remote' => $snapshot->toArray(), 'updated' => $jiraWorkLog->updated],
+            );
 
             return;
         }
@@ -336,18 +358,17 @@ class ImportWorklogsService extends AbstractSyncRunService
             return null;
         }
 
-        if (!array_key_exists($remoteKey, $importRunContext->authorCache)) {
-            $importRunContext->authorCache[$remoteKey] = $this->jiraAuthorMapper->find($jiraWorkLog, $importRunContext->ticketSystem);
-        }
-
-        $user = $importRunContext->authorCache[$remoteKey];
-
-        if ([] !== $importRunContext->targetUsernames && (!$user instanceof User || !in_array($user->getUsername(), $importRunContext->targetUsernames, true))) {
+        if (!$this->isTargetAuthor($importRunContext, $jiraWorkLog)) {
             $syncRun->incrementCounter('skipped_author');
 
             return null;
         }
 
+        if (!array_key_exists($remoteKey, $importRunContext->authorCache)) {
+            $importRunContext->authorCache[$remoteKey] = $this->jiraAuthorMapper->find($jiraWorkLog, $importRunContext->ticketSystem);
+        }
+
+        $user = $importRunContext->authorCache[$remoteKey];
         if ($user instanceof User) {
             return $user;
         }
@@ -374,6 +395,30 @@ class ImportWorklogsService extends AbstractSyncRunService
         $importRunContext->authorCache[$remoteKey] = $user;
 
         return $user;
+    }
+
+    /**
+     * Whether the run imports this worklog's author: every author when the run has no targets,
+     * else a known user among them. Looks the author up once per run and creates no shadow user.
+     */
+    private function isTargetAuthor(ImportRunContext $importRunContext, JiraWorkLog $jiraWorkLog): bool
+    {
+        if ([] === $importRunContext->targetUsernames) {
+            return true;
+        }
+
+        $remoteKey = $this->jiraAuthorMapper->remoteKey($jiraWorkLog);
+        if (null === $remoteKey) {
+            return false;
+        }
+
+        if (!array_key_exists($remoteKey, $importRunContext->authorCache)) {
+            $importRunContext->authorCache[$remoteKey] = $this->jiraAuthorMapper->find($jiraWorkLog, $importRunContext->ticketSystem);
+        }
+
+        $user = $importRunContext->authorCache[$remoteKey];
+
+        return $user instanceof User && in_array($user->getUsername(), $importRunContext->targetUsernames, true);
     }
 
     private function resolveProject(ImportRunContext $importRunContext, string $issueKey): ?Project

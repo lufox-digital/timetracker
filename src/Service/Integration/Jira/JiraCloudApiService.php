@@ -704,9 +704,12 @@ class JiraCloudApiService extends JiraOAuthApiService
             return $this->clients['cloud-auth'];
         }
 
+        // Bounded as the Jira requests: a refresh can run inside a decision under a lease.
         $this->clients['cloud-auth'] = $this->createHttpClient([
             'base_uri' => static::AUTH_BASE_URL,
             'headers' => ['Accept' => self::MEDIA_TYPE_JSON],
+            'connect_timeout' => self::CONNECT_TIMEOUT,
+            'timeout' => self::REQUEST_TIMEOUT,
         ]);
 
         return $this->clients['cloud-auth'];
@@ -715,7 +718,7 @@ class JiraCloudApiService extends JiraOAuthApiService
     /**
      * Test seam: all Guzzle clients of the Cloud flow are created here.
      *
-     * @param array{base_uri: string, headers?: array<string, string>} $config
+     * @param array{base_uri: string, headers?: array<string, string>, connect_timeout?: int, timeout?: int} $config
      */
     protected function createHttpClient(array $config): Client
     {

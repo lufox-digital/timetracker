@@ -1577,18 +1577,61 @@ class EntryRepository extends ServiceEntityRepository
             ->andWhere(self::WHERE_TICKET_SYSTEM)
             ->setParameter('worklogIds', $worklogIds)
             ->setParameter('ticketSystem', $ticketSystem)
+            ->addSelect('e.worklogId AS linkedWorklogId')
             ->getQuery()
             ->getResult();
 
+        return $this->keyByLinkedWorklog($result);
+    }
+
+    /**
+     * Keys the entries by the worklog the database links, which the query matched: the field of
+     * an entry the unit of work already manages keeps the link it was loaded with, and a request
+     * may have linked the entry to another worklog since (#1110).
+     *
+     * @return array<int, Entry>
+     */
+    private function keyByLinkedWorklog(mixed $result): array
+    {
         assert(is_array($result));
 
         $byWorklogId = [];
-        foreach ($result as $entry) {
-            assert($entry instanceof Entry);
-            $byWorklogId[(int) $entry->getWorklogId()] = $entry;
+        foreach ($result as $row) {
+            assert(is_array($row) && ($row[0] ?? null) instanceof Entry && is_numeric($row['linkedWorklogId'] ?? null));
+            $byWorklogId[(int) $row['linkedWorklogId']] = $row[0];
         }
 
         return $byWorklogId;
+    }
+
+    /**
+     * Entries linked to any of the given worklogs of this Jira, keyed by worklog id: those of
+     * projects on this ticket system and those of projects mirroring into it, whose entries book
+     * here (#1118). A mirrored project's entries may hold a worklog of the internal Jira under
+     * the project's own ticket system too; a match there keeps a create open, never decides it.
+     *
+     * @param list<int> $worklogIds
+     *
+     * @return array<int, Entry>
+     */
+    public function findByWorklogIdsBookedOn(array $worklogIds, TicketSystem $ticketSystem): array
+    {
+        if ([] === $worklogIds) {
+            return [];
+        }
+
+        $result = $this->createQueryBuilder('e')
+            ->join('e.project', 'p')
+            ->where('e.worklogId IN (:worklogIds)')
+            ->andWhere('p.ticketSystem = :ticketSystem OR p.internalJiraTicketSystem = :ticketSystemId')
+            ->setParameter('worklogIds', $worklogIds)
+            ->setParameter('ticketSystem', $ticketSystem)
+            ->setParameter('ticketSystemId', (string) $ticketSystem->getId())
+            ->addSelect('e.worklogId AS linkedWorklogId')
+            ->getQuery()
+            ->getResult();
+
+        return $this->keyByLinkedWorklog($result);
     }
 
     /**

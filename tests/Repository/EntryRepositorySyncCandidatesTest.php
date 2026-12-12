@@ -528,4 +528,34 @@ final class EntryRepositorySyncCandidatesTest extends AbstractWebTestCase
         self::assertSame($agentWalltime, $found[900002]);
         self::assertSame([], $this->entryRepository->findByWorklogIdsAndTicketSystem([], $this->ticketSystem));
     }
+
+    /**
+     * CodeRabbit on #1130: a request links an entry the run already loaded to another worklog.
+     * Doctrine does not refresh the managed entry, whose field still names the old worklog; the
+     * result is keyed by the worklog the database links, the one the query matched.
+     */
+    #[DataProvider('provideLinkedEntryLookups')]
+    public function testTheLinkedEntryLookupsKeyByTheLinkInTheDatabase(bool $bookedOn): void
+    {
+        $entry = $this->persistEntry('ABC-23', self::IN_RANGE_DAY, self::NINE, self::TEN)->setWorklogId(900001);
+        $this->entityManager->flush();
+        $this->entityManager->getConnection()->executeStatement('UPDATE entries SET worklog_id = 900005 WHERE id = ?', [$entry->getId()]);
+
+        $found = $bookedOn
+            ? $this->entryRepository->findByWorklogIdsBookedOn([900005], $this->ticketSystem)
+            : $this->entryRepository->findByWorklogIdsAndTicketSystem([900005], $this->ticketSystem);
+
+        self::assertSame(900001, $entry->getWorklogId(), 'the managed entry keeps the link it was loaded with');
+        self::assertSame([900005], array_keys($found));
+        self::assertSame($entry, $found[900005]);
+    }
+
+    /**
+     * @return iterable<string, array{bool}>
+     */
+    public static function provideLinkedEntryLookups(): iterable
+    {
+        yield 'findByWorklogIdsAndTicketSystem' => [false];
+        yield 'findByWorklogIdsBookedOn' => [true];
+    }
 }

@@ -16,6 +16,8 @@ use App\Entity\User;
 use App\Entity\WorklogSyncState;
 use App\Enum\EntrySource;
 use App\Enum\TicketSystemType;
+use App\Enum\WorklogCreateAttemptReason;
+use App\Enum\WorklogCreateAttemptState;
 use App\Enum\WriteOutcome;
 use App\Event\EntryEvent;
 use App\EventSubscriber\EntryEventSubscriber;
@@ -25,6 +27,8 @@ use App\Repository\TicketSystemRepository;
 use App\Service\Integration\Jira\JiraOAuthApiFactory;
 use App\Service\Integration\Jira\JiraOAuthApiService;
 use App\Service\Sync\InternalTicketRemapper;
+use App\Service\Sync\OpenWorklogCreate;
+use App\Service\Sync\WorklogCreateReconciler;
 use App\Service\Sync\WorklogWriteService;
 use ArrayObject;
 use Doctrine\Persistence\ManagerRegistry;
@@ -73,6 +77,85 @@ final class EntryEventSubscriberTest extends TestCase
             $this->worklogWriteService,
             new InternalTicketRemapper($this->jiraOAuthApiFactory, $this->managerRegistry, $this->worklogWriteService, $this->logger),
             $this->logger,
+        );
+    }
+
+    /**
+     * #1110: a save decides the entry's creates whose answer may have been lost, also when the
+     * entry no longer books on a Jira: the reconciler withdraws such a worklog, and nothing
+     * else would.
+     */
+    public function testAnUpdateDecidesTheEntrysLostCreatesAlsoWhenTheEntryDoesNotBook(): void
+    {
+        [$entry] = $this->createSyncableEntry(bookTime: false);
+        $entry->method('getId')->willReturn(5);
+        $reconciler = $this->createMock(WorklogCreateReconciler::class);
+        $reconciler->expects(self::once())->method('settle')->with(5, $entry, false)->willReturn([]);
+        $this->jiraOAuthApiFactory->expects(self::never())->method('create');
+
+        $this->subscriberWith($reconciler)->onEntryUpdated(new EntryEvent($entry));
+    }
+
+    /**
+     * A delete decides them too, also for an entry that never stored a worklog id: that is the
+     * entry whose create lost its answer.
+     */
+    public function testADeleteDecidesTheEntrysLostCreatesAlsoWhenItStoredNoWorklog(): void
+    {
+        [$entry] = $this->createSyncableEntry();
+        $entry->method('getId')->willReturn(5);
+        $reconciler = $this->createMock(WorklogCreateReconciler::class);
+        $reconciler->expects(self::once())->method('settle')->with(5, $entry, true)->willReturn([]);
+        $this->jiraOAuthApiFactory->expects(self::never())->method('create');
+
+        $this->subscriberWith($reconciler)->onEntryDeleted(new EntryEvent($entry));
+    }
+
+    /**
+     * A create the reconciler leaves open, and a check that fails, are logged as errors (prod
+     * flushes its log at error level only); the delete itself goes through either way, and
+     * the next sync run decides the create again.
+     *
+     * @return iterable<string, array{bool, string}>
+     */
+    public static function lostCreateLeftOpenProvider(): iterable
+    {
+        yield 'left open' => [false, 'Worklog create whose answer may have been lost is not resolved'];
+        yield 'check failed' => [true, 'Worklog create whose answer may have been lost could not be checked'];
+    }
+
+    #[DataProvider('lostCreateLeftOpenProvider')]
+    public function testALostCreateLeftOpenOnDeleteIsLoggedAsAnError(bool $checkFails, string $message): void
+    {
+        [$entry] = $this->createSyncableEntry();
+        $entry->method('getId')->willReturn(5);
+        $reconciler = $this->createMock(WorklogCreateReconciler::class);
+        $settle = $reconciler->expects(self::once())->method('settle');
+        if ($checkFails) {
+            $settle->willThrowException(new JiraApiException('Jira is down', 503));
+        } else {
+            $settle->willReturn([[new OpenWorklogCreate(9, 5, 1, 'ABC-123', null, 1, 1, WorklogCreateAttemptState::UNRESOLVED, null, null, WorklogCreateAttemptReason::SEVERAL, null), WorklogCreateAttemptReason::SEVERAL]]);
+        }
+
+        $errors = [];
+        $this->logger->method('error')->willReturnCallback(static function (string $logged) use (&$errors): void {
+            $errors[] = $logged;
+        });
+
+        $this->subscriberWith($reconciler)->onEntryDeleted(new EntryEvent($entry));
+
+        self::assertSame([$message], $errors);
+    }
+
+    private function subscriberWith(WorklogCreateReconciler $reconciler): EntryEventSubscriber
+    {
+        return new EntryEventSubscriber(
+            $this->jiraOAuthApiFactory,
+            $this->managerRegistry,
+            $this->worklogWriteService,
+            new InternalTicketRemapper($this->jiraOAuthApiFactory, $this->managerRegistry, $this->worklogWriteService, $this->logger),
+            $this->logger,
+            $reconciler,
         );
     }
 
@@ -1509,6 +1592,40 @@ final class EntryEventSubscriberTest extends TestCase
         $this->subscriber->onEntryUpdated($event);
 
         self::assertNull($entry->getWorklogId());
+    }
+
+    /**
+     * CodeRabbit on #1130: deciding a lost create can link the entry to the worklog it booked
+     * (WorklogCreateReconciler::takeOver()) after the snapshot was taken and before the ticket
+     * change withdraws the snapshot's worklog. The withdrawal unlinks only that worklog: the
+     * link the takeover stored stays, or the push would book the entry a second time.
+     */
+    public function testATicketChangeKeepsALinkTheEntryGotAfterItsSnapshot(): void
+    {
+        [$entry, $previousEntry] = $this->entryWhoseTicketChangedFromAbc1ToAbc2();
+        $entry->setWorklogId(9001);
+
+        $this->worklogWriteService->expects(self::once())
+            ->method('delete')
+            ->with($this->jiraOAuthApiService, $previousEntry)
+            ->willReturnCallback(static function (JiraOAuthApiService $api, Entry $deleted): bool {
+                $deleted->setWorklogId(null); // what the Jira client does on success
+
+                return true;
+            });
+        $pushedLinks = [];
+        $this->worklogWriteService->expects(self::once())
+            ->method('push')
+            ->willReturnCallback(static function (JiraOAuthApiService $api, Entry $pushed) use (&$pushedLinks): WriteOutcome {
+                $pushedLinks[] = $pushed->getWorklogId();
+
+                return WriteOutcome::WRITTEN;
+            });
+
+        $this->subscriber->onEntryUpdated(new EntryEvent($entry, ['previous' => $previousEntry]));
+
+        self::assertSame([9001], $pushedLinks);
+        self::assertSame(9001, $entry->getWorklogId());
     }
 
     public function testLeaseLostLogsParkedConflictAndDoesNotThrow(): void

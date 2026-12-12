@@ -65,6 +65,8 @@
             <exclude>tests/Service/Sync/SyncWorklogsTicketZeroTest.php</exclude>
             <exclude>tests/Service/Sync/SyncRunCompletedWithErrorsTest.php</exclude>
             <exclude>tests/Service/Sync/SyncPendingInternalRemapTest.php</exclude>
+            <exclude>tests/Service/Sync/SyncLostPushAnswerTest.php</exclude>
+            <exclude>tests/Service/Sync/WorklogCreateAttemptsDeadlockTest.php</exclude>
             <!-- Entity unit tests (not *DatabaseTest) -->
             <file>tests/Entity/ActivityTest.php</file>
             <file>tests/Entity/CustomerTest.php</file>
@@ -106,6 +108,8 @@
             <file>tests/Service/Sync/SyncWorklogsTicketZeroTest.php</file>
             <file>tests/Service/Sync/SyncRunCompletedWithErrorsTest.php</file>
             <file>tests/Service/Sync/SyncPendingInternalRemapTest.php</file>
+            <file>tests/Service/Sync/SyncLostPushAnswerTest.php</file>
+            <file>tests/Service/Sync/WorklogCreateAttemptsDeadlockTest.php</file>
             <file>tests/Entity/ActivityDatabaseTest.php</file>
             <file>tests/Entity/CustomerDatabaseTest.php</file>
             <file>tests/Entity/HolidayDatabaseTest.php</file>

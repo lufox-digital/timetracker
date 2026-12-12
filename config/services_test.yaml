@@ -1,4 +1,8 @@
 # config/services_test.yaml
+parameters:
+    # Each database test runs inside one transaction (tests/Traits/DatabaseTestTrait.php).
+    app.worklog_create_attempts.allowed_outer_transactions: 1
+
 services:
     # Make services public in the test environment
     _defaults:

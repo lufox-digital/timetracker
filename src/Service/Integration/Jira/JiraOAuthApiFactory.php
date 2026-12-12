@@ -14,6 +14,7 @@ use App\Entity\User;
 use App\Enum\DeploymentType;
 use App\Service\ClockInterface;
 use App\Service\Security\TokenEncryptionService;
+use App\Service\Sync\WorklogCreateAttempts;
 use Doctrine\Persistence\ManagerRegistry;
 use Symfony\Component\Routing\RouterInterface;
 use Symfony\Contracts\Service\Attribute\Required;
@@ -28,6 +29,8 @@ class JiraOAuthApiFactory
 
     public ClockInterface $clock;
 
+    public ?WorklogCreateAttempts $worklogCreateAttempts = null;
+
     #[Required]
     public function setDependencies(ManagerRegistry $managerRegistry, RouterInterface $router, TokenEncryptionService $tokenEncryptionService, ClockInterface $clock): void
     {
@@ -38,16 +41,26 @@ class JiraOAuthApiFactory
     }
 
     /**
+     * The outbox every API built here writes its worklog creates to (#1110).
+     */
+    #[Required]
+    public function setWorklogCreateAttempts(WorklogCreateAttempts $worklogCreateAttempts): void
+    {
+        $this->worklogCreateAttempts = $worklogCreateAttempts;
+    }
+
+    /**
      * Builds the API service matching the ticket system's deployment type:
      * OAuth 2.0 (3LO) against the Atlassian gateway for CLOUD, the classic
      * OAuth 1.0a application-link flow for SERVER / Data Center.
      */
     public function create(User $user, TicketSystem $ticketSystem): JiraOAuthApiService
     {
-        if (DeploymentType::CLOUD === $ticketSystem->getDeploymentType()) {
-            return new JiraCloudApiService($user, $ticketSystem, $this->managerRegistry, $this->router, $this->tokenEncryptionService, $this->clock);
-        }
+        $api = DeploymentType::CLOUD === $ticketSystem->getDeploymentType()
+            ? new JiraCloudApiService($user, $ticketSystem, $this->managerRegistry, $this->router, $this->tokenEncryptionService, $this->clock)
+            : new JiraOAuthApiService($user, $ticketSystem, $this->managerRegistry, $this->router, $this->tokenEncryptionService);
+        $api->setWorklogCreateAttempts($this->worklogCreateAttempts);
 
-        return new JiraOAuthApiService($user, $ticketSystem, $this->managerRegistry, $this->router, $this->tokenEncryptionService);
+        return $api;
     }
 }

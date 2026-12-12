@@ -90,6 +90,42 @@ final class WorklogSyncOptInQueriesTest extends AbstractWebTestCase
         self::assertNotContains($onOther->getId(), $ids);
     }
 
+    /**
+     * Another request stored an account id after this one loaded the row: the guarded update
+     * writes nothing, and the loaded row must not carry its own id into the next flush.
+     */
+    public function testRecordRemoteAccountIdKeepsTheIdAnotherRequestStoredFirst(): void
+    {
+        $row = $this->createUserTicketsystem($this->admin);
+        $this->entityManager->flush();
+        $this->entityManager->getConnection()->executeStatement("UPDATE users_ticket_systems SET remote_account_id = 'stored-first' WHERE id = ?", [$row->getId()]);
+
+        $this->repository()->recordRemoteAccountId($row, 'proposed');
+        $this->entityManager->flush();
+
+        self::assertSame('stored-first', $this->storedAccountId($row));
+        self::assertNull($row->getRemoteAccountId(), 'the loaded row does not claim an id that was not stored');
+    }
+
+    public function testRecordRemoteAccountIdStoresTheIdAndLeavesNothingForTheFlush(): void
+    {
+        $row = $this->createUserTicketsystem($this->admin);
+        $this->entityManager->flush();
+
+        $this->repository()->recordRemoteAccountId($row, 'account-1');
+
+        self::assertSame('account-1', $row->getRemoteAccountId());
+        self::assertSame('account-1', $this->storedAccountId($row));
+        $unitOfWork = $this->entityManager->getUnitOfWork();
+        $unitOfWork->computeChangeSets();
+        self::assertSame([], $unitOfWork->getEntityChangeSet($row));
+    }
+
+    private function storedAccountId(UserTicketsystem $row): mixed
+    {
+        return $this->entityManager->getConnection()->fetchOne('SELECT remote_account_id FROM users_ticket_systems WHERE id = ?', [$row->getId()]);
+    }
+
     private function repository(): UserTicketsystemRepository
     {
         $repository = self::getContainer()->get(UserTicketsystemRepository::class);

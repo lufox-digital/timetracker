@@ -22,6 +22,7 @@ use App\Entity\WorklogSyncState;
 use App\Enum\EntrySource;
 use App\Enum\SyncItemKind;
 use App\Enum\SyncRunStatus;
+use App\Enum\WorklogCreateAttemptState;
 use App\Enum\WorklogField;
 use App\Enum\WorklogSyncStatus;
 use App\Enum\WriteOutcome;
@@ -38,11 +39,13 @@ use App\Service\Sync\ImportRunContext;
 use App\Service\Sync\ImportWorklogsService;
 use App\Service\Sync\InternalTicketRemapper;
 use App\Service\Sync\JiraAuthorMapper;
+use App\Service\Sync\OpenWorklogCreate;
 use App\Service\Sync\ReconciliationService;
 use App\Service\Sync\RemoteReadGapClaimer;
 use App\Service\Sync\RemoteWorklogNormalizer;
 use App\Service\Sync\RemoteWorklogReader;
 use App\Service\Sync\SyncWorklogsService;
+use App\Service\Sync\WorklogCreateAttempts;
 use App\Service\Sync\WorklogWriteService;
 use App\Service\Tracking\DayClassService;
 use App\ValueObject\Sync\PullResult;
@@ -59,6 +62,7 @@ use Symfony\Component\Clock\MockClock;
 use Symfony\Component\Security\Core\Role\RoleHierarchyInterface;
 
 use function array_map;
+use function array_shift;
 use function array_values;
 use function in_array;
 
@@ -213,6 +217,15 @@ final class SyncWorklogsServiceTest extends TestCase
         $this->candidates[] = $entry;
 
         return $entry;
+    }
+
+    /** The run removes the entry and its sync state, the state first, and nothing else. */
+    private function expectRemoved(WorklogSyncState $state, Entry $entry): void
+    {
+        $expected = [$state, $entry];
+        $this->entityManager->expects(self::exactly(2))->method('remove')->willReturnCallback(static function (object $removed) use (&$expected): void {
+            self::assertSame(array_shift($expected), $removed);
+        });
     }
 
     private function stateFor(Entry $entry, WorklogSnapshot $base, string $baseUpdatedAt = 'U1'): WorklogSyncState
@@ -473,13 +486,74 @@ final class SyncWorklogsServiceTest extends TestCase
         self::assertContains(SyncItemKind::CONFLICT, $this->itemKinds($syncRun));
     }
 
+    /**
+     * CodeRabbit on #1130: a decision in another request takes the worklog of a lost create
+     * over between the run's two reads, storing the link and deleting the create's row in one
+     * transaction. The run reads the rows first, so it sees the row or the link, never neither,
+     * and the worklog is never pooled as one no entry books.
+     */
+    public function testATakeOverBetweenTheReadsOfLinkAndHoldDoesNotPoolTheWorklog(): void
+    {
+        $this->remoteWorklog(new WorklogSnapshot('TIM-1', 1781082000, 60, '#42: Development: work'), 12);
+        // Whichever read comes first sees the state before the takeover, the other one after it.
+        $takenOver = false;
+        $entryRepository = $this->createMock(EntryRepository::class);
+        $entryRepository->method('findJiraSyncCandidates')->willReturn([]);
+        $entryRepository->method('findByWorklogIdsAndTicketSystem')->willReturnCallback(static function () use (&$takenOver): array {
+            $linked = $takenOver ? [12 => new Entry()->setTicket('TIM-1')] : [];
+            $takenOver = true;
+
+            return $linked;
+        });
+        $attempts = self::createStub(WorklogCreateAttempts::class);
+        $attempts->method('holdingAttempt')->willReturnCallback(static function () use (&$takenOver): ?OpenWorklogCreate {
+            $open = $takenOver ? null : new OpenWorklogCreate(1, 42, 1, 'TIM-1', null, 7, 7, WorklogCreateAttemptState::PENDING, null, null, null, null);
+            $takenOver = true;
+
+            return $open;
+        });
+
+        $syncRun = $this->serviceWith($entryRepository, $attempts)->syncUser($this->targetUser, $this->targetUser, $this->ticketSystem, new DateTimeImmutable('2026-06-01'), new DateTimeImmutable('2026-06-30'), false);
+
+        self::assertSame(SyncRunStatus::COMPLETED, $syncRun->getStatus());
+        self::assertSame(1, $syncRun->getCounters()['already_linked'] ?? 0);
+        self::assertSame(0, $syncRun->getCounters()['remote_only'] ?? 0);
+    }
+
+    private function serviceWith(EntryRepository $entryRepository, WorklogCreateAttempts $attempts): SyncWorklogsService
+    {
+        $apiFactory = $this->createMock(JiraOAuthApiFactory::class);
+        $apiFactory->method('create')->willReturn($this->api);
+
+        return new SyncWorklogsService(
+            $this->entityManager,
+            $entryRepository,
+            $this->syncStateRepository,
+            $apiFactory,
+            $this->projector,
+            new RemoteWorklogReader(new RemoteWorklogNormalizer()),
+            new RemoteReadGapClaimer($entryRepository),
+            new ReconciliationService(),
+            $this->worklogWriteService,
+            new InternalTicketRemapper($apiFactory, self::createStub(ManagerRegistry::class), $this->worklogWriteService),
+            $this->entryPullApplier,
+            $this->importWorklogsService,
+            $this->authorMapper,
+            $this->dayClassService,
+            $this->userTicketsystemRepository,
+            $this->roleHierarchy,
+            new MockClock('2026-07-09 12:00:00'),
+            worklogCreateAttempts: $attempts,
+        );
+    }
+
     public function testAbsentRemoteRemovesCleanEntry(): void
     {
         $entry = $this->linkedEntry(11);
-        $this->stateFor($entry, $this->projector->project($entry));
+        $state = $this->stateFor($entry, $this->projector->project($entry));
         // No remote worklog published => the linked worklog is absent.
 
-        $this->entityManager->expects(self::once())->method('remove')->with(self::identicalTo($entry));
+        $this->expectRemoved($state, $entry);
 
         $syncRun = $this->syncSelf();
 
@@ -708,10 +782,10 @@ final class SyncWorklogsServiceTest extends TestCase
         $blocked = $this->linkedEntry(11);
         $this->stateFor($blocked, $this->projector->project($blocked));
         $deleted = $this->linkedEntry(12);
-        $this->stateFor($deleted, $this->projector->project($deleted));
+        $deletedState = $this->stateFor($deleted, $this->projector->project($deleted));
         $this->publish('TIM-1', new JiraWorkLog(id: 11, started: null, timeSpentSeconds: 3600, authorAccountId: 'acc-x'));
 
-        $this->entityManager->expects(self::once())->method('remove')->with(self::identicalTo($deleted));
+        $this->expectRemoved($deletedState, $deleted);
 
         $syncRun = $this->syncSelf();
 
@@ -825,7 +899,7 @@ final class SyncWorklogsServiceTest extends TestCase
         // Worklog 99 is unreadable but belongs to an entry from another month, so it sits where
         // that entry says and is no move target. Entry 12's absence is still a deletion.
         $deleted = $this->linkedEntry(12);
-        $this->stateFor($deleted, $this->projector->project($deleted));
+        $deletedState = $this->stateFor($deleted, $this->projector->project($deleted));
         $outsideWindow = new Entry()
             ->setUser($this->targetUser)
             ->setTicket('TIM-1')
@@ -838,7 +912,7 @@ final class SyncWorklogsServiceTest extends TestCase
         $this->entriesByWorklogId[99] = $outsideWindow; // owned locally, but not a candidate
         $this->publish('TIM-1', new JiraWorkLog(id: 99, started: null, timeSpentSeconds: 3600, authorAccountId: 'acc-x'));
 
-        $this->entityManager->expects(self::once())->method('remove')->with(self::identicalTo($deleted));
+        $this->expectRemoved($deletedState, $deleted);
 
         $syncRun = $this->syncSelf();
 

@@ -18,6 +18,7 @@ use App\Service\Integration\Jira\CloudOAuthStateCodec;
 use App\Service\Integration\Jira\JiraCloudApiService;
 use App\Service\Integration\Jira\JiraOAuthApiFactory;
 use App\Service\Sync\InternalTicketRemapper;
+use App\Service\Sync\WorklogCreateReconciler;
 use Exception;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\HttpFoundation\Exception\BadRequestException;
@@ -50,6 +51,8 @@ final class JiraOAuthCallbackAction extends BaseController
 
     private InternalTicketRemapper $internalTicketRemapper;
 
+    private ?WorklogCreateReconciler $worklogCreateReconciler = null;
+
     #[Required]
     public function setJiraApiFactory(JiraOAuthApiFactory $jiraOAuthApiFactory): void
     {
@@ -72,6 +75,26 @@ final class JiraOAuthCallbackAction extends BaseController
     public function setInternalTicketRemapper(InternalTicketRemapper $internalTicketRemapper): void
     {
         $this->internalTicketRemapper = $internalTicketRemapper;
+    }
+
+    #[Required]
+    public function setWorklogCreateReconciler(WorklogCreateReconciler $worklogCreateReconciler): void
+    {
+        $this->worklogCreateReconciler = $worklogCreateReconciler;
+    }
+
+    /**
+     * Decides the user's creates whose answer may have been lost (#1110) before the push, so
+     * such an entry takes its worklog over instead of being refused. Best effort: what stays
+     * open is left to the next save or sync run.
+     */
+    private function settleLostCreates(User $user, TicketSystem $ticketSystem): void
+    {
+        try {
+            $this->worklogCreateReconciler?->settleOfAuthor($user, $ticketSystem, self::AUTHORIZATION_SYNC_CANDIDATES);
+        } catch (Exception $exception) {
+            $this->logger->error('Worklog creates whose answer may have been lost could not be checked after an authorization', ['exception' => $exception]);
+        }
     }
 
     /**
@@ -131,6 +154,7 @@ final class JiraOAuthCallbackAction extends BaseController
             }
 
             $jiraApi->exchangeAuthorizationCode($code);
+            $this->settleLostCreates($user, $ticketSystem);
             $jiraApi->updateEntriesJiraWorkLogsLimited(self::AUTHORIZATION_SYNC_CANDIDATES, 1);
             // The push leaves out entries waiting for their internal ticket remap
             // (#1118); they are remapped here instead.
@@ -163,6 +187,7 @@ final class JiraOAuthCallbackAction extends BaseController
         try {
             $jiraOAuthApi = $this->jiraOAuthApiFactory->create($user, $ticketSystem);
             $jiraOAuthApi->fetchOAuthAccessToken($oauthToken, $oauthVerifier);
+            $this->settleLostCreates($user, $ticketSystem);
             $jiraOAuthApi->updateEntriesJiraWorkLogsLimited(self::AUTHORIZATION_SYNC_CANDIDATES, 1);
             // The push leaves out entries waiting for their internal ticket remap
             // (#1118); they are remapped here instead.

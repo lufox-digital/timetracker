@@ -354,7 +354,10 @@ final class ConflictResolutionServiceTest extends TestCase
         $state = $this->parkedState(WorklogSyncStatus::ORPHANED);
         $entry = $state->getEntry();
 
-        $this->api->expects(self::never())->method('getIssueWorklog');
+        $this->api->expects(self::once())
+            ->method('getIssueWorklog')
+            ->with('TIM-1', 77)
+            ->willReturn(null);
         $this->entityManager->expects(self::once())->method('remove')->with($entry);
         $this->entityManager->expects(self::once())->method('flush');
         $this->dayClassService->expects(self::once())
