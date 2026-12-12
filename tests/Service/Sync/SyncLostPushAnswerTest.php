@@ -1916,18 +1916,7 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         $this->connect($this->developer);
         $this->entityManager->flush();
         $entryId = (int) $entry->getId();
-        $userId = (int) $this->developer->getId();
-        $connection = $this->entityManager->getConnection();
-        $this->onIssueRead = function () use ($connection, $entryId, $userId, $meanwhile): void {
-            $this->onIssueRead = null;
-            if ('linked' === $meanwhile) {
-                $connection->executeStatement('UPDATE entries SET worklog_id = 7777 WHERE id = ?', [$entryId]);
-
-                return;
-            }
-
-            $connection->insert('worklog_create_attempts', ['entry_ref' => $entryId, 'ticket_system_id' => (int) $this->ticketSystem->getId(), 'issue_key' => 'TIM-1', 'sent_by_user_id' => $userId, 'author_user_id' => $userId, 'state' => 'pending', 'lease_token' => 'another request', 'lease_until' => '2999-01-01 00:00:00']);
-        };
+        $this->openOrLinkACreateOfTheEntryOnTheIssueRead($entryId, $meanwhile, 'another request');
 
         $run = $this->sync();
 
@@ -1944,6 +1933,26 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
     {
         yield 'create opened' => ['opened'];
         yield 'entry linked' => ['linked'];
+    }
+
+    /**
+     * Another request acts on the entry when the next decision reads the issue: it opens a create
+     * of the entry under its own lease ('opened'), or books the entry and links it ('linked').
+     */
+    private function openOrLinkACreateOfTheEntryOnTheIssueRead(int $entryId, string $meanwhile, string $leaseToken): void
+    {
+        $userId = (int) $this->developer->getId();
+        $connection = $this->entityManager->getConnection();
+        $this->onIssueRead = function () use ($connection, $entryId, $userId, $meanwhile, $leaseToken): void {
+            $this->onIssueRead = null;
+            if ('linked' === $meanwhile) {
+                $connection->executeStatement('UPDATE entries SET worklog_id = 7777 WHERE id = ?', [$entryId]);
+
+                return;
+            }
+
+            $connection->insert('worklog_create_attempts', ['entry_ref' => $entryId, 'ticket_system_id' => (int) $this->ticketSystem->getId(), 'issue_key' => 'TIM-1', 'sent_by_user_id' => $userId, 'author_user_id' => $userId, 'state' => 'pending', 'lease_token' => $leaseToken, 'lease_until' => '2999-01-01 00:00:00']);
+        };
     }
 
     /**
@@ -2954,18 +2963,7 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         $entry = $this->createSyncEntry($this->developer, self::DAY);
         $this->entityManager->flush();
         $entryId = (int) $entry->getId();
-        $userId = (int) $this->developer->getId();
-        $connection = $this->entityManager->getConnection();
-        $this->onIssueRead = function () use ($connection, $entryId, $userId, $meanwhile): void {
-            $this->onIssueRead = null;
-            if ('linked' === $meanwhile) {
-                $connection->executeStatement('UPDATE entries SET worklog_id = 7777 WHERE id = ?', [$entryId]);
-
-                return;
-            }
-
-            $connection->insert('worklog_create_attempts', ['entry_ref' => $entryId, 'ticket_system_id' => (int) $this->ticketSystem->getId(), 'issue_key' => 'TIM-1', 'sent_by_user_id' => $userId, 'author_user_id' => $userId, 'state' => 'pending', 'lease_token' => 'held-elsewhere', 'lease_until' => '2999-01-01 00:00:00']);
-        };
+        $this->openOrLinkACreateOfTheEntryOnTheIssueRead($entryId, $meanwhile, 'held-elsewhere');
 
         $result = $this->localWins($entryId);
 
