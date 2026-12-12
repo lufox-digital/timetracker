@@ -682,6 +682,54 @@ final class SyncEntryChangedDuringRunTest extends AbstractWebTestCase
      * and its sync state are deleted, and a later flush of the same request does not fail on the
      * removed entry.
      */
+    /**
+     * #1133: the user changed the description and Jira the duration since the last sync.
+     * The run merges both and pushes the merge against the worklog it merged from, so
+     * the push's lease holds: the worklog ends with both changes and nothing is parked.
+     */
+    public function testAMergePushesAgainstTheWorklogItMergedFrom(): void
+    {
+        $entryId = (int) $this->linkedEntryInSyncWithJira(501)->getId();
+        $this->saveAsUser($entryId, 'changed by the user');
+        $this->publish(501, (int) strtotime($this->jiraWorklogs[501]['worklog']->started ?? ''), 90, 'planning', 'U2');
+
+        $run = $this->sync();
+
+        self::assertSame(1, $run->getCounters()['merged'] ?? 0, self::describe($run));
+        self::assertArrayNotHasKey('conflicts', $run->getCounters(), self::describe($run));
+        self::assertCount(0, $run->getItems(), self::describe($run));
+        self::assertSame(90 * 60, $this->jiraWorklogs[501]['worklog']->timeSpentSeconds);
+        self::assertSame('changed by the user', $this->jiraWorklogs[501]['worklog']->comment);
+        self::assertSame(90, $this->storedDuration($entryId));
+        self::assertSame('changed by the user', $this->storedDescription($entryId));
+        self::assertSame('2030-05-14T18:00:00.000+0000', $this->storedBaseUpdatedAt($entryId));
+    }
+
+    /**
+     * #1133: Jira changes the worklog again after the run read the version it merged
+     * from. The push's lease no longer holds, so the merge is parked as a conflict and
+     * Jira keeps its newest change.
+     */
+    public function testAMergeIsParkedWhenJiraChangesTheWorklogAgainAfterTheRunReadIt(): void
+    {
+        $entryId = (int) $this->linkedEntryInSyncWithJira(501)->getId();
+        $this->saveAsUser($entryId, 'changed by the user');
+        $started = (int) strtotime($this->jiraWorklogs[501]['worklog']->started ?? '');
+        $this->publish(501, $started, 90, 'planning', 'U2');
+        $this->duringNextWorklogRead = function () use ($started): void {
+            $this->publish(501, $started, 90, 'changed in Jira again', 'U3');
+        };
+
+        $run = $this->sync();
+
+        self::assertSame(1, $run->getCounters()['conflicts'] ?? 0, self::describe($run));
+        self::assertArrayNotHasKey('merged', $run->getCounters(), self::describe($run));
+        self::assertSame('changed in Jira again', $this->jiraWorklogs[501]['worklog']->comment);
+        $items = $run->getItems()->toArray();
+        self::assertCount(1, $items, self::describe($run));
+        self::assertSame('push lease lost: remote changed since base; parked as conflict', $items[0]->getReason());
+    }
+
     #[DataProvider('provideParkedStatuses')]
     public function testRemoteWinsOnAWorklogDeletedInJiraDeletesTheEntryAndItsState(WorklogSyncStatus $status): void
     {

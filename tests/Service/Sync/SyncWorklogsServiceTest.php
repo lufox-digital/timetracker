@@ -440,7 +440,7 @@ final class SyncWorklogsServiceTest extends TestCase
         $base = $this->projector->project($entry);
         // Local changed comment; remote changed duration — disjoint fields => merge.
         $entry->setDescription('local comment change');
-        $this->stateFor($entry, $base);
+        $state = $this->stateFor($entry, $base);
         $this->remoteWorklog(new WorklogSnapshot(
             issueKey: $base->issueKey,
             startedTimestamp: $base->startedTimestamp,
@@ -450,14 +450,21 @@ final class SyncWorklogsServiceTest extends TestCase
 
         $this->entryPullApplier->expects(self::once())->method('apply')
             ->willReturn(new PullResult(true, '', ['2026-06-10']));
+        // #1133: the push's lease compares the worklog the merge was made from.
+        $leaseBase = null;
         $this->worklogWriteService->expects(self::once())->method('push')
             ->with(self::identicalTo($this->api), self::identicalTo($entry), self::identicalTo($this->ticketSystem))
-            ->willReturn(WriteOutcome::WRITTEN);
+            ->willReturnCallback(static function () use ($state, &$leaseBase): WriteOutcome {
+                $leaseBase = [$state->getBaseUpdatedAt(), $state->getBasePayload()['duration_minutes'] ?? null];
+
+                return WriteOutcome::WRITTEN;
+            });
 
         $syncRun = $this->syncSelf();
 
         self::assertSame(SyncRunStatus::COMPLETED, $syncRun->getStatus());
         self::assertSame(1, $syncRun->getCounters()['merged'] ?? 0);
+        self::assertSame(['U2', 120], $leaseBase);
     }
 
     public function testConflictParksWithRemotePayload(): void
