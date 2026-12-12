@@ -7,7 +7,7 @@ import { fireEvent, render } from '@solidjs/testing-library'
 import { createEffect, createMemo, createRoot, createSignal, For, Show, untrack } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { FormValues } from '../admin/types'
+import type { FieldDef, FormValues } from '../admin/types'
 import { m } from '../paraglide/messages.js'
 import { dismissGridLeaveNotices, gridLeaveNotices } from './gridLeaveNotice'
 import { createInlineGridEdit, InlineEditor, type InlineGridEditConfig } from './inlineGridEdit'
@@ -1598,16 +1598,18 @@ describe('a save answered without a row while an editor stays open on it', () =>
 // jsdom fires no blur when a focused input is removed, as Firefox and WebKit
 // do not either: an editor whose row leaves the list, or is rendered anew from
 // a new row object, goes without committing what was typed into it (#1122).
+// The text goes on in the editor a re-rendered row opens again, uncommitted;
+// a row that left keeps it in its draft.
 describe('createInlineGridEdit editor removed without a blur (#1122)', () => {
-  const field = { name: 'name', label: () => 'name', type: 'text' as const }
+  const textField: FieldDef = { name: 'name', label: () => 'name', type: 'text' }
 
-  function mountGrid(start: Row[], saveRow: InlineGridEditConfig<Row>['saveRow']): { edit: ReturnType<typeof createInlineGridEdit<Row>>; setRows: (rows: Row[]) => void; type: (text: string) => void; input: () => HTMLInputElement | null; unmount: () => void } {
+  function mountGrid(start: Row[], saveRow: InlineGridEditConfig<Row>['saveRow'], onCommit?: InlineGridEditConfig<Row>['onCommit'], field: FieldDef = textField): { edit: ReturnType<typeof createInlineGridEdit<Row>>; setRows: (rows: Row[]) => void; type: (text: string) => void; input: () => HTMLInputElement | null; unmount: () => void } {
     const [rows, setRows] = createSignal<Row[]>(start)
     let edit!: ReturnType<typeof createInlineGridEdit<Row>>
     const { unmount } = render(() => {
       edit = createInlineGridEdit<Row>({
         rows, fieldFor: () => field, isInlineEditable: () => true, isNewRow: (row) => row.id <= 0,
-        seedDraft: (row) => ({ name: row.name }), saveRow, invalidFields: () => [],
+        seedDraft: (row) => ({ name: row.name }), saveRow, invalidFields: () => [], onCommit,
       })
 
       return (
@@ -1632,16 +1634,155 @@ describe('createInlineGridEdit editor removed without a blur (#1122)', () => {
     }
   }
 
-  it('keeps text typed into an editor whose row a refetch renders anew', () => {
-    const grid = mountGrid([{ id: 1, name: 'a' }], () => Promise.resolve())
+  // The text stays what it is, typing in progress: the reopened editor holds it
+  // as typed, uncommitted, so the host does not normalise it ("9" to "09:00")
+  // under the user's next keystrokes, and Escape still drops it.
+  it('keeps text typed into an editor whose row a refetch renders anew in the reopened editor, uncommitted', async () => {
+    const onCommit = vi.fn()
+    const grid = mountGrid([{ id: 1, name: 'a' }], () => Promise.resolve(), onCommit)
     grid.edit.beginEdit(1, 'name')
     grid.type('typed')
     grid.setRows([{ id: 1, name: 'a' }]) // the same row as a new object
+    await settle()
 
     expect(grid.input()?.value).toBe('typed')
-    expect(grid.edit.draftValue(1, 'name')).toBe('typed')
-    expect(grid.edit.isDirty(1)).toBe(true)
+    expect(grid.edit.draftValue(1, 'name')).toBe('a')
+    expect(onCommit).not.toHaveBeenCalled()
+    // A reload still asks first: the text is unsaved (#1096).
+    const unload = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(unload)
+    expect(unload.defaultPrevented).toBe(true)
     grid.unmount()
+  })
+
+  it('keeps a checkbox ticked in an editor whose row a refetch renders anew', async () => {
+    const grid = mountGrid([{ id: 1, name: '' }], () => Promise.resolve(), undefined, { name: 'name', label: () => 'name', type: 'checkbox' })
+    grid.edit.beginEdit(1, 'name')
+    const box = grid.input()!
+    box.checked = true
+    box.dispatchEvent(new Event('input', { bubbles: true }))
+    grid.setRows([{ id: 1, name: '' }])
+    await settle()
+
+    expect(grid.edit.draftValue(1, 'name')).toBe(true)
+    expect(grid.input()?.checked).toBe(true)
+    grid.unmount()
+  })
+
+  it('drops text typed into an editor whose row a refetch renders anew on Escape', async () => {
+    const saveRow = vi.fn(() => Promise.resolve())
+    const grid = mountGrid([{ id: 1, name: 'a' }], saveRow)
+    grid.edit.beginEdit(1, 'name')
+    grid.type('typed')
+    grid.setRows([{ id: 1, name: 'a' }])
+    await settle()
+    grid.input()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await settle()
+
+    expect(grid.input()).toBeNull()
+    expect(grid.edit.isDirty(1)).toBe(false)
+    expect(saveRow).not.toHaveBeenCalled()
+    grid.unmount()
+  })
+
+  it('commits text typed into an editor whose row a refetch renders anew once, on Enter', async () => {
+    const onCommit = vi.fn()
+    const saveRow = vi.fn(() => Promise.resolve())
+    const grid = mountGrid([{ id: 1, name: 'a' }], saveRow, onCommit)
+    grid.edit.beginEdit(1, 'name')
+    grid.type('typed')
+    grid.setRows([{ id: 1, name: 'a' }])
+    await settle()
+    grid.input()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    await settle()
+
+    expect(onCommit).toHaveBeenCalledTimes(1)
+    expect(onCommit).toHaveBeenCalledWith(1, 'name', 'typed')
+    expect(saveRow).toHaveBeenCalledTimes(1)
+    expect(saveRow).toHaveBeenCalledWith({ name: 'typed' }, { id: 1, name: 'a' })
+    grid.unmount()
+  })
+
+  it('keeps text typed into an editor whose row a save renders anew uncommitted after that save', async () => {
+    let finish: (saved: Row) => void = () => undefined
+    const onCommit = vi.fn()
+    const saveRow = vi.fn()
+      .mockImplementationOnce(() => new Promise<Row>((resolve) => { finish = resolve }))
+      .mockImplementation(() => Promise.resolve())
+    const grid = mountGrid([{ id: 1, name: 'a' }], saveRow, onCommit)
+    grid.edit.beginEdit(1, 'name')
+    grid.edit.commitCell('x') // the save starts and is held
+    grid.edit.beginEdit(1, 'name')
+    grid.type('xy')
+    grid.setRows([{ id: 1, name: 'x' }]) // the saved row is listed
+    finish({ id: 1, name: 'x' })
+    await settle()
+
+    expect(grid.input()?.value).toBe('xy')
+    expect(onCommit).toHaveBeenCalledTimes(1) // the commit of 'x' only
+    grid.input()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await settle()
+    expect(grid.edit.isDirty(1)).toBe(false)
+    expect(saveRow).toHaveBeenCalledTimes(1)
+    grid.unmount()
+  })
+
+  it('replays no text the user removed from an editor whose row a refetch renders anew again', async () => {
+    const grid = mountGrid([{ id: 1, name: 'a' }], () => Promise.resolve())
+    grid.edit.beginEdit(1, 'name')
+    grid.type('typed')
+    grid.setRows([{ id: 1, name: 'a' }])
+    await settle()
+    grid.type('a') // back to the value the cell was opened with
+    grid.setRows([{ id: 1, name: 'a' }])
+    await settle()
+
+    expect(grid.input()?.value).toBe('a')
+    grid.unmount()
+  })
+
+  it('keeps unreadable number text in the editor its row\'s re-render opens again', async () => {
+    const grid = mountGrid([{ id: 1, name: 'a' }], () => Promise.resolve(), undefined, { name: 'name', label: () => 'name', type: 'number' })
+    grid.edit.beginEdit(1, 'name')
+    grid.type('1,5x')
+    grid.setRows([{ id: 1, name: 'a' }])
+    await settle()
+
+    expect(grid.input()?.value).toBe('1,5x')
+    grid.unmount()
+  })
+
+  it('saves text left in an editor its row\'s save rendered anew when the grid goes after that save', async () => {
+    let finish: (saved: Row) => void = () => undefined
+    const saveRow = vi.fn()
+      .mockImplementationOnce(() => new Promise<Row>((resolve) => { finish = resolve }))
+      .mockImplementation(() => Promise.resolve())
+    const grid = mountGrid([{ id: 1, name: 'a' }], saveRow)
+    grid.edit.beginEdit(1, 'name')
+    grid.edit.commitCell('x') // the save starts and is held
+    grid.edit.beginEdit(1, 'name')
+    grid.type('xy')
+    grid.setRows([{ id: 1, name: 'x' }])
+    finish({ id: 1, name: 'x' })
+    await settle()
+    grid.unmount()
+    await settle()
+
+    expect(saveRow).toHaveBeenCalledTimes(2)
+    expect(saveRow).toHaveBeenLastCalledWith({ name: 'xy' }, expect.objectContaining({ id: 1 }))
+  })
+
+  it('saves text left in an editor whose row a refetch rendered anew when the grid goes', async () => {
+    const saveRow = vi.fn(() => Promise.resolve())
+    const grid = mountGrid([{ id: 1, name: 'a' }], saveRow)
+    grid.edit.beginEdit(1, 'name')
+    grid.type('typed')
+    grid.setRows([{ id: 1, name: 'a' }])
+    await settle()
+    grid.unmount()
+    await settle()
+
+    expect(saveRow).toHaveBeenCalledWith({ name: 'typed' }, { id: 1, name: 'a' })
   })
 
   for (const opened of [false, true]) {
@@ -1672,14 +1813,14 @@ describe('createInlineGridEdit editor removed without a blur (#1122)', () => {
     })
   }
 
-  it('keeps text typed after the keystroke that opened an editor whose row a refetch renders anew', () => {
+  it('keeps text typed after the keystroke that opened an editor whose row a refetch renders anew', async () => {
     const grid = mountGrid([{ id: 1, name: 'a' }], () => Promise.resolve())
     grid.edit.beginEdit(1, 'name', 't') // typing t opened the editor ...
     grid.type('typed') // ... and the user went on
     grid.setRows([{ id: 1, name: 'a' }])
+    await settle()
 
     expect(grid.input()?.value).toBe('typed')
-    expect(grid.edit.draftValue(1, 'name')).toBe('typed')
     grid.unmount()
   })
 

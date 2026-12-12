@@ -243,9 +243,17 @@ test.describe('Worklog CRUD', () => {
     await expect.poll(() => saves.length).toBe(1);
     const start = await openTextEditor(page, rowByStamp(page, `${stamp}-edited`), 'start');
     await start.fill('00:05'); // no Enter
+    const answered = page.waitForResponse((response) => isSave(response.request()));
+    const startSaved = page.waitForResponse((response) => isSave(response) && (response.request().postDataJSON() as { start?: string }).start === '00:05');
     releaseSave();
+    await answered;
+    // Chromium commits the text as the editor goes; Firefox and WebKit show it
+    // in the editor the row opens again, uncommitted, until the user leaves it.
+    await page.waitForLoadState('networkidle');
+    await page.evaluate(() => { (document.activeElement as HTMLElement | null)?.blur(); });
 
     await expect.poll(() => saves.at(-1), { timeout: 15000 }).toMatchObject({ start: '00:05', description: `${stamp}-edited` });
+    expect((await startSaved).ok()).toBe(true);
   });
 
   // The worklog removes the new row as its create answers, before the refetch.

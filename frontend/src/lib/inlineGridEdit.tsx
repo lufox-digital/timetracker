@@ -135,8 +135,9 @@ export function InlineEditor(props: {
    *  so the grid can ask before a reload drops it (#1096), and that text when the
    *  editor goes without a commit (gone, #1122). The value comes as a function:
    *  read when the grid takes the text over, it resolves a shorthand date
-   *  against that day, as a commit would. */
-  onPendingChange?: (pending: boolean, value: PendingValue | null, gone?: boolean) => void
+   *  against that day, as a commit would. A gone editor also hands over its raw
+   *  text, for the editor that shows the same cell again. */
+  onPendingChange?: (pending: boolean, value: PendingValue | null, gone?: boolean, raw?: string) => void
 }) {
   const isCheckbox = (): boolean => props.field.type === 'checkbox'
   // Enhanced date cell (opt-in): calendar popover + type-the-day autocomplete.
@@ -261,13 +262,14 @@ export function InlineEditor(props: {
 
   // The editor can go without a blur: Firefox and WebKit fire none when its
   // row leaves the list or is rendered anew from a new row object (#1122).
-  // Text typed so far is handed over as gone, for the grid to keep.
+  // Text typed so far is handed over as gone, for the grid to keep: the
+  // resolved value for a row that left, the raw text for the editor that shows
+  // the same cell again.
   onCleanup(() => {
     if (!done && value() !== openedWith) {
       const typed = coerced()
-      if (typed !== null) {
-        props.onPendingChange?.(true, () => typed, true)
-      }
+      const raw = value()
+      props.onPendingChange?.(true, () => typed, true, typeof raw === 'string' ? raw : undefined)
     }
   })
 
@@ -1662,23 +1664,36 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
     },
     /** The open editor reports whether its text differs from the value it opened
      *  with (InlineEditor's onPendingChange), and that text when it goes without
-     *  a commit. Gone text stays in the draft of the cell it was typed into while
-     *  that cell is still the open one (its row was removed or rendered anew);
-     *  an editor the grid opened elsewhere meanwhile replaced it. */
-    notePendingInput: (pending: boolean, value: PendingValue | FormValues[string] | null = null, gone = false): void => {
+     *  a commit, while its cell is still the open one (an editor the grid opened
+     *  elsewhere meanwhile replaced it). A row rendered anew from a new row
+     *  object shows the cell again: the text goes on in the editor there as
+     *  typed, uncommitted, so the host does not normalise it under the user's
+     *  next keystrokes and Escape still drops it. A row that left the list (a
+     *  created row re-keyed) keeps the text in its draft. */
+    notePendingInput: (pending: boolean, value: PendingValue | FormValues[string] | null = null, gone = false, raw?: string): void => {
       const read: PendingValue | null = pending ? (typeof value === 'function' ? value : () => value) : null
       if (gone) {
         const open = editCell()
         if (open !== null && open.rowId === pendingCell?.rowId && open.colKey === pendingCell.colKey) {
-          pendingValue = read
-          takeOverPendingInput()
+          if (raw !== undefined && config.rows().some((row) => idOf(row) === open.rowId)) {
+            seedChar = raw
+            pendingCell = null // the editor shown again reports the text anew
+          } else {
+            pendingValue = read
+            takeOverPendingInput()
+          }
         }
 
         return
       }
+      // Text the user took back to the opening value is not shown again either.
+      const open = editCell()
+      if (!pending && open !== null && open.rowId === pendingCell?.rowId && open.colKey === pendingCell.colKey) {
+        seedChar = undefined
+      }
       setPendingInput(pending)
       pendingValue = read
-      pendingCell = pending ? editCell() : null
+      pendingCell = pending ? open : null
     },
     setMoveHandle: (handle: GridMoveHandle | null): void => { moveHandle = handle },
     setTableEl: (el: HTMLElement | undefined): void => { tableEl = el },
