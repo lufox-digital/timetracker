@@ -216,6 +216,13 @@ Activities, contracts, customers, holidays, Personio configurations, presets, pr
 - No `version` sent: the save is not compared with one. It is still refused with 409 when another save of the same record commits while it runs.
 - The API v2 activate/deactivate endpoints, the MCP admin tools, a user's own settings and password change name no version and are not refused: they are applied to the record as stored when they write, on top of an admin save that committed meanwhile.
 
+A delete (`/activity/delete`, `/contract/delete`, `/customer/delete`, `/holiday/delete`, `/personio-config/delete`, `/preset/delete`, `/project/delete`, `/team/delete`, `/ticketsystem/delete`, `/user/delete`) may send the `id` and the `version` the list showed (#1159):
+
+- The version matches: the record is deleted.
+- Another save changed the record since: `409 Conflict`; the record stays as the other save stored it.
+- The record is gone (for a holiday also one deleted and stored again on its day, which has another id): `404 Not Found`.
+- No `version` sent: the delete is not compared and answers as before (a record that is gone answers `422`). A holiday delete that names only its `day` deletes the holiday stored on that day.
+
 The version moves only when a field of the entity's admin form changes, so logins, settings, subticket sync, Personio import or export and token refreshes leave it alone. A user's own locale change moves it, because the admin form edits the locale too. A password change does not move it, whether the user or an admin sets the password.
 
 The positional save answers (`/activity/save`, `/contract/save`, `/customer/save`, `/project/save`, `/team/save`, `/user/save`) are JSON objects now: the fields keep their keys `"0"`, `"1"`, … and `version` is added.
@@ -275,10 +282,11 @@ The positional save answers (`/activity/save`, `/contract/save`, `/customer/save
 #### POST /customer/delete
 **Purpose**: Delete customer
 
-**Request Body** (IdDto):
+**Request Body** (AdminDeleteDto):
 ```json
 {
-  "id": 123
+  "id": 123,
+  "version": 3          // Optional: the version the list showed
 }
 ```
 
@@ -317,7 +325,7 @@ The positional save answers (`/activity/save`, `/contract/save`, `/customer/save
 #### POST /project/delete
 **Purpose**: Delete project
 
-**Request Body** (IdDto)
+**Request Body** (AdminDeleteDto)
 
 ### Team Management
 
@@ -560,7 +568,9 @@ An edit names the holiday by its `id`, which stays the same when the holiday mov
 **Request Body** (HolidayDeleteDto):
 ```json
 {
-  "day": "2026-01-01"    // Required, valid date
+  "id": 7,               // The id the list answered
+  "version": 1,          // Optional: the version the list showed
+  "day": "2026-01-01"    // Without id: the day of the holiday to delete
 }
 ```
 

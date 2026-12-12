@@ -10,37 +10,50 @@ declare(strict_types=1);
 namespace App\Controller\Admin;
 
 use App\Controller\BaseController;
-use App\Dto\IdDto;
+use App\Dto\AdminDeleteDto;
 use App\Entity\Contract;
 use App\Exception\EntityAlreadyDeletedException;
 use App\Model\JsonResponse;
 use App\Model\Response;
 use App\Response\Error;
+use App\Service\Admin\AdminVersionGuard;
+use Doctrine\ORM\EntityManagerInterface;
 use Exception;
 use Symfony\Component\HttpKernel\Attribute\MapRequestPayload;
 use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Component\Security\Http\Attribute\IsGranted;
 
+use function assert;
 use function sprintf;
 
 final class DeleteContractAction extends BaseController
 {
+    public function __construct(private readonly AdminVersionGuard $adminVersionGuard)
+    {
+    }
+
     #[Route(path: '/contract/delete', name: 'deleteContract_attr', methods: ['POST'])]
     #[IsGranted('ROLE_ADMIN')]
     #[IsGranted('IS_AUTHENTICATED_FULLY')]
-    public function __invoke(#[MapRequestPayload] IdDto $idDto): JsonResponse|Error|Response
+    public function __invoke(#[MapRequestPayload] AdminDeleteDto $adminDeleteDto): JsonResponse|Error|Response
     {
         try {
-            $id = $idDto->id;
+            $id = $adminDeleteDto->id;
             $doctrine = $this->doctrineRegistry;
 
             $contract = $doctrine->getRepository(Contract::class)
                 ->find($id);
 
             $em = $this->doctrineRegistry->getManager();
+            assert($em instanceof EntityManagerInterface);
             if ($contract instanceof Contract) {
-                $em->remove($contract);
-                $em->flush();
+                // The version the list showed (#1159): a record changed since is not removed.
+                $refused = $this->adminVersionGuard->remove($em, $contract, $adminDeleteDto->version);
+                if ($refused instanceof Error) {
+                    return $refused;
+                }
+            } elseif (null !== $adminDeleteDto->version) {
+                return $this->adminVersionGuard->goneError();
             } else {
                 throw new EntityAlreadyDeletedException('Already deleted');
             }

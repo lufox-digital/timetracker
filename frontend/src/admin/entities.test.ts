@@ -163,11 +163,12 @@ describe('admin entity descriptors', () => {
     expect(lead.render?.({ project_lead: 0 }, users)).toBe('')
   })
 
-  it('holidays are editable, delete by day, and an edit names the holiday by its id and stored day (#1074, #1134)', () => {
+  it('holidays are editable, and an edit and a delete name the holiday by its id (#1074, #1134, #1159)', () => {
     const holidays = byKey('holidays')
     expect(holidays.editable).not.toBe(false)
-    // Delete keys on the day, not the id.
-    expect(holidays.deletePayload?.({ id: 7, day: '2026-01-01', name: 'New Year' })).toEqual({ day: '2026-01-01' })
+    // Delete keys on the id, like every other entity: a holiday deleted and
+    // stored again on its day has another one.
+    expect(holidays.deletePayload).toBeUndefined()
     // A new holiday carries no originalDay: the backend creates it.
     expect(holidays.toForm(null)).toMatchObject({ day: '', name: '', originalDay: '' })
     expect(holidays.toPayload(holidays.toForm(null))).toEqual({ day: '', name: '', originalDay: '' })

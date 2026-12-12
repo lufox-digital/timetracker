@@ -24,6 +24,7 @@ use function is_array;
 use function is_numeric;
 use function json_decode;
 use function json_encode;
+use function str_replace;
 
 use const JSON_THROW_ON_ERROR;
 use const PASSWORD_DEFAULT;
@@ -201,6 +202,93 @@ final class AdminStaleSaveTest extends AbstractWebTestCase
 
         $this->assertStatusCode(200);
         self::assertSame($this->storedMark($entity, $id, 'A'), $this->storedMark($entity, $id));
+    }
+
+    /**
+     * Admin B saves the record, admin A deletes it from the list loaded before:
+     * the delete names the version A loaded and is refused, B's change stays
+     * (#1159).
+     */
+    #[DataProvider('entities')]
+    public function testStaleDeleteIsRefusedWith409AndKeepsTheRecord(string $entity): void
+    {
+        [$id, $created] = $this->create($entity);
+        $this->save($entity, $this->changed($entity, $id, 'B'), $created);
+        $this->assertStatusCode(200);
+
+        $refused = $this->delete($entity, ['id' => $id, 'version' => $created]);
+
+        $this->assertStatusCode(409);
+        self::assertIsString($refused['message'] ?? null);
+        self::assertSame($this->storedMark($entity, $id, 'B'), $this->storedMark($entity, $id));
+    }
+
+    /** A delete naming the version stored now removes the record. */
+    #[DataProvider('entities')]
+    public function testDeleteNamingTheCurrentVersionRemovesTheRecord(string $entity): void
+    {
+        [$id, $created] = $this->create($entity);
+
+        $this->delete($entity, ['id' => $id, 'version' => $created]);
+
+        $this->assertStatusCode(200);
+        self::assertFalse($this->isStored($entity, $id));
+    }
+
+    /** A delete naming a version of a record that is gone answers 404. */
+    #[DataProvider('entities')]
+    public function testDeleteOfAGoneRecordAnswers404(string $entity): void
+    {
+        [$id, $created] = $this->create($entity);
+        $this->delete($entity, ['id' => $id, 'version' => $created]);
+        $this->assertStatusCode(200);
+
+        $this->delete($entity, ['id' => $id, 'version' => $created]);
+
+        $this->assertStatusCode(404);
+    }
+
+    /** A delete naming no version (an older client) is not compared. */
+    #[DataProvider('entities')]
+    public function testDeleteWithoutVersionIsNotChecked(string $entity): void
+    {
+        [$id, $created] = $this->create($entity);
+        $this->save($entity, $this->changed($entity, $id, 'B'), $created);
+        $this->assertStatusCode(200);
+
+        $this->delete($entity, ['id' => $id]);
+
+        $this->assertStatusCode(200);
+        self::assertFalse($this->isStored($entity, $id));
+    }
+
+    /**
+     * A holiday deleted and stored again on its day is another record with a
+     * new id, though its version starts at 1 again: a delete of the old one
+     * answers 404 and the new holiday stays.
+     */
+    public function testDeleteOfADeletedHolidayLeavesOneStoredAgainOnItsDay(): void
+    {
+        [$id, $created] = $this->create('holiday');
+        $this->delete('holiday', ['id' => $id, 'version' => $created]);
+        $this->assertStatusCode(200);
+        [$again] = $this->create('holiday');
+
+        $this->delete('holiday', ['id' => $id, 'version' => $created]);
+
+        $this->assertStatusCode(404);
+        self::assertTrue($this->isStored('holiday', $again));
+    }
+
+    /** A client that names a holiday by its day only still deletes it. */
+    public function testHolidayDeleteByDayStillDeletes(): void
+    {
+        [$id] = $this->create('holiday');
+
+        $this->delete('holiday', ['day' => '2031-05-05']);
+
+        $this->assertStatusCode(200);
+        self::assertFalse($this->isStored('holiday', $id));
     }
 
     /**
@@ -556,6 +644,21 @@ final class AdminStaleSaveTest extends AbstractWebTestCase
         }
 
         return $this->post($this->endpoint($entity), $payload);
+    }
+
+    /**
+     * @param array<string, mixed> $payload
+     *
+     * @return array<int|string, mixed>
+     */
+    private function delete(string $entity, array $payload): array
+    {
+        return $this->post(str_replace('/save', '/delete', $this->endpoint($entity)), $payload);
+    }
+
+    private function isStored(string $entity, int $id): bool
+    {
+        return false !== $this->db()->fetchOne('SELECT id FROM ' . $this->markColumn($entity)[0] . ' WHERE id = ?', [$id]);
     }
 
     private function endpoint(string $entity): string

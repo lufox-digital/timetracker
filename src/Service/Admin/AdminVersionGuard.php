@@ -57,10 +57,7 @@ final readonly class AdminVersionGuard
      */
     public function flush(EntityManagerInterface $entityManager, AdminVersioned $adminVersioned, ?int $expectedVersion): ?Error
     {
-        $classMetadata = $entityManager->getClassMetadata($adminVersioned::class);
-        $table = $classMetadata->getTableName();
-        $id = $classMetadata->getIdentifierValues($adminVersioned)['id'] ?? null;
-        $id = is_int($id) ? $id : null;
+        [$table, $id] = $this->row($entityManager, $adminVersioned);
         $connection = $entityManager->getConnection();
         try {
             return $connection->transactional(function () use ($entityManager, $connection, $adminVersioned, $table, $id, $expectedVersion): ?Error {
@@ -77,6 +74,42 @@ final readonly class AdminVersionGuard
         } catch (OptimisticLockException) {
             return null !== $id && null === $this->storedVersion($connection, $table, $id, false) ? $this->goneError() : $this->conflictError();
         }
+    }
+
+    /**
+     * Removes the record, unless its stored version is no longer
+     * $expectedVersion (#1159): a delete from a list loaded before another
+     * admin changed the record is refused instead of removing the newer
+     * record. The version is read under a row lock in the transaction of the
+     * flush. A delete naming no version (an older client) is not compared.
+     *
+     * @return Error|null the refusal; null when the record was removed
+     */
+    public function remove(EntityManagerInterface $entityManager, AdminVersioned $adminVersioned, ?int $expectedVersion): ?Error
+    {
+        [$table, $id] = $this->row($entityManager, $adminVersioned);
+
+        return $entityManager->getConnection()->transactional(function (Connection $connection) use ($entityManager, $adminVersioned, $table, $id, $expectedVersion): ?Error {
+            $refused = null !== $id && null !== $expectedVersion ? $this->versionError($connection, $table, $id, $expectedVersion) : null;
+            if ($refused instanceof Error) {
+                return $refused;
+            }
+
+            $entityManager->remove($adminVersioned);
+            $entityManager->flush();
+
+            return null;
+        });
+    }
+
+    /**
+     * The refusal of a delete or save of a record the request found by its id,
+     * when the stored version, read under the row lock, is not $expectedVersion;
+     * for a record stored outside the ORM (holidays).
+     */
+    public function lockedVersionError(Connection $connection, string $table, int $id, int $expectedVersion): ?Error
+    {
+        return $this->versionError($connection, $table, $id, $expectedVersion);
     }
 
     /**
@@ -125,6 +158,19 @@ final readonly class AdminVersionGuard
     public function goneError(): Error
     {
         return new Error($this->translator->trans('No entry for id.'), Response::HTTP_NOT_FOUND);
+    }
+
+    /**
+     * The table and id of the record.
+     *
+     * @return array{string, int|null}
+     */
+    private function row(EntityManagerInterface $entityManager, AdminVersioned $adminVersioned): array
+    {
+        $classMetadata = $entityManager->getClassMetadata($adminVersioned::class);
+        $id = $classMetadata->getIdentifierValues($adminVersioned)['id'] ?? null;
+
+        return [$classMetadata->getTableName(), is_int($id) ? $id : null];
     }
 
     /** The version stored now; null when the row is gone. */

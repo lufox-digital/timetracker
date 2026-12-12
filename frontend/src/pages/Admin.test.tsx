@@ -567,16 +567,17 @@ describe('Admin', () => {
     unmount()
   })
 
-  it('holidays delete posts the day (not id)', async () => {
+  it('holidays delete names the holiday by its id, not its day (#1159)', async () => {
     mockEndpoints()
     postJson.mockResolvedValue({ success: true })
     vi.spyOn(window, 'confirm').mockReturnValue(true)
     const { getByRole, unmount } = renderAdmin('/admin/holidays')
     await waitFor(() => expect(getByRole('gridcell', { name: 'New Year' })).toBeInTheDocument())
 
-    // Delete keys on the day, not the synthetic numeric id.
+    // A holiday deleted and stored again on its day has another id: the delete
+    // of the listed one cannot remove it.
     fireEvent.click(getByRole('button', { name: /^Delete: / }))
-    await waitFor(() => expect(postJson).toHaveBeenCalledWith('/holiday/delete', { day: '2026-01-01' }))
+    await waitFor(() => expect(postJson).toHaveBeenCalledWith('/holiday/delete', { id: 1 }))
 
     unmount()
   })
@@ -1666,6 +1667,66 @@ describe('Admin stale saves (#1134)', () => {
     await editAcmeName(getByRole, 'ACME', 'ACME2')
 
     await waitFor(() => expect(postJson).toHaveBeenCalledWith('/customer/save', expect.objectContaining({ id: 1, name: 'ACME2', version: 3 })))
+    unmount()
+  })
+
+  it('a delete names the version of the row it was listed with (#1159)', async () => {
+    mockCustomerAt(3)
+    postJson.mockResolvedValue({ success: true })
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const { getByRole, unmount } = renderAdmin()
+    await waitFor(() => expect(getByRole('gridcell', { name: 'ACME' })).toBeInTheDocument())
+
+    fireEvent.click(getByRole('button', { name: 'Delete: ACME' }))
+
+    await waitFor(() => expect(postJson).toHaveBeenCalledWith('/customer/delete', { id: 1, version: 3 }))
+    unmount()
+  })
+
+  it('a bulk delete names the version of each row it was listed with (#1159)', async () => {
+    mockCustomerAt(3)
+    postJson.mockResolvedValue({ success: true })
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const { getByRole, unmount } = renderAdmin()
+    await waitFor(() => expect(getByRole('gridcell', { name: 'ACME' })).toBeInTheDocument())
+
+    fireEvent.click(getByRole('checkbox', { name: 'Select ACME' }))
+    fireEvent.click(within(getByRole('region', { name: 'Bulk actions' })).getByRole('button', { name: 'Delete' }))
+
+    await waitFor(() => expect(postJson).toHaveBeenCalledWith('/customer/delete', { id: 1, version: 3 }))
+    unmount()
+  })
+
+  it('a delete after the row\'s own save names the version that save answered (#1159)', async () => {
+    mockCustomerAt(3)
+    postJson.mockResolvedValueOnce({ 0: 1, 1: 'ACME2', 2: true, 3: false, 4: [2], version: 4 }).mockResolvedValue({ success: true })
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const { getByRole, unmount } = renderAdmin()
+    await waitFor(() => expect(getByRole('gridcell', { name: 'ACME' })).toBeInTheDocument())
+    await editAcmeName(getByRole, 'ACME', 'ACME2')
+    await waitFor(() => expect(postJson).toHaveBeenCalledTimes(1))
+
+    fireEvent.click(getByRole('button', { name: /^Delete: / }))
+
+    await waitFor(() => expect(postJson).toHaveBeenCalledWith('/customer/delete', { id: 1, version: 4 }))
+    unmount()
+  })
+
+  it('a delete refused as stale shows the refusal and lists the row as the other admin saved it (#1159)', async () => {
+    const customer = mockCustomerAt(3)
+    postJson.mockImplementation(() => {
+      customer.list(4, 'ACME B')
+
+      return Promise.reject(conflict())
+    })
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const { getByRole, unmount } = renderAdmin()
+    await waitFor(() => expect(getByRole('gridcell', { name: 'ACME' })).toBeInTheDocument())
+
+    fireEvent.click(getByRole('button', { name: 'Delete: ACME' }))
+
+    await waitFor(() => expect(getByRole('gridcell', { name: 'ACME B' })).toBeInTheDocument())
+    expect(await screen.findByRole('alert')).toHaveTextContent('This record was changed since you opened it.')
     unmount()
   })
 
