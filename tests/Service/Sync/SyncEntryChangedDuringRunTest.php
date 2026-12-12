@@ -27,6 +27,7 @@ use App\Exception\Integration\Jira\JiraApiException;
 use App\Exception\Integration\Jira\JiraApiUnauthorizedException;
 use App\Service\Integration\Jira\JiraOAuthApiFactory;
 use App\Service\Integration\Jira\JiraOAuthApiService;
+use App\Service\Sync\ConflictResolutionService;
 use App\Service\Sync\EntryWorklogProjector;
 use App\Service\Sync\SyncWorklogsService;
 use App\Service\Sync\WorklogCreateAttempts;
@@ -37,6 +38,7 @@ use DateTimeImmutable;
 use Doctrine\DBAL\Connection;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\OptimisticLockException;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Psr\Clock\ClockInterface;
 use Tests\AbstractWebTestCase;
 use Tests\Traits\CreatesWorklogSyncFixtures;
@@ -641,6 +643,42 @@ final class SyncEntryChangedDuringRunTest extends AbstractWebTestCase
                 return $open;
             }
         });
+    }
+
+    /**
+     * #1140: a person resolves a conflict whose worklog Jira deleted with "remote wins": the entry
+     * and its sync state are deleted, and a later flush of the same request does not fail on the
+     * removed entry.
+     */
+    #[DataProvider('provideParkedStatuses')]
+    public function testRemoteWinsOnAWorklogDeletedInJiraDeletesTheEntryAndItsState(WorklogSyncStatus $status): void
+    {
+        $entryId = $this->entryWhoseWorklogIsGone();
+        $this->dbal->executeStatement('UPDATE worklog_sync_state SET status = ? WHERE entry_id = ?', [$status->value, $entryId]);
+        $this->entityManager->clear();
+        $state = $this->entityManager->getRepository(WorklogSyncState::class)->findOneBy(['entry' => $entryId]);
+        self::assertInstanceOf(WorklogSyncState::class, $state);
+        $developer = $this->entityManager->find(User::class, $this->developer->getId());
+        self::assertInstanceOf(User::class, $developer);
+        $service = self::getContainer()->get(ConflictResolutionService::class);
+        self::assertInstanceOf(ConflictResolutionService::class, $service);
+
+        $result = $service->resolve($state, 'remote', $developer);
+        $this->entityManager->flush();
+
+        self::assertTrue($result->resolved, $result->reason);
+        self::assertSame('deleted_local', $result->action);
+        self::assertFalse($this->dbal->fetchOne('SELECT id FROM entries WHERE id = ?', [$entryId]));
+        self::assertFalse($this->dbal->fetchOne('SELECT id FROM worklog_sync_state WHERE entry_id = ?', [$entryId]));
+    }
+
+    /**
+     * @return iterable<string, array{WorklogSyncStatus}>
+     */
+    public static function provideParkedStatuses(): iterable
+    {
+        yield 'conflict' => [WorklogSyncStatus::CONFLICT];
+        yield 'orphaned' => [WorklogSyncStatus::ORPHANED];
     }
 
     /**
