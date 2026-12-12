@@ -6,7 +6,7 @@ A worklog create is recorded in `worklog_create_attempts` before it is sent (#11
 
 **No process can decide a row while another process may still change Jira or the link for it.**
 
-A process decides a row only after `claim()`, which succeeds only when no lease token is set or the lease has run out (`lease_until` is NULL or in the past). So every event after which a request may still reach Jira (a POST, PUT or DELETE whose answer was not read) or after which a link may still be stored, keeps `lease_until` at least `LEASE_SECONDS` (150 s) in the future. Jira requests of the create and of a decision time out after at most 60 s (10 s of it to connect), so the lease outlives them.
+A process decides a row only after `claim()`, which succeeds only when the lease has run out (`lease_until` is NULL or in the past), whether a lease token is set or not: a cooling row has no token, but its running lease keeps it from being claimed. So every event after which a request may still reach Jira (a POST, PUT or DELETE whose answer was not read) or after which a link may still be stored, keeps `lease_until` at least `LEASE_SECONDS` (150 s) in the future. Jira requests of the create and of a decision time out after at most 60 s (10 s of it to connect), so the lease outlives them.
 
 ## States
 
