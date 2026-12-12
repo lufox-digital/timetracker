@@ -148,29 +148,59 @@ class WorklogCreateReconciler
 
     /**
      * "Local wins" on a sync conflict (#1130, decided by the maintainer): decides the entry's
-     * open creates afresh, reading each issue's worklogs whole, and closes every create the
-     * decision leaves open unless its lease runs (a create, PUT or DELETE in flight, or another
-     * decider), so the forced push that follows books the entry. A worklog of a closed create
-     * that the decision could not tell as the create's stays in Jira: the entry may then be
-     * booked twice, a risk the maintainer accepted.
+     * open creates afresh, reading each issue's worklogs whole, and holds the lease of every
+     * create the decision leaves open, set aside so the forced push may book the entry beside
+     * it. A create whose lease runs (a create, PUT or DELETE in flight, or another decider)
+     * refuses the push, and none is held then. endLocalWins() ends the hold.
      *
      * @throws JiraApiException             409 while a create's lease runs; 429 when Jira limits the rate
      * @throws JiraApiUnauthorizedException when Jira refuses the token used
      *
-     * @return list<WorklogCreateAttemptReason> why each closed create was open
+     * @return list<array{OpenWorklogCreate, WorklogCreateAttemptReason, string}> each held create, why it is open, and its lease token
      */
-    public function closeForLocalWins(Entry $entry, ?int $actingUserId): array
+    public function holdForLocalWins(Entry $entry, ?int $actingUserId): array
     {
         $entryId = (int) $entry->getId();
-        $closed = [];
+        $held = [];
         // The whole list, not a save's one page: a create whose worklog lies beyond it would be
         // left to the sync and closed here, and the entry booked twice.
         foreach ($this->settle($entryId, $entry, false, false, $actingUserId) as [$attempt, $reason]) {
-            if (WorklogCreateAttemptReason::BUSY === $reason || !$this->worklogCreateAttempts->closeUnlessLeased($attempt->id)) {
+            $token = WorklogCreateAttemptReason::BUSY === $reason ? null : $this->worklogCreateAttempts->claim($attempt->id);
+            $claimed = null === $token ? null : $this->worklogCreateAttempts->claimed($attempt->id, $token);
+            if (null === $token || !$claimed instanceof OpenWorklogCreate) {
+                $this->endLocalWins($held, false);
+
                 throw self::notBooked($entryId, $attempt, WorklogCreateAttemptReason::BUSY);
             }
 
-            $closed[] = $reason;
+            $this->worklogCreateAttempts->setAside($claimed->id, $token);
+            $held[] = [$claimed, $reason, $token];
+        }
+
+        return $held;
+    }
+
+    /**
+     * Ends the hold of holdForLocalWins(). When the forced push wrote, the held creates are
+     * closed; otherwise they are released as they were, so a later resolution still finds them
+     * and names why they were open.
+     *
+     * @param list<array{OpenWorklogCreate, WorklogCreateAttemptReason, string}> $held
+     *
+     * @return list<WorklogCreateAttemptReason> why each closed create was open
+     */
+    public function endLocalWins(array $held, bool $written): array
+    {
+        $closed = [];
+        foreach ($held as [$attempt, $reason, $token]) {
+            $this->worklogCreateAttempts->putBack($attempt->id);
+            if ($written && $this->worklogCreateAttempts->resolve($attempt->id, $token)) {
+                $closed[] = $reason;
+
+                continue;
+            }
+
+            $this->worklogCreateAttempts->release($attempt->id, $token, $attempt->state, $attempt->reason, $attempt->decidedFor);
         }
 
         return $closed;

@@ -133,6 +133,11 @@ final class WorklogCreateAttemptsLockOrderTest extends TestCase
 
             return str_contains($sql, 'worklog_create_attempts') ? $outboxRow : ($entryRow['worklog_id'] ?? false);
         });
+        $connection->method('fetchAllAssociative')->willReturnCallback(function (string $sql): array {
+            $this->statements[] = $sql;
+
+            return [];
+        });
         $connection->method('executeStatement')->willReturnCallback(function (string $sql): int {
             $this->statements[] = $sql;
 

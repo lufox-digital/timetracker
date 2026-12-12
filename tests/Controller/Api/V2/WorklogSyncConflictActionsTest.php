@@ -196,7 +196,7 @@ final class WorklogSyncConflictActionsTest extends AbstractWebTestCase
     }
 
     /**
-     * #1130: "local wins" closed an open create of the entry; the answer names why it was open,
+     * #1130: "local wins" closed open creates of the entry; the answer names why each was open,
      * in the user's language, so the dialog can show it.
      */
     public function testTheAnswerNamesWhyAClosedCreateWasOpen(): void
@@ -208,13 +208,13 @@ final class WorklogSyncConflictActionsTest extends AbstractWebTestCase
         $resolutionMock = $this->createMock(ConflictResolutionService::class);
         $resolutionMock->expects(self::once())
             ->method('resolve')
-            ->willReturn(new ResolutionResult(true, 'recreated_local', closedCreate: WorklogCreateAttemptReason::LOOKUP_FAILED->message()));
+            ->willReturn(new ResolutionResult(true, 'recreated_local', closedCreates: [WorklogCreateAttemptReason::LOOKUP_FAILED->message(), WorklogCreateAttemptReason::SEVERAL->message()]));
         self::getContainer()->set(ConflictResolutionService::class, $resolutionMock);
 
         $this->postResolve((int) $state->getId(), ['winner' => 'local']);
 
         $this->assertStatusCode(200);
-        self::assertSame('Eine frühere Worklog-Anlage dieses Eintrags war noch offen und wurde geschlossen: die Worklogs des Vorgangs konnten nicht gelesen werden. Falls Jira einen Worklog dieser Anlage enthält, bitte dort löschen.', $this->responseData()['closed_create']);
+        self::assertSame('Eine frühere Worklog-Anlage dieses Eintrags war noch offen und wurde geschlossen: die Worklogs des Vorgangs konnten nicht gelesen werden. Falls Jira einen Worklog dieser Anlage enthält, bitte dort löschen. Eine frühere Worklog-Anlage dieses Eintrags war noch offen und wurde geschlossen: mehrere Worklogs des Absenders tragen die Markierung des Eintrags; bitte die überzähligen in Jira löschen. Falls Jira einen Worklog dieser Anlage enthält, bitte dort löschen.', $this->responseData()['closed_create']);
     }
 
     public function testResolveRequiresWriteScope(): void

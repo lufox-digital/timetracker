@@ -24,6 +24,9 @@ use Symfony\Component\Security\Core\Authorization\AuthorizationCheckerInterface;
 use Symfony\Component\Security\Http\Attribute\CurrentUser;
 use Symfony\Contracts\Translation\TranslatorInterface;
 
+use function array_map;
+use function implode;
+
 /**
  * Resolve a parked worklog sync state by picking a winner (ADR-023 §6):
  * local wins via a forced lease-era write, remote wins by pulling the live
@@ -65,9 +68,10 @@ final readonly class ResolveWorklogSyncConflictAction
         }
 
         $answer = ['resolved' => true, 'action' => $resolutionResult->action, 'conflict_id' => $id];
-        if ('' !== $resolutionResult->closedCreate) {
-            // #1130: "local wins" closed an open create of the entry; the dialog shows why it was open.
-            $answer['closed_create'] = $this->translator->trans(ConflictResolutionService::CLOSED_CREATE, ['%reason%' => $this->translator->trans($resolutionResult->closedCreate)]);
+        // #1130: "local wins" closed open creates of the entry; the dialog shows why each was open.
+        $closed = array_map(fn (string $reason): string => $this->translator->trans(ConflictResolutionService::CLOSED_CREATE, ['%reason%' => $this->translator->trans($reason)]), $resolutionResult->closedCreates);
+        if ([] !== $closed) {
+            $answer['closed_create'] = implode(' ', $closed);
         }
 
         return new JsonResponse($answer);

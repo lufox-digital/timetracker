@@ -15,6 +15,7 @@ use App\Entity\TicketSystem;
 use App\Entity\User;
 use App\Entity\WorklogSyncState;
 use App\Enum\EntrySource;
+use App\Enum\WorklogCreateAttemptReason;
 use App\Enum\WorklogSyncStatus;
 use App\Enum\WriteOutcome;
 use App\Service\Integration\Jira\JiraOAuthApiFactory;
@@ -26,6 +27,7 @@ use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
 use Psr\Clock\ClockInterface;
 
+use function array_map;
 use function in_array;
 use function sprintf;
 
@@ -140,10 +142,23 @@ class ConflictResolutionService
 
         $wasOrphaned = WorklogSyncStatus::ORPHANED === $state->getStatus();
 
-        // A create of the entry left open is decided afresh, and closed unless it is in flight
-        // (#1130); the answer names why it was open.
-        $closed = $this->worklogCreateReconciler?->closeForLocalWins($entry, $api->getUserId()) ?? [];
+        // The entry's open creates are decided afresh; one left open is held while the forced push
+        // runs, and closed only when the push wrote (#1130), so the answer names why it was open.
+        $held = $this->worklogCreateReconciler?->holdForLocalWins($entry, $api->getUserId()) ?? [];
+        $result = null;
+        try {
+            $result = $this->pushLocal($api, $state, $entry, $ticketSystem, $wasOrphaned);
+        } finally {
+            $closed = $this->worklogCreateReconciler?->endLocalWins($held, true === $result?->resolved) ?? [];
+        }
 
+        return $result->resolved
+            ? new ResolutionResult(true, $result->action, closedCreates: array_map(static fn (WorklogCreateAttemptReason $reason): string => $reason->message(), $closed))
+            : $result;
+    }
+
+    private function pushLocal(JiraOAuthApiService $api, WorklogSyncState $state, Entry $entry, TicketSystem $ticketSystem, bool $wasOrphaned): ResolutionResult
+    {
         $outcome = $this->worklogWriteService->forcePush($api, $entry, $ticketSystem);
         if (WriteOutcome::WRITTEN !== $outcome) {
             return new ResolutionResult(false, '', WriteOutcome::LINKED_ELSEWHERE === $outcome
@@ -162,7 +177,7 @@ class ConflictResolutionService
 
         $this->entityManager->flush();
 
-        return new ResolutionResult(true, $wasOrphaned ? 'recreated_local' : 'pushed_local', closedCreate: isset($closed[0]) ? $closed[0]->message() : '');
+        return new ResolutionResult(true, $wasOrphaned ? 'recreated_local' : 'pushed_local');
     }
 
     private function resolveRemoteWins(JiraOAuthApiService $api, WorklogSyncState $state, Entry $entry, TicketSystem $ticketSystem): ResolutionResult

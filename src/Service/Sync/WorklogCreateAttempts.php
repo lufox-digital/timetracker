@@ -24,7 +24,10 @@ use Psr\Clock\ClockInterface;
 use Throwable;
 use UnexpectedValueException;
 
+use function array_any;
+use function array_filter;
 use function array_map;
+use function array_values;
 use function bin2hex;
 use function hash;
 use function is_numeric;
@@ -60,6 +63,9 @@ class WorklogCreateAttempts
     private const string DATETIME_FORMAT = 'Y-m-d H:i:s';
 
     private const string MARKER_PATTERN = '/^#(\d+): /';
+
+    /** @var array<int, string> rows "local wins" holds aside while its forced push runs (#1130): id => lease token */
+    private array $setAside = [];
 
     /**
      * @param int $allowedOuterTransactions transactions a caller may hold open around open():
@@ -107,8 +113,7 @@ class WorklogCreateAttempts
                 throw new JiraApiException(sprintf('Entry %d was linked to worklog %d meanwhile; no second worklog is booked.', $entryId, (int) $stored), 409);
             }
 
-            $open = $connection->fetchOne('SELECT id FROM worklog_create_attempts WHERE entry_ref = ? LIMIT 1', [$entryId], [ParameterType::INTEGER]);
-            if (false !== $open) {
+            if ($this->hasRowNotSetAside($connection, $entryId)) {
                 throw new JiraApiException(sprintf('An earlier worklog create of entry %d may have reached Jira without an answer and is not resolved; nothing is booked until it is.', $entryId), 409);
             }
 
@@ -198,11 +203,23 @@ class WorklogCreateAttempts
     }
 
     /**
-     * @return list<OpenWorklogCreate>
+     * @return list<OpenWorklogCreate> without the rows set aside (setAside())
      */
     public function openFor(int $entryRef): array
     {
-        return $this->rows('SELECT * FROM worklog_create_attempts WHERE entry_ref = ? ORDER BY id', [$entryRef]);
+        return array_values(array_filter(
+            $this->rows('SELECT * FROM worklog_create_attempts WHERE entry_ref = ? ORDER BY id', [$entryRef]),
+            fn (OpenWorklogCreate $row): bool => !isset($this->setAside[$row->id]),
+        ));
+    }
+
+    /** Whether the entry has a row other than those set aside under their lease (setAside()). */
+    private function hasRowNotSetAside(Connection $connection, int $entryId): bool
+    {
+        return array_any(
+            $connection->fetchAllAssociative('SELECT id, lease_token FROM worklog_create_attempts WHERE entry_ref = ?', [$entryId], [ParameterType::INTEGER]),
+            fn (array $row): bool => ($this->setAside[self::int($row['id'] ?? null)] ?? null) !== ($row['lease_token'] ?? null),
+        );
     }
 
     /**
@@ -325,17 +342,18 @@ class WorklogCreateAttempts
     }
 
     /**
-     * Closes an open row undecided, unless its lease runs (a create, PUT or DELETE in flight, or
-     * a decider): "local wins" on a sync conflict (#1130). False when the lease runs or the row
-     * is gone.
+     * Sets a held row aside while "local wins" pushes the entry (#1130): openFor() leaves it out,
+     * and open() books the entry beside it. Only for the process that holds the row's lease.
      */
-    public function closeUnlessLeased(int $id): bool
+    public function setAside(int $id, string $token): void
     {
-        return 1 === $this->connection()->executeStatement(
-            'DELETE FROM worklog_create_attempts WHERE id = ? AND (lease_until IS NULL OR lease_until < ?)',
-            [$id, $this->now()->format(self::DATETIME_FORMAT)],
-            [ParameterType::INTEGER, ParameterType::STRING],
-        );
+        $this->setAside[$id] = $token;
+    }
+
+    /** Ends setAside() for the row. */
+    public function putBack(int $id): void
+    {
+        unset($this->setAside[$id]);
     }
 
     /** The create's outcome is known: the row goes. */
