@@ -113,6 +113,8 @@ paths:
               - name
               - factor
       responses:
+        '409':
+          $ref: '#/components/responses/StaleVersion'
         '401':
           description: Error Unauthorized
           content:
@@ -147,14 +149,14 @@ paths:
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  oneOf:
-                    - type: string
-                    - type: boolean
-                    - type: string
-                description: id, name, needsTicket, factor
-              example: [1,"Design",true,"1"]
+                type: object
+                description: The positional fields id, name, needsTicket and factor under the keys "0", "1", …, plus the version the record has now (#1134).
+                properties:
+                  version:
+                    type: integer
+                    example: 2
+                additionalProperties: true
+                example: {"0": 1, "1": "Design", "2": true, "3": "1", "version": 2}
 
   /contract/delete:
     post:
@@ -201,6 +203,8 @@ paths:
             schema:
               $ref: '#/components/schemas/Contract'
       responses:
+        '409':
+          $ref: '#/components/responses/StaleVersion'
         '404':
           description: No entry for id
           content:
@@ -239,11 +243,14 @@ paths:
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  type: integer
-                  example: 1
-                  description: contract-id
+                type: object
+                description: The positional fields contract id under the keys "0", "1", …, plus the version the record has now (#1134).
+                properties:
+                  version:
+                    type: integer
+                    example: 2
+                additionalProperties: true
+                example: {"0": 1, "version": 2}
 
   /controlling/export/{userid}/{year}/{month}/{project}/{customer}/{billable}:
    get:
@@ -352,6 +359,8 @@ paths:
             schema:
               $ref: '#/components/schemas/Customer'
       responses:
+        '409':
+          $ref: '#/components/responses/StaleVersion'
         '422':
           description: Validation error
           content:
@@ -375,18 +384,14 @@ paths:
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  oneOf:
-                    - type: integer
-                    - type: string
-                    - type: integer
-                    - type: integer
-                    - type: array
-                      items:
-                        type: string
-                  description: id, name of the customer, active, global ,team-id
-                example: [1,"Kunde1","1","1",["1"]]
+                type: object
+                description: The positional fields id, name, active, global and team ids under the keys "0", "1", …, plus the version the record has now (#1134).
+                properties:
+                  version:
+                    type: integer
+                    example: 2
+                additionalProperties: true
+                example: {"0": 1, "1": "Kunde1", "2": true, "3": false, "4": [1], "version": 2}
 
   /export/{days}:
     get:
@@ -2152,6 +2157,8 @@ paths:
               type: object
               $ref: '#/components/schemas/Preset'
       responses:
+        '409':
+          $ref: '#/components/responses/StaleVersion'
         '422':
           description: Validation error
           content:
@@ -2203,6 +2210,10 @@ paths:
                   description:
                     type: string
                     example: Urlaubsvorlage
+                  version:
+                    type: integer
+                    example: 2
+                    description: The version the preset has now (#1134).
 
   /project/delete:
     post:
@@ -2255,6 +2266,8 @@ paths:
             schema:
               $ref: '#/components/schemas/ProjectInfo'
       responses:
+        '409':
+          $ref: '#/components/responses/StaleVersion'
         '403':
           description: Error Forbidden
           content:
@@ -2287,15 +2300,14 @@ paths:
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  oneOf:
-                    - type: integer
-                    - type: string
-                    - type: integer
-                    - type: string
-                description: id, name, customer, jiraId
-                example: [1,"TestProject",1,"TIM"]
+                type: object
+                description: The positional fields id, name, customer and jiraId under the keys "0", "1", …, plus the version the record has now (#1134).
+                properties:
+                  version:
+                    type: integer
+                    example: 2
+                additionalProperties: true
+                example: {"0": 1, "1": "TestProject", "2": 1, "3": "TIM", "version": 2}
 
   /projects/syncsubtickets:
     post:
@@ -2383,6 +2395,8 @@ paths:
             schema:
               $ref: '#/components/schemas/Team'
       responses:
+        '409':
+          $ref: '#/components/responses/StaleVersion'
         '401':
           description: Error Unauthorized
           content:
@@ -2418,14 +2432,14 @@ paths:
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  oneOf:
-                    - type: integer
-                    - type: string
-                    - type: integer
-                  description: id, name, lead_user_id
-                example: [1,"Backend",1]
+                type: object
+                description: The positional fields id, name and lead_user_id under the keys "0", "1", …, plus the version the record has now (#1134).
+                properties:
+                  version:
+                    type: integer
+                    example: 2
+                additionalProperties: true
+                example: {"0": 1, "1": "Backend", "2": 1, "version": 2}
 
   /ticketsystem/save:
     post:
@@ -2439,6 +2453,8 @@ paths:
             schema:
               $ref: '#/components/schemas/TicketSystem'
       responses:
+        '409':
+          $ref: '#/components/responses/StaleVersion'
         '404':
           description: No entry for id
           content:
@@ -2654,6 +2670,8 @@ paths:
             schema:
               $ref: '#/components/schemas/User'
       responses:
+        '409':
+          $ref: '#/components/responses/StaleVersion'
         '403':
           description: Error Forbidden
           content:
@@ -2685,15 +2703,14 @@ paths:
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  oneOf:
-                    - type: integer
-                    - type: string
-                    - type: string
-                    - type: string
-                description: id, username, abbr, type
-                example: [16,"tinatest","TINA","DEV"]
+                type: object
+                description: The positional fields id, username, abbr and type under the keys "0", "1", …, plus the version the record has now (#1134).
+                properties:
+                  version:
+                    type: integer
+                    example: 2
+                additionalProperties: true
+                example: {"0": 16, "1": "tinatest", "2": "TINA", "3": "DEV", "version": 2}
 
 
 security:
@@ -2701,6 +2718,15 @@ security:
   - cookieAuth: []
 
 components:
+  responses:
+    StaleVersion:
+      description: The request named a `version` the record no longer has, or another save of the record committed while this one ran (#1134). The record keeps what the other save stored; load it again before saving.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            message: This record was changed since you opened it. Reset the row or reload the list to see the saved version.
   securitySchemes:
     bearerAuth:
       type: http
@@ -3069,6 +3095,10 @@ components:
         id:
           type: integer
           example: 1
+        version:
+          type: integer
+          example: 2
+          description: The version the ticket system has; a save naming an older one is refused with 409 (#1134).
         name:
           type: string
           example: TestTicketSystem
