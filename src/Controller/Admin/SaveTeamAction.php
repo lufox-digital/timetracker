@@ -17,6 +17,8 @@ use App\Model\JsonResponse;
 use App\Model\Response;
 use App\Repository\TeamRepository;
 use App\Response\Error;
+use App\Service\Admin\AdminVersionGuard;
+use Doctrine\ORM\EntityManagerInterface;
 use Exception;
 use Symfony\Component\HttpFoundation\Exception\BadRequestException;
 use Symfony\Component\HttpKernel\Attribute\MapRequestPayload;
@@ -27,6 +29,10 @@ use function assert;
 
 final class SaveTeamAction extends BaseController
 {
+    public function __construct(private readonly AdminVersionGuard $adminVersionGuard)
+    {
+    }
+
     /**
      * @throws BadRequestException
      * @throws Exception
@@ -47,17 +53,16 @@ final class SaveTeamAction extends BaseController
 
         if (0 !== $id) {
             $team = $objectRepository->find($id);
-            if (null === $team) {
-                $message = $this->translator->trans('No entry for id.');
-
-                return new Error($message, \Symfony\Component\HttpFoundation\Response::HTTP_NOT_FOUND);
-            }
-
             if (!$team instanceof Team) {
                 return new Error($this->translate('No entry for id.'), \Symfony\Component\HttpFoundation\Response::HTTP_NOT_FOUND);
             }
         } else {
             $team = new Team();
+        }
+
+        $stale = $this->adminVersionGuard->staleError($team, 0 !== $id, $teamSaveDto->version);
+        if ($stale instanceof Error) {
+            return $stale;
         }
 
         // teams.name has no unique index, so legacy duplicates exist. Like
@@ -86,8 +91,11 @@ final class SaveTeamAction extends BaseController
                 ->setLeadUser($teamLead);
 
             $em = $this->doctrineRegistry->getManager();
-            $em->persist($team);
-            $em->flush();
+            assert($em instanceof EntityManagerInterface);
+            $refused = $this->adminVersionGuard->flush($em, $team, $teamSaveDto->version);
+            if ($refused instanceof Error) {
+                return $refused;
+            }
         } catch (Exception $exception) {
             $response = new Response($this->translate('Error on save') . ': ' . $exception->getMessage());
             $response->setStatusCode(\Symfony\Component\HttpFoundation\Response::HTTP_INTERNAL_SERVER_ERROR);
@@ -96,6 +104,7 @@ final class SaveTeamAction extends BaseController
         }
 
         $data = [$team->getId(), $team->getName(), $team->getLeadUser() instanceof User ? $team->getLeadUser()->getId() : ''];
+        $data['version'] = $team->getVersion();
 
         return new JsonResponse($data);
     }

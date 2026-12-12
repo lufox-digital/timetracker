@@ -2282,7 +2282,9 @@ export default function Tracking() {
                           <button type="button" class="link-button is-icon is-unsaved" classList={{ 'action-slot-hidden': !isUnsaved(id) }} aria-label={m.app_save()} title={m.app_save()} onClick={() => void editor.flushRow(id)}>
                             <DiskIcon />
                           </button>
-                          <button type="button" class="link-button is-icon is-reset" classList={{ 'action-slot-hidden': !isUnsaved(id) }} disabled={editor.savingRows[id]} aria-label={m.tracking_reset()} title={m.tracking_reset()} onClick={() => resetEntry(entry)}>
+                          {/* A mouse press keeps focus in the cell: the grid reads focus leaving
+                              the cell as leaving the row and would save the edit this discards. */}
+                          <button type="button" class="link-button is-icon is-reset" classList={{ 'action-slot-hidden': !isUnsaved(id) }} disabled={editor.savingRows[id]} aria-label={m.tracking_reset()} title={m.tracking_reset()} onMouseDown={(event) => event.preventDefault()} onClick={() => resetEntry(entry)}>
                             <ResetIcon />
                           </button>
                         </div>

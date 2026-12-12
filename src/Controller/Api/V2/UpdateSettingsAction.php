@@ -13,6 +13,7 @@ use App\Dto\Response\UserSettingsDto;
 use App\Dto\UpdateUserSettingsDto;
 use App\Entity\User;
 use App\Security\ApiToken\RequireScope;
+use App\Service\Admin\AdminVersionGuard;
 use App\Service\Util\LocalizationService;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Component\HttpFoundation\JsonResponse;
@@ -32,6 +33,7 @@ final readonly class UpdateSettingsAction
     public function __construct(
         private EntityManagerInterface $entityManager,
         private LocalizationService $localizationService,
+        private AdminVersionGuard $adminVersionGuard,
     ) {
     }
 
@@ -43,31 +45,33 @@ final readonly class UpdateSettingsAction
             return new JsonResponse(['message' => 'Authentication required'], Response::HTTP_UNAUTHORIZED);
         }
 
-        if (null !== $dto->show_empty_line) {
-            $user->setShowEmptyLine($dto->show_empty_line);
-        }
+        // Applied to the user as stored now: an admin save of the user that
+        // committed after this request loaded it is kept, not failed on (#1134).
+        $this->adminVersionGuard->writeLatest($this->entityManager, $user, function () use ($dto, $user): void {
+            if (null !== $dto->show_empty_line) {
+                $user->setShowEmptyLine($dto->show_empty_line);
+            }
 
-        if (null !== $dto->suggest_time) {
-            $user->setSuggestTime($dto->suggest_time);
-        }
+            if (null !== $dto->suggest_time) {
+                $user->setSuggestTime($dto->suggest_time);
+            }
 
-        if (null !== $dto->show_future) {
-            $user->setShowFuture($dto->show_future);
-        }
+            if (null !== $dto->show_future) {
+                $user->setShowFuture($dto->show_future);
+            }
 
-        if (null !== $dto->min_entry_duration) {
-            $user->setMinEntryDuration($dto->min_entry_duration);
-        }
+            if (null !== $dto->min_entry_duration) {
+                $user->setMinEntryDuration($dto->min_entry_duration);
+            }
 
-        if (null !== $dto->personio_sync_enabled) {
-            $user->setPersonioSyncEnabled($dto->personio_sync_enabled);
-        }
+            if (null !== $dto->personio_sync_enabled) {
+                $user->setPersonioSyncEnabled($dto->personio_sync_enabled);
+            }
 
-        if (null !== $dto->locale) {
-            $user->setLocale($this->localizationService->normalizeLocale($dto->locale));
-        }
-
-        $this->entityManager->flush();
+            if (null !== $dto->locale) {
+                $user->setLocale($this->localizationService->normalizeLocale($dto->locale));
+            }
+        });
 
         return new JsonResponse(UserSettingsDto::fromUser($user));
     }

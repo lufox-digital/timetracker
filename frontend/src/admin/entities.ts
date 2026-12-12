@@ -280,9 +280,10 @@ export function adminEntities(): EntityDescriptor[] {
       rowKey: 'holiday',
       saveEndpoint: '/holiday/save',
       deleteEndpoint: '/holiday/delete',
-      // Holidays are keyed by day and have no numeric id: the backend exposes a
-      // synthetic Ymd id for row tracking, delete keys on day, and an edit names
-      // the holiday it changes by its stored day (originalDay, '' = new).
+      // Delete keys on day. An edit names the holiday it changes by its id, which
+      // a move to another day keeps: a holiday deleted and stored again on its
+      // day has another id, so a stale edit is refused (#1134). A new holiday
+      // sends no id and an empty originalDay.
       deletePayload: (row) => ({ day: str(row.day) }),
       importAction: {
         endpoint: '/holiday/import-ical',
@@ -306,7 +307,7 @@ export function adminEntities(): EntityDescriptor[] {
       ],
       rowLabel: (row) => `${str(row.day)} ${str(row.name)}`,
       toForm: (row) => row === null ? { id: 0, day: '', name: '', originalDay: '' } : { id: num(row.id), day: str(row.day), name: str(row.name), originalDay: str(row.day) },
-      toPayload: (v) => ({ day: v.day, name: v.name, originalDay: v.originalDay }),
+      toPayload: (v) => (num(v.id) > 0 ? { id: num(v.id), day: v.day, name: v.name } : { day: v.day, name: v.name, originalDay: v.originalDay }),
     },
     {
       key: 'presets',

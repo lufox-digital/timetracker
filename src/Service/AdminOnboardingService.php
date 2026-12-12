@@ -19,12 +19,15 @@ use App\Dto\Response\ProjectDto;
 use App\Dto\Response\UserDto;
 use App\Dto\UserOnboardDto;
 use App\Dto\UserSaveDto;
+use App\Entity\AdminVersioned;
 use App\Entity\Customer;
 use App\Entity\Project;
 use App\Entity\Team;
 use App\Entity\TicketSystem;
 use App\Entity\User;
 use App\Enum\UserType;
+use App\Service\Admin\AdminVersionGuard;
+use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\Persistence\ManagerRegistry;
 use InvalidArgumentException;
 use Symfony\Component\Validator\Validator\ValidatorInterface;
@@ -33,6 +36,7 @@ use function array_diff;
 use function array_map;
 use function array_unique;
 use function array_values;
+use function assert;
 use function count;
 use function implode;
 use function sprintf;
@@ -58,6 +62,7 @@ final readonly class AdminOnboardingService
     public function __construct(
         private ManagerRegistry $managerRegistry,
         private ValidatorInterface $validator,
+        private AdminVersionGuard $adminVersionGuard,
     ) {
     }
 
@@ -114,6 +119,20 @@ final readonly class AdminOnboardingService
             throw new InvalidArgumentException(sprintf('Unknown project id %d.', $projectUpdateDto->id));
         }
 
+        // Applied to the project as stored now (#1134): an admin save that
+        // committed after the find above is kept, not failed on.
+        $this->writeLatest($project, function () use ($projectUpdateDto, $project): void {
+            $this->applyProjectUpdate($project, $projectUpdateDto);
+        });
+
+        return ProjectDto::fromEntity($project);
+    }
+
+    /**
+     * @throws InvalidArgumentException on a validation failure
+     */
+    private function applyProjectUpdate(Project $project, ProjectUpdateDto $projectUpdateDto): void
+    {
         $name = null !== $projectUpdateDto->name ? trim($projectUpdateDto->name) : $project->getName();
         $jiraId = null !== $projectUpdateDto->jira_id ? strtoupper(trim($projectUpdateDto->jira_id)) : (string) $project->getJiraId();
         $customerId = $projectUpdateDto->customer_id ?? $project->getCustomer()?->getId() ?? 0;
@@ -149,10 +168,6 @@ final readonly class AdminOnboardingService
             ->setJiraId($jiraId)
             ->setActive($active)
             ->setGlobal($global);
-
-        $this->managerRegistry->getManager()->flush();
-
-        return ProjectDto::fromEntity($project);
     }
 
     /**
@@ -236,8 +251,9 @@ final readonly class AdminOnboardingService
             return null;
         }
 
-        $project->setActive($active);
-        $this->managerRegistry->getManager()->flush();
+        $this->writeLatest($project, static function () use ($project, $active): void {
+            $project->setActive($active);
+        });
 
         return ProjectDto::fromEntity($project);
     }
@@ -249,8 +265,9 @@ final readonly class AdminOnboardingService
             return null;
         }
 
-        $customer->setActive($active);
-        $this->managerRegistry->getManager()->flush();
+        $this->writeLatest($customer, static function () use ($customer, $active): void {
+            $customer->setActive($active);
+        });
 
         return CustomerDto::fromEntity($customer);
     }
@@ -262,8 +279,9 @@ final readonly class AdminOnboardingService
             return null;
         }
 
-        $user->setActive($active);
-        $this->managerRegistry->getManager()->flush();
+        $this->writeLatest($user, static function () use ($user, $active): void {
+            $user->setActive($active);
+        });
 
         return UserDto::fromEntity($user);
     }
@@ -307,5 +325,18 @@ final readonly class AdminOnboardingService
         }
 
         return $teams;
+    }
+
+    /**
+     * Writes a record of the admin forms that this request names no version
+     * for, over the record as stored now (#1134).
+     *
+     * @param callable(): void $write
+     */
+    private function writeLatest(AdminVersioned $adminVersioned, callable $write): void
+    {
+        $entityManager = $this->managerRegistry->getManager();
+        assert($entityManager instanceof EntityManagerInterface);
+        $this->adminVersionGuard->writeLatest($entityManager, $adminVersioned, $write);
     }
 }

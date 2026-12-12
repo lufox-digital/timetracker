@@ -92,7 +92,7 @@ class UserRepository extends ServiceEntityRepository
     }
 
     /**
-     * @return array<int, array{user: array{id:int, username:string, type:string, abbr:string, abbr_duplicate: bool, locale:string, teams: array<int, int>, active: bool, is_local: bool, totp_enabled: bool, passkeys: int, last_activity: string|null}}>
+     * @return array<int, array{user: array{id:int, username:string, type:string, abbr:string, abbr_duplicate: bool, locale:string, teams: array<int, int>, active: bool, is_local: bool, totp_enabled: bool, passkeys: int, last_activity: string|null, version: int}}>
      */
     public function getAllUsers(): array
     {
@@ -161,6 +161,7 @@ class UserRepository extends ServiceEntityRepository
                     ? ($passkeyCounts[$handle] ?? 0)
                     : 0,
                 'last_activity' => $lastActivity[(int) $user->getId()] ?? null,
+                'version' => $user->getVersion(),
             ]];
         }
 

@@ -51,6 +51,7 @@ CREATE TABLE `users` (
   `backup_codes` json DEFAULT NULL,
   `webauthn_user_handle` varchar(36) DEFAULT NULL,
   `two_factor_version` int(11) NOT NULL DEFAULT 0,
+  `version` int(10) unsigned NOT NULL DEFAULT 1,
   PRIMARY KEY (`id`),
   UNIQUE KEY `username` (`username`),
   UNIQUE KEY `UNIQ_users_webauthn_user_handle` (`webauthn_user_handle`)
@@ -88,6 +89,7 @@ CREATE TABLE `teams` (
   `id` int(11) NOT NULL AUTO_INCREMENT,
   `name` varchar(31) NOT NULL,
   `lead_user_id` INT(11) NULL,
+  `version` int(10) unsigned NOT NULL DEFAULT 1,
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8;
 
@@ -120,6 +122,7 @@ CREATE TABLE `activities` (
   `name` varchar(50) NOT NULL,
   `needs_ticket` tinyint(1) NOT NULL default '0',
   `factor` float UNSIGNED NOT NULL default '1.000',
+  `version` int(10) unsigned NOT NULL DEFAULT 1,
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB  DEFAULT CHARSET=utf8;
 
@@ -133,6 +136,7 @@ CREATE TABLE `customers` (
   `active` int(1) unsigned NOT NULL default '0',
   `global` int(1) unsigned NOT NULL default '0',
   `tempo_customer_key` varchar(63) DEFAULT NULL,
+  `version` int(10) unsigned NOT NULL DEFAULT 1,
   PRIMARY KEY (`id`),
   UNIQUE KEY `uniq_customers_tempo_customer_key` (`tempo_customer_key`)
 ) ENGINE=InnoDB  DEFAULT CHARSET=utf8;
@@ -160,6 +164,7 @@ CREATE TABLE `ticket_systems` (
   `cloud_id` VARCHAR(64) NULL,
   `sync_default_activity_id` INT NULL DEFAULT NULL,
   `auto_import_unresolved_projects` tinyint(1) NOT NULL DEFAULT '0',
+  `version` int(10) unsigned NOT NULL DEFAULT 1,
   PRIMARY KEY (`id`),
   UNIQUE KEY `name` (`name`),
   KEY `fk_ts_sync_activity` (`sync_default_activity_id`),
@@ -211,6 +216,7 @@ CREATE TABLE `projects` (
   `internal_jira_ticket_system` INTEGER(11) NULL,
   `subtickets` TEXT DEFAULT '',
   `subtickets_synced_at` DATETIME DEFAULT NULL COMMENT '(DC2Type:datetime_immutable)',
+  `version` int(10) unsigned NOT NULL DEFAULT 1,
   PRIMARY KEY (`id`),
   KEY `customer_id` (`customer_id`)
 ) ENGINE=InnoDB  DEFAULT CHARSET=utf8;
@@ -308,6 +314,7 @@ CREATE TABLE `presets` (
   `project_id` int(11) DEFAULT NULL,
   `activity_id` int(11) DEFAULT NULL,
   `description` varchar(255) NOT NULL,
+  `version` int(10) unsigned NOT NULL DEFAULT 1,
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB  DEFAULT CHARSET=utf8;
 
@@ -324,6 +331,7 @@ CREATE TABLE `holidays` (
   `id` int(11) NOT NULL AUTO_INCREMENT,
   `day` date NOT NULL,
   `name` varchar(255) NOT NULL DEFAULT '',
+  `version` int(10) unsigned NOT NULL DEFAULT 1,
   PRIMARY KEY (`id`),
   UNIQUE KEY `uniq_holidays_day` (`day`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8;
@@ -457,6 +465,7 @@ CREATE TABLE `personio_configs` (
   `client_id` varchar(255) NOT NULL,
   `client_secret` longtext NOT NULL,
   `active` tinyint(1) NOT NULL DEFAULT 1,
+  `version` int(10) unsigned NOT NULL DEFAULT 1,
   PRIMARY KEY (`id`),
   UNIQUE KEY `uniq_personio_configs_name` (`name`),
   KEY `idx_personio_configs_absence_project` (`absence_project_id`),
@@ -515,6 +524,7 @@ CREATE TABLE `contracts` (
   `hours_4` float not null default '8.0',
   `hours_5` float not null default '8.0',
   `hours_6` float not null default '0.0',
+  `version` int(10) unsigned NOT NULL DEFAULT 1,
   PRIMARY KEY (`id`),
   KEY (`user_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8 COMMENT='Arbeitsvertrag: Stunden pro Woche/Tag';
@@ -580,7 +590,8 @@ INSERT INTO `doctrine_migration_versions` (`version`, `executed_at`, `execution_
 ('DoctrineMigrations\\Version20261209_WidenSyncRunStatus',     '2026-12-09 00:00:00', 0),
 ('DoctrineMigrations\\Version20261211_EntryVersion',             '2026-12-11 00:00:00', 0),
 ('DoctrineMigrations\\Version20261211_HolidaySurrogateKey',     '2026-12-11 00:00:00', 0),
-('DoctrineMigrations\\Version20261211_WorklogCreateAttempts',    '2026-12-11 00:00:00', 0);
+('DoctrineMigrations\\Version20261211_WorklogCreateAttempts',    '2026-12-11 00:00:00', 0),
+('DoctrineMigrations\\Version20261212_AdminVersion',            '2026-12-12 00:00:00', 0);
 
 
 -- EXPORT-VIEWS ---------------------------------------------------------------------------

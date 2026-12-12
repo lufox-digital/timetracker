@@ -50,9 +50,10 @@ final class ActivityCrudTest extends AbstractWebTestCase
         $this->assertStatusCode(200);
         $response = $this->getJsonResponse($this->client->getResponse());
 
-        // Activity save returns array: [id, name, needsTicket, factor]
+        // Activity save returns [id, name, needsTicket, factor] plus the version (#1134)
         self::assertIsArray($response);
-        self::assertCount(4, $response);
+        self::assertCount(5, $response);
+        self::assertSame(1, $response['version']);
         self::assertSame($uniqueName, $response[1]);
     }
 
@@ -117,9 +118,10 @@ final class ActivityCrudTest extends AbstractWebTestCase
         $this->assertStatusCode(200);
         $response = $this->getJsonResponse($this->client->getResponse());
 
-        // Activity save returns array: [id, name, needsTicket, factor]
+        // Activity save returns [id, name, needsTicket, factor] plus the version (#1134)
         self::assertIsArray($response);
-        self::assertCount(4, $response);
+        self::assertCount(5, $response);
+        self::assertSame(2, $response['version']); // the rename moved it on
         self::assertSame($updatedName, $response[1]);
     }
 

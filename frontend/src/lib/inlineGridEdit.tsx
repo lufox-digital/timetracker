@@ -1161,11 +1161,11 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
     seedChar = undefined
   }
 
-  // A save that re-keyed its row (a new row's temp id, or a holiday moved to
-  // another day) leaves a draft edited during the save keyed to an id the grid no
+  // A save that re-keyed its row (a new row's temp id) leaves a draft edited
+  // during the save keyed to an id the grid no
   // longer shows. Move it to the persisted row the save answered with, and rebase
   // it there: a field still holding the value that was sent takes the persisted
-  // row's value (its identity, e.g. the holiday's originalDay), a field edited
+  // row's value (its identity), a field edited
   // since keeps the edit. The row comes from the save, never from the refetched
   // list, which may have failed or filter the row out, unless a save of the
   // persisted row was sent after this one (see againstLaterSave). Returns the id

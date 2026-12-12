@@ -23,8 +23,10 @@ use SensitiveParameter;
 #[ORM\Table(name: 'ticket_systems')]
 #[ORM\UniqueConstraint(name: 'name', columns: ['name'])]
 #[ORM\Index(name: 'fk_ts_sync_activity', columns: ['sync_default_activity_id'])]
-class TicketSystem extends Base
+class TicketSystem extends Base implements AdminVersioned
 {
+    use AdminVersionTrait;
+
     /**
      * @var int $id
      */

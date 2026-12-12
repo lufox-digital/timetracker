@@ -34,7 +34,7 @@ class ActivityRepository extends ServiceEntityRepository
     }
 
     /**
-     * @return array<int, array{activity: array{id:int, name:string, needsTicket:bool, factor:float|string}}>
+     * @return array<int, array{activity: array{id:int, name:string, needsTicket:bool, factor:float|string, version:int}}>
      */
     public function getActivities(): array
     {
@@ -48,6 +48,7 @@ class ActivityRepository extends ServiceEntityRepository
                 'name' => (string) $activity->getName(),
                 'needsTicket' => (bool) $activity->getNeedsTicket(),
                 'factor' => $activity->getFactor(),
+                'version' => $activity->getVersion(),
             ]];
         }
 

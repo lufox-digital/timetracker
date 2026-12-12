@@ -24,6 +24,8 @@ use Override;
 #[ORM\UniqueConstraint(name: 'uniq_holidays_day', columns: ['day'])]
 class Holiday extends Base
 {
+    use AdminVersionTrait;
+
     // A surrogate key: the ORM cannot hash the DateTime day as identifier (#1128).
     #[ORM\Id]
     #[ORM\Column(type: 'integer')]

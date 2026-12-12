@@ -9,6 +9,8 @@ declare(strict_types=1);
 
 namespace App\Dto;
 
+use App\Dto\Attribute\NotAnEntityField;
+use App\Dto\Attribute\NotVersioned;
 use App\Entity\User;
 use App\Validator\Constraints\MinLengthUnlessUnchanged;
 use App\Validator\Constraints\UniqueUserAbbr;
@@ -46,9 +48,11 @@ final readonly class UserSaveDto
         /**
          * New local password. Empty means "no change". Excluded from the automatic
          * DTO→entity mapping (#[Map(if: false)]): a mapped plain value would be
-         * persisted unhashed — it is hashed explicitly in SaveUserAction.
+         * persisted unhashed — it is hashed explicitly in SaveUserAction. A new
+         * password does not move the user's version (#1134).
          */
         #[Map(if: false)]
+        #[NotVersioned]
         public string $password = '',
 
         /**
@@ -63,11 +67,17 @@ final readonly class UserSaveDto
          * Only an explicit 'ldap' clears the hash.
          */
         #[Map(if: false)]
+        #[NotAnEntityField]
         public ?string $authSource = null,
 
         /** @var list<int|string> */
         #[Map(if: false)]
         public array $teams = [],
+        // The version of the record the admin edited (#1134). A save of a record
+        // whose version moved on since is refused with a 409; a save naming no
+        // version (an older client) is not checked.
+        #[Map(if: false)]
+        public ?int $version = null,
     ) {
     }
 

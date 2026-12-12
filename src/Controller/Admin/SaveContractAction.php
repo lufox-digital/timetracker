@@ -17,8 +17,11 @@ use App\Model\JsonResponse;
 use App\Model\Response;
 use App\Repository\ContractRepository;
 use App\Response\Error;
+use App\Service\Admin\AdminVersionGuard;
 use DateInterval;
 use DateTime;
+use Doctrine\ORM\EntityManagerInterface;
+use Doctrine\ORM\OptimisticLockException;
 use Exception;
 use InvalidArgumentException;
 use Symfony\Component\HttpFoundation\Exception\BadRequestException;
@@ -31,6 +34,10 @@ use function count;
 
 final class SaveContractAction extends BaseController
 {
+    public function __construct(private readonly AdminVersionGuard $adminVersionGuard)
+    {
+    }
+
     /**
      * @throws InvalidArgumentException
      * @throws BadRequestException
@@ -64,6 +71,11 @@ final class SaveContractAction extends BaseController
             }
         } else {
             $contract = new Contract();
+        }
+
+        $stale = $this->adminVersionGuard->staleError($contract, 0 !== $contractId, $contractSaveDto->version);
+        if ($stale instanceof Error) {
+            return $stale;
         }
 
         // User validation is now handled by ValidUser constraint
@@ -101,25 +113,51 @@ final class SaveContractAction extends BaseController
             ->setHours6($contractSaveDto->hours_6);
 
         $objectManager = $this->doctrineRegistry->getManager();
-        $objectManager->persist($contract);
+        assert($objectManager instanceof EntityManagerInterface);
 
         if (0 !== $contractId) {
+            $refused = $this->adminVersionGuard->flush($objectManager, $contract, $contractSaveDto->version);
+            if ($refused instanceof Error) {
+                return $refused;
+            }
+
+            return $this->savedResponse($contract);
+        }
+
+        return $this->saveNewContract($objectManager, $contract, $user, $dateStart, $dateEnd);
+    }
+
+    /** Stores a new contract and ends the user's open one before it. */
+    private function saveNewContract(EntityManagerInterface $objectManager, Contract $contract, User $user, DateTime $dateStart, ?DateTime $dateEnd): Response|JsonResponse|Error
+    {
+        $objectManager->persist($contract);
+
+        try {
+            $responseMessage = $this->updateOldContract($user, $dateStart, $dateEnd);
+            if ('' !== $responseMessage && '0' !== $responseMessage) {
+                $response = new Response($responseMessage);
+                $response->setStatusCode(\Symfony\Component\HttpFoundation\Response::HTTP_UNPROCESSABLE_ENTITY);
+
+                return $response;
+            }
+
             $objectManager->flush();
-
-            return new JsonResponse([$contract->getId()]);
+        } catch (OptimisticLockException) {
+            // The open contract this one ends was saved after the overlap
+            // checks above read it (#1134); neither contract is written.
+            return $this->adminVersionGuard->conflictError();
         }
 
-        $responseMessage = $this->updateOldContract($user, $dateStart, $dateEnd);
-        if ('' !== $responseMessage && '0' !== $responseMessage) {
-            $response = new Response($responseMessage);
-            $response->setStatusCode(\Symfony\Component\HttpFoundation\Response::HTTP_UNPROCESSABLE_ENTITY);
+        return $this->savedResponse($contract);
+    }
 
-            return $response;
-        }
+    /** The saved contract's id, and the version a next save of it names (#1134). */
+    private function savedResponse(Contract $contract): JsonResponse
+    {
+        $data = [$contract->getId()];
+        $data['version'] = $contract->getVersion();
 
-        $objectManager->flush();
-
-        return new JsonResponse([$contract->getId()]);
+        return new JsonResponse($data);
     }
 
     /**

@@ -364,6 +364,7 @@
   "admin_sync_subtickets_row": "Synchroniser les sous-tickets : {label}",
   "admin_reset_2fa_row": "Réinitialiser l'authentification à deux facteurs : {label}",
   "admin_save_row": "Enregistrer : {label}",
+  "admin_reset_row": "Annuler les modifications : {label}",
   "admin_table_region": "{entity} – tableau",
   "admin_fit_columns": "Ajuster les colonnes à la largeur",
   "admin_fit_hidden_count": "Colonnes masquées : {count}",

@@ -17,6 +17,8 @@ use App\Model\JsonResponse;
 use App\Model\Response;
 use App\Repository\TicketSystemRepository;
 use App\Response\Error;
+use App\Service\Admin\AdminVersionGuard;
+use Doctrine\ORM\EntityManagerInterface;
 use Exception;
 use Symfony\Component\HttpFoundation\Exception\BadRequestException;
 use Symfony\Component\HttpKernel\Attribute\MapRequestPayload;
@@ -31,8 +33,10 @@ use function in_array;
 
 final class SaveTicketSystemAction extends BaseController
 {
-    public function __construct(private readonly ObjectMapperInterface $objectMapper)
-    {
+    public function __construct(
+        private readonly ObjectMapperInterface $objectMapper,
+        private readonly AdminVersionGuard $adminVersionGuard,
+    ) {
     }
 
     /**
@@ -69,6 +73,11 @@ final class SaveTicketSystemAction extends BaseController
             $ticketSystem = new TicketSystem();
         }
 
+        $stale = $this->adminVersionGuard->staleError($ticketSystem, $isUpdate, $ticketSystemSaveDto->version);
+        if ($stale instanceof Error) {
+            return $stale;
+        }
+
         // Basic length validation handled by DTO constraints via MapRequestPayload (422)
 
         $sameNamedSystem = $objectRepository->findOneByName($ticketSystemSaveDto->name);
@@ -102,8 +111,11 @@ final class SaveTicketSystemAction extends BaseController
             }
 
             $em = $this->doctrineRegistry->getManager();
-            $em->persist($ticketSystem);
-            $em->flush();
+            assert($em instanceof EntityManagerInterface);
+            $refused = $this->adminVersionGuard->flush($em, $ticketSystem, $ticketSystemSaveDto->version);
+            if ($refused instanceof Error) {
+                return $refused;
+            }
         } catch (Exception $exception) {
             $response = new Response($this->translate('Error on save') . ': ' . $exception->getMessage());
             $response->setStatusCode(\Symfony\Component\HttpFoundation\Response::HTTP_INTERNAL_SERVER_ERROR);

@@ -47,6 +47,23 @@ test.describe('Worklog grid — leaving the page with an unsaved row (#1096)', (
     await cleanupWorklogEntries(page);
   });
 
+  test('discarding an unsaved edit restores the row at the first click and saves nothing', async ({ page }) => {
+    const stamp = await createWorklogEntry(page);
+    const row = rowByStamp(page, stamp);
+    const startCell = row.locator('td[data-col-key="start"]');
+    const before = (await startCell.innerText()).trim();
+    await leaveStartUnsaved(page, row);
+    const saves = trackSaves(page);
+
+    // The click moves focus out of the row's cell: that must not save the edit
+    // the button is there to throw away.
+    await row.getByRole('button', { name: /^(Änderungen verwerfen|Discard changes)$/ }).click();
+
+    await expect(startCell).toHaveText(before);
+    await page.waitForLoadState('networkidle');
+    expect(saves).toHaveLength(0);
+  });
+
   test('the CSV export with an unsaved row downloads without a leave-page prompt', async ({ page }) => {
     const stamp = await createWorklogEntry(page);
     const row = rowByStamp(page, stamp);

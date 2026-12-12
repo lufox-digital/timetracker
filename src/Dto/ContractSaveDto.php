@@ -36,6 +36,10 @@ final readonly class ContractSaveDto
         public float $hours_4 = 0.0,
         public float $hours_5 = 0.0,
         public float $hours_6 = 0.0,
+        // The version of the record the admin edited (#1134). A save of a record
+        // whose version moved on since is refused with a 409; a save naming no
+        // version (an older client) is not checked.
+        public ?int $version = null,
     ) {
     }
 

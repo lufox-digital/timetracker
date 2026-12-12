@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace App\Dto;
 
+use App\Dto\Attribute\NotAnEntityField;
 use App\Entity\TicketSystem;
 use App\Validator\Constraints\UniqueTicketSystemName;
 use Symfony\Component\ObjectMapper\Attribute\Map;
@@ -69,8 +70,14 @@ final readonly class TicketSystemSaveDto
         #[Map(if: false)]
         public ?int $syncDefaultActivityId = null,
         #[Map(if: false)]
+        #[NotAnEntityField]
         #[Assert\All([new Assert\Choice(choices: self::CLEARABLE_SECRETS)])]
         public array $clearSecrets = [],
+        // The version of the record the admin edited (#1134). A save of a record
+        // whose version moved on since is refused with a 409; a save naming no
+        // version (an older client) is not checked.
+        #[Map(if: false)]
+        public ?int $version = null,
     ) {
     }
 }

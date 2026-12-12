@@ -17,8 +17,10 @@ use Doctrine\ORM\Mapping as ORM;
 #[ORM\Entity(repositoryClass: TeamRepository::class)]
 #[ORM\HasLifecycleCallbacks]
 #[ORM\Table(name: 'teams')]
-class Team
+class Team implements AdminVersioned
 {
+    use AdminVersionTrait;
+
     /**
      * @var Collection<int, Customer>
      */

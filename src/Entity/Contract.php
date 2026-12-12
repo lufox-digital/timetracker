@@ -18,8 +18,10 @@ use Doctrine\ORM\Mapping as ORM;
  */
 #[ORM\Entity(repositoryClass: ContractRepository::class)]
 #[ORM\Table(name: 'contracts')]
-class Contract
+class Contract implements AdminVersioned
 {
+    use AdminVersionTrait;
+
     #[ORM\ManyToOne(targetEntity: User::class, inversedBy: 'contracts')]
     #[ORM\JoinColumn(name: 'user_id', referencedColumnName: 'id', nullable: false)]
     public User $user;

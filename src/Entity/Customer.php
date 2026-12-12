@@ -18,8 +18,10 @@ use Doctrine\ORM\Mapping as ORM;
 #[ORM\Entity(repositoryClass: CustomerRepository::class)]
 #[ORM\Table(name: 'customers')]
 #[ORM\UniqueConstraint(name: 'uniq_customers_tempo_customer_key', columns: ['tempo_customer_key'])]
-class Customer extends Base
+class Customer extends Base implements AdminVersioned
 {
+    use AdminVersionTrait;
+
     /**
      * @var int|null
      */

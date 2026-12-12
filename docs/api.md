@@ -207,6 +207,19 @@ A static OpenAPI 3.0 specification ships at `public/api.yml` (title "Time Tracke
 
 *Note: All administrative endpoints are guarded with `#[IsGranted('ROLE_ADMIN')]`. Both `PL` and `ADMIN` user types carry `ROLE_ADMIN` (see [Authorization Levels](#authorization-levels)).*
 
+### Saving a record another admin changed (#1134)
+
+Activities, contracts, customers, holidays, Personio configurations, presets, projects, teams, ticket systems and users carry a `version`. The admin lists and every save answer include it. A save may send the `version` its edit started from:
+
+- The version matches: the save goes through and answers the next version.
+- Another save changed the record since: `409 Conflict` with a message. The record keeps what the other save stored.
+- No `version` sent: the save is not compared with one. It is still refused with 409 when another save of the same record commits while it runs.
+- The API v2 activate/deactivate endpoints, the MCP admin tools, a user's own settings and password change name no version and are not refused: they are applied to the record as stored when they write, on top of an admin save that committed meanwhile.
+
+The version moves only when a field of the entity's admin form changes, so logins, settings, subticket sync, Personio import or export and token refreshes leave it alone. A user's own locale change moves it, because the admin form edits the locale too. A password change does not move it, whether the user or an admin sets the password.
+
+The positional save answers (`/activity/save`, `/contract/save`, `/customer/save`, `/project/save`, `/team/save`, `/user/save`) are JSON objects now: the fields keep their keys `"0"`, `"1"`, … and `version` is added.
+
 ### Customer Management
 
 #### GET /getAllCustomers
@@ -250,13 +263,14 @@ A static OpenAPI 3.0 specification ships at `public/api.yml` (title "Time Tracke
 
 **Response (200 OK)**:
 ```json
-[1, "New Customer", true, false, [1, 2, 3]]
+{"0": 1, "1": "New Customer", "2": true, "3": false, "4": [1, 2, 3], "version": 2}
 ```
 
 **Errors**:
 - `403 Forbidden`: Not a project leader
 - `404 Not Found`: Customer not found (for updates)
 - `406 Not Acceptable`: Validation errors, missing teams
+- `409 Conflict`: The record changed since the `version` the request named
 
 #### POST /customer/delete
 **Purpose**: Delete customer
@@ -530,10 +544,15 @@ The project must be global or belong to the customer, otherwise `422` with a mes
 **Request Body** (HolidaySaveDto):
 ```json
 {
+  "id": 7,               // Edit: the id the list answered (omit for a new holiday)
   "day": "2026-01-01",   // Required, valid date
-  "name": "New Year"      // Required
+  "name": "New Year",    // Required
+  "originalDay": "2026-01-01", // Edit without id: the day the holiday is stored on
+  "version": 1           // Edit: the version the edit started from
 }
 ```
+
+An edit names the holiday by its `id`, which stays the same when the holiday moves to another day; `originalDay` is not read then. A holiday deleted and stored again on its day is another record with another id, so a save of the deleted one answers 404 instead of overwriting the new one. An edit without an `id` is found by `originalDay`, and cannot tell those two records apart.
 
 #### POST /holiday/delete
 **Purpose**: Delete a holiday

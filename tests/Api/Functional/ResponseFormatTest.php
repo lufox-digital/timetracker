@@ -279,8 +279,9 @@ final class ResponseFormatTest extends AbstractWebTestCase
         self::assertSame(200, $this->client->getResponse()->getStatusCode());
         $decoded = $this->getJsonResponse($this->client->getResponse());
 
-        // Customer save returns array: [id, name, active, global, teamIds].
-        self::assertCount(5, $decoded);
+        // Customer save returns [id, name, active, global, teamIds] plus the version (#1134).
+        self::assertCount(6, $decoded);
+        self::assertIsInt($decoded['version']);
         self::assertIsInt($decoded[0]);    // id
         self::assertIsString($decoded[1]); // name
         self::assertIsBool($decoded[2]);   // active

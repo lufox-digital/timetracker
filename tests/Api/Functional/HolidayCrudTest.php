@@ -43,7 +43,7 @@ final class HolidayCrudTest extends AbstractWebTestCase
         self::assertSame($day, $created['day']);
         self::assertSame('Synthetic Holiday', $created['name']);
 
-        // List — row-wrapped {holiday:{id, day, name}} with the synthetic Ymd id.
+        // List — row-wrapped {holiday:{id, day, name}} with the id the save answered.
         $this->createJsonRequest(Request::METHOD_GET, '/getAllHolidays');
         $this->assertStatusCode(200);
         $list = $this->getJsonResponse($this->client->getResponse());
@@ -57,7 +57,8 @@ final class HolidayCrudTest extends AbstractWebTestCase
         }
 
         self::assertNotNull($match, 'the created holiday appears in the list');
-        self::assertSame(20990102, $match['id']);
+        self::assertIsInt($created['id'] ?? null);
+        self::assertSame($created['id'], $match['id']);
         self::assertSame('Synthetic Holiday', $match['name']);
 
         // Delete by day (the API keys holidays by day).

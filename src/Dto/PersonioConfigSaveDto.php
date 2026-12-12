@@ -35,6 +35,11 @@ final readonly class PersonioConfigSaveDto
         #[Map(if: false)]
         public ?int $absenceProjectId = null,
         public bool $active = true,
+        // The version of the record the admin edited (#1134). A save of a record
+        // whose version moved on since is refused with a 409; a save naming no
+        // version (an older client) is not checked.
+        #[Map(if: false)]
+        public ?int $version = null,
     ) {
     }
 }

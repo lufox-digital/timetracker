@@ -32,7 +32,7 @@ class ContractRepository extends ServiceEntityRepository
     /**
      * Find all contracts, sorted by start ascending.
      *
-     * @return array<int, array{contract: array{id:int, user_id:int, start:string|null, end:string|null, hours_0:float, hours_1:float, hours_2:float, hours_3:float, hours_4:float, hours_5:float, hours_6:float}}>
+     * @return array<int, array{contract: array{id:int, user_id:int, start:string|null, end:string|null, hours_0:float, hours_1:float, hours_2:float, hours_3:float, hours_4:float, hours_5:float, hours_6:float, version:int}}>
      */
     public function getContracts(): array
     {
@@ -64,6 +64,7 @@ class ContractRepository extends ServiceEntityRepository
                 'hours_4' => (float) $contract->getHours4(),
                 'hours_5' => (float) $contract->getHours5(),
                 'hours_6' => (float) $contract->getHours6(),
+                'version' => $contract->getVersion(),
             ]];
         }
 

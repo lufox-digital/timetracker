@@ -364,6 +364,7 @@
   "admin_sync_subtickets_row": "Синхронизировать подтикеты: {label}",
   "admin_reset_2fa_row": "Сбросить двухфакторную аутентификацию: {label}",
   "admin_save_row": "Сохранить: {label}",
+  "admin_reset_row": "Отменить изменения: {label}",
   "admin_table_region": "{entity} – таблица",
   "admin_fit_columns": "Подгонять столбцы по ширине",
   "admin_fit_hidden_count": "Скрыто столбцов: {count}",

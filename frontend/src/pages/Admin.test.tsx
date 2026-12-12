@@ -51,7 +51,7 @@ function mockEndpoints() {
       case '/getActivities':
         return Promise.resolve([{ activity: { id: 5, name: 'Dev', needsTicket: false, factor: 1 } }])
       case '/getAllHolidays':
-        return Promise.resolve([{ holiday: { id: 20260101, day: '2026-01-01', name: 'New Year' } }])
+        return Promise.resolve([{ holiday: { id: 1, day: '2026-01-01', name: 'New Year' } }])
       case '/getTicketSystems':
         return Promise.resolve([{ ticketSystem: { id: 6, name: 'Jira', type: 'JIRA', bookTime: true, url: 'https://x' } }])
       default:
@@ -71,7 +71,7 @@ function renderAdmin(path = '/admin') {
 // so the refetch lists it under 2026-01-02 (or, with refetchFails, the list
 // request fails from then on). Later saves resolve as the renamed row.
 function mockHolidayMoveInFlight(refetchFails = false): () => void {
-  let holidays = [{ holiday: { id: 20260101, day: '2026-01-01', name: 'New Year' } }]
+  let holidays = [{ holiday: { id: 1, day: '2026-01-01', name: 'New Year', version: 1 } }]
   mockEndpoints()
   const listed = getJson.getMockImplementation() as (path: string) => Promise<unknown>
   getJson.mockImplementation((path: string) => (path === '/getAllHolidays' ? Promise.resolve(holidays) : listed(path)))
@@ -79,20 +79,21 @@ function mockHolidayMoveInFlight(refetchFails = false): () => void {
   postJson
     .mockImplementationOnce(() => new Promise((resolve) => {
       resolveMove = () => {
-        // The server moved the holiday: the refetch lists it under its new day.
-        holidays = [{ holiday: { id: 20260102, day: '2026-01-02', name: 'New Year' } }]
+        // The server moved the holiday: the refetch lists it, under its id, on its new day.
+        holidays = [{ holiday: { id: 1, day: '2026-01-02', name: 'New Year', version: 2 } }]
         if (refetchFails) {
           getJson.mockImplementation((path: string) =>
             (path === '/getAllHolidays' ? Promise.reject(new Error('list down')) : listed(path)))
         }
-        resolve({ id: 20260102, day: '2026-01-02', name: 'New Year' })
+        resolve({ id: 1, day: '2026-01-02', name: 'New Year', version: 2 })
       }
     }))
-    // Like SaveHolidayAction: an update naming a day no holiday is stored on any
-    // more answers 404, so only a save that follows the move succeeds.
-    .mockImplementation((_path: string, payload: { originalDay?: string }) => (payload.originalDay === '2026-01-01'
+    // Like SaveHolidayAction: an update names the holiday by its id, which the
+    // move keeps (#1134), and the version the move answered; any other answers
+    // 404 or 409, so only a save that follows the moved holiday succeeds.
+    .mockImplementation((_path: string, payload: { id?: number, version?: number }) => (payload.id !== 1 || payload.version !== 2
       ? Promise.reject(new Error('No entry for id.'))
-      : Promise.resolve({ id: 20260102, day: '2026-01-02', name: 'NY2' })))
+      : Promise.resolve({ id: 1, day: '2026-01-02', name: 'NY2', version: 3 })))
 
   return () => resolveMove()
 }
@@ -547,9 +548,9 @@ describe('Admin', () => {
     unmount()
   })
 
-  it('holidays: the Edit dialog saves a renamed holiday as an update of its stored day (#1074)', async () => {
+  it('holidays: the Edit dialog saves a renamed holiday as an update of its id (#1074, #1134)', async () => {
     mockEndpoints()
-    postJson.mockResolvedValue({ id: 20260101, day: '2026-01-01', name: 'New Year!' })
+    postJson.mockResolvedValue({ id: 1, day: '2026-01-01', name: 'New Year!' })
     const { getByRole, unmount } = renderAdmin('/admin/holidays')
     await waitFor(() => expect(getByRole('gridcell', { name: 'New Year' })).toBeInTheDocument())
 
@@ -561,7 +562,7 @@ describe('Admin', () => {
     fireEvent.input(within(dialog).getByRole('textbox', { name: /Name/ }), { target: { value: 'New Year!' } })
     fireEvent.submit(dialog.querySelector('form') as HTMLFormElement)
 
-    await waitFor(() => expect(postJson).toHaveBeenCalledWith('/holiday/save', { day: '2026-01-01', name: 'New Year!', originalDay: '2026-01-01' }))
+    await waitFor(() => expect(postJson).toHaveBeenCalledWith('/holiday/save', { id: 1, day: '2026-01-01', name: 'New Year!' }))
 
     unmount()
   })
@@ -1391,16 +1392,16 @@ describe('Admin inline cell editing', () => {
     const row = getByRole('gridcell', { name: 'New Year' }).closest('tr') as HTMLTableRowElement
     await commitCellEdit(row.querySelector('td[data-col-key="day"]') as HTMLElement, '2026-01-02')
     await waitFor(() => expect(postJson).toHaveBeenCalledTimes(1))
-    expect(postJson).toHaveBeenLastCalledWith('/holiday/save', { day: '2026-01-02', name: 'New Year', originalDay: '2026-01-01' })
+    expect(postJson).toHaveBeenLastCalledWith('/holiday/save', { id: 1, day: '2026-01-02', name: 'New Year', version: 1 })
 
     // Rename the same row WHILE the move is still in flight.
     await commitCellEdit(getByRole('gridcell', { name: 'New Year' }), 'NY2')
 
-    // The move lands: the rename re-saves as an update of the holiday's NEW day,
-    // not of the day it has just left (which would 404 and drop the rename).
+    // The move lands: the rename re-saves as an update of the holiday's id, from
+    // the version the move answered (a stale one would 409 and drop the rename).
     resolveMove()
     await waitFor(() => expect(postJson).toHaveBeenCalledTimes(2))
-    expect(postJson).toHaveBeenLastCalledWith('/holiday/save', { day: '2026-01-02', name: 'NY2', originalDay: '2026-01-02' })
+    expect(postJson).toHaveBeenLastCalledWith('/holiday/save', { id: 1, day: '2026-01-02', name: 'NY2', version: 2 })
     await waitFor(() => expect(getByRole('gridcell', { name: 'NY2' })).toBeInTheDocument())
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
 
@@ -1424,7 +1425,7 @@ describe('Admin inline cell editing', () => {
 
     resolveMove()
     await waitFor(() => expect(postJson).toHaveBeenCalledTimes(2))
-    expect(postJson).toHaveBeenLastCalledWith('/holiday/save', { day: '2026-01-02', name: 'NY2', originalDay: '2026-01-02' })
+    expect(postJson).toHaveBeenLastCalledWith('/holiday/save', { id: 1, day: '2026-01-02', name: 'NY2', version: 2 })
 
     unmount()
   })
@@ -1444,8 +1445,8 @@ describe('Admin inline cell editing', () => {
     // the holiday's new day, so the rename still updates it there.
     resolveMove()
     await waitFor(() => expect(postJson).toHaveBeenCalledTimes(2))
-    expect(postJson).toHaveBeenLastCalledWith('/holiday/save', { day: '2026-01-02', name: 'NY2', originalDay: '2026-01-02' })
-    await expect(postJson.mock.results[1]!.value).resolves.toEqual({ id: 20260102, day: '2026-01-02', name: 'NY2' })
+    expect(postJson).toHaveBeenLastCalledWith('/holiday/save', { id: 1, day: '2026-01-02', name: 'NY2', version: 2 })
+    await expect(postJson.mock.results[1]!.value).resolves.toEqual({ id: 1, day: '2026-01-02', name: 'NY2', version: 3 })
 
     unmount()
   })
@@ -1461,15 +1462,15 @@ describe('Admin inline cell editing', () => {
     resolveMove()
 
     // The list cannot be reloaded, so the grid shows the save's answer: the row
-    // under its new id and day, not the stale row under the day it left.
-    await waitFor(() => expect(document.querySelector('td[data-row-id="20260102"][data-col-key="day"]')).not.toBeNull())
-    expect(document.querySelector('td[data-row-id="20260101"]')).toBeNull()
+    // under its new day, not the stale row under the day it left.
+    await waitFor(() => expect(document.querySelector('td[data-row-id="1"][data-col-key="day"]')?.textContent).toContain('2026-01-02'))
+    expect(document.querySelectorAll('td[data-col-key="day"]')).toHaveLength(1)
 
     // A new edit on the moved row seeds its new day as the holiday it updates.
     await commitCellEdit(getByRole('gridcell', { name: 'New Year' }), 'NY2')
     await waitFor(() => expect(postJson).toHaveBeenCalledTimes(2))
-    expect(postJson).toHaveBeenLastCalledWith('/holiday/save', { day: '2026-01-02', name: 'NY2', originalDay: '2026-01-02' })
-    await expect(postJson.mock.results[1]!.value).resolves.toEqual({ id: 20260102, day: '2026-01-02', name: 'NY2' })
+    expect(postJson).toHaveBeenLastCalledWith('/holiday/save', { id: 1, day: '2026-01-02', name: 'NY2', version: 2 })
+    await expect(postJson.mock.results[1]!.value).resolves.toEqual({ id: 1, day: '2026-01-02', name: 'NY2', version: 3 })
 
     unmount()
   })
@@ -1624,6 +1625,238 @@ describe('Admin list — row selection & bulk actions', () => {
     expect(getByText('1 selected')).toBeInTheDocument()
     expect(getByRole('checkbox', { name: 'Select Globex' })).toBeChecked()
 
+    unmount()
+  })
+})
+
+describe('Admin stale saves (#1134)', () => {
+  // Lists customer ACME at `version`; the list answers whatever `listed` holds
+  // when it is (re)fetched.
+  function mockCustomerAt(version: number): { list: (next: number, name?: string) => void } {
+    mockEndpoints()
+    let listed = version
+    let listedName = 'ACME'
+    const others = getJson.getMockImplementation() as (path: string) => Promise<unknown>
+    getJson.mockImplementation((path: string) =>
+      (path === '/getAllCustomers'
+        ? Promise.resolve([{ customer: { id: 1, name: listedName, active: true, global: false, teams: [2], version: listed } }])
+        : others(path)))
+
+    return { list: (next: number, name = listedName) => { listed = next; listedName = name } }
+  }
+
+  async function editAcmeName(getByRole: (role: string, options: { name: string }) => HTMLElement, from: string, to: string): Promise<void> {
+    const cell = getByRole('gridcell', { name: from })
+    cell.focus()
+    fireEvent.keyDown(cell, { key: 'Enter' })
+    const editor = (await screen.findByRole('textbox')) as HTMLInputElement
+    fireEvent.input(editor, { target: { value: to } })
+    fireEvent.keyDown(editor, { key: 'Enter' })
+  }
+
+  const conflict = (): ApiError => new ApiError(409, 'This record was changed since you opened it.')
+  const savedNames = (): unknown[] => postJson.mock.calls.filter(([path]) => path === '/customer/save').map(([, payload]) => payload)
+
+  it('an inline save names the version of the row it was edited from', async () => {
+    mockCustomerAt(3)
+    postJson.mockResolvedValue({ 0: 1, 1: 'ACME2', 2: true, 3: false, 4: [2], version: 4 })
+    const { getByRole, unmount } = renderAdmin()
+    await waitFor(() => expect(getByRole('gridcell', { name: 'ACME' })).toBeInTheDocument())
+
+    await editAcmeName(getByRole, 'ACME', 'ACME2')
+
+    await waitFor(() => expect(postJson).toHaveBeenCalledWith('/customer/save', expect.objectContaining({ id: 1, name: 'ACME2', version: 3 })))
+    unmount()
+  })
+
+  it('a later save names the version the earlier save answered while the list still shows the older one', async () => {
+    const customer = mockCustomerAt(3)
+    postJson.mockImplementationOnce(() => {
+      customer.list(3, 'ACME2') // the refetch shows the save, at the version it had before
+
+      return Promise.resolve({ 0: 1, version: 4 })
+    }).mockResolvedValue({ 0: 1, version: 5 })
+    const { getByRole, unmount } = renderAdmin()
+    await waitFor(() => expect(getByRole('gridcell', { name: 'ACME' })).toBeInTheDocument())
+
+    await editAcmeName(getByRole, 'ACME', 'ACME2')
+    await waitFor(() => expect(savedNames()).toHaveLength(1))
+    await waitFor(() => expect(getByRole('gridcell', { name: 'ACME2' })).toBeInTheDocument())
+    await editAcmeName(getByRole, 'ACME2', 'ACME3')
+
+    await waitFor(() => expect(savedNames()).toHaveLength(2))
+    expect(savedNames()[1]).toMatchObject({ name: 'ACME3', version: 4 })
+    unmount()
+  })
+
+  it('a refused inline save fails the row, fetches the list again, and its retry does not take the newer version', async () => {
+    const customer = mockCustomerAt(3)
+    postJson.mockImplementation(() => {
+      customer.list(7) // another admin saved meanwhile
+
+      return Promise.reject(conflict())
+    })
+    const { getByRole, unmount } = renderAdmin()
+    await waitFor(() => expect(getByRole('gridcell', { name: 'ACME' })).toBeInTheDocument())
+    const listFetches = (): number => getJson.mock.calls.filter(([path]) => path === '/getAllCustomers').length
+    const fetchedBefore = listFetches()
+
+    await editAcmeName(getByRole, 'ACME', 'ACME2')
+
+    await waitFor(() => expect(getByRole('alert')).toHaveTextContent('This record was changed since you opened it.'))
+    await waitFor(() => expect(listFetches()).toBeGreaterThan(fetchedBefore))
+    // The edit is kept, and a retry still names the version it was made on: the
+    // server refuses it again instead of writing over the newer save.
+    expect(getByRole('gridcell', { name: 'ACME2' })).toBeInTheDocument()
+    fireEvent.click(getByRole('button', { name: 'Save: ACME' }))
+    await waitFor(() => expect(savedNames()).toHaveLength(2))
+    expect(savedNames()[1]).toMatchObject({ name: 'ACME2', version: 3 })
+    unmount()
+  })
+
+  it('discarding a refused row shows it as listed, and the next edit names the listed version', async () => {
+    const customer = mockCustomerAt(3)
+    postJson.mockImplementationOnce(() => {
+      customer.list(7)
+
+      return Promise.reject(conflict())
+    }).mockResolvedValue({ 0: 1, version: 8 })
+    const { getByRole, unmount } = renderAdmin()
+    await waitFor(() => expect(getByRole('gridcell', { name: 'ACME' })).toBeInTheDocument())
+
+    await editAcmeName(getByRole, 'ACME', 'ACME2')
+    await waitFor(() => expect(getByRole('alert')).toBeInTheDocument())
+    fireEvent.click(getByRole('button', { name: 'Discard changes: ACME' }))
+    await waitFor(() => expect(getByRole('gridcell', { name: 'ACME' })).toBeInTheDocument())
+    await editAcmeName(getByRole, 'ACME', 'ACME3')
+
+    await waitFor(() => expect(savedNames()).toHaveLength(2))
+    expect(savedNames()[1]).toMatchObject({ name: 'ACME3', version: 7 })
+    unmount()
+  })
+
+  it('the edit dialog names the version of the row it opened from, and a refusal keeps it open with the message', async () => {
+    const customer = mockCustomerAt(3)
+    postJson.mockImplementation(() => {
+      customer.list(7)
+
+      return Promise.reject(conflict())
+    })
+    const { getByRole, unmount } = renderAdmin()
+    await waitFor(() => expect(getByRole('gridcell', { name: 'ACME' })).toBeInTheDocument())
+
+    fireEvent.click(getByRole('button', { name: /^Edit: / }))
+    const name = (await screen.findByRole('textbox')) as HTMLInputElement
+    fireEvent.input(name, { target: { value: 'ACME2' } })
+    const form = name.closest('form') as HTMLFormElement
+    fireEvent.submit(form)
+
+    await waitFor(() => expect(form.querySelector('[role=alert]')).toHaveTextContent('This record was changed since you opened it.'))
+    expect(savedNames()[0]).toMatchObject({ id: 1, name: 'ACME2', version: 3 })
+    expect(form).toBeInTheDocument()
+    unmount()
+  })
+
+  it('the edit dialog taking over a refused inline edit names the version that edit was made on', async () => {
+    const customer = mockCustomerAt(3)
+    postJson.mockImplementation(() => {
+      customer.list(7)
+
+      return Promise.reject(conflict())
+    })
+    const { getByRole, unmount } = renderAdmin()
+    await waitFor(() => expect(getByRole('gridcell', { name: 'ACME' })).toBeInTheDocument())
+    await editAcmeName(getByRole, 'ACME', 'ACME2')
+    await waitFor(() => expect(getByRole('alert')).toBeInTheDocument())
+
+    fireEvent.click(getByRole('button', { name: /^Edit: / }))
+    const name = (await screen.findByRole('textbox')) as HTMLInputElement
+    await waitFor(() => expect(name).toHaveValue('ACME2'))
+    fireEvent.submit(name.closest('form') as HTMLFormElement)
+
+    await waitFor(() => expect(savedNames()).toHaveLength(2))
+    expect(savedNames()[1]).toMatchObject({ name: 'ACME2', version: 3 })
+    unmount()
+  })
+
+  it('the edit dialog opened while the own inline save of its row runs names the version that save answered, not a newer listed one', async () => {
+    const customer = mockCustomerAt(3)
+    let answerInlineSave: (answer: unknown) => void = () => undefined
+    postJson.mockImplementationOnce(() => new Promise((resolve) => { answerInlineSave = resolve }))
+      .mockResolvedValue({ 0: 1, version: 5 })
+    const { getByRole, unmount } = renderAdmin()
+    await waitFor(() => expect(getByRole('gridcell', { name: 'ACME' })).toBeInTheDocument())
+    await editAcmeName(getByRole, 'ACME', 'ACME2')
+    await waitFor(() => expect(savedNames()).toHaveLength(1))
+
+    fireEvent.click(getByRole('button', { name: /^Edit: / }))
+    const name = (await screen.findByRole('textbox')) as HTMLInputElement
+    // The inline save lands, and another admin saves after it: the list shows 9.
+    customer.list(9, 'ACME2')
+    answerInlineSave({ 0: 1, version: 4 })
+    await waitFor(() => expect(getJson.mock.calls.filter(([path]) => path === '/getAllCustomers').length).toBeGreaterThan(1))
+    fireEvent.input(name, { target: { value: 'ACME3' } })
+    fireEvent.submit(name.closest('form') as HTMLFormElement)
+
+    await waitFor(() => expect(savedNames()).toHaveLength(2))
+    expect(savedNames()[1]).toMatchObject({ name: 'ACME3', version: 4 })
+    unmount()
+  })
+
+  it('a bulk deactivation names the listed version of each row', async () => {
+    mockCustomerAt(3)
+    postJson.mockResolvedValue({ 0: 1, version: 4 })
+    const { getByRole, unmount } = renderAdmin()
+    await waitFor(() => expect(getByRole('gridcell', { name: 'ACME' })).toBeInTheDocument())
+
+    fireEvent.click(getByRole('checkbox', { name: 'Select ACME' }))
+    fireEvent.click(getByRole('button', { name: 'Deactivate' }))
+
+    await waitFor(() => expect(postJson).toHaveBeenCalledWith('/customer/save', expect.objectContaining({ id: 1, active: false, version: 3 })))
+    unmount()
+  })
+
+  it('a holiday deleted and stored again on its day is saved from its new version, not the one a save of the old one answered', async () => {
+    mockEndpoints()
+    let holiday: Record<string, unknown> = { id: 20260101, day: '2026-01-01', name: 'New Year', version: 1 }
+    const others = getJson.getMockImplementation() as (path: string) => Promise<unknown>
+    getJson.mockImplementation((path: string) => (path === '/getAllHolidays' ? Promise.resolve([{ holiday }]) : others(path)))
+    postJson.mockImplementation((path: string, payload: Record<string, unknown>) => {
+      if (path === '/holiday/delete') {
+        // Another admin (or the iCal import) stores it again at once: version 1.
+        holiday = { id: 20260101, day: '2026-01-01', name: 'New Year', version: 1 }
+
+        return Promise.resolve({ success: true })
+      }
+      holiday = { id: 20260101, day: '2026-01-01', name: payload.name, version: 2 }
+
+      return Promise.resolve({ ...holiday })
+    })
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const { getByRole, unmount } = renderAdmin('/admin/holidays')
+    await waitFor(() => expect(getByRole('gridcell', { name: 'New Year' })).toBeInTheDocument())
+
+    await editAcmeName(getByRole, 'New Year', 'Neujahr')
+    await waitFor(() => expect(getByRole('gridcell', { name: 'Neujahr' })).toBeInTheDocument())
+    fireEvent.click(getByRole('button', { name: /^Delete: / }))
+    await waitFor(() => expect(getByRole('gridcell', { name: 'New Year' })).toBeInTheDocument())
+    await editAcmeName(getByRole, 'New Year', 'Neujahrstag')
+
+    await waitFor(() => expect(postJson.mock.calls.filter(([path]) => path === '/holiday/save')).toHaveLength(2))
+    expect(postJson.mock.calls.filter(([path]) => path === '/holiday/save')[1]?.[1]).toMatchObject({ name: 'Neujahrstag', version: 1 })
+    unmount()
+  })
+
+  it('a save of a row listed without a version names none', async () => {
+    mockEndpoints() // rows of an older server carry no version
+    postJson.mockResolvedValue([1])
+    const { getByRole, unmount } = renderAdmin()
+    await waitFor(() => expect(getByRole('gridcell', { name: 'ACME' })).toBeInTheDocument())
+
+    await editAcmeName(getByRole, 'ACME', 'ACME2')
+
+    await waitFor(() => expect(savedNames()).toHaveLength(1))
+    expect(savedNames()[0]).not.toHaveProperty('version')
     unmount()
   })
 })

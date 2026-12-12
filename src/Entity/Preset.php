@@ -16,8 +16,10 @@ use Override;
 
 #[ORM\Entity(repositoryClass: PresetRepository::class)]
 #[ORM\Table(name: 'presets')]
-class Preset extends Base
+class Preset extends Base implements AdminVersioned
 {
+    use AdminVersionTrait;
+
     /**
      * @var int|null
      */
@@ -202,7 +204,7 @@ class Preset extends Base
      *
      * @return (int|string|null)[]
      *
-     * @psalm-return array{id: int, name: string, customer: int|null, project: int|null, activity: int|null, description: string}
+     * @psalm-return array{id: int, name: string, customer: int|null, project: int|null, activity: int|null, description: string, version: int}
      */
     #[Override]
     public function toArray(): array
@@ -214,6 +216,7 @@ class Preset extends Base
             'project' => $this->getProject()->getId(),
             'activity' => $this->getActivity()->getId(),
             'description' => $this->getDescription(),
+            'version' => $this->getVersion(),
         ];
     }
 }
