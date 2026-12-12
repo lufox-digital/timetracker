@@ -2957,12 +2957,15 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
     /**
      * #1142: a create of the entry opened by another request after "local wins" decided the
      * entry's creates, or one that linked the entry meanwhile, refuses the forced push the same
-     * way.
+     * way. The entry is orphaned: it names a worklog Jira no longer holds, which the push clears
+     * before its create. The refusal leaves the row as the other request stored it, also after
+     * a later flush of the same entity manager.
      */
     #[DataProvider('createOfAnotherRequestProvider')]
     public function testLocalWinsIsRefusedWhenACreateOfTheEntryOpensMeanwhile(string $meanwhile): void
     {
         $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $entry->setWorklogId(4242)->setSyncedToTicketsystem(true);
         $this->entityManager->flush();
         $entryId = (int) $entry->getId();
         $this->openOrLinkACreateOfTheEntryOnTheIssueRead($entryId, $meanwhile, 'held-elsewhere');
@@ -2973,6 +2976,9 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         self::assertFalse($result->resolved);
         self::assertSame(ConflictResolutionService::CREATE_IN_FLIGHT, $result->reason);
         self::assertSame([], $this->writes);
+        $storedLink = $this->entityManager->getConnection()->fetchOne('SELECT worklog_id FROM entries WHERE id = ?', [$entryId]);
+        self::assertIsNumeric($storedLink, 'the refused push cleared the link');
+        self::assertSame('linked' === $meanwhile ? 7777 : 4242, (int) $storedLink);
     }
 
     /**

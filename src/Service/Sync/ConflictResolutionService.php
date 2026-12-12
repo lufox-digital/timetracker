@@ -158,14 +158,14 @@ class ConflictResolutionService
         try {
             $held = $this->worklogCreateReconciler?->holdForLocalWins($entry, $api->getUserId()) ?? [];
         } catch (JiraWorklogCreateOpenException) {
-            return new ResolutionResult(false, '', self::CREATE_IN_FLIGHT);
+            return $this->createInFlight($entry);
         }
 
         $result = null;
         try {
             $result = $this->pushLocal($api, $state, $entry, $ticketSystem, $wasOrphaned);
         } catch (JiraWorklogCreateOpenException) {
-            $result = new ResolutionResult(false, '', self::CREATE_IN_FLIGHT);
+            $result = $this->createInFlight($entry);
         } finally {
             $closed = $this->worklogCreateReconciler?->endLocalWins($held, true === $result?->resolved) ?? [];
         }
@@ -173,6 +173,20 @@ class ConflictResolutionService
         return $result->resolved
             ? new ResolutionResult(true, $result->action, closedCreates: array_map(static fn (WorklogCreateAttemptReason $reason): string => $reason->message(), $closed))
             : $result;
+    }
+
+    /**
+     * The refusal of "local wins" while a create of the entry is open (#1142). The refused push
+     * may have changed the entry in memory (the legacy write clears a stale worklog id before
+     * its create); the entry is read back, or a later flush of this entity manager would write
+     * that change over the link another request stored, and the next save books the entry a
+     * second time.
+     */
+    private function createInFlight(Entry $entry): ResolutionResult
+    {
+        $this->entityManager->refresh($entry);
+
+        return new ResolutionResult(false, '', self::CREATE_IN_FLIGHT);
     }
 
     private function pushLocal(JiraOAuthApiService $api, WorklogSyncState $state, Entry $entry, TicketSystem $ticketSystem, bool $wasOrphaned): ResolutionResult
