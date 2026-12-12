@@ -726,10 +726,13 @@ final class SaveEntryAction extends BaseTrackingController
                 'durationMinutes' => $durationMinutes,
                 'class' => $entry->getClass()->value,
                 'version' => $entry->getVersion(),
+                // Always present, also when empty or "0" (#1141): the grid rebuilds the
+                // saved row from this answer, and a missing description becomes '' there.
+                'description' => $entry->getDescription(),
             ],
         ];
 
-        // Include ticket and description if present
+        // Include the ticket if present
         if ('' !== $entrySaveDto->ticket && '0' !== $entrySaveDto->ticket) {
             $data['result']['ticket'] = $entry->getTicket();
         }
@@ -738,10 +741,6 @@ final class SaveEntryAction extends BaseTrackingController
         // mirrored entries from this field (v4: part of toArray())
         if ($entry->hasInternalJiraTicketOriginalKey()) {
             $data['result']['extTicket'] = $entry->getInternalJiraTicketOriginalKey();
-        }
-
-        if ('' !== $entrySaveDto->description && '0' !== $entrySaveDto->description) {
-            $data['result']['description'] = $entry->getDescription();
         }
 
         // The entry is saved, but its worklog did not reach Jira because Jira
