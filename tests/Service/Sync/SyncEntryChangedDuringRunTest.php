@@ -124,38 +124,8 @@ final class SyncEntryChangedDuringRunTest extends AbstractWebTestCase
         $api->method('searchIssueKeysWithWorklogs')->willReturnCallback(
             fn (): JiraIssueKeySearchResult => new JiraIssueKeySearchResult($this->issueKeys(), false),
         );
-        $api->method('getIssueWorklogs')->willReturnCallback(function (string $issueKey): array {
-            $worklogs = $this->worklogsOnIssue($issueKey);
-            $after = $this->afterNextIssueRead;
-            $this->afterNextIssueRead = null;
-            if ($after instanceof Closure) {
-                $after();
-            }
-
-            return $worklogs;
-        });
-        $api->method('getIssueWorklog')->willReturnCallback(function (string $issueKey, int $worklogId): ?JiraWorkLog {
-            $during = $this->duringNextWorklogRead;
-            $this->duringNextWorklogRead = null;
-            if ($during instanceof Closure) {
-                $during();
-            }
-
-            $failure = $this->worklogReadFailure;
-            $this->worklogReadFailure = null;
-            if ($failure instanceof JiraApiException) {
-                throw $failure;
-            }
-
-            $worklog = ($this->jiraWorklogs[$worklogId]['issueKey'] ?? null) === $issueKey ? $this->jiraWorklogs[$worklogId]['worklog'] : null;
-            $after = $this->afterNextWorklogRead;
-            $this->afterNextWorklogRead = null;
-            if ($after instanceof Closure) {
-                $after();
-            }
-
-            return $worklog;
-        });
+        $api->method('getIssueWorklogs')->willReturnCallback($this->listWorklogs(...));
+        $api->method('getIssueWorklog')->willReturnCallback($this->readWorklog(...));
         $api->method('updateEntryJiraWorkLog')->willReturnCallback(function (Entry $entry): void {
             $worklogId = $entry->getWorklogId();
             if (null === $worklogId) {
@@ -187,6 +157,48 @@ final class SyncEntryChangedDuringRunTest extends AbstractWebTestCase
         $factory = self::createStub(JiraOAuthApiFactory::class);
         $factory->method('create')->willReturn($api);
         self::getContainer()->set(JiraOAuthApiFactory::class, $factory);
+    }
+
+    /**
+     * Jira's list of an issue's worklogs, then what the user does right after the read.
+     *
+     * @return list<JiraWorkLog>
+     */
+    private function listWorklogs(string $issueKey): array
+    {
+        $worklogs = $this->worklogsOnIssue($issueKey);
+        $after = $this->afterNextIssueRead;
+        $this->afterNextIssueRead = null;
+        if ($after instanceof Closure) {
+            $after();
+        }
+
+        return $worklogs;
+    }
+
+    /** Jira's answer to the read of one worklog, with what the user does during and after it. */
+    private function readWorklog(string $issueKey, int $worklogId): ?JiraWorkLog
+    {
+        $during = $this->duringNextWorklogRead;
+        $this->duringNextWorklogRead = null;
+        if ($during instanceof Closure) {
+            $during();
+        }
+
+        $failure = $this->worklogReadFailure;
+        $this->worklogReadFailure = null;
+        if ($failure instanceof JiraApiException) {
+            throw $failure;
+        }
+
+        $worklog = ($this->jiraWorklogs[$worklogId]['issueKey'] ?? null) === $issueKey ? $this->jiraWorklogs[$worklogId]['worklog'] : null;
+        $after = $this->afterNextWorklogRead;
+        $this->afterNextWorklogRead = null;
+        if ($after instanceof Closure) {
+            $after();
+        }
+
+        return $worklog;
     }
 
     /**
