@@ -1122,6 +1122,14 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
     return rowId !== null && !ids.includes(rowId)
   }
 
+  // Focus on a cell of the given row that does not hold the given field.
+  function focusOnOtherCell(rowId: number, field: string): boolean {
+    const cell = document.activeElement instanceof HTMLElement ? document.activeElement.closest<HTMLElement>('td[data-row-id]') : null
+    const colKey = cell?.getAttribute('data-col-key')
+
+    return rowIdOf(cell) === rowId && typeof colKey === 'string' && !fieldsOfCell(colKey, rowId).includes(field)
+  }
+
   // Text still in the open editor goes into its draft, as the editor's blur
   // would commit it. The editor's input can be gone without that blur: the grid
   // unmounts, or the row it sat in leaves the list, which Chromium reports as a
@@ -1306,15 +1314,17 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
   // An editor open on a re-keyed row goes with the row it sat in, without a
   // blur in Firefox and WebKit (#1122): what was typed there is an edit made
   // during the save. The editor follows the row only while the user has not
-  // gone on to a control outside the grid or to a cell of another row, as
-  // the focus it takes on opening would pull them back. Returns true when the
-  // user went on so: the edit is not resumed on the row either.
+  // gone on to a control outside the grid, to a cell of another row or to
+  // another cell of the persisted row, as the focus it takes on opening would
+  // pull them back. Returns true when the user went on so: the edit is not
+  // resumed on the row either.
   function takeOverRekeyedEditor(id: number, persistedId: number): boolean {
-    if (editCell()?.rowId !== id) {
+    const open = editCell()
+    if (open?.rowId !== id) {
       return false
     }
     takeOverPendingInput()
-    if (focusLeftGrid() || focusOnOtherRow(id, persistedId)) {
+    if (focusLeftGrid() || focusOnOtherRow(id, persistedId) || focusOnOtherCell(persistedId, open.colKey)) {
       setEditCell(null)
 
       return true

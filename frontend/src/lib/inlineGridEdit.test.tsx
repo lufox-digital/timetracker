@@ -1030,6 +1030,32 @@ describe('createInlineGridEdit save after the grid is left (#1096)', () => {
     expect(calls.at(-1)).toEqual([{ name: 'b', end: '10:00' }, { id: 7, name: 'b' }])
   })
 
+  for (const colKey of ['name', 'end']) {
+    it(`${colKey === 'end' ? 'reopens' : 'does not reopen'} the editor on the created row when the user moved to ${colKey === 'end' ? 'its own cell' : 'another of its cells'} there during the create`, async () => {
+      const table = document.createElement('table')
+      const cell = table.createTBody().insertRow().insertCell()
+      cell.dataset.rowId = '7'
+      cell.dataset.colKey = colKey
+      cell.tabIndex = 0
+      document.body.append(table)
+      const { edit, dispose, saveRow, finishFirst } = rowSavingGrid({ id: -1, name: 'a' })
+      edit.setTableEl(table)
+      edit.notePendingInput(true, '10:00')
+      cell.focus() // the user clicks a cell of the created row the list shows
+      finishFirst({ id: 7, name: 'b' })
+      await settle()
+      const open = edit.editCell()
+      const calls = [...saveRow.mock.calls]
+      dispose()
+      table.remove()
+
+      expect(open).toEqual(colKey === 'end' ? { rowId: 7, colKey: 'end' } : null)
+      if (colKey === 'name') {
+        expect(calls.at(-1)).toEqual([{ name: 'b', end: '10:00' }, { id: 7, name: 'b' }])
+      }
+    })
+  }
+
   // The editor reopened on the created row takes the focus as it mounts: a
   // user who went to a control outside the grid meanwhile keeps it, as the
   // resumed edit after a create does (#588).
