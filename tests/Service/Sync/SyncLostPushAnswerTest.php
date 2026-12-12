@@ -1677,7 +1677,6 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         self::assertInstanceOf(UserTicketsystem::class, $connection);
         $connection->setRemoteAccountId('acc-developer');
         $this->entityManager->flush();
-        $this->brokenMyself = 503;
         $this->jiraWorklogs[9001]['worklog']['author'] = ['displayName' => 'Developer'];
 
         self::assertSame(200, $this->deleteThroughTheAction($entryId)->getStatusCode());
@@ -1714,6 +1713,66 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
 
         self::assertSame(['POST issue/TIM-1/worklog'], $this->writes, self::describe($run));
         self::assertSame([9001], array_keys($this->jiraWorklogs));
+        self::assertSame(['state' => 'unresolved', 'reason' => 'unattributable'], $this->openCreateState($entryId));
+    }
+
+    /**
+     * CodeRabbit on #1130: the same reconnect, but Jira does not tell the sender's token which
+     * account it is when the entry is deleted. The stored id may be the one the sender left:
+     * compared with it, the sender's worklog looked like someone else's, the create was closed,
+     * and the worklog stayed in Jira without an entry.
+     */
+    public function testACloudCreateWhoseSendersAccountJiraDoesNotNameStaysOpen(): void
+    {
+        $this->cloud = true;
+        $this->ticketSystem->setDeploymentType(DeploymentType::CLOUD);
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->connect($this->developer);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync();
+        $this->leaseRunsOut();
+        $connection = $this->entityManager->getRepository(UserTicketsystem::class)->findOneBy(['user' => $this->developer->getId(), 'ticketSystem' => $this->ticketSystem->getId()]);
+        self::assertInstanceOf(UserTicketsystem::class, $connection);
+        $connection->setRemoteAccountId('acc-old-account');
+        $this->entityManager->flush();
+        $this->brokenMyself = 503;
+
+        self::assertSame(200, $this->deleteThroughTheAction($entryId)->getStatusCode());
+
+        self::assertSame(['POST issue/TIM-1/worklog'], $this->writes);
+        self::assertSame([9001], array_keys($this->jiraWorklogs));
+        self::assertSame(['state' => 'unresolved', 'reason' => 'unattributable'], $this->openCreateState($entryId));
+    }
+
+    /**
+     * CodeRabbit on #1130: on Jira Cloud the project owner's push lost its answer, and the
+     * owner's connection is paused, so the author's token decides. Only the sender's own token
+     * tells which account the sender books under; compared with a stored id the sender has
+     * since left, the sender's worklog looked like someone else's, and the author's run booked
+     * the entry again.
+     */
+    public function testOnJiraCloudTheAuthorsTokenCannotTellTheSendersAccountAndKeepsTheCreateOpen(): void
+    {
+        $this->cloud = true;
+        $this->ticketSystem->setDeploymentType(DeploymentType::CLOUD);
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync(asProjectOwner: true);
+        $this->leaseRunsOut();
+        $this->entityManager->clear();
+        $senderRow = $this->entityManager->getRepository(UserTicketsystem::class)->findOneBy(['user' => $this->admin->getId(), 'ticketSystem' => $this->ticketSystem->getId()]);
+        self::assertInstanceOf(UserTicketsystem::class, $senderRow);
+        $senderRow->setRemoteAccountId('acc-old-account')->setAvoidConnection(true);
+        $this->entityManager->flush();
+
+        $run = $this->sync();
+
+        self::assertSame(['POST issue/TIM-1/worklog'], $this->writes, self::describe($run));
+        self::assertNull($this->reloadEntry($entryId)->getWorklogId());
         self::assertSame(['state' => 'unresolved', 'reason' => 'unattributable'], $this->openCreateState($entryId));
     }
 

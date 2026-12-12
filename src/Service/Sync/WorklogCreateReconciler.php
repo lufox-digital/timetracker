@@ -608,10 +608,11 @@ class WorklogCreateReconciler
 
     /**
      * Tells whether the sender wrote a worklog: true, false, or null when it cannot be told.
-     * On Jira Cloud a worklog names its author by account id only: the sender's stored one
-     * counts, unless the sender's own token belongs to another account (nothing can be told
-     * then), else the sender's own token asks Jira who it is (any failure, a refusal
-     * included, leaves it unknown). On Jira Server the sender's token asks Jira; another token
+     * On Jira Cloud a worklog names its author by account id only, and only the sender's own
+     * token tells which account the sender books under now: under another token, when Jira
+     * does not answer (a refusal included), or when the answer names another account than the
+     * stored one (a reconnect), nothing can be told. Else the stored id counts, or without one
+     * the account Jira named. On Jira Server the sender's token asks Jira; another token
      * compares the author's name with the sender's user name and stored Jira name.
      *
      * @throws WorklogCreateLeftOpen
@@ -624,18 +625,20 @@ class WorklogCreateReconciler
     {
         $row = $this->entityManager->getRepository(UserTicketsystem::class)->findOneBy(['user' => $sender, 'ticketSystem' => $ticketSystem]);
         $senderRow = $row instanceof UserTicketsystem ? $row : null;
-        $storedId = $senderRow?->getRemoteAccountId();
         $cloud = DeploymentType::CLOUD === $ticketSystem->getDeploymentType();
-        if ($cloud && null !== $storedId && '' !== $storedId) {
-            // A token granted to another Atlassian account (a reconnect) books under that one:
-            // compared with the stored id, the sender's own worklog would look like someone
-            // else's. Whose a worklog is cannot be told then.
+        if ($cloud) {
+            $storedId = $senderRow?->getRemoteAccountId();
+            $stored = null !== $storedId && '' !== $storedId;
             $myself = $bySender ? $this->myself($api, $cloud) : null;
-            if ($myself instanceof JiraUserIdentity && $myself->accountId !== $storedId) {
+            if (!$myself instanceof JiraUserIdentity || $stored && $myself->accountId !== $storedId) {
                 return static fn (JiraWorkLog $workLog): ?bool => null;
             }
 
-            return static fn (JiraWorkLog $workLog): ?bool => null === $workLog->authorAccountId ? null : $workLog->authorAccountId === $storedId;
+            if ($stored) {
+                return static fn (JiraWorkLog $workLog): ?bool => null === $workLog->authorAccountId ? null : $workLog->authorAccountId === $storedId;
+            }
+
+            return $myself->authored(...);
         }
 
         if ($bySender) {
@@ -645,10 +648,6 @@ class WorklogCreateReconciler
             }
 
             return $myself->authored(...);
-        }
-
-        if ($cloud) {
-            return static fn (JiraWorkLog $workLog): ?bool => null;
         }
 
         return fn (JiraWorkLog $workLog): ?bool => $this->isWorklogOf($sender, $senderRow, $ticketSystem, $workLog);
