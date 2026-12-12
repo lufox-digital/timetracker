@@ -723,11 +723,6 @@ final class SyncEntryChangedDuringRunTest extends AbstractWebTestCase
     }
 
     /**
-     * #1140: a person resolves a conflict whose worklog Jira deleted with "remote wins": the entry
-     * and its sync state are deleted, and a later flush of the same request does not fail on the
-     * removed entry.
-     */
-    /**
      * #1139: the user deletes a linked entry after the run read Jira. The delete removes the
      * worklog in Jira and then the entry, so the run finds no entry for the worklog it read;
      * the worklog is gone, and the run must not import it as a new entry.
@@ -744,6 +739,7 @@ final class SyncEntryChangedDuringRunTest extends AbstractWebTestCase
 
         self::assertSame(0, $this->developerEntryCount(), self::describe($run));
         self::assertArrayNotHasKey('created', $run->getCounters(), self::describe($run));
+        self::assertSame(1, $run->getCounters()['gone_before_import'] ?? 0, self::describe($run));
         self::assertSame(SyncRunStatus::COMPLETED, $run->getStatus(), self::describe($run));
     }
 
@@ -805,26 +801,57 @@ final class SyncEntryChangedDuringRunTest extends AbstractWebTestCase
     }
 
     /**
-     * #1139: Jira refusing to read the worklog again leaves it out of this import as an
-     * error item, and the run goes on.
+     * #1139: Jira refusing or failing to read the worklog again leaves it out of this run, or of
+     * a standalone import, as an error item, and the run goes on; the next run imports it.
      */
-    public function testAWorklogJiraRefusesToReadAgainIsNotImportedAndReported(): void
+    #[DataProvider('provideReadFailures')]
+    public function testAWorklogJiraFailsToReadAgainIsNotImportedAndReported(int $code, bool $standalone): void
     {
         $this->connectDeveloper();
         $started = (int) strtotime('2030-05-14 13:00:00 UTC');
         $this->publish(777, $started, 30, 'booked in Jira only');
-        $this->worklogReadFailure = new JiraApiException('Jira refused the read', 403);
+        $this->worklogReadFailure = new JiraApiException('Jira failed the read', $code);
 
-        $run = $this->sync();
+        $run = $standalone ? $this->import() : $this->sync();
 
         self::assertSame(0, $this->developerEntryCount(), self::describe($run));
         $errors = $this->errorItems($run);
         self::assertCount(1, $errors, self::describe($run));
         self::assertSame(777, $errors[0]->getRemoteWorklogId());
-        self::assertStringStartsWith('worklog not imported, Jira did not answer its read: ', $errors[0]->getReason());
+        self::assertStringStartsWith('worklog not imported, Jira failed its read: ', $errors[0]->getReason());
         self::assertSame(SyncRunStatus::COMPLETED_WITH_ERRORS, $run->getStatus());
     }
 
+    /**
+     * @return iterable<string, array{int, bool}>
+     */
+    public static function provideReadFailures(): iterable
+    {
+        yield 'sync, 403' => [403, false];
+        yield 'sync, 503' => [503, false];
+        yield 'import, 429' => [429, true];
+        yield 'import, no answer' => [0, true];
+    }
+
+    /** #1139: a refused token on the read again ends the run, as on any other read. */
+    public function testARunEndsWhenJiraRefusesTheTokenOnTheReadAgain(): void
+    {
+        $this->connectDeveloper();
+        $started = (int) strtotime('2030-05-14 13:00:00 UTC');
+        $this->publish(777, $started, 30, 'booked in Jira only');
+        $this->worklogReadFailure = new JiraApiUnauthorizedException('Jira: 401 - Unauthorized.', 401);
+
+        $run = $this->sync();
+
+        self::assertSame(0, $this->developerEntryCount(), self::describe($run));
+        self::assertSame(SyncRunStatus::FAILED, $run->getStatus(), self::describe($run));
+    }
+
+    /**
+     * #1140: a person resolves a conflict whose worklog Jira deleted with "remote wins": the entry
+     * and its sync state are deleted, and a later flush of the same request does not fail on the
+     * removed entry.
+     */
     #[DataProvider('provideParkedStatuses')]
     public function testRemoteWinsOnAWorklogDeletedInJiraDeletesTheEntryAndItsState(WorklogSyncStatus $status): void
     {

@@ -356,33 +356,31 @@ class ImportWorklogsService extends AbstractSyncRunService
      * unlinks the entry: a worklog read before such a change has no linked entry afterwards but
      * is gone. Jira is asked after the link was looked up, so one of the two sees the change.
      *
-     * Jira refusing this one read (a 4xx answer such as 403) is an item error, and the next run
-     * imports the worklog; what would fail every further call the same way (401, 429, 5xx, no
-     * answer) ends the run, as a push does.
+     * A worklog Jira no longer has counts in gone_before_import. Jira refusing or failing this
+     * one read (a 4xx, 429, 5xx or no answer) is an item error and the run goes on, as for a
+     * failed read of an issue's worklogs; the next run imports the worklog. A refused token
+     * ends the run.
      *
-     * @throws JiraApiException
+     * @throws JiraApiUnauthorizedException
      */
     private function stillInJira(ImportRunContext $importRunContext, string $issueKey, int $worklogId): bool
     {
         try {
-            return $importRunContext->api->getIssueWorklog($issueKey, $worklogId) instanceof JiraWorkLog;
-        } catch (JiraApiUnauthorizedException $jiraApiUnauthorizedException) {
-            throw $jiraApiUnauthorizedException;
-        } catch (JiraApiException $jiraApiException) {
-            $code = $jiraApiException->getCode();
-            if ($code < 400 || $code >= 500 || 429 === $code) {
-                throw $jiraApiException;
+            if ($importRunContext->api->getIssueWorklog($issueKey, $worklogId) instanceof JiraWorkLog) {
+                return true;
             }
 
-            $failure = $jiraApiException;
-        } catch (JsonException $jsonException) {
-            $failure = $jsonException;
+            $importRunContext->syncRun->incrementCounter('gone_before_import');
+
+            return false;
+        } catch (JiraApiUnauthorizedException $jiraApiUnauthorizedException) {
+            throw $jiraApiUnauthorizedException;
+        } catch (JiraApiException|JsonException $failure) {
+            $importRunContext->syncRun->incrementCounter('errors');
+            $this->addItem($importRunContext->syncRun, SyncItemKind::ERROR, issueKey: $issueKey, remoteWorklogId: $worklogId, reason: substr('worklog not imported, Jira failed its read: ' . $this->itemReason($failure), 0, 255));
+
+            return false;
         }
-
-        $importRunContext->syncRun->incrementCounter('errors');
-        $this->addItem($importRunContext->syncRun, SyncItemKind::ERROR, issueKey: $issueKey, remoteWorklogId: $worklogId, reason: substr('worklog not imported, Jira did not answer its read: ' . $this->itemReason($failure), 0, 255));
-
-        return false;
     }
 
     /**
