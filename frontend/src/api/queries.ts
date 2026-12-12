@@ -218,7 +218,7 @@ export async function refreshEntriesAndWorktime(queryClient: QueryClient): Promi
 
 // The /tracking/save response envelope: the persisted entry, with date as 'd/m/Y'
 // and start/end as 'H:i' (already the cache row shape), so it can seed the cache
-// directly. ticket/description/extTicket are present only when non-empty.
+// directly. ticket/extTicket are present only when non-empty; description always.
 export interface SavedEntryResult {
   result: {
     id: number
@@ -234,7 +234,7 @@ export interface SavedEntryResult {
     class: number
     version?: number
     ticket?: string
-    description?: string
+    description: string
     extTicket?: string
   }
   // Present when the entry was saved but its worklog did not reach Jira because
