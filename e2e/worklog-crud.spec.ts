@@ -162,11 +162,9 @@ test.describe('Worklog CRUD', () => {
     }
 
     const creates: unknown[] = [];
-    const updates: unknown[] = [];
     page.on('request', (request) => {
-      if (isSave(request)) {
-        const body = request.postDataJSON() as { id?: number };
-        (Number(body.id ?? 0) > 0 ? updates : creates).push(body);
+      if (isSave(request) && Number((request.postDataJSON() as { id?: number }).id ?? 0) <= 0) {
+        creates.push(request.postDataJSON());
       }
     });
     let releaseCreate: () => void = () => undefined;
@@ -195,13 +193,21 @@ test.describe('Worklog CRUD', () => {
     await page.keyboard.press('Tab'); // takes the new start, keeps the row open, saves nothing yet
     await expect(created.locator('td[data-col-key="end"][data-inline-editing] input.inline-editor')).toBeFocused();
     const refetched = page.waitForResponse(/\/getData\/days\//);
+    const updated = page.waitForResponse((response) => {
+      if (!isSave(response)) {
+        return false;
+      }
+      const body = response.request().postDataJSON() as { id?: number; start?: string; description?: string };
+
+      return Number(body.id ?? 0) > 0 && body.start === '00:05' && body.description === `${stamp}-edited`;
+    });
     releaseRefetch();
     await refetched;
-    await page.keyboard.press('Escape');
 
-    // The row leaves the editor and saves the edits: a load state does not wait
-    // for that request, as the page reached it before.
-    await expect.poll(() => updates.at(-1)).toMatchObject({ start: '00:05', description: `${stamp}-edited` });
+    // The refetch renders the created row anew, which ends the edit in its end
+    // cell (Chromium commits the editor as it goes): the row is saved with both
+    // edits, on the created entry.
+    expect((await updated).ok()).toBe(true);
     expect(creates).toHaveLength(1);
     await page.reload();
     const rows = page.locator('tr.tracking-row').filter({ hasText: stamp });
