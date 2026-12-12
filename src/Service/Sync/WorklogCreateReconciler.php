@@ -265,6 +265,12 @@ class WorklogCreateReconciler
         return ($this->triedAt[$attemptId] ?? 0) > $triedSince;
     }
 
+    /** Counts the create as tried: a sync run reported it with its push's refusal (#1154). */
+    public function markTried(int $attemptId): void
+    {
+        $this->triedAt[$attemptId] = ++$this->tries;
+    }
+
     /** The number of tries so far, for a sync run to leave out the creates its pushes tried. */
     public function tries(): int
     {
@@ -311,7 +317,7 @@ class WorklogCreateReconciler
 
             // Another request works on the create right now (#1144): its outcome is that
             // request's, not an error of this pass.
-            if ($reason instanceof WorklogCreateAttemptReason && (WorklogCreateAttemptReason::BUSY !== $reason || $this->worklogCreateAttempts->waitsOutLostAnswer($attempt->id))) {
+            if ($reason instanceof WorklogCreateAttemptReason && (WorklogCreateAttemptReason::BUSY !== $reason || !$this->worklogCreateAttempts->isWorkedOnNow($attempt->id))) {
                 $open[] = [$attempt, $reason];
             }
         }

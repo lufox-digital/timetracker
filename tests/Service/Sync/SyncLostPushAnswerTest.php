@@ -1937,9 +1937,10 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
 
     /**
      * Another request acts on the entry when the next decision reads the issue: it opens a create
-     * of the entry under its own lease ('opened'), or books the entry and links it ('linked').
+     * of the entry under its own lease ('opened'; without a lease token, the create lost its
+     * answer), or books the entry and links it ('linked').
      */
-    private function openOrLinkACreateOfTheEntryOnTheIssueRead(int $entryId, string $meanwhile, string $leaseToken): void
+    private function openOrLinkACreateOfTheEntryOnTheIssueRead(int $entryId, string $meanwhile, ?string $leaseToken): void
     {
         $userId = (int) $this->developer->getId();
         $connection = $this->entityManager->getConnection();
@@ -2017,6 +2018,103 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         foreach ($runs as $run) {
             self::assertStringNotContainsString('entry ' . $entryId . ' may have reached Jira', self::describe($run));
         }
+    }
+
+    /**
+     * #1154: the entry's create waits out a lost answer, so the run's push cannot claim it, and its
+     * lease runs out before the run looks at the refusal. Nobody works on the create: the run
+     * reports it as an error, not as in flight elsewhere.
+     */
+    public function testARunReportsACreateWhoseLeaseRanOutAfterItsClaimFailed(): void
+    {
+        $clock = $this->leaseRunsOutAfterAFailedClaim();
+        $entry = $this->sentCreate($this->createSyncEntry($this->developer, self::DAY), 'TIM-1');
+        $this->connect($this->developer);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->entityManager->getConnection()->executeStatement('UPDATE worklog_create_attempts SET lease_token = NULL, lease_until = ? WHERE entry_ref = ?', [$clock->now()->modify('+100 seconds')->format('Y-m-d H:i:s'), $entryId]);
+
+        $run = $this->sync();
+
+        self::assertSame([], $this->writes, self::describe($run));
+        self::assertArrayNotHasKey('push_in_flight', $run->getCounters(), self::describe($run));
+        self::assertStringContainsString('Entry ' . $entryId . ' is not booked', self::describe($run));
+        self::assertSame(SyncRunStatus::COMPLETED_WITH_ERRORS, $run->getStatus(), self::describe($run));
+    }
+
+    /**
+     * #1154: as above, in the cron's pass over the open creates of a ticket system. The create the
+     * pass could not claim and whose lease ran out meanwhile is reported as left open.
+     */
+    public function testACronRunReportsAnOpenCreateWhoseLeaseRanOutAfterItsClaimFailed(): void
+    {
+        $clock = $this->leaseRunsOutAfterAFailedClaim();
+        $entryId = $this->deletedEntryWithAnUndeletableLostCreate();
+        $this->entityManager->getConnection()->executeStatement('UPDATE worklog_create_attempts SET lease_token = NULL, lease_until = ? WHERE entry_ref = ?', [$clock->now()->modify('+100 seconds')->format('Y-m-d H:i:s'), $entryId]);
+        $connection = $this->entityManager->getRepository(UserTicketsystem::class)->findOneBy(['user' => $this->developer->getId(), 'ticketSystem' => $this->ticketSystem->getId()]);
+        self::assertInstanceOf(UserTicketsystem::class, $connection);
+        $connection->setSyncEnabled(true);
+        $this->entityManager->flush();
+        [, $ticketSystem] = $this->freshRunArguments();
+        $service = self::getContainer()->get(SyncWorklogsService::class);
+        self::assertInstanceOf(SyncWorklogsService::class, $service);
+
+        $runs = $service->syncTicketSystem($ticketSystem, new DateTimeImmutable(self::DAY), new DateTimeImmutable(self::DAY));
+
+        self::assertNotSame([], $runs);
+        self::assertStringContainsString('entry ' . $entryId . ' may have reached Jira', implode("\n", array_map(self::describe(...), $runs)));
+    }
+
+    /**
+     * #1154: another request opens a create of the entry after the run's push decided the entry's
+     * open creates, and loses its answer. Nobody works on that create: the push's refusal is an
+     * error of the run, not a create in flight elsewhere.
+     */
+    public function testARunReportsTheCreateAnotherRequestOpenedAndLostTheAnswerOfMeanwhile(): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->connect($this->developer);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->openOrLinkACreateOfTheEntryOnTheIssueRead($entryId, 'opened', null);
+
+        $run = $this->sync();
+
+        self::assertNull($this->onIssueRead, 'the push read the issue before its create');
+        self::assertSame([], $this->writes, self::describe($run));
+        self::assertArrayNotHasKey('push_in_flight', $run->getCounters(), self::describe($run));
+        self::assertSame(1, $run->getCounters()['errors'] ?? 0, self::describe($run));
+    }
+
+    /**
+     * The outbox's clock, and a claim the lease of a row refuses: the lease then runs out (the
+     * clock moves past it) before the caller looks at the row again.
+     */
+    private function leaseRunsOutAfterAFailedClaim(): MockClock
+    {
+        $entityManager = self::getContainer()->get(EntityManagerInterface::class);
+        self::assertInstanceOf(EntityManagerInterface::class, $entityManager);
+        $allowed = self::getContainer()->getParameter('app.worklog_create_attempts.allowed_outer_transactions');
+        self::assertIsNumeric($allowed);
+        $clock = new MockClock();
+        self::getContainer()->set(WorklogCreateAttempts::class, new class($entityManager, $clock, (int) $allowed) extends WorklogCreateAttempts {
+            public function __construct(EntityManagerInterface $entityManager, private readonly MockClock $mockClock, int $allowed)
+            {
+                parent::__construct($entityManager, $mockClock, $allowed);
+            }
+
+            public function claim(int $id): ?string
+            {
+                $token = parent::claim($id);
+                if (null === $token) {
+                    $this->mockClock->sleep(200);
+                }
+
+                return $token;
+            }
+        });
+
+        return $clock;
     }
 
     /**

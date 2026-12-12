@@ -17,6 +17,7 @@ use App\Entity\SyncRun;
 use App\Entity\SyncRunItem;
 use App\Entity\TicketSystem;
 use App\Entity\User;
+use App\Entity\UserTicketsystem;
 use App\Enum\SyncItemKind;
 use App\Enum\SyncRunStatus;
 use App\Enum\TicketSystemType;
@@ -29,6 +30,8 @@ use App\Service\Integration\Jira\JiraOAuthApiService;
 use App\Service\Security\TokenEncryptionService;
 use App\Service\Sync\EntryWorklogProjector;
 use App\Service\Sync\SyncWorklogsService;
+use App\Service\Sync\WorklogCreateAttempts;
+use App\Service\Sync\WorklogCreateReconciler;
 use DateTimeImmutable;
 use Doctrine\DBAL\Connection;
 use Doctrine\Persistence\ManagerRegistry;
@@ -37,17 +40,22 @@ use GuzzleHttp\Exception\ClientException;
 use GuzzleHttp\Psr7\Request;
 use GuzzleHttp\Psr7\Response;
 use Psr\Http\Message\ResponseInterface;
+use ReflectionMethod;
 use stdClass;
 use Symfony\Component\Routing\RouterInterface;
 use Tests\AbstractWebTestCase;
 use Tests\Traits\CreatesWorklogSyncFixtures;
 
 use function array_keys;
+use function array_map;
 use function array_values;
 use function date;
 use function is_numeric;
 use function is_scalar;
+use function json_encode;
 use function str_contains;
+
+use const JSON_THROW_ON_ERROR;
 
 /**
  * #1118: a project that mirrors into an internal Jira books an entry there once its
@@ -158,6 +166,51 @@ final class SyncPendingInternalRemapTest extends AbstractWebTestCase
         self::assertArrayNotHasKey('errors', $run->getCounters());
         self::assertSame(1, $run->getCounters()['push_in_flight'] ?? null);
         self::assertSame(SyncRunStatus::COMPLETED, $run->getStatus());
+    }
+
+    /**
+     * #1154: an earlier decision left the remapped entry's create open as busy, and nothing it was
+     * decided for has changed since. A save would not ask Jira again, but nobody works on the
+     * create: the run decides it, as for any other entry, instead of counting it in flight.
+     */
+    public function testARunDecidesTheCreateOfARemappedEntryLeftOpenAsBusy(): void
+    {
+        $entryId = $this->pendingEntry();
+        $userId = (int) $this->developer->getId();
+        $this->entityManager->persist(new UserTicketsystem()->setUser($this->developer)->setTicketSystem($this->internalTicketSystem)->setAccessToken('token')->setTokenSecret(''));
+        $this->entityManager->flush();
+        $this->dbal->insert('worklog_create_attempts', ['entry_ref' => $entryId, 'ticket_system_id' => (int) $this->internalTicketSystem->getId(), 'issue_key' => self::MIRROR_ISSUE, 'sent_by_user_id' => $userId, 'author_user_id' => $userId, 'state' => 'unresolved', 'reason' => 'busy']);
+        $this->dbal->executeStatement('UPDATE worklog_create_attempts SET decided_for = ? WHERE entry_ref = ?', [$this->decidedForTheRemappedEntry($entryId), $entryId]);
+
+        $run = $this->sync();
+
+        $outcome = json_encode([$run->getCounters(), array_map(static fn (SyncRunItem $item): string => $item->getReason(), $run->getItems()->toArray())], JSON_THROW_ON_ERROR);
+        self::assertArrayNotHasKey('push_in_flight', $run->getCounters(), $outcome);
+        self::assertSame(['internal:' . self::MIRROR_ISSUE], $this->booked, $outcome);
+        self::assertEquals(0, $this->dbal->fetchOne('SELECT COUNT(*) FROM worklog_create_attempts WHERE entry_ref = ?', [$entryId]));
+    }
+
+    /**
+     * What the reconciler records a decision of the entry's open create was made for, once the run
+     * has remapped the entry to the mirror issue.
+     */
+    private function decidedForTheRemappedEntry(int $entryId): string
+    {
+        $reconciler = self::getContainer()->get(WorklogCreateReconciler::class);
+        $attempts = self::getContainer()->get(WorklogCreateAttempts::class);
+        self::assertInstanceOf(WorklogCreateReconciler::class, $reconciler);
+        self::assertInstanceOf(WorklogCreateAttempts::class, $attempts);
+        $entry = $this->entityManager->find(Entry::class, $entryId);
+        self::assertInstanceOf(Entry::class, $entry);
+        $remapped = clone $entry;
+        $remapped->setTicket(self::MIRROR_ISSUE);
+        $tokenUser = new ReflectionMethod($reconciler, 'tokenUser')->invoke($reconciler, $attempts->openFor($entryId)[0], $this->internalTicketSystem);
+        self::assertIsArray($tokenUser);
+        [$user] = $tokenUser;
+        $decidedFor = new ReflectionMethod($reconciler, 'decidedFor')->invoke($reconciler, $remapped, false, $user);
+        self::assertIsString($decidedFor);
+
+        return $decidedFor;
     }
 
     public function testADryRunCountsTheRemapAndChangesNothing(): void
@@ -418,6 +471,11 @@ final class SyncPendingInternalRemapTest extends AbstractWebTestCase
         );
         $api->method('getIssueWorklog')->willReturnCallback(
             fn (string $issueKey, int $worklogId): ?JiraWorkLog => 'own' === $system && $this->ownWorklog?->id === $worklogId ? $this->ownWorklog : null,
+        );
+        // The read of a decision about an open create (#1154).
+        $api->method('boundRequests')->willReturnSelf();
+        $api->method('readIssueWorklogsCounted')->willReturnCallback(
+            fn (string $issueKey): array => ['internal' === $system ? $this->internalWorklogs[$issueKey] ?? [] : [], true],
         );
         $api->method('searchTicket')->willReturnCallback(fn (): stdClass => $this->searchTicketOn($system));
         $api->method('updateEntryJiraWorkLog')->willReturnCallback(function (Entry $entry) use ($system): void {
