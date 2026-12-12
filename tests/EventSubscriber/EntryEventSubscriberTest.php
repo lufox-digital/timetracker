@@ -310,6 +310,43 @@ final class EntryEventSubscriberTest extends TestCase
         self::assertTrue($entry->getSyncedToTicketsystem());
     }
 
+    /**
+     * #1137: a Jira that refuses the user's token during the withdrawal is reported on the
+     * event like every other Jira call of the subscriber, so the save answer offers the
+     * reconnect link; the worklog stays linked.
+     */
+    public function testAJiraThatRefusesTheTokenDuringTheWithdrawalIsReportedOnTheEvent(): void
+    {
+        [$entry, $previousEntry] = $this->syncedEntryReattributedToAgent();
+        $ticketSystem = $previousEntry->getProject()?->getTicketSystem();
+        self::assertInstanceOf(TicketSystem::class, $ticketSystem);
+
+        $this->worklogWriteService->method('delete')
+            ->willThrowException(new JiraApiUnauthorizedException('401 - Unauthorized', 401, 'https://jira.example.com/authorize'));
+        $this->logger->expects(self::once())
+            ->method('error')
+            ->with('JIRA worklog withdrawal failed', self::anything());
+
+        $event = new EntryEvent($entry, ['previous' => $previousEntry]);
+        $this->subscriber->onEntryUpdated($event);
+
+        self::assertSame([$ticketSystem], $event->getTicketSystemsNeedingAuthorization());
+        self::assertSame(555, $entry->getWorklogId());
+    }
+
+    public function testAnotherJiraFailureDuringTheWithdrawalAsksForNoAuthorization(): void
+    {
+        [$entry, $previousEntry] = $this->syncedEntryReattributedToAgent();
+
+        $this->worklogWriteService->method('delete')
+            ->willThrowException(new JiraApiException('Jira unavailable', 503));
+
+        $event = new EntryEvent($entry, ['previous' => $previousEntry]);
+        $this->subscriber->onEntryUpdated($event);
+
+        self::assertSame([], $event->getTicketSystemsNeedingAuthorization());
+    }
+
     public function testWithdrawalDropsTheEntrysSyncStateEvenWhenTheDeleteFails(): void
     {
         // An agent entry is never pushed, so a parked conflict could not be resolved, and
