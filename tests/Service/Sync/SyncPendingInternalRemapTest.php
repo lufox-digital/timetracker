@@ -42,6 +42,7 @@ use Symfony\Component\Routing\RouterInterface;
 use Tests\AbstractWebTestCase;
 use Tests\Traits\CreatesWorklogSyncFixtures;
 
+use function array_keys;
 use function array_values;
 use function date;
 use function is_numeric;
@@ -82,6 +83,9 @@ final class SyncPendingInternalRemapTest extends AbstractWebTestCase
 
     /** The worklog the own Jira holds; the own Jira reads it by its id. */
     private ?JiraWorkLog $ownWorklog = null;
+
+    /** @var array<string, list<JiraWorkLog>> the worklogs the internal Jira holds, by issue */
+    private array $internalWorklogs = [];
 
     /** @var list<string> requests sent to a Jira, as "<method> <url>" */
     private array $jiraRequests = [];
@@ -344,6 +348,37 @@ final class SyncPendingInternalRemapTest extends AbstractWebTestCase
         self::assertSame(77, $this->stored($entryId, 'worklog_id'));
     }
 
+    /**
+     * #1135: the internal Jira's run reads the worklog of a mirrored entry, which is no
+     * candidate of that run. The run counts the worklog as linked to the entry instead of
+     * reporting or importing it as a worklog without an entry.
+     */
+    public function testTheInternalRunCountsTheWorklogOfAMirroredEntryAsLinked(): void
+    {
+        $this->createSyncEntry($this->developer, self::DAY)
+            ->setTicket(self::MIRROR_ISSUE)->setInternalJiraTicketOriginalKey('TIM-1')
+            ->setWorklogId(9100)->setSyncedToTicketsystem(true);
+        $this->entityManager->flush();
+        $this->internalWorklogs[self::MIRROR_ISSUE] = [new JiraWorkLog(
+            id: 9100,
+            comment: 'mirrored',
+            started: self::DAY . 'T09:00:00.000+0000',
+            timeSpentSeconds: 3600,
+            updated: 'U1',
+            authorAccountId: 'acc-developer',
+            authorName: 'developer',
+        )];
+        $entries = $this->dbal->fetchOne('SELECT COUNT(*) FROM entries');
+
+        $run = $this->sync(onInternalTicketSystem: true);
+
+        self::assertSame(1, $run->getCounters()['already_linked'] ?? null);
+        self::assertArrayNotHasKey('remote_only', $run->getCounters());
+        self::assertArrayNotHasKey('created', $run->getCounters());
+        self::assertSame($entries, $this->dbal->fetchOne('SELECT COUNT(*) FROM entries'));
+        self::assertSame([], $this->booked);
+    }
+
     private function pendingEntry(): int
     {
         $entry = $this->createSyncEntry($this->developer, self::DAY);
@@ -356,8 +391,12 @@ final class SyncPendingInternalRemapTest extends AbstractWebTestCase
     {
         $api = self::createStub(JiraOAuthApiService::class);
         $api->method('getMyself')->willReturn(new JiraUserIdentity(accountId: 'acc-developer', name: 'developer'));
-        $api->method('searchIssueKeysWithWorklogs')->willReturn(new JiraIssueKeySearchResult([], false));
-        $api->method('getIssueWorklogs')->willReturn([]);
+        $api->method('searchIssueKeysWithWorklogs')->willReturnCallback(
+            fn (): JiraIssueKeySearchResult => new JiraIssueKeySearchResult('internal' === $system ? array_keys($this->internalWorklogs) : [], false),
+        );
+        $api->method('getIssueWorklogs')->willReturnCallback(
+            fn (string $issueKey): array => 'internal' === $system ? $this->internalWorklogs[$issueKey] ?? [] : [],
+        );
         $api->method('getIssueWorklog')->willReturnCallback(
             fn (string $issueKey, int $worklogId): ?JiraWorkLog => 'own' === $system && $this->ownWorklog?->id === $worklogId ? $this->ownWorklog : null,
         );
