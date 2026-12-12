@@ -1963,6 +1963,26 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
     }
 
     /**
+     * #1144: of two open creates of the entry, the older is in flight and the newer waits out a
+     * lost answer. The run's push is refused naming the one waiting, an error of the run.
+     */
+    public function testARunReportsTheCreateWaitingOutALostAnswerBesideOneInFlight(): void
+    {
+        $entryId = $this->entryWithAnUnattributableCreate();
+        $userId = (int) $this->developer->getId();
+        $connection = $this->entityManager->getConnection();
+        $connection->executeStatement("UPDATE worklog_create_attempts SET id = id + 1000, lease_token = NULL, lease_until = '2999-01-01 00:00:00' WHERE entry_ref = ?", [$entryId]);
+        $connection->insert('worklog_create_attempts', ['id' => 1, 'entry_ref' => $entryId, 'ticket_system_id' => (int) $this->ticketSystem->getId(), 'issue_key' => 'TIM-1', 'sent_by_user_id' => $userId, 'author_user_id' => $userId, 'state' => 'pending', 'lease_token' => 'another request', 'lease_until' => '2999-01-01 00:00:00']);
+
+        $run = $this->sync();
+
+        self::assertSame(1, $run->getCounters()['errors'] ?? 0, self::describe($run));
+        self::assertArrayNotHasKey('push_in_flight', $run->getCounters(), self::describe($run));
+        self::assertStringContainsString('Entry ' . $entryId . ' is not booked', self::describe($run));
+        self::assertSame(SyncRunStatus::COMPLETED_WITH_ERRORS, $run->getStatus(), self::describe($run));
+    }
+
+    /**
      * #1144: the cron's pass over the open creates of a ticket system leaves out a create whose
      * lease another request holds, as a single run does.
      */

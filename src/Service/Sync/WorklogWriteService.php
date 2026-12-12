@@ -145,8 +145,11 @@ class WorklogWriteService
         $open = $this->worklogCreateReconciler->settle($entryId, $entry, false, $requestPath, $api->getUserId());
         if ([] !== $open) {
             // A create another request is busy with clears up by itself; one left open for
-            // another reason is named first, as it needs a person (#1144).
-            $named = array_find($open, static fn (array $left): bool => WorklogCreateAttemptReason::BUSY !== $left[1]) ?? $open[0];
+            // another reason is named first, as it needs a person, then one waiting out a lost
+            // answer, which a sync run reports too (#1144).
+            $named = array_find($open, static fn (array $left): bool => WorklogCreateAttemptReason::BUSY !== $left[1])
+                ?? array_find($open, fn (array $left): bool => $this->worklogCreateAttempts?->waitsOutLostAnswer($left[0]->id) ?? false)
+                ?? $open[0];
             [$attempt, $reason] = $named;
 
             throw WorklogCreateReconciler::notBooked($entryId, $attempt, $reason);

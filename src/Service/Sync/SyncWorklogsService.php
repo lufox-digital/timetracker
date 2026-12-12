@@ -452,6 +452,13 @@ class SyncWorklogsService extends AbstractSyncRunService
         try {
             $outcome = $this->internalTicketRemapper->bookRemapped($entry, $internalTicketSystem);
         } catch (JiraApiException|JsonException $exception) {
+            // Another request books the remapped entry right now (#1144), as in pushOne().
+            if ($exception instanceof JiraWorklogCreateOpenException && $this->isWorkedOnElsewhere($exception)) {
+                $context->syncRun->incrementCounter('push_in_flight');
+
+                return;
+            }
+
             $context->syncRun->incrementCounter('errors');
             $this->addItem($context->syncRun, SyncItemKind::ERROR, issueKey: $entry->getTicket(), entry: $entry, reason: $this->exceptionReason($exception));
 
