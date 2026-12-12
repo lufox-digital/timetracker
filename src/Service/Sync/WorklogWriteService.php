@@ -14,6 +14,7 @@ use App\Entity\Entry;
 use App\Entity\TicketSystem;
 use App\Entity\WorklogSyncState;
 use App\Enum\EntrySource;
+use App\Enum\WorklogCreateAttemptReason;
 use App\Enum\WorklogSyncStatus;
 use App\Enum\WriteOutcome;
 use App\Exception\Integration\Jira\JiraApiException;
@@ -30,6 +31,7 @@ use JsonException;
 use Psr\Clock\ClockInterface;
 use Psr\Log\LoggerInterface;
 
+use function array_find;
 use function is_int;
 use function is_numeric;
 use function spl_object_id;
@@ -142,7 +144,13 @@ class WorklogWriteService
         $loadedLink = $entry->getWorklogId();
         $open = $this->worklogCreateReconciler->settle($entryId, $entry, false, $requestPath, $api->getUserId());
         if ([] !== $open) {
-            [$attempt, $reason] = $open[0];
+            // A create another request is busy with clears up by itself; one left open for
+            // another reason is named first, as it needs a person, then one waiting out a lost
+            // answer, which a sync run reports too (#1144).
+            $named = array_find($open, static fn (array $left): bool => WorklogCreateAttemptReason::BUSY !== $left[1])
+                ?? array_find($open, fn (array $left): bool => $this->worklogCreateAttempts?->waitsOutLostAnswer($left[0]->id) ?? false)
+                ?? $open[0];
+            [$attempt, $reason] = $named;
 
             throw WorklogCreateReconciler::notBooked($entryId, $attempt, $reason);
         }

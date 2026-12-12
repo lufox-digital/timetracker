@@ -137,6 +137,25 @@ final class SyncPendingInternalRemapTest extends AbstractWebTestCase
         self::assertSame(SyncRunStatus::COMPLETED, $run->getStatus());
     }
 
+    /**
+     * #1144: another request books the remapped entry in the internal Jira right now. The run
+     * remaps it and leaves its booking to that request, without an error.
+     */
+    public function testARemappedEntryWhoseCreateIsInFlightIsLeftToTheRequestThatSendsIt(): void
+    {
+        $entryId = $this->pendingEntry();
+        $userId = (int) $this->developer->getId();
+        $this->dbal->insert('worklog_create_attempts', ['entry_ref' => $entryId, 'ticket_system_id' => (int) $this->internalTicketSystem->getId(), 'issue_key' => self::MIRROR_ISSUE, 'sent_by_user_id' => $userId, 'author_user_id' => $userId, 'state' => 'pending', 'lease_token' => 'another request', 'lease_until' => '2999-01-01 00:00:00']);
+
+        $run = $this->sync();
+
+        self::assertSame([], $this->booked);
+        self::assertSame(self::MIRROR_ISSUE, $this->stored($entryId, 'ticket'));
+        self::assertArrayNotHasKey('errors', $run->getCounters());
+        self::assertSame(1, $run->getCounters()['push_in_flight'] ?? null);
+        self::assertSame(SyncRunStatus::COMPLETED, $run->getStatus());
+    }
+
     public function testADryRunCountsTheRemapAndChangesNothing(): void
     {
         $entryId = $this->pendingEntry();
