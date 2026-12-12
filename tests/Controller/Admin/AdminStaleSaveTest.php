@@ -202,6 +202,52 @@ final class AdminStaleSaveTest extends AbstractWebTestCase
     }
 
     /**
+     * A user's own settings change through the settings API: the locale is a
+     * field of the admin user form, so an admin save opened before it is
+     * refused; another setting is not, so the admin save goes through.
+     */
+    #[DataProvider('ownSettingsChanges')]
+    public function testOwnSettingsChangeThroughTheApi(string $setting, mixed $value, int $status): void
+    {
+        $loaded = $this->storedVersion('user', 2);
+        $this->logInSession('developer');
+        $this->client->jsonRequest('PATCH', '/api/v2/settings', [$setting => $value]);
+        $this->assertStatusCode(200);
+        $this->entityManager()->clear();
+        $this->logInSession();
+
+        $this->save('user', ['id' => 2, 'username' => 'developer', 'abbr' => 'NPL', 'type' => 'DEV', 'locale' => 'de', 'active' => true, 'teams' => [2]], $loaded);
+
+        $this->assertStatusCode($status);
+        self::assertSame(409 === $status ? 'en' : 'de', $this->db()->fetchOne('SELECT locale FROM users WHERE id = 2'));
+    }
+
+    /**
+     * @return iterable<string, array{string, mixed, int}>
+     */
+    public static function ownSettingsChanges(): iterable
+    {
+        yield 'locale' => ['locale', 'en', 409];
+        yield 'suggest time' => ['suggest_time', false, 200];
+    }
+
+    /**
+     * A save naming no version (an older client) is not compared with one, but
+     * another save committing between its load and its write still refuses it:
+     * the write moves the version on only from the one it loaded.
+     */
+    public function testSaveWithoutVersionRacingAnotherSaveIsRefusedWith409(): void
+    {
+        [$id] = $this->create('activity');
+        $this->onNextSaveLoad("UPDATE activities SET version = version + 1, name = 'Racing other save' WHERE id = ?", $id);
+
+        $this->save('activity', $this->changed('activity', $id, 'A'), null);
+
+        $this->assertStatusCode(409);
+        self::assertSame('Racing other save', $this->db()->fetchOne('SELECT name FROM activities WHERE id = ?', [$id]));
+    }
+
+    /**
      * The admin list shows each record with the version a save of it names: the
      * row the frontend edits is all it knows of the record.
      */
