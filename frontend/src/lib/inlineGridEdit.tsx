@@ -1351,8 +1351,10 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
     const sentJson = JSON.stringify(snapshot)
     const label = describeRow(id, snapshot, row)
     let draftId = id
+    let saved = false
     try {
       draftId = settleSavedRow(id, await config.saveRow(snapshot, row), snapshot, sentJson)
+      saved = true
     } catch (caught) {
       takeSentAsStoredWhenUnknown(id, caught, snapshot, sentJson)
       showFailedSave(id, label, caught, resumeEdit, sentJson)
@@ -1363,9 +1365,11 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
     // state (recomputes hints; auto-saves again only if still complete). The
     // grid may be gone by now: the unmount skipped this row as saving, so the
     // newer state goes the way the unmount would have sent it.
-    // A draft re-keyed to the persisted row compares with what that row was
-    // seeded with there, when it was: what was sent is under another id.
-    const settledAs = draftId === id ? sentJson : seeds.get(draftId) ?? sentJson
+    // A saved draft compares with the seed the save left it (what the server
+    // holds now, which can differ from what was sent); a draft re-keyed to the
+    // persisted row with what that row was seeded with there. A failed save
+    // compares with what was sent.
+    const settledAs = saved ? seeds.get(draftId) ?? sentJson : sentJson
     if (changedSince(draftId, settledAs)) {
       if (disposed) {
         saveOnLeave(draftId)

@@ -1368,6 +1368,19 @@ describe('an edit made during a save that answered with newer values', () => {
     dispose()
   })
 
+  it('keeps the draft of an editor holding typed text when the answer changed a field, so leaving saves the text', async () => {
+    const { edit, dispose, saveRow, finishFirst } = answeredGrid()
+    edit.beginEdit(1, 'end')
+    edit.notePendingInput(true, '11:00') // typed, not committed yet
+    finishFirst()
+    await settle()
+    expect(edit.drafts[1]).toEqual({ name: 'b', end: '12:00' })
+    dispose() // the user leaves the grid with the text still in the editor
+    await settle()
+
+    expect(saveRow).toHaveBeenLastCalledWith({ name: 'b', end: '11:00' }, { id: 1, name: 'b', end: '12:00', version: 6 })
+  })
+
   it('keeps text typed into an editor left open during the save on a field the answer changed', async () => {
     const { edit, dispose, saveRow, finishFirst } = answeredGrid()
     edit.beginEdit(1, 'end')
