@@ -1,0 +1,468 @@
+<?php
+
+/*
+ * Copyright (c) 2026 Lufox Digital GmbH
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+
+declare(strict_types=1);
+
+namespace Tests\Controller\Admin;
+
+use App\Entity\Customer;
+use App\Entity\Project;
+use App\Entity\TicketSystem;
+use App\Entity\User;
+use Doctrine\DBAL\Connection;
+use Doctrine\ORM\EntityManagerInterface;
+use PHPUnit\Framework\Attributes\DataProvider;
+use Symfony\Component\HttpFoundation\Request;
+use Tests\AbstractWebTestCase;
+
+use function is_array;
+use function is_numeric;
+use function json_decode;
+use function json_encode;
+
+use const JSON_THROW_ON_ERROR;
+
+/**
+ * Optimistic locking of the admin saves (#1134). Every admin page saves a whole
+ * row; a save that names the version of the row it was edited from is refused
+ * with a 409 once the row changed since, so a late save of an old edit cannot
+ * overwrite a newer one. The version counts only changes of the fields the
+ * admin form edits: a login, a settings change other than the locale or a sync
+ * that writes the same row leaves it alone, and so does a save that changes
+ * nothing. A save without a version (an older client) is not checked.
+ *
+ * @internal
+ *
+ * @coversNothing
+ */
+final class AdminStaleSaveTest extends AbstractWebTestCase
+{
+    /**
+     * Admin B saves first, admin A's save still names the version both started
+     * from: A's save is refused and B's change stays.
+     */
+    #[DataProvider('entities')]
+    public function testStaleSaveIsRefusedWith409AndKeepsTheNewerSave(string $entity): void
+    {
+        [$id, $created] = $this->create($entity);
+
+        $newer = $this->save($entity, $this->changed($entity, $id, 'B'), $created);
+        $this->assertStatusCode(200);
+        self::assertSame($created + 1, $newer['version'] ?? null);
+
+        $refused = $this->save($entity, $this->changed($entity, $id, 'A'), $created);
+
+        $this->assertStatusCode(409);
+        self::assertIsString($refused['message'] ?? null);
+        self::assertNotSame('', $refused['message']);
+        self::assertSame($this->storedMark($entity, $id, 'B'), $this->storedMark($entity, $id));
+        self::assertSame($created + 1, $this->storedVersion($entity, $id));
+    }
+
+    /** A save naming the current version is written and answers the next one. */
+    #[DataProvider('entities')]
+    public function testSaveNamingTheCurrentVersionAnswersTheNextVersion(string $entity): void
+    {
+        [$id, $created] = $this->create($entity);
+
+        $saved = $this->save($entity, $this->changed($entity, $id, 'B'), $created);
+
+        $this->assertStatusCode(200);
+        self::assertSame($created + 1, $saved['version'] ?? null);
+        self::assertSame($created + 1, $this->storedVersion($entity, $id));
+        self::assertSame($this->storedMark($entity, $id, 'B'), $this->storedMark($entity, $id));
+    }
+
+    /**
+     * A save that changes nothing (the grid saving a row left unchanged, a
+     * re-sent save) does not move the version, so it cannot make another
+     * admin's open edit stale.
+     */
+    #[DataProvider('entities')]
+    public function testUnchangedResaveKeepsTheVersion(string $entity): void
+    {
+        [$id, $created] = $this->create($entity);
+
+        $saved = $this->save($entity, $this->changed($entity, $id, 'C'), $created);
+
+        $this->assertStatusCode(200);
+        self::assertSame($created, $saved['version'] ?? null);
+        self::assertSame($created, $this->storedVersion($entity, $id));
+    }
+
+    /** A save naming no version (a client that predates #1134) is not checked. */
+    #[DataProvider('entities')]
+    public function testSaveWithoutVersionIsNotChecked(string $entity): void
+    {
+        [$id, $created] = $this->create($entity);
+        $this->save($entity, $this->changed($entity, $id, 'B'), $created);
+
+        $this->save($entity, $this->changed($entity, $id, 'A'), null);
+
+        $this->assertStatusCode(200);
+        self::assertSame($this->storedMark($entity, $id, 'A'), $this->storedMark($entity, $id));
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function entities(): iterable
+    {
+        foreach (['activity', 'contract', 'customer', 'holiday', 'personio', 'preset', 'project', 'team', 'ticketsystem', 'user'] as $entity) {
+            yield $entity => [$entity];
+        }
+    }
+
+    /**
+     * A write of a field the admin form does not edit — a two-factor change, a
+     * user's own settings, the subticket sync, the Jira cloud id lookup, the
+     * Tempo customer import — leaves the version alone: an admin save started
+     * before it is accepted.
+     */
+    #[DataProvider('writesOutsideTheAdminForm')]
+    public function testWriteOutsideTheAdminFormKeepsTheVersion(string $entity, string $write): void
+    {
+        [$id, $created] = $this->create($entity);
+        $this->ormWrite($entity, $id, $write);
+
+        $this->save($entity, $this->changed($entity, $id, 'B'), $created);
+
+        $this->assertStatusCode(200);
+        self::assertSame($this->storedMark($entity, $id, 'B'), $this->storedMark($entity, $id));
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     */
+    public static function writesOutsideTheAdminForm(): iterable
+    {
+        yield 'user two-factor' => ['user', 'twoFactor'];
+        yield 'user settings' => ['user', 'settings'];
+        yield 'project subticket sync' => ['project', 'subtickets'];
+        yield 'ticket system cloud id' => ['ticketsystem', 'cloudId'];
+        yield 'customer tempo key' => ['customer', 'tempoKey'];
+    }
+
+    /**
+     * The admin form edits a user's locale too, so a user changing their own
+     * locale makes an admin save started before it stale.
+     */
+    public function testOwnLocaleChangeMakesAnOpenAdminSaveStale(): void
+    {
+        [$id, $created] = $this->create('user');
+        $this->ormWrite('user', $id, 'locale');
+
+        $this->save('user', $this->changed('user', $id, 'B'), $created);
+
+        $this->assertStatusCode(409);
+        self::assertSame('en', $this->db()->fetchOne('SELECT locale FROM users WHERE id = ?', [$id]));
+    }
+
+    /** A change of only the teams is a change of the row. */
+    #[DataProvider('withTeams')]
+    public function testTeamsOnlyChangeMovesTheVersion(string $entity): void
+    {
+        [$id, $created] = $this->create($entity);
+
+        $saved = $this->save($entity, ['teams' => [1, 2]] + $this->changed($entity, $id, 'C'), $created);
+
+        $this->assertStatusCode(200);
+        self::assertSame($created + 1, $saved['version'] ?? null);
+        $this->save($entity, $this->changed($entity, $id, 'B'), $created);
+        $this->assertStatusCode(409);
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function withTeams(): iterable
+    {
+        yield 'customer' => ['customer'];
+        yield 'user' => ['user'];
+    }
+
+    /**
+     * Two saves of the same version: the other one commits after this one
+     * loaded the row and before it writes. The check under the row lock refuses
+     * this one instead of overwriting.
+     */
+    public function testSaveRacingAnotherSaveOfTheSameVersionIsRefusedWith409(): void
+    {
+        [$id, $created] = $this->create('activity');
+        $this->onNextSaveLoad("UPDATE activities SET version = version + 1, name = 'Racing other save' WHERE id = ?", $id);
+
+        $this->save('activity', $this->changed('activity', $id, 'A'), $created);
+
+        $this->assertStatusCode(409);
+        self::assertSame('Racing other save', $this->db()->fetchOne('SELECT name FROM activities WHERE id = ?', [$id]));
+    }
+
+    /**
+     * The admin list shows each record with the version a save of it names: the
+     * row the frontend edits is all it knows of the record.
+     */
+    #[DataProvider('entities')]
+    public function testListedRowCarriesTheVersionTheSaveAnswered(string $entity): void
+    {
+        [$id, $created] = $this->create($entity);
+        $this->save($entity, $this->changed($entity, $id, 'B'), $created);
+        $this->assertStatusCode(200);
+
+        [$endpoint, $rowKey] = match ($entity) {
+            'activity' => ['/getActivities', 'activity'],
+            'contract' => ['/getContracts', 'contract'],
+            'customer' => ['/getAllCustomers', 'customer'],
+            'holiday' => ['/getAllHolidays', 'holiday'],
+            'personio' => ['/getPersonioConfigs', 'personio'],
+            'preset' => ['/getAllPresets', 'preset'],
+            'project' => ['/getAllProjects', 'project'],
+            'team' => ['/getAllTeams', 'team'],
+            'ticketsystem' => ['/getTicketSystems', 'ticketSystem'],
+            'user' => ['/getAllUsers', 'user'],
+            default => self::fail('No list for ' . $entity),
+        };
+        $this->client->request('GET', $endpoint);
+        $this->assertStatusCode(200);
+        $listed = null;
+        foreach ($this->getJsonResponse($this->client->getResponse()) as $wrapped) {
+            $row = is_array($wrapped) ? ($wrapped[$rowKey] ?? null) : null;
+            if (is_array($row) && $this->isListedRowOf($entity, $row, $id)) {
+                $listed = $row;
+            }
+        }
+
+        self::assertIsArray($listed, $entity . ' ' . $id . ' is listed');
+        self::assertSame($created + 1, $listed['version'] ?? null);
+    }
+
+    /**
+     * Whether a listed row is the record $id; a holiday is listed by its day.
+     *
+     * @param array<mixed> $row
+     */
+    private function isListedRowOf(string $entity, array $row, int $id): bool
+    {
+        if ('holiday' === $entity) {
+            return '2031-05-05' === ($row['day'] ?? null);
+        }
+
+        return is_numeric($row['id'] ?? null) && (int) $row['id'] === $id;
+    }
+
+    /**
+     * Creates a row of $entity through its admin save and returns its id and
+     * the version the save answered.
+     *
+     * @return array{int, int}
+     */
+    private function create(string $entity): array
+    {
+        $data = $this->post($this->endpoint($entity), $this->created($entity));
+        $this->assertStatusCode(200);
+        $id = 'holiday' === $entity ? $this->db()->fetchOne("SELECT id FROM holidays WHERE day = '2031-05-05'") : ($data['id'] ?? $data[0] ?? null);
+        if (is_numeric($id)) {
+            $id = (int) $id;
+        }
+
+        self::assertIsInt($id);
+        $version = $data['version'] ?? null;
+        self::assertIsInt($version, 'the save answers the version');
+
+        return [$id, $version];
+    }
+
+    /**
+     * @param array<string, mixed> $payload
+     *
+     * @return array<int|string, mixed>
+     */
+    private function save(string $entity, array $payload, ?int $version): array
+    {
+        if (null !== $version) {
+            $payload['version'] = $version;
+        }
+
+        return $this->post($this->endpoint($entity), $payload);
+    }
+
+    private function endpoint(string $entity): string
+    {
+        return [
+            'activity' => '/activity/save',
+            'contract' => '/contract/save',
+            'customer' => '/customer/save',
+            'holiday' => '/holiday/save',
+            'personio' => '/personio-config/save',
+            'preset' => '/preset/save',
+            'project' => '/project/save',
+            'team' => '/team/save',
+            'ticketsystem' => '/ticketsystem/save',
+            'user' => '/user/save',
+        ][$entity];
+    }
+
+    /**
+     * The create payload; its mark (the field the tests change) holds 'C'.
+     *
+     * @return array<string, mixed>
+     */
+    private function created(string $entity): array
+    {
+        return ['id' => 0] + $this->changed($entity, 0, 'C');
+    }
+
+    /**
+     * A whole-row payload whose mark field holds $mark: 'C' is the row as
+     * created, 'A' and 'B' are two admins' edits of it.
+     *
+     * @return array<string, mixed>
+     */
+    private function changed(string $entity, int $id, string $mark): array
+    {
+        $name = 'Stale ' . $entity . ' ' . $mark;
+        $row = match ($entity) {
+            'activity' => ['name' => $name, 'needsTicket' => false, 'factor' => 1.0],
+            'contract' => ['user_id' => 5, 'start' => '2031-01-01', 'end' => '2031-12-31', 'hours_0' => 0.0, 'hours_1' => ['A' => 1.0, 'B' => 2.0, 'C' => 8.0][$mark], 'hours_2' => 8.0, 'hours_3' => 8.0, 'hours_4' => 8.0, 'hours_5' => 8.0, 'hours_6' => 0.0],
+            'customer' => ['name' => $name, 'active' => true, 'global' => false, 'teams' => [1]],
+            'holiday' => ['day' => '2031-05-05', 'name' => $name, 'originalDay' => 0 === $id ? '' : '2031-05-05'],
+            'personio' => ['name' => $name, 'baseUrl' => 'https://api.personio.test', 'clientId' => 'client', 'clientSecret' => 0 === $id ? 'secret' : '', 'active' => false],
+            'preset' => ['name' => $name, 'customer' => 1, 'project' => 1, 'activity' => 1, 'description' => 'Preset'],
+            'project' => ['name' => $name, 'customer' => 1, 'active' => true, 'global' => false],
+            'team' => ['name' => $name, 'lead_user_id' => 1],
+            'ticketsystem' => ['name' => 'Stale TS ' . $mark, 'type' => 'JIRA', 'url' => 'https://jira.test'],
+            'user' => ['username' => 'stale' . $mark, 'abbr' => 'SZ' . $mark, 'type' => 'DEV', 'locale' => 'de', 'active' => true, 'teams' => [1]],
+            default => self::fail('No payload for ' . $entity),
+        };
+
+        return 0 === $id || 'holiday' === $entity ? $row : ['id' => $id] + $row;
+    }
+
+    /** The stored value of the mark field, or the one a payload with $mark stores. */
+    private function storedMark(string $entity, int $id, ?string $mark = null): string
+    {
+        if (null !== $mark) {
+            return match ($entity) {
+                'contract' => (string) ['A' => 1, 'B' => 2, 'C' => 8][$mark],
+                'ticketsystem' => 'Stale TS ' . $mark,
+                'user' => 'stale' . $mark,
+                default => 'Stale ' . $entity . ' ' . $mark,
+            };
+        }
+
+        [$table, $column] = $this->markColumn($entity);
+        $value = $this->db()->fetchOne('SELECT ' . $column . ' FROM ' . $table . ' WHERE id = ?', [$id]);
+
+        self::assertIsScalar($value);
+
+        return 'contract' === $entity ? (string) (int) $value : (string) $value;
+    }
+
+    private function storedVersion(string $entity, int $id): int
+    {
+        $value = $this->db()->fetchOne('SELECT version FROM ' . $this->markColumn($entity)[0] . ' WHERE id = ?', [$id]);
+        self::assertIsNumeric($value);
+
+        return (int) $value;
+    }
+
+    /**
+     * @return array{string, string}
+     */
+    private function markColumn(string $entity): array
+    {
+        return match ($entity) {
+            'activity' => ['activities', 'name'],
+            'contract' => ['contracts', 'hours_1'],
+            'customer' => ['customers', 'name'],
+            'holiday' => ['holidays', 'name'],
+            'personio' => ['personio_configs', 'name'],
+            'preset' => ['presets', 'name'],
+            'project' => ['projects', 'name'],
+            'team' => ['teams', 'name'],
+            'ticketsystem' => ['ticket_systems', 'name'],
+            'user' => ['users', 'username'],
+            default => self::fail('No table for ' . $entity),
+        };
+    }
+
+    /** A write through the ORM, as the login, settings and sync code does it. */
+    private function ormWrite(string $entity, int $id, string $write): void
+    {
+        $manager = $this->entityManager();
+        $manager->clear();
+        $class = ['user' => User::class, 'project' => Project::class, 'ticketsystem' => TicketSystem::class, 'customer' => Customer::class][$entity];
+        $record = $manager->find($class, $id);
+        self::assertNotNull($record);
+        match ($write) {
+            'twoFactor' => $record instanceof User ? $record->bumpTwoFactorVersion() : null,
+            'settings' => $record instanceof User ? $record->setShowEmptyLine(true)->setSuggestTime(false) : null,
+            'locale' => $record instanceof User ? $record->setLocale('en') : null,
+            'subtickets' => $record instanceof Project ? $record->setSubtickets('SA-1,SA-2') : null,
+            'cloudId' => $record instanceof TicketSystem ? $record->setCloudId('cloud-1') : null,
+            'tempoKey' => $record instanceof Customer ? $record->setTempoCustomerKey('TEMPO-1') : null,
+            default => self::fail('No write ' . $write),
+        };
+        $manager->flush();
+        $manager->clear();
+    }
+
+    /** Runs $statement once, right after the next request loads row $id. */
+    private function onNextSaveLoad(string $statement, int $id): void
+    {
+        $manager = $this->entityManager();
+        $manager->clear();
+        $manager->getEventManager()->addEventListener(\Doctrine\ORM\Events::postLoad, new class($manager->getConnection(), $id, $statement) {
+            private bool $done = false;
+
+            public function __construct(private readonly Connection $connection, private readonly int $id, private readonly string $statement)
+            {
+            }
+
+            public function postLoad(\Doctrine\ORM\Event\PostLoadEventArgs $postLoadEventArgs): void
+            {
+                $entity = $postLoadEventArgs->getObject();
+                if ($this->done || !$entity instanceof \App\Entity\Activity || $entity->getId() !== $this->id) {
+                    return;
+                }
+
+                $this->done = true;
+                $this->connection->executeStatement($this->statement, [$this->id]);
+            }
+        });
+    }
+
+    private function entityManager(): EntityManagerInterface
+    {
+        /** @var \Doctrine\Bundle\DoctrineBundle\Registry $doctrine */
+        $doctrine = $this->client->getContainer()->get('doctrine');
+        $manager = $doctrine->getManager();
+        self::assertInstanceOf(EntityManagerInterface::class, $manager);
+
+        return $manager;
+    }
+
+    private function db(): Connection
+    {
+        self::assertNotNull($this->connection);
+
+        return $this->connection;
+    }
+
+    /**
+     * @param array<string, mixed> $payload
+     *
+     * @return array<int|string, mixed>
+     */
+    private function post(string $uri, array $payload): array
+    {
+        $this->client->request(Request::METHOD_POST, $uri, [], [], ['CONTENT_TYPE' => 'application/json'], json_encode($payload, JSON_THROW_ON_ERROR));
+        $content = (string) $this->client->getResponse()->getContent();
+        $decoded = '' === $content ? [] : json_decode($content, true);
+
+        return is_array($decoded) ? $decoded : [];
+    }
+}

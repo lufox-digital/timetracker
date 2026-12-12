@@ -11,6 +11,8 @@ namespace Tests\Controller\Admin;
 
 use App\Controller\Admin\SaveHolidayAction;
 use App\Dto\HolidaySaveDto;
+use App\Service\Admin\AdminVersionGuard;
+use Closure;
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\Driver\AbstractException;
 use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
@@ -28,9 +30,9 @@ use function is_string;
 /**
  * An update checks that the holiday it edits exists, then updates it. Another
  * admin can delete or move that holiday in between (#1074); the update then
- * matches no row and must answer 404 like the existence check, not 200. An
- * unchanged re-save also matches no CHANGED row on MariaDB (affected rows 0)
- * and must stay a success. Another admin can also CREATE a holiday on the
+ * matches no row and must answer 404 like the existence check, not 200. The
+ * row is read under a lock before the update (#1134), so a holiday deleted
+ * before that read is not found. An unchanged re-save must stay a success. Another admin can also CREATE a holiday on the
  * target day in between; the write then violates the day key and must answer
  * the same 409 as the duplicate check, not a 500 with the driver's text.
  *
@@ -119,13 +121,17 @@ final class SaveHolidayActionRaceTest extends TestCase
         $connection->method('fetchOne')->willReturnCallback(
             fn (string $sql, array $params): false|string => is_string($params[0] ?? null) && array_key_exists($params[0], $this->holidays) ? $params[0] : false,
         );
-        $connection->method('update')->willReturnCallback(
-            function (string $table, array $data, array $criteria) use ($deleteBeforeUpdate, $replaceOriginal, $createTargetBeforeWrite, $violation): int {
+        $connection->method('transactional')->willReturnCallback(static fn (Closure $work): mixed => $work($connection));
+        $connection->method('fetchAssociative')->willReturnCallback(
+            fn (string $sql, array $params): array|false => $this->lockedRead($params, $deleteBeforeUpdate, $replaceOriginal),
+        );
+        $connection->method('executeStatement')->willReturnCallback(
+            function (string $sql, array $params) use ($createTargetBeforeWrite, $violation): int {
                 if ($createTargetBeforeWrite) {
                     throw $violation;
                 }
 
-                return $this->update($data, $criteria, $deleteBeforeUpdate, $replaceOriginal);
+                return $this->update($params);
             },
         );
 
@@ -144,7 +150,7 @@ final class SaveHolidayActionRaceTest extends TestCase
         $translator = $this->createMock(TranslatorInterface::class);
         $translator->method('trans')->willReturnArgument(0);
 
-        $action = new SaveHolidayAction();
+        $action = new SaveHolidayAction(new AdminVersionGuard($translator));
         $action->setCoreDependencies($registry, new ContainerParameterBag(), $translator, $this->createMock(KernelInterface::class));
 
         $response = $action($dto);
@@ -154,32 +160,44 @@ final class SaveHolidayActionRaceTest extends TestCase
     }
 
     /**
-     * The fake connection's update of the holidays table.
+     * The fake connection's locked read of the holiday on its original day. A
+     * holiday deleted before the read is not found; one stored on its day again
+     * after the read (another admin replacing it) stays.
      *
-     * @param array<mixed> $data
-     * @param array<mixed> $criteria
+     * @param array<mixed> $params
+     *
+     * @return array{name: string, version: int}|false
      */
-    private function update(array $data, array $criteria, bool $deleteBeforeUpdate, bool $replaceOriginal): int
+    private function lockedRead(array $params, bool $deleteBeforeUpdate, bool $replaceOriginal): array|false
     {
-        $from = $criteria['day'];
+        $from = $params[0] ?? null;
         self::assertIsString($from);
         if ($deleteBeforeUpdate) {
             unset($this->holidays[$from]); // another admin, between the check and the update
-            if ($replaceOriginal) {
-                $this->holidays[$from] = 'Other';
+        }
 
-                return 0; // the update ran before the replacement was stored
-            }
+        $stored = array_key_exists($from, $this->holidays) ? ['name' => $this->holidays[$from], 'version' => 1] : false;
+        if ($replaceOriginal) {
+            $this->holidays[$from] = 'Other'; // stored after this read
         }
-        if (!array_key_exists($from, $this->holidays)) {
-            return 0;
-        }
-        $changed = [$data['day'], $data['name']] !== [$from, $this->holidays[$from]];
+
+        return $stored;
+    }
+
+    /**
+     * The fake connection's update of the holidays table: day, name, original day.
+     *
+     * @param array<mixed> $params
+     */
+    private function update(array $params): int
+    {
+        [$day, $name, $from] = $params;
+        self::assertIsString($day);
+        self::assertIsString($name);
+        self::assertIsString($from);
         unset($this->holidays[$from]);
-        self::assertIsString($data['day']);
-        self::assertIsString($data['name']);
-        $this->holidays[$data['day']] = $data['name'];
+        $this->holidays[$day] = $name;
 
-        return $changed ? 1 : 0; // MariaDB reports changed rows, not matched rows
+        return 1;
     }
 }

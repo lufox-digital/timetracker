@@ -17,6 +17,8 @@ use App\Model\JsonResponse;
 use App\Model\Response;
 use App\Repository\UserRepository;
 use App\Response\Error;
+use App\Service\Admin\AdminVersionGuard;
+use Doctrine\ORM\EntityManagerInterface;
 use Exception;
 use InvalidArgumentException;
 use Symfony\Component\HttpFoundation\Exception\BadRequestException;
@@ -36,6 +38,7 @@ final class SaveUserAction extends BaseController
     public function __construct(
         private readonly ObjectMapperInterface $objectMapper,
         private readonly UserPasswordHasherInterface $passwordHasher,
+        private readonly AdminVersionGuard $adminVersionGuard,
     ) {
     }
 
@@ -57,6 +60,11 @@ final class SaveUserAction extends BaseController
         $user = 0 !== $userSaveDto->id ? $objectRepository->find($userSaveDto->id) : new User();
         if (!$user instanceof User) {
             return new Error($this->translate('No entry for id.'), \Symfony\Component\HttpFoundation\Response::HTTP_NOT_FOUND);
+        }
+
+        $stale = $this->adminVersionGuard->staleError($user, 0 !== $userSaveDto->id, $userSaveDto->version);
+        if ($stale instanceof Error) {
+            return $stale;
         }
 
         // Validation is now handled by the DTO with MapRequestPayload
@@ -102,10 +110,14 @@ final class SaveUserAction extends BaseController
         // Team validation is handled by the DTO callback
 
         $objectManager = $this->doctrineRegistry->getManager();
-        $objectManager->persist($user);
-        $objectManager->flush();
+        assert($objectManager instanceof EntityManagerInterface);
+        $refused = $this->adminVersionGuard->flush($objectManager, $user, $userSaveDto->version);
+        if ($refused instanceof Error) {
+            return $refused;
+        }
 
         $data = [$user->getId(), $userSaveDto->username, $userSaveDto->abbr, $userSaveDto->type];
+        $data['version'] = $user->getVersion();
 
         return new JsonResponse($data);
     }

@@ -27,8 +27,10 @@ use const FILTER_VALIDATE_INT;
 
 #[ORM\Entity(repositoryClass: ProjectRepository::class)]
 #[ORM\Table(name: 'projects')]
-class Project extends Base
+class Project extends Base implements AdminVersioned
 {
+    use AdminVersionTrait;
+
     /**
      * @var int|null
      */

@@ -68,9 +68,10 @@ final class CustomerCrudTest extends AbstractWebTestCase
         $this->assertStatusCode(200);
         $response = $this->getJsonResponse($this->client->getResponse());
 
-        // Customer save returns array: [id, name, active, global, teamIds]
+        // Customer save returns [id, name, active, global, teamIds] plus the version (#1134)
         self::assertIsArray($response);
-        self::assertCount(5, $response);
+        self::assertCount(6, $response);
+        self::assertSame(1, $response['version']);
         self::assertNotNull($response[0]); // id
     }
 

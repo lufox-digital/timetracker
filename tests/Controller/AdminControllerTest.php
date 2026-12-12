@@ -84,6 +84,7 @@ class AdminControllerTest extends AbstractWebTestCase
                     'global' => false,
                     'teams' => [1], // Customer 1 is associated with team 1
                     'last_activity' => '2023-10-24',
+                    'version' => 1,
                 ],
             ],
             [
@@ -94,6 +95,7 @@ class AdminControllerTest extends AbstractWebTestCase
                     'global' => true,
                     'teams' => [], // Global customer has no specific teams
                     'last_activity' => null,
+                    'version' => 1,
                 ],
             ],
             [
@@ -104,6 +106,7 @@ class AdminControllerTest extends AbstractWebTestCase
                     'global' => false,
                     'teams' => [2], // Customer 2 is associated with team 2
                     'last_activity' => null,
+                    'version' => 1,
                 ],
             ],
         ];
@@ -318,6 +321,7 @@ class AdminControllerTest extends AbstractWebTestCase
                     'totp_enabled' => false,
                     'passkeys' => 0,
                     'last_activity' => '2020-02-08',
+                    'version' => 1,
                 ],
             ],
             1 => [
@@ -334,6 +338,7 @@ class AdminControllerTest extends AbstractWebTestCase
                     'totp_enabled' => false,
                     'passkeys' => 0,
                     'last_activity' => '0500-01-31',
+                    'version' => 1,
                 ],
             ],
             2 => [
@@ -350,6 +355,7 @@ class AdminControllerTest extends AbstractWebTestCase
                     'totp_enabled' => false,
                     'passkeys' => 0,
                     'last_activity' => null,
+                    'version' => 1,
                 ],
             ],
             3 => [
@@ -366,6 +372,7 @@ class AdminControllerTest extends AbstractWebTestCase
                     'totp_enabled' => false,
                     'passkeys' => 0,
                     'last_activity' => null,
+                    'version' => 1,
                 ],
             ],
             4 => [
@@ -382,6 +389,7 @@ class AdminControllerTest extends AbstractWebTestCase
                     'totp_enabled' => false,
                     'passkeys' => 0,
                     'last_activity' => '2023-10-24',
+                    'version' => 1,
                 ],
             ],
         ];
@@ -403,6 +411,7 @@ class AdminControllerTest extends AbstractWebTestCase
                     'id' => 2,
                     'name' => 'Hackerman',
                     'lead_user_id' => 2,
+                    'version' => 1,
                 ],
             ],
             [
@@ -410,6 +419,7 @@ class AdminControllerTest extends AbstractWebTestCase
                     'id' => 1,
                     'name' => 'Kuchenbäcker',
                     'lead_user_id' => 1,
+                    'version' => 1,
                 ],
             ],
         ];

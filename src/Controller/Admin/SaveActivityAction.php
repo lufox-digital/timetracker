@@ -16,6 +16,8 @@ use App\Model\JsonResponse;
 use App\Model\Response;
 use App\Repository\ActivityRepository;
 use App\Response\Error;
+use App\Service\Admin\AdminVersionGuard;
+use Doctrine\ORM\EntityManagerInterface;
 use Exception;
 use Symfony\Component\HttpFoundation\Exception\BadRequestException;
 use Symfony\Component\HttpKernel\Attribute\MapRequestPayload;
@@ -27,8 +29,10 @@ use function assert;
 
 final class SaveActivityAction extends BaseController
 {
-    public function __construct(private readonly ObjectMapperInterface $objectMapper)
-    {
+    public function __construct(
+        private readonly ObjectMapperInterface $objectMapper,
+        private readonly AdminVersionGuard $adminVersionGuard,
+    ) {
     }
 
     /**
@@ -60,6 +64,11 @@ final class SaveActivityAction extends BaseController
             $activity = new Activity();
         }
 
+        $stale = $this->adminVersionGuard->staleError($activity, 0 !== $id, $activitySaveDto->version);
+        if ($stale instanceof Error) {
+            return $stale;
+        }
+
         // activities.name has no unique index, so legacy duplicates exist. Like
         // UniqueActivityNameValidator, check only a new or changed name:
         // findOneByName() may return the OTHER record of a duplicate pair, and an
@@ -77,8 +86,11 @@ final class SaveActivityAction extends BaseController
             $this->objectMapper->map($activitySaveDto, $activity);
 
             $em = $this->doctrineRegistry->getManager();
-            $em->persist($activity);
-            $em->flush();
+            assert($em instanceof EntityManagerInterface);
+            $refused = $this->adminVersionGuard->flush($em, $activity, $activitySaveDto->version);
+            if ($refused instanceof Error) {
+                return $refused;
+            }
         } catch (Exception $exception) {
             $response = new Response($this->translate('Error on save') . ': ' . $exception->getMessage());
             $response->setStatusCode(\Symfony\Component\HttpFoundation\Response::HTTP_INTERNAL_SERVER_ERROR);
@@ -87,6 +99,7 @@ final class SaveActivityAction extends BaseController
         }
 
         $data = [$activity->getId(), $activity->getName(), $activity->getNeedsTicket(), $activity->getFactor()];
+        $data['version'] = $activity->getVersion();
 
         return new JsonResponse($data);
     }

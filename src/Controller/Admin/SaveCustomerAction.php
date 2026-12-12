@@ -17,6 +17,8 @@ use App\Model\JsonResponse;
 use App\Model\Response;
 use App\Repository\CustomerRepository;
 use App\Response\Error;
+use App\Service\Admin\AdminVersionGuard;
+use Doctrine\ORM\EntityManagerInterface;
 use Exception;
 use InvalidArgumentException;
 use Symfony\Component\HttpFoundation\Exception\BadRequestException;
@@ -31,8 +33,10 @@ use function sprintf;
 
 final class SaveCustomerAction extends BaseController
 {
-    public function __construct(private readonly ObjectMapperInterface $objectMapper)
-    {
+    public function __construct(
+        private readonly ObjectMapperInterface $objectMapper,
+        private readonly AdminVersionGuard $adminVersionGuard,
+    ) {
     }
 
     /**
@@ -67,6 +71,11 @@ final class SaveCustomerAction extends BaseController
             }
         } else {
             $customer = new Customer();
+        }
+
+        $stale = $this->adminVersionGuard->staleError($customer, 0 !== $customerId, $customerSaveDto->version);
+        if ($stale instanceof Error) {
+            return $stale;
         }
 
         // Validation is now handled by the DTO with MapRequestPayload
@@ -112,10 +121,14 @@ final class SaveCustomerAction extends BaseController
         }
 
         $objectManager = $this->doctrineRegistry->getManager();
-        $objectManager->persist($customer);
-        $objectManager->flush();
+        assert($objectManager instanceof EntityManagerInterface);
+        $refused = $this->adminVersionGuard->flush($objectManager, $customer, $customerSaveDto->version);
+        if ($refused instanceof Error) {
+            return $refused;
+        }
 
         $data = [$customer->getId(), $customerSaveDto->name, $customerSaveDto->active, $customerSaveDto->global, $teamIds];
+        $data['version'] = $customer->getVersion();
 
         return new JsonResponse($data);
     }

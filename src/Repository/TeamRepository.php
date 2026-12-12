@@ -28,7 +28,7 @@ class TeamRepository extends ServiceEntityRepository
     /**
      * Returns teams as array formatted for API responses.
      *
-     * @return array<int, array{team: array{id: int, name: string, lead_user_id: int}}>
+     * @return array<int, array{team: array{id: int, name: string, lead_user_id: int, version: int}}>
      */
     public function getAllTeamsAsArray(): array
     {
@@ -40,6 +40,7 @@ class TeamRepository extends ServiceEntityRepository
                 'id' => (int) ($team->getId() ?? 0),
                 'name' => (string) ($team->getName() ?? ''),
                 'lead_user_id' => null !== $team->getLeadUser() ? (int) $team->getLeadUser()->getId() : 0,
+                'version' => $team->getVersion(),
             ]];
         }
 

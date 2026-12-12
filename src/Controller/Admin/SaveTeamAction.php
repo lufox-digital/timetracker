@@ -17,6 +17,8 @@ use App\Model\JsonResponse;
 use App\Model\Response;
 use App\Repository\TeamRepository;
 use App\Response\Error;
+use App\Service\Admin\AdminVersionGuard;
+use Doctrine\ORM\EntityManagerInterface;
 use Exception;
 use Symfony\Component\HttpFoundation\Exception\BadRequestException;
 use Symfony\Component\HttpKernel\Attribute\MapRequestPayload;
@@ -27,6 +29,10 @@ use function assert;
 
 final class SaveTeamAction extends BaseController
 {
+    public function __construct(private readonly AdminVersionGuard $adminVersionGuard)
+    {
+    }
+
     /**
      * @throws BadRequestException
      * @throws Exception
@@ -60,6 +66,11 @@ final class SaveTeamAction extends BaseController
             $team = new Team();
         }
 
+        $stale = $this->adminVersionGuard->staleError($team, 0 !== $id, $teamSaveDto->version);
+        if ($stale instanceof Error) {
+            return $stale;
+        }
+
         // teams.name has no unique index, so legacy duplicates exist. Like
         // UniqueTeamNameValidator, check only a new or changed name: findOneByName()
         // may return the OTHER record of a duplicate pair, and an unchanged name
@@ -86,8 +97,11 @@ final class SaveTeamAction extends BaseController
                 ->setLeadUser($teamLead);
 
             $em = $this->doctrineRegistry->getManager();
-            $em->persist($team);
-            $em->flush();
+            assert($em instanceof EntityManagerInterface);
+            $refused = $this->adminVersionGuard->flush($em, $team, $teamSaveDto->version);
+            if ($refused instanceof Error) {
+                return $refused;
+            }
         } catch (Exception $exception) {
             $response = new Response($this->translate('Error on save') . ': ' . $exception->getMessage());
             $response->setStatusCode(\Symfony\Component\HttpFoundation\Response::HTTP_INTERNAL_SERVER_ERROR);
@@ -96,6 +110,7 @@ final class SaveTeamAction extends BaseController
         }
 
         $data = [$team->getId(), $team->getName(), $team->getLeadUser() instanceof User ? $team->getLeadUser()->getId() : ''];
+        $data['version'] = $team->getVersion();
 
         return new JsonResponse($data);
     }

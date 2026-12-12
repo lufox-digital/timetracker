@@ -17,7 +17,9 @@ use App\Model\JsonResponse;
 use App\Model\Response;
 use App\Repository\PersonioConfigRepository;
 use App\Response\Error;
+use App\Service\Admin\AdminVersionGuard;
 use App\Service\Security\TokenEncryptionService;
+use Doctrine\ORM\EntityManagerInterface;
 use Exception;
 use Symfony\Component\HttpFoundation\Exception\BadRequestException;
 use Symfony\Component\HttpKernel\Attribute\MapRequestPayload;
@@ -33,6 +35,7 @@ final class SavePersonioConfigAction extends BaseController
     public function __construct(
         private readonly ObjectMapperInterface $objectMapper,
         private readonly TokenEncryptionService $tokenEncryptionService,
+        private readonly AdminVersionGuard $adminVersionGuard,
     ) {
     }
 
@@ -58,6 +61,11 @@ final class SavePersonioConfigAction extends BaseController
             }
         } else {
             $personioConfig = new PersonioConfig();
+        }
+
+        $stale = $this->adminVersionGuard->staleError($personioConfig, 0 !== $id, $personioConfigSaveDto->version);
+        if ($stale instanceof Error) {
+            return $stale;
         }
 
         $sameNamedConfig = $objectRepository->findOneByName($personioConfigSaveDto->name);
@@ -100,8 +108,11 @@ final class SavePersonioConfigAction extends BaseController
             }
 
             $em = $this->doctrineRegistry->getManager();
-            $em->persist($personioConfig);
-            $em->flush();
+            assert($em instanceof EntityManagerInterface);
+            $refused = $this->adminVersionGuard->flush($em, $personioConfig, $personioConfigSaveDto->version);
+            if ($refused instanceof Error) {
+                return $refused;
+            }
         } catch (Exception $exception) {
             $response = new Response($this->translate('Error on save') . ': ' . $exception->getMessage());
             $response->setStatusCode(\Symfony\Component\HttpFoundation\Response::HTTP_INTERNAL_SERVER_ERROR);

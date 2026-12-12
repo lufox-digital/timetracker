@@ -20,8 +20,10 @@ use Doctrine\ORM\Mapping as ORM;
  */
 #[ORM\Entity(repositoryClass: PersonioConfigRepository::class)]
 #[ORM\Table(name: 'personio_configs')]
-class PersonioConfig extends Base
+class PersonioConfig extends Base implements AdminVersioned
 {
+    use AdminVersionTrait;
+
     public const array SECRET_KEYS = ['clientSecret'];
 
     #[ORM\Id]

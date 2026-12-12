@@ -16,8 +16,10 @@ use Doctrine\ORM\Mapping as ORM;
 
 #[ORM\Entity(repositoryClass: ActivityRepository::class)]
 #[ORM\Table(name: 'activities')]
-class Activity
+class Activity implements AdminVersioned
 {
+    use AdminVersionTrait;
+
     /**
      * @var Collection<int, Entry>
      */

@@ -17,8 +17,10 @@ use App\Model\JsonResponse;
 use App\Model\Response;
 use App\Repository\ContractRepository;
 use App\Response\Error;
+use App\Service\Admin\AdminVersionGuard;
 use DateInterval;
 use DateTime;
+use Doctrine\ORM\EntityManagerInterface;
 use Exception;
 use InvalidArgumentException;
 use Symfony\Component\HttpFoundation\Exception\BadRequestException;
@@ -31,6 +33,10 @@ use function count;
 
 final class SaveContractAction extends BaseController
 {
+    public function __construct(private readonly AdminVersionGuard $adminVersionGuard)
+    {
+    }
+
     /**
      * @throws InvalidArgumentException
      * @throws BadRequestException
@@ -64,6 +70,11 @@ final class SaveContractAction extends BaseController
             }
         } else {
             $contract = new Contract();
+        }
+
+        $stale = $this->adminVersionGuard->staleError($contract, 0 !== $contractId, $contractSaveDto->version);
+        if ($stale instanceof Error) {
+            return $stale;
         }
 
         // User validation is now handled by ValidUser constraint
@@ -101,13 +112,18 @@ final class SaveContractAction extends BaseController
             ->setHours6($contractSaveDto->hours_6);
 
         $objectManager = $this->doctrineRegistry->getManager();
-        $objectManager->persist($contract);
+        assert($objectManager instanceof EntityManagerInterface);
 
         if (0 !== $contractId) {
-            $objectManager->flush();
+            $refused = $this->adminVersionGuard->flush($objectManager, $contract, $contractSaveDto->version);
+            if ($refused instanceof Error) {
+                return $refused;
+            }
 
-            return new JsonResponse([$contract->getId()]);
+            return $this->savedResponse($contract);
         }
+
+        $objectManager->persist($contract);
 
         $responseMessage = $this->updateOldContract($user, $dateStart, $dateEnd);
         if ('' !== $responseMessage && '0' !== $responseMessage) {
@@ -119,7 +135,16 @@ final class SaveContractAction extends BaseController
 
         $objectManager->flush();
 
-        return new JsonResponse([$contract->getId()]);
+        return $this->savedResponse($contract);
+    }
+
+    /** The saved contract's id, and the version a next save of it names (#1134). */
+    private function savedResponse(Contract $contract): JsonResponse
+    {
+        $data = [$contract->getId()];
+        $data['version'] = $contract->getVersion();
+
+        return new JsonResponse($data);
     }
 
     /**

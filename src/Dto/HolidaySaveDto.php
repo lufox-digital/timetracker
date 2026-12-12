@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace App\Dto;
 
+use App\Dto\Attribute\NotAnEntityField;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\Validator\Constraints as Assert;
 
@@ -32,7 +33,12 @@ final readonly class HolidaySaveDto
         public string $name = '',
         // The day of the holiday being edited; '' for a new holiday.
         #[Assert\Date(message: self::INVALID_DATE)]
+        #[NotAnEntityField]
         public string $originalDay = '',
+        // The version of the record the admin edited (#1134). A save of a record
+        // whose version moved on since is refused with a 409; a save naming no
+        // version (an older client) is not checked.
+        public ?int $version = null,
     ) {
     }
 

@@ -56,6 +56,11 @@ final readonly class ProjectSaveDto
         public ?string $invoice = null,
         public ?string $internalReference = null,
         public ?string $externalReference = null,
+        // The version of the record the admin edited (#1134). A save of a record
+        // whose version moved on since is refused with a 409; a save naming no
+        // version (an older client) is not checked.
+        #[Map(if: false)]
+        public ?int $version = null,
     ) {
     }
 

@@ -29,6 +29,11 @@ final readonly class TeamSaveDto
         #[Assert\NotBlank(message: 'Please provide a lead user for the team.')]
         #[Assert\Positive(message: 'Lead user ID must be valid.')]
         public int $lead_user_id = 0,
+        // The version of the record the admin edited (#1134). A save of a record
+        // whose version moved on since is refused with a 409; a save naming no
+        // version (an older client) is not checked.
+        #[Map(if: false)]
+        public ?int $version = null,
     ) {
     }
 

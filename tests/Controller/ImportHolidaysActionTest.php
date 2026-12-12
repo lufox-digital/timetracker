@@ -48,6 +48,34 @@ final class ImportHolidaysActionTest extends AbstractWebTestCase
         self::assertSame(['success' => true, 'imported' => 1, 'updated' => 1, 'total' => 2], $second);
     }
 
+    /**
+     * A rename by the import is a change of the holiday's admin row (#1134): it
+     * moves the version on, so an admin save of the old name is refused. A
+     * re-import of the same name leaves the version alone.
+     */
+    public function testRenameByImportMovesTheVersionAndAnUnchangedNameDoesNot(): void
+    {
+        $import = function (string $name): void {
+            $this->client->request('POST', '/holiday/import-ical', [], ['file' => $this->icsUpload(
+                "BEGIN:VEVENT\r\nDTSTART;VALUE=DATE:20301224\r\nSUMMARY:" . $name . "\r\nEND:VEVENT",
+            )]);
+            $this->assertStatusCode(200);
+        };
+        $version = function (): int {
+            $version = $this->connection?->fetchOne("SELECT version FROM holidays WHERE day = '2030-12-24'");
+            self::assertIsNumeric($version);
+
+            return (int) $version;
+        };
+
+        $import('Heiligabend');
+        $import('Heiligabend');
+        self::assertSame(1, $version());
+
+        $import('Christmas Eve');
+        self::assertSame(2, $version());
+    }
+
     public function testMissingPayloadIsRejected(): void
     {
         $this->client->request('POST', '/holiday/import-ical');

@@ -19,6 +19,8 @@ use App\Exception\IncompletePresetException;
 use App\Model\JsonResponse;
 use App\Model\Response;
 use App\Response\Error;
+use App\Service\Admin\AdminVersionGuard;
+use Doctrine\ORM\EntityManagerInterface;
 use Exception;
 use Symfony\Component\HttpFoundation\Exception\BadRequestException;
 use Symfony\Component\HttpKernel\Attribute\MapRequestPayload;
@@ -27,10 +29,14 @@ use Symfony\Component\ObjectMapper\ObjectMapperInterface;
 use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Component\Security\Http\Attribute\IsGranted;
 
+use function assert;
+
 final class SavePresetAction extends BaseController
 {
-    public function __construct(private readonly ObjectMapperInterface $objectMapper)
-    {
+    public function __construct(
+        private readonly ObjectMapperInterface $objectMapper,
+        private readonly AdminVersionGuard $adminVersionGuard,
+    ) {
     }
 
     /**
@@ -66,6 +72,11 @@ final class SavePresetAction extends BaseController
             $preset = new Preset();
         }
 
+        $stale = $this->adminVersionGuard->staleError($preset, 0 !== $id, $presetSaveDto->version);
+        if ($stale instanceof Error) {
+            return $stale;
+        }
+
         // Outside the try below, which turns every exception into a 500.
         $mismatchError = $this->validateProjectCustomerPair($preset, $customer, $project);
         if ($mismatchError instanceof Error) {
@@ -85,8 +96,11 @@ final class SavePresetAction extends BaseController
                 ->setActivity($activity);
 
             $em = $this->doctrineRegistry->getManager();
-            $em->persist($preset);
-            $em->flush();
+            assert($em instanceof EntityManagerInterface);
+            $refused = $this->adminVersionGuard->flush($em, $preset, $presetSaveDto->version);
+            if ($refused instanceof Error) {
+                return $refused;
+            }
         } catch (Exception) {
             $response = new Response($this->translate('Please choose a customer, a project and an activity.'));
             $response->setStatusCode(\Symfony\Component\HttpFoundation\Response::HTTP_INTERNAL_SERVER_ERROR);

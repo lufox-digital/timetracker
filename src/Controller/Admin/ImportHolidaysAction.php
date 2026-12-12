@@ -103,7 +103,12 @@ final class ImportHolidaysAction extends BaseController
 
             foreach ($events as $day => $name) {
                 if (isset($existingDays[$day])) {
-                    $connection->update('holidays', ['name' => $name], ['day' => $day]);
+                    // A changed name moves the holiday's version on, so an admin
+                    // save of the old name is refused instead of reverting it (#1134).
+                    $connection->executeStatement(
+                        'UPDATE holidays SET version = version + IF(BINARY name = ?, 0, 1), name = ? WHERE day = ?',
+                        [$name, $name, $day],
+                    );
                     ++$updated;
                 } else {
                     $connection->insert('holidays', ['day' => $day, 'name' => $name]);

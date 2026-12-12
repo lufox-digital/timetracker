@@ -57,7 +57,7 @@ final class EntryContent
     }
 
     /** A field value as the database holds it; an associated entity by its id. */
-    private static function stored(?Type $type, mixed $value, AbstractPlatform $platform): mixed
+    public static function stored(?Type $type, mixed $value, AbstractPlatform $platform): mixed
     {
         if ($value instanceof BackedEnum) {
             return $value->value;

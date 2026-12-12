@@ -20,8 +20,10 @@ use App\Model\JsonResponse;
 use App\Model\Response;
 use App\Repository\ProjectRepository;
 use App\Response\Error;
+use App\Service\Admin\AdminVersionGuard;
 use App\Service\SubticketSyncService;
 use App\Service\Util\TimeCalculationService;
+use Doctrine\ORM\EntityManagerInterface;
 use Exception;
 use Symfony\Component\HttpFoundation\Exception\BadRequestException;
 use Symfony\Component\HttpKernel\Attribute\MapRequestPayload;
@@ -37,6 +39,10 @@ use function trim;
 final class SaveProjectAction extends BaseController
 {
     private ObjectMapperInterface $objectMapper;
+
+    public function __construct(private readonly AdminVersionGuard $adminVersionGuard)
+    {
+    }
 
     /**
      * @throws BadRequestException
@@ -71,6 +77,11 @@ final class SaveProjectAction extends BaseController
         $project = $this->loadOrCreateProject($projectSaveDto, $objectRepository);
         if (!$project instanceof Project) {
             return $project;
+        }
+
+        $stale = $this->adminVersionGuard->staleError($project, 0 !== $projectSaveDto->id, $projectSaveDto->version);
+        if ($stale instanceof Error) {
+            return $stale;
         }
 
         $projectCustomer = $project->getCustomer();
@@ -124,10 +135,14 @@ final class SaveProjectAction extends BaseController
         }
 
         $objectManager = $this->doctrineRegistry->getManager();
-        $objectManager->persist($project);
-        $objectManager->flush();
+        assert($objectManager instanceof EntityManagerInterface);
+        $refused = $this->adminVersionGuard->flush($objectManager, $project, $projectSaveDto->version);
+        if ($refused instanceof Error) {
+            return $refused;
+        }
 
         $data = [$project->getId(), $projectSaveDto->name, $projectCustomer->getId(), $jiraId];
+        $data['version'] = $project->getVersion();
 
         if ($ticketSystem instanceof TicketSystem) {
             $syncError = $this->trySyncSubtickets($project);
