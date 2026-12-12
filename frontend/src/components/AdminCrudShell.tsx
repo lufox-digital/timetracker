@@ -415,14 +415,18 @@ export function AdminCrudShell(props: {
       // the next edit would update a holiday that is gone. Only a re-keyed row is
       // written: the other save endpoints answer in shapes that differ from their
       // list rows, and their id does not change, so the stale row stays editable.
-      if (persisted !== undefined && persistedId !== Number(row.id)) {
+      const rekeyed = persisted !== undefined && persistedId !== Number(row.id)
+      if (rekeyed) {
         replaceListedRow(Number(row.id), persisted)
       }
       await refreshAfterMutation()
 
-      // Hand the controller the persisted row, so edits made during the save
-      // follow a re-keyed row there, even when the refetch above failed.
-      return persisted
+      // Hand the controller the persisted row of a re-keyed save, so edits made
+      // during the save follow the row there, even when the refetch above
+      // failed. Any other save hands over no row: the controller then takes an
+      // edit made during the save over the refetched list, which can hold a
+      // change another admin made after this save was stored (the answer cannot).
+      return rekeyed ? persisted : undefined
     },
     onModalActivate: (row) => { openForm(row); return true },
     // Fields that belong together follow a committed cell, as in the dialog.

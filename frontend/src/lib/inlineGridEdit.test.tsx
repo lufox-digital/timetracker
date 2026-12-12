@@ -4,10 +4,10 @@
  */
 
 import { fireEvent, render } from '@solidjs/testing-library'
-import { createEffect, createMemo, createRoot, createSignal, untrack } from 'solid-js'
+import { createEffect, createMemo, createRoot, createSignal, For, Show, untrack } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { FormValues } from '../admin/types'
+import type { FieldDef, FormValues } from '../admin/types'
 import { m } from '../paraglide/messages.js'
 import { dismissGridLeaveNotices, gridLeaveNotices } from './gridLeaveNotice'
 import { createInlineGridEdit, InlineEditor, type InlineGridEditConfig } from './inlineGridEdit'
@@ -255,6 +255,36 @@ describe('createInlineGridEdit flushRow', () => {
         dispose()
       }
     })
+  })
+
+  // An editor open on the new row goes when the user moved to a cell of another
+  // row during the create (#1122); the edit resumed after the create must not
+  // pull the focus back from that cell either.
+  it('does not resume the edit on the created row when the user moved to a cell of another row during the create', async () => {
+    const table = document.createElement('table')
+    const other = table.createTBody().insertRow().insertCell()
+    other.dataset.rowId = '3'
+    other.tabIndex = 0
+    document.body.append(table)
+    let release: () => void = () => undefined
+    const saveRow = vi.fn(() => new Promise<Row>((resolve) => { release = () => resolve({ id: 7, name: 'a' }) }))
+    const focusCell = vi.fn()
+    try {
+      await withController({ rows: () => [{ id: -1, name: 'a' }], saveRow, isNewRow: (row) => row.id < 0, invalidFields: () => [], resumeColAfterCreate: 'name' }, async (edit) => {
+        edit.setMoveHandle({ move: vi.fn(), focusActive: vi.fn(), focusCell })
+        edit.setTableEl(table)
+        edit.beginEdit(-1, 'name')
+        const flushing = edit.flushRow(-1, true) // an in-row Enter commit
+        other.focus() // the user clicks a cell of another row
+        release()
+        await flushing
+
+        expect(focusCell).not.toHaveBeenCalled()
+        expect(edit.editCell()).toBeNull()
+      })
+    } finally {
+      table.remove()
+    }
   })
 
   it('drops an untouched draft of an existing row without posting', async () => {
@@ -945,6 +975,121 @@ describe('createInlineGridEdit save after the grid is left (#1096)', () => {
     expect(saveRow).toHaveBeenLastCalledWith({ name: 'b', end: '10:00' }, { id: 7, name: 'b' })
   })
 
+  // The worklog removes the new row before its refetch. Chromium blurs the
+  // removed editor, which commits its text; Firefox and WebKit fire no event,
+  // so text typed there had not reached the draft when the create answered,
+  // and the editor reopened on the created row without it (#1122).
+  it('saves text typed into a new row\'s open editor when its create answers without a blur', async () => {
+    const { edit, dispose, saveRow, finishFirst } = rowSavingGrid({ id: -1, name: 'a' })
+    edit.notePendingInput(true, '10:00') // typed, not committed
+    finishFirst({ id: 7, name: 'b' }) // the new row leaves the list: no blur
+    await settle()
+    const cell = edit.editCell()
+    edit.notePendingInput(false) // the editor reopened there shows the draft
+
+    expect(cell).toEqual({ rowId: 7, colKey: 'end' })
+    expect(edit.draftValue(7, 'end')).toBe('10:00')
+    expect(edit.drafts[-1]).toBeUndefined()
+    expect(saveRow).toHaveBeenCalledTimes(2)
+    expect(saveRow).toHaveBeenLastCalledWith({ name: 'b', end: '10:00' }, { id: 7, name: 'b' })
+    dispose()
+  })
+
+
+  it('reopens the editor on the created row without the keystroke that opened it', async () => {
+    const { edit, dispose, saveRow, finishFirst } = rowSavingGrid({ id: -1, name: 'a' })
+    edit.beginEdit(-1, 'name', 'x') // typing x opened the editor ...
+    edit.notePendingInput(true, 'xyz') // ... and the user went on typing
+    finishFirst({ id: 7, name: 'b' })
+    await settle()
+
+    expect(edit.editCell()).toEqual({ rowId: 7, colKey: 'name' })
+    expect(edit.seedChar()).toBeUndefined()
+    expect(saveRow).toHaveBeenLastCalledWith({ name: 'xyz', end: '09:00' }, { id: 7, name: 'b' })
+    dispose()
+  })
+
+  it('does not reopen the editor on the created row when the user moved to a cell of another row during the create', async () => {
+    const table = document.createElement('table')
+    const other = table.createTBody().insertRow().insertCell()
+    other.dataset.rowId = '3'
+    other.tabIndex = 0
+    document.body.append(table)
+    const { edit, dispose, saveRow, finishFirst } = rowSavingGrid({ id: -1, name: 'a' })
+    edit.setTableEl(table)
+    edit.notePendingInput(true, '10:00')
+    other.focus()
+    finishFirst({ id: 7, name: 'b' })
+    await settle()
+    const cell = edit.editCell()
+    const calls = [...saveRow.mock.calls]
+    dispose()
+    table.remove()
+
+    expect(cell).toBeNull()
+    expect(calls.at(-1)).toEqual([{ name: 'b', end: '10:00' }, { id: 7, name: 'b' }])
+  })
+
+  for (const colKey of ['name', 'end']) {
+    it(`${colKey === 'end' ? 'reopens' : 'does not reopen'} the editor on the created row when the user moved to ${colKey === 'end' ? 'its own cell' : 'another of its cells'} there during the create`, async () => {
+      const table = document.createElement('table')
+      const cell = table.createTBody().insertRow().insertCell()
+      cell.dataset.rowId = '7'
+      cell.dataset.colKey = colKey
+      cell.tabIndex = 0
+      document.body.append(table)
+      const { edit, dispose, saveRow, finishFirst } = rowSavingGrid({ id: -1, name: 'a' })
+      edit.setTableEl(table)
+      edit.notePendingInput(true, '10:00')
+      cell.focus() // the user clicks a cell of the created row the list shows
+      finishFirst({ id: 7, name: 'b' })
+      await settle()
+      const open = edit.editCell()
+      const calls = [...saveRow.mock.calls]
+      dispose()
+      table.remove()
+
+      expect(open).toEqual(colKey === 'end' ? { rowId: 7, colKey: 'end' } : null)
+      if (colKey === 'name') {
+        expect(calls.at(-1)).toEqual([{ name: 'b', end: '10:00' }, { id: 7, name: 'b' }])
+      }
+    })
+  }
+
+  // The editor reopened on the created row takes the focus as it mounts: a
+  // user who went to a control outside the grid meanwhile keeps it, as the
+  // resumed edit after a create does (#588).
+  for (const typed of [false, true]) {
+    it(`does not reopen the editor on the created row when the focus left the grid during the create, ${typed ? 'with' : 'without'} typed text`, async () => {
+      const table = document.createElement('table')
+      const outside = document.createElement('button')
+      document.body.append(table, outside)
+      const { edit, dispose, saveRow, finishFirst } = rowSavingGrid({ id: -1, name: 'a' })
+      edit.setTableEl(table)
+      if (typed) {
+        edit.notePendingInput(true, '10:00')
+      }
+      outside.focus()
+      finishFirst({ id: 7, name: 'b' })
+      await settle()
+      const cell = edit.editCell()
+      const calls = [...saveRow.mock.calls]
+      const draft = edit.drafts[7]
+      dispose()
+      table.remove()
+      outside.remove()
+
+      expect(cell).toBeNull()
+      if (typed) {
+        expect(calls).toHaveLength(2)
+        expect(calls.at(-1)).toEqual([{ name: 'b', end: '10:00' }, { id: 7, name: 'b' }])
+      } else {
+        expect(calls).toHaveLength(1)
+        expect(draft).toBeUndefined()
+      }
+    })
+  }
+
   it('keeps the saved identity of a moved row opened during its save, and takes only the edited field', async () => {
     // A holiday is keyed by its day: moving it re-keys the row, and the save
     // finds it by originalDay. The row the user opened during the save already
@@ -1406,7 +1551,7 @@ describe('a save answered without a row while an editor stays open on it', () =>
 
   // Saves the name B, holds that save while an editor opens on openOn, then
   // answers without a row after a refetch in which another user set it inactive.
-  async function savedWithoutRow(openOn: string) {
+  async function savedWithoutRow(openOn: string, duringSave: (edit: ReturnType<typeof createInlineGridEdit<FlagRow>>) => void = () => undefined) {
     let finishFirst: () => void = () => undefined
     const [rows, setRows] = createSignal<FlagRow[]>([{ id: 1, name: 'a', active: true }])
     const saveRow = vi.fn()
@@ -1432,6 +1577,7 @@ describe('a save answered without a row while an editor stays open on it', () =>
     edit.commitCell('b') // the save starts and is held open
     edit.beginEdit(1, openOn) // opened while it runs, nothing changed yet
     const { opened, stop } = watchOpenedValues(edit)
+    duringSave(edit)
     finishFirst()
     await settle()
     stop()
@@ -1448,6 +1594,22 @@ describe('a save answered without a row while an editor stays open on it', () =>
     expect(saveRow).toHaveBeenLastCalledWith({ name: 'c', active: false }, { id: 1, name: 'b', active: false })
   })
 
+  it('sends an edit made during the save over the refetched row, not over the fields as they were before', async () => {
+    const { dispose, saveRow } = await savedWithoutRow('name', (edit) => edit.commitCell('c'))
+    dispose()
+
+    expect(saveRow).toHaveBeenCalledTimes(2)
+    expect(saveRow).toHaveBeenLastCalledWith({ name: 'c', active: false }, { id: 1, name: 'b', active: false })
+  })
+
+  it('sends an edit back to the opening value made during the save, though the refetched row holds the save', async () => {
+    const { dispose, saveRow } = await savedWithoutRow('name', (edit) => edit.commitCell('a'))
+    dispose()
+
+    expect(saveRow).toHaveBeenCalledTimes(2)
+    expect(saveRow).toHaveBeenLastCalledWith({ name: 'a', active: false }, { id: 1, name: 'b', active: false })
+  })
+
   it('reopens an editor on a field the refetched row changed, so committing what it shows keeps that value', async () => {
     const { edit, dispose, saveRow, opened } = await savedWithoutRow('active')
     edit.commitCell(opened.at(-1) as boolean) // the editor commits the value it shows
@@ -1456,5 +1618,455 @@ describe('a save answered without a row while an editor stays open on it', () =>
 
     expect(opened).toEqual([true, false])
     expect(saveRow).toHaveBeenCalledTimes(1) // nothing changed against the refetched row
+  })
+})
+
+// jsdom fires no blur when a focused input is removed, as Firefox and WebKit
+// do not either: an editor whose row leaves the list, or is rendered anew from
+// a new row object, goes without committing what was typed into it (#1122).
+// The text goes on in the editor a re-rendered row opens again, uncommitted;
+// a row that left keeps it in its draft.
+describe('createInlineGridEdit editor removed without a blur (#1122)', () => {
+  const textField: FieldDef = { name: 'name', label: () => 'name', type: 'text' }
+
+  function mountGrid(start: Row[], saveRow: InlineGridEditConfig<Row>['saveRow'], onCommit?: InlineGridEditConfig<Row>['onCommit'], field: FieldDef = textField): { edit: ReturnType<typeof createInlineGridEdit<Row>>; setRows: (rows: Row[]) => void; type: (text: string) => void; input: () => HTMLInputElement | null; unmount: () => void } {
+    const [rows, setRows] = createSignal<Row[]>(start)
+    let edit!: ReturnType<typeof createInlineGridEdit<Row>>
+    const { unmount } = render(() => {
+      edit = createInlineGridEdit<Row>({
+        rows, fieldFor: () => field, isInlineEditable: () => true, isNewRow: (row) => row.id <= 0,
+        seedDraft: (row) => ({ name: row.name }), saveRow, invalidFields: () => [], onCommit,
+      })
+
+      return (
+        <table><tbody><For each={rows()}>{(row) => (
+          <tr><td data-row-id={row.id}>
+            <Show when={edit.isEditing(row.id, 'name')} fallback={row.name}>
+              <InlineEditor field={field} label="name" initial={edit.draftValue(row.id, 'name') ?? ''} seed={edit.seedChar()} options={() => []} onCommit={edit.commitCell} onCancel={edit.cancelCell} onPendingChange={edit.notePendingInput} />
+            </Show>
+          </td></tr>
+        )}</For></tbody></table>
+      )
+    })
+    const input = (): HTMLInputElement | null => document.querySelector('input')
+
+    return {
+      edit, setRows, input, unmount,
+      type: (text) => {
+        const control = input()!
+        control.value = text
+        control.dispatchEvent(new Event('input', { bubbles: true }))
+      },
+    }
+  }
+
+  // The text stays what it is, typing in progress: the reopened editor holds it
+  // as typed, uncommitted, so the host does not normalise it ("9" to "09:00")
+  // under the user's next keystrokes, and Escape still drops it.
+  it('keeps text typed into an editor whose row a refetch renders anew in the reopened editor, uncommitted', async () => {
+    const onCommit = vi.fn()
+    const grid = mountGrid([{ id: 1, name: 'a' }], () => Promise.resolve(), onCommit)
+    grid.edit.beginEdit(1, 'name')
+    grid.type('typed')
+    grid.setRows([{ id: 1, name: 'a' }]) // the same row as a new object
+    await settle()
+
+    expect(grid.input()?.value).toBe('typed')
+    expect(grid.edit.draftValue(1, 'name')).toBe('a')
+    expect(onCommit).not.toHaveBeenCalled()
+    // A reload still asks first: the text is unsaved (#1096).
+    const unload = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(unload)
+    expect(unload.defaultPrevented).toBe(true)
+    grid.unmount()
+  })
+
+  it('keeps a checkbox ticked in an editor whose row a refetch renders anew', async () => {
+    const grid = mountGrid([{ id: 1, name: '' }], () => Promise.resolve(), undefined, { name: 'name', label: () => 'name', type: 'checkbox' })
+    grid.edit.beginEdit(1, 'name')
+    const box = grid.input()!
+    box.checked = true
+    box.dispatchEvent(new Event('input', { bubbles: true }))
+    grid.setRows([{ id: 1, name: '' }])
+    await settle()
+
+    expect(grid.edit.draftValue(1, 'name')).toBe(true)
+    expect(grid.input()?.checked).toBe(true)
+    grid.unmount()
+  })
+
+  it('drops text typed into an editor whose row a refetch renders anew on Escape', async () => {
+    const saveRow = vi.fn(() => Promise.resolve())
+    const grid = mountGrid([{ id: 1, name: 'a' }], saveRow)
+    grid.edit.beginEdit(1, 'name')
+    grid.type('typed')
+    grid.setRows([{ id: 1, name: 'a' }])
+    await settle()
+    grid.input()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await settle()
+
+    expect(grid.input()).toBeNull()
+    expect(grid.edit.isDirty(1)).toBe(false)
+    expect(saveRow).not.toHaveBeenCalled()
+    grid.unmount()
+  })
+
+  it('commits text typed into an editor whose row a refetch renders anew once, on Enter', async () => {
+    const onCommit = vi.fn()
+    const saveRow = vi.fn(() => Promise.resolve())
+    const grid = mountGrid([{ id: 1, name: 'a' }], saveRow, onCommit)
+    grid.edit.beginEdit(1, 'name')
+    grid.type('typed')
+    grid.setRows([{ id: 1, name: 'a' }])
+    await settle()
+    grid.input()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    await settle()
+
+    expect(onCommit).toHaveBeenCalledTimes(1)
+    expect(onCommit).toHaveBeenCalledWith(1, 'name', 'typed')
+    expect(saveRow).toHaveBeenCalledTimes(1)
+    expect(saveRow).toHaveBeenCalledWith({ name: 'typed' }, { id: 1, name: 'a' })
+    grid.unmount()
+  })
+
+  it('keeps text typed into an editor whose row a save renders anew uncommitted after that save', async () => {
+    let finish: (saved: Row) => void = () => undefined
+    const onCommit = vi.fn()
+    const saveRow = vi.fn()
+      .mockImplementationOnce(() => new Promise<Row>((resolve) => { finish = resolve }))
+      .mockImplementation(() => Promise.resolve())
+    const grid = mountGrid([{ id: 1, name: 'a' }], saveRow, onCommit)
+    grid.edit.beginEdit(1, 'name')
+    grid.edit.commitCell('x') // the save starts and is held
+    grid.edit.beginEdit(1, 'name')
+    grid.type('xy')
+    grid.setRows([{ id: 1, name: 'x' }]) // the saved row is listed
+    finish({ id: 1, name: 'x' })
+    await settle()
+
+    expect(grid.input()?.value).toBe('xy')
+    expect(onCommit).toHaveBeenCalledTimes(1) // the commit of 'x' only
+    grid.input()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await settle()
+    expect(grid.edit.isDirty(1)).toBe(false)
+    expect(saveRow).toHaveBeenCalledTimes(1)
+    grid.unmount()
+  })
+
+  it('replays no text the user removed from an editor whose row a refetch renders anew again', async () => {
+    const grid = mountGrid([{ id: 1, name: 'a' }], () => Promise.resolve())
+    grid.edit.beginEdit(1, 'name')
+    grid.type('typed')
+    grid.setRows([{ id: 1, name: 'a' }])
+    await settle()
+    grid.type('a') // back to the value the cell was opened with
+    grid.setRows([{ id: 1, name: 'a' }])
+    await settle()
+
+    expect(grid.input()?.value).toBe('a')
+    grid.unmount()
+  })
+
+  it('keeps unreadable number text in the editor its row\'s re-render opens again', async () => {
+    const grid = mountGrid([{ id: 1, name: 'a' }], () => Promise.resolve(), undefined, { name: 'name', label: () => 'name', type: 'number' })
+    grid.edit.beginEdit(1, 'name')
+    grid.type('1,5x')
+    grid.setRows([{ id: 1, name: 'a' }])
+    await settle()
+
+    expect(grid.input()?.value).toBe('1,5x')
+    grid.unmount()
+  })
+
+  it('saves text left in an editor its row\'s save rendered anew when the grid goes after that save', async () => {
+    let finish: (saved: Row) => void = () => undefined
+    const saveRow = vi.fn()
+      .mockImplementationOnce(() => new Promise<Row>((resolve) => { finish = resolve }))
+      .mockImplementation(() => Promise.resolve())
+    const grid = mountGrid([{ id: 1, name: 'a' }], saveRow)
+    grid.edit.beginEdit(1, 'name')
+    grid.edit.commitCell('x') // the save starts and is held
+    grid.edit.beginEdit(1, 'name')
+    grid.type('xy')
+    grid.setRows([{ id: 1, name: 'x' }])
+    finish({ id: 1, name: 'x' })
+    await settle()
+    grid.unmount()
+    await settle()
+
+    expect(saveRow).toHaveBeenCalledTimes(2)
+    expect(saveRow).toHaveBeenLastCalledWith({ name: 'xy' }, expect.objectContaining({ id: 1 }))
+  })
+
+  it('saves text left in an editor whose row a refetch rendered anew when the grid goes', async () => {
+    const saveRow = vi.fn(() => Promise.resolve())
+    const grid = mountGrid([{ id: 1, name: 'a' }], saveRow)
+    grid.edit.beginEdit(1, 'name')
+    grid.type('typed')
+    grid.setRows([{ id: 1, name: 'a' }])
+    await settle()
+    grid.unmount()
+    await settle()
+
+    expect(saveRow).toHaveBeenCalledWith({ name: 'typed' }, { id: 1, name: 'a' })
+  })
+
+  for (const opened of [false, true]) {
+    it(`saves text typed into a new row's editor that left the list with its create${opened ? ', with the created row opened before the create answers' : ''}`, async () => {
+      let finish: (saved: Row) => void = () => undefined
+      const saveRow = vi.fn()
+        .mockImplementationOnce(() => new Promise<Row>((resolve) => { finish = resolve }))
+        .mockImplementation(() => Promise.resolve())
+      const grid = mountGrid([{ id: -1, name: '' }], saveRow)
+      grid.edit.beginEdit(-1, 'name')
+      grid.edit.commitCell('a') // the create starts and is held open
+      grid.edit.beginEdit(-1, 'name')
+      grid.type('ab')
+      grid.setRows([{ id: 7, name: 'a' }]) // the page swaps the new row for the created one
+      if (opened) {
+        grid.edit.beginEdit(7, 'name') // the user opens it (#1117) and cancels
+        grid.edit.cancelCell()
+      }
+      finish({ id: 7, name: 'a' })
+      await settle()
+
+      if (!opened) {
+        expect(grid.input()?.value).toBe('ab')
+      }
+      expect(saveRow).toHaveBeenCalledTimes(2)
+      expect(saveRow).toHaveBeenLastCalledWith({ name: 'ab' }, { id: 7, name: 'a' })
+      grid.unmount()
+    })
+  }
+
+  it('keeps text typed after the keystroke that opened an editor whose row a refetch renders anew', async () => {
+    const grid = mountGrid([{ id: 1, name: 'a' }], () => Promise.resolve())
+    grid.edit.beginEdit(1, 'name', 't') // typing t opened the editor ...
+    grid.type('typed') // ... and the user went on
+    grid.setRows([{ id: 1, name: 'a' }])
+    await settle()
+
+    expect(grid.input()?.value).toBe('typed')
+    grid.unmount()
+  })
+
+  it('leaves typed text out of a cell the grid has moved to', () => {
+    const grid = mountGrid([{ id: 1, name: 'a' }, { id: 2, name: 'b' }], () => Promise.resolve())
+    grid.edit.beginEdit(1, 'name')
+    grid.type('typed')
+    grid.edit.beginEdit(2, 'name') // e.g. a new row opened from a shortcut
+
+    expect(grid.edit.draftValue(2, 'name')).toBe('b')
+    grid.unmount()
+  })
+})
+
+// The worklog lists a created row once its create answers and settles the
+// create only after its refetch; the user can save the created row meanwhile.
+describe('an edit made during a create, after a newer save of the created row', () => {
+  type EndRow = { id: number; name: string; end: string }
+
+  // Starts a create of name B (held), applies duringCreate on the new row, lists
+  // the created row, applies onCreated there (each save of it answers at once and
+  // lands in the list), then settles the create.
+  async function createdAfterNewerSave(duringCreate: (edit: ReturnType<typeof createInlineGridEdit<EndRow>>) => void, onCreated: (edit: ReturnType<typeof createInlineGridEdit<EndRow>>) => void, afterCreate: (edit: ReturnType<typeof createInlineGridEdit<EndRow>>) => void = () => undefined, listedAs?: EndRow, listedLater?: EndRow | null) {
+    let finishCreate: (saved: EndRow) => void = () => undefined
+    const [rows, setRows] = createSignal<EndRow[]>([{ id: -1, name: 'a', end: '09:00' }])
+    const saveRow = vi.fn()
+      .mockImplementationOnce(() => new Promise<EndRow>((resolve) => { finishCreate = resolve }))
+      .mockImplementation((draft: FormValues, row: EndRow) => {
+        const saved = { id: row.id, name: String(draft.name), end: String(draft.end) }
+        setRows([saved])
+
+        return Promise.resolve(saved)
+      })
+    const { edit, dispose } = createRoot((dispose) => ({
+      edit: createInlineGridEdit<EndRow>({
+        rows,
+        fieldFor: (key) => ({ name: key, label: () => key, type: 'text' }),
+        isInlineEditable: () => true,
+        isNewRow: (row) => row.id <= 0,
+        seedDraft: (row) => ({ name: row.name, end: row.end }),
+        saveRow,
+        invalidFields: () => [],
+      }),
+      dispose,
+    }))
+    edit.beginEdit(-1, 'name')
+    edit.commitCell('b') // the create starts and is held
+    duringCreate(edit)
+    const created = { id: 7, name: 'b', end: '09:00' }
+    setRows([listedAs ?? created]) // listed before the create settles
+    onCreated(edit)
+    await settle()
+    if (listedLater !== undefined) {
+      setRows(listedLater === null ? [] : [listedLater]) // written or gone meanwhile, without a save of the grid
+    }
+    finishCreate(created)
+    await settle()
+    afterCreate(edit)
+    await settle()
+    dispose()
+
+    return saveRow
+  }
+
+  it('keeps a newer save of the same field over the edit made during the create', async () => {
+    const saveRow = await createdAfterNewerSave((edit) => {
+      edit.beginEdit(-1, 'end')
+      edit.commitCell('10:00')
+    }, (edit) => {
+      edit.beginEdit(7, 'end')
+      edit.commitCell('11:00')
+    })
+
+    expect(saveRow).toHaveBeenCalledTimes(2) // the create and the newer save
+    expect(saveRow).toHaveBeenLastCalledWith({ name: 'b', end: '11:00' }, { id: 7, name: 'b', end: '09:00' })
+  })
+
+  it('still sends the edit made during the create on a field the newer save left alone', async () => {
+    const saveRow = await createdAfterNewerSave((edit) => {
+      edit.beginEdit(-1, 'name')
+      edit.commitCell('z')
+    }, (edit) => {
+      edit.beginEdit(7, 'end')
+      edit.commitCell('11:00')
+    })
+
+    expect(saveRow).toHaveBeenCalledTimes(3)
+    expect(saveRow).toHaveBeenLastCalledWith({ name: 'z', end: '11:00' }, { id: 7, name: 'b', end: '11:00' })
+  })
+
+  it('sends the edit made during the create when the list holds the created row in another form, with no save in between', async () => {
+    // The server leaves some stored values out of a save's answer (a description
+    // "0"), so the row built from it differs from the listed one.
+    const saveRow = await createdAfterNewerSave((edit) => {
+      edit.beginEdit(-1, 'name')
+      edit.commitCell('new text')
+    }, () => undefined, () => undefined, { id: 7, name: 'b0', end: '09:00' })
+
+    expect(saveRow).toHaveBeenCalledTimes(2)
+    expect(saveRow).toHaveBeenLastCalledWith({ name: 'new text', end: '09:00' }, { id: 7, name: 'b', end: '09:00' })
+  })
+
+  it('measures a newer save against the row it started from, which the list holds in another form', async () => {
+    // The newer save starts from the listed row ("b0"), not from the create's
+    // answer ("b"), and changes only the end: the name edited during the create stays.
+    const saveRow = await createdAfterNewerSave((edit) => {
+      edit.beginEdit(-1, 'name')
+      edit.commitCell('z')
+    }, (edit) => {
+      edit.beginEdit(7, 'end')
+      edit.commitCell('11:00')
+    }, () => undefined, { id: 7, name: 'b0', end: '09:00' })
+
+    expect(saveRow).toHaveBeenCalledTimes(3)
+    expect(saveRow).toHaveBeenLastCalledWith({ name: 'z', end: '11:00' }, { id: 7, name: 'b0', end: '11:00' })
+  })
+
+  it('keeps every newer save of the created row over the edit made during the create', async () => {
+    // Two saves after the create: the second starts from what the first left, so
+    // only both together say which fields were saved after the create.
+    const saveRow = await createdAfterNewerSave((edit) => {
+      edit.beginEdit(-1, 'end')
+      edit.commitCell('10:00')
+    }, (edit) => {
+      edit.beginEdit(7, 'end')
+      edit.commitCell('11:00')
+      edit.beginEdit(7, 'name')
+      edit.commitCell('c')
+    })
+
+    expect(saveRow.mock.calls.slice(1).map(([draft]) => draft)).toEqual([
+      { name: 'b', end: '11:00' },
+      { name: 'c', end: '11:00' },
+    ])
+  })
+
+  it('takes a field a newer save changed from the listed row, which can be newer still', async () => {
+    // The list can show a later write of that field than the newer save (the
+    // worklog's Prolong): the create's follow-up sends none of the older values.
+    const saveRow = await createdAfterNewerSave((edit) => {
+      edit.beginEdit(-1, 'name')
+      edit.commitCell('z')
+    }, (edit) => {
+      edit.beginEdit(7, 'end')
+      edit.commitCell('11:00')
+    }, () => undefined, undefined, { id: 7, name: 'b', end: '12:00' })
+
+    expect(saveRow.mock.calls.slice(1).map(([draft]) => draft)).toEqual([
+      { name: 'b', end: '11:00' },
+      { name: 'z', end: '12:00' },
+    ])
+  })
+
+  it('takes a field a newer save changed from that save when the list no longer holds the row', async () => {
+    const saveRow = await createdAfterNewerSave((edit) => {
+      edit.beginEdit(-1, 'name')
+      edit.commitCell('z')
+    }, (edit) => {
+      edit.beginEdit(7, 'end')
+      edit.commitCell('11:00')
+    }, () => undefined, undefined, null)
+
+    expect(saveRow.mock.calls.slice(1).map(([draft]) => draft)).toEqual([
+      { name: 'b', end: '11:00' },
+      { name: 'z', end: '11:00' },
+    ])
+  })
+
+  it('takes no save of the persisted row sent before the create as a newer save', async () => {
+    // A holiday moved back to a day it was saved under before re-keys onto an id
+    // the grid saved already; only a save sent after this one is newer, not one
+    // sent before it that finishes while it runs.
+    let finishFirst: (saved: EndRow) => void = () => undefined
+    let finishMove: (saved: EndRow) => void = () => undefined
+    const [rows, setRows] = createSignal<EndRow[]>([{ id: 7, name: 'x', end: '09:00' }])
+    const saveRow = vi.fn()
+      .mockImplementationOnce(() => new Promise<EndRow>((resolve) => { finishFirst = resolve }))
+      .mockImplementationOnce(() => new Promise<EndRow>((resolve) => { finishMove = resolve }))
+      .mockImplementation((draft: FormValues, row: EndRow) => Promise.resolve({ id: row.id, name: String(draft.name), end: String(draft.end) }))
+    const { edit, dispose } = createRoot((dispose) => ({
+      edit: createInlineGridEdit<EndRow>({
+        rows,
+        fieldFor: (key) => ({ name: key, label: () => key, type: 'text' }),
+        isInlineEditable: () => true,
+        seedDraft: (row) => ({ name: row.name, end: row.end }),
+        saveRow,
+        invalidFields: () => [],
+      }),
+      dispose,
+    }))
+    edit.beginEdit(7, 'name')
+    edit.commitCell('y') // saved under id 7, held
+    setRows([{ id: 8, name: 'y', end: '09:00' }]) // moved away to id 8 meanwhile
+    edit.beginEdit(8, 'name')
+    edit.commitCell('b') // the move back to id 7 is held
+    edit.beginEdit(8, 'end')
+    edit.commitCell('10:00') // an edit made during the move
+    finishFirst({ id: 7, name: 'y', end: '09:00' })
+    await settle()
+    const moved = { id: 7, name: 'b', end: '09:00' }
+    setRows([moved])
+    finishMove(moved)
+    await settle()
+    dispose()
+
+    expect(saveRow).toHaveBeenLastCalledWith({ name: 'b', end: '10:00' }, moved)
+  })
+
+  it('keeps a newer save of the same field when an editor is open on the created row as the create settles', async () => {
+    const saveRow = await createdAfterNewerSave((edit) => {
+      edit.beginEdit(-1, 'end')
+      edit.commitCell('10:00')
+    }, (edit) => {
+      edit.beginEdit(7, 'end')
+      edit.commitCell('11:00')
+      edit.beginEdit(7, 'name')
+    }, (edit) => {
+      edit.commitCell('q')
+    })
+
+    expect(saveRow).toHaveBeenLastCalledWith({ name: 'q', end: '11:00' }, { id: 7, name: 'b', end: '11:00' })
   })
 })
