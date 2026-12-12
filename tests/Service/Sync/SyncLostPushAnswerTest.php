@@ -2482,6 +2482,58 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
     }
 
     /**
+     * Code review on #1130: the create's answer named its worklog, but the link was not stored,
+     * and the user who sent it has since been deleted. The answer alone tells the worklog is the
+     * create's: it is taken over instead of the create staying unattributable for good.
+     */
+    public function testTheAnsweredWorklogOfACreateWhoseSenderIsDeletedIsTakenOver(): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync();
+        $this->entityManager->getConnection()->executeStatement('UPDATE worklog_create_attempts SET answered_worklog_id = 9001, sent_by_user_id = NULL WHERE entry_ref = ?', [$entryId]);
+        $this->leaseRunsOut();
+
+        $run = $this->sync();
+
+        self::assertSame(['POST issue/TIM-1/worklog', 'PUT issue/TIM-1/worklog/9001'], $this->writes, self::describe($run));
+        self::assertSame(9001, $this->reloadEntry($entryId)->getWorklogId());
+        self::assertFalse($this->hasOpenCreate($entryId));
+    }
+
+    /**
+     * Code review on #1130: on Jira Cloud the project owner's create was answered, the link not
+     * stored, and the owner's connection is paused, so the author's token decides. That token
+     * cannot tell the owner's account, but the answer already named the worklog: it is taken
+     * over.
+     */
+    public function testOnJiraCloudTheAnsweredWorklogOfAPausedSendersCreateIsTakenOver(): void
+    {
+        $this->cloud = true;
+        $this->ticketSystem->setDeploymentType(DeploymentType::CLOUD);
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync(asProjectOwner: true);
+        $this->entityManager->getConnection()->executeStatement('UPDATE worklog_create_attempts SET answered_worklog_id = 9001 WHERE entry_ref = ?', [$entryId]);
+        $this->leaseRunsOut();
+        $this->entityManager->clear();
+        $senderRow = $this->entityManager->getRepository(UserTicketsystem::class)->findOneBy(['user' => $this->admin->getId(), 'ticketSystem' => $this->ticketSystem->getId()]);
+        self::assertInstanceOf(UserTicketsystem::class, $senderRow);
+        $senderRow->setAvoidConnection(true);
+        $this->entityManager->flush();
+
+        $run = $this->sync();
+
+        self::assertSame(['POST issue/TIM-1/worklog', 'PUT issue/TIM-1/worklog/9001'], $this->writes, self::describe($run));
+        self::assertSame(9001, $this->reloadEntry($entryId)->getWorklogId());
+        self::assertFalse($this->hasOpenCreate($entryId));
+    }
+
+    /**
      * #1110 F6: a save reads one page of the issue's worklogs at most and leaves a longer list
      * to the sync run, which reads it whole.
      */

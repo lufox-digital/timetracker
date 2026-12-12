@@ -413,7 +413,10 @@ class WorklogCreateReconciler
             return;
         }
 
-        $senders = $this->sendersWorklogs($attempt, $free, $ticketSystem, $api, $bySender);
+        // The worklog the create's answer named is the create's, whoever's token reads it now and
+        // whether or not its sender still exists: only a worklog found by its marker needs its
+        // author checked.
+        $senders = null !== $attempt->answeredWorklogId ? $free : $this->sendersWorklogs($attempt, $free, $ticketSystem, $api, $bySender);
         if ([] === $senders) {
             return;
         }
