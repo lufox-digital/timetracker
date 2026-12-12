@@ -36,17 +36,20 @@ use App\Service\Sync\ImportWorklogsService;
 use App\Service\Sync\SyncWorklogsService;
 use App\Service\Sync\WorklogCreateAttempts;
 use App\Service\Sync\WorklogWriteService;
+use App\Service\Tracking\DayClassService;
 use Closure;
 use DateTime;
 use DateTimeImmutable;
 use Doctrine\DBAL\Connection;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\OptimisticLockException;
+use Doctrine\Persistence\ManagerRegistry;
 use GuzzleHttp\Exception\ClientException;
 use GuzzleHttp\Psr7\Request;
 use GuzzleHttp\Psr7\Response;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psr\Clock\ClockInterface;
+use RuntimeException;
 use Tests\AbstractWebTestCase;
 use Tests\Traits\CreatesWorklogSyncFixtures;
 use Tests\Traits\KeepsFakeJiraWorklogs;
@@ -54,6 +57,7 @@ use Throwable;
 
 use function array_filter;
 use function array_keys;
+use function array_map;
 use function array_values;
 use function count;
 use function date;
@@ -140,6 +144,9 @@ final class SyncEntryChangedDuringRunTest extends AbstractWebTestCase
         );
         $api->method('getIssueWorklogs')->willReturnCallback(fn (string $issueKey): array => $this->listWorklogs($issueKey));
         $api->method('getIssueWorklog')->willReturnCallback(fn (string $issueKey, int $worklogId): ?JiraWorkLog => $this->readWorklog($issueKey, $worklogId));
+        $api->method('getWorklogsByIds')->willReturnCallback(
+            fn (array $worklogIds): array => $this->readWorklogs(array_values(array_filter($worklogIds, is_int(...)))),
+        );
         $api->method('updateEntryJiraWorkLog')->willReturnCallback(function (Entry $entry): void {
             $failure = $this->writeFailure;
             $this->writeFailure = null;
@@ -199,6 +206,42 @@ final class SyncEntryChangedDuringRunTest extends AbstractWebTestCase
     /** Jira's answer to the read of one worklog, with what the user does during and after it. */
     private function readWorklog(string $issueKey, int $worklogId): ?JiraWorkLog
     {
+        return $this->answerRead(fn (): ?JiraWorkLog => ($this->jiraWorklogs[$worklogId]['issueKey'] ?? null) === $issueKey ? $this->jiraWorklogs[$worklogId]['worklog'] : null);
+    }
+
+    /**
+     * Jira's answer to one read of worklogs by id, with what the user does during and after it.
+     *
+     * @param list<int> $worklogIds
+     *
+     * @return array<int, JiraWorkLog>
+     */
+    private function readWorklogs(array $worklogIds): array
+    {
+        return $this->answerRead(function () use ($worklogIds): array {
+            $listed = [];
+            foreach ($worklogIds as $worklogId) {
+                if (isset($this->jiraWorklogs[$worklogId])) {
+                    $listed[$worklogId] = $this->jiraWorklogs[$worklogId]['worklog'];
+                }
+            }
+
+            return $listed;
+        });
+    }
+
+    /**
+     * A read of worklogs: what the user does during it, how Jira fails it, and what the user
+     * does right after Jira answered.
+     *
+     * @template T
+     *
+     * @param Closure(): T $answer
+     *
+     * @return T
+     */
+    private function answerRead(Closure $answer): mixed
+    {
         $during = $this->duringNextWorklogRead;
         $this->duringNextWorklogRead = null;
         if ($during instanceof Closure) {
@@ -212,14 +255,14 @@ final class SyncEntryChangedDuringRunTest extends AbstractWebTestCase
             throw $failure;
         }
 
-        $worklog = ($this->jiraWorklogs[$worklogId]['issueKey'] ?? null) === $issueKey ? $this->jiraWorklogs[$worklogId]['worklog'] : null;
+        $answered = $answer();
         $after = $this->afterNextWorklogRead;
         $this->afterNextWorklogRead = null;
         if ($after instanceof Closure) {
             $after();
         }
 
-        return $worklog;
+        return $answered;
     }
 
     /**
@@ -946,17 +989,16 @@ final class SyncEntryChangedDuringRunTest extends AbstractWebTestCase
     }
 
     /**
-     * #1139: what would fail every further read the same way (a refused token, 429, 5xx, no
-     * answer) ends the run, as on a write; the run does not send one failing read per worklog
-     * left to import.
+     * #1139: a refused token on the read again ends the run, as on a write; the run does not
+     * send one failing read per worklog left to import.
      */
-    #[DataProvider('provideRunEndingReadFailures')]
-    public function testARunEndsWhenJiraFailsTheReadAgainForEveryFurtherCall(JiraApiException $failure, bool $standalone): void
+    #[DataProvider('provideStandaloneImport')]
+    public function testARunEndsWhenJiraRefusesTheTokenOnTheReadAgain(bool $standalone): void
     {
         $this->connectDeveloper();
         $this->publish(777, (int) strtotime('2030-05-14 13:00:00 UTC'), 30, 'first');
-        $this->publish(778, (int) strtotime('2030-05-14 15:00:00 UTC'), 30, 'second');
-        $this->everyWorklogReadFailure = $failure;
+        $this->publish(778, (int) strtotime('2030-05-14 15:00:00 UTC'), 30, 'second', issueKey: 'TIM-2');
+        $this->everyWorklogReadFailure = new JiraApiUnauthorizedException('Jira: 401 - Unauthorized.', 401);
 
         $run = $standalone ? $this->import() : $this->sync();
 
@@ -966,16 +1008,93 @@ final class SyncEntryChangedDuringRunTest extends AbstractWebTestCase
     }
 
     /**
+     * #1155: a 429, a 5xx or no answer on the read again leaves the worklogs of that issue out
+     * of this run as error items, and the run goes on with the next issue: the next run imports
+     * them. Jira is asked once per issue, never once per worklog.
+     */
+    #[DataProvider('provideTransientReadFailures')]
+    public function testATransientFailureOfTheReadAgainLeavesOutOneIssueAndTheRunGoesOn(JiraApiException $failure, bool $standalone): void
+    {
+        $this->connectDeveloper();
+        $this->publish(777, (int) strtotime('2030-05-14 13:00:00 UTC'), 30, 'first');
+        $this->publish(778, (int) strtotime('2030-05-14 15:00:00 UTC'), 30, 'second');
+        $this->publish(779, (int) strtotime('2030-05-14 17:00:00 UTC'), 30, 'on the next issue', issueKey: 'TIM-2');
+        $this->worklogReadFailure = $failure;
+
+        $run = $standalone ? $this->import() : $this->sync();
+
+        self::assertSame([779], array_map(static fn (mixed $worklogId): int => is_numeric($worklogId) ? (int) $worklogId : -1, $this->dbal->fetchFirstColumn('SELECT worklog_id FROM entries WHERE user_id = ? AND day = ?', [$this->developer->getId(), self::DAY])), self::describe($run));
+        $errors = $this->errorItems($run);
+        self::assertSame([777, 778], array_map(static fn (SyncRunItem $item): ?int => $item->getRemoteWorklogId(), $errors), self::describe($run));
+        self::assertSame('worklog not imported, Jira failed its read: ' . $failure->getMessage(), $errors[0]->getReason());
+        self::assertSame(SyncRunStatus::COMPLETED_WITH_ERRORS, $run->getStatus(), self::describe($run));
+        self::assertSame(2, $this->worklogReads, self::describe($run));
+    }
+
+    /**
      * @return iterable<string, array{JiraApiException, bool}>
      */
-    public static function provideRunEndingReadFailures(): iterable
+    public static function provideTransientReadFailures(): iterable
     {
         foreach (['sync' => false, 'import' => true] as $name => $standalone) {
-            yield $name . ', 401' => [new JiraApiUnauthorizedException('Jira: 401 - Unauthorized.', 401), $standalone];
             yield $name . ', 429' => [new JiraApiException('Too Many Requests', 429), $standalone];
             yield $name . ', 503' => [new JiraApiException('Service Unavailable', 503), $standalone];
             yield $name . ', no answer' => [new JiraApiException('cURL error 28: timed out', 0), $standalone];
         }
+    }
+
+    /**
+     * #1155: the worklogs of one issue are read again in one request, not one request each.
+     */
+    #[DataProvider('provideStandaloneImport')]
+    public function testTheReadAgainAsksJiraOncePerIssue(bool $standalone): void
+    {
+        $this->connectDeveloper();
+        $this->publish(777, (int) strtotime('2030-05-14 13:00:00 UTC'), 30, 'first');
+        $this->publish(778, (int) strtotime('2030-05-14 15:00:00 UTC'), 30, 'second');
+
+        $run = $standalone ? $this->import() : $this->sync();
+
+        self::assertSame(2, $this->developerEntryCount(), self::describe($run));
+        self::assertSame(1, $this->worklogReads, self::describe($run));
+    }
+
+    /**
+     * #1155: a run that a refused token ended records that refusal, so the UI offers to connect
+     * Jira again, also when classifying the days it imported fails afterwards: PHP keeps the
+     * refusal as the previous exception of the failure thrown in the finally block, and the run
+     * finds it there.
+     */
+    #[DataProvider('provideStandaloneImport')]
+    public function testARefusedTokenStaysTheFailureWhenClassifyingTheDaysFails(bool $standalone): void
+    {
+        $this->connectDeveloper();
+        $this->publish(777, (int) strtotime('2030-05-14 13:00:00 UTC'), 30, 'imported first');
+        $this->publish(778, (int) strtotime('2030-05-14 15:00:00 UTC'), 30, 'read refused', issueKey: 'TIM-2');
+        $this->duringNextWorklogRead = function (): void {
+            $this->duringNextWorklogRead = function (): void {
+                $this->worklogReadFailure = new JiraApiUnauthorizedException('Jira: 401 - Unauthorized.', 401);
+            };
+        };
+        $this->failDayClassification();
+
+        $run = $standalone ? $this->import() : $this->sync();
+
+        self::assertSame(SyncRunStatus::FAILED, $run->getStatus(), self::describe($run));
+        self::assertSame(['Jira: 401 - Unauthorized.'], array_map(static fn (SyncRunItem $item): string => $item->getReason(), $this->errorItems($run)), self::describe($run));
+    }
+
+    /** Classifying a day fails, as a failing database would make it. */
+    private function failDayClassification(): void
+    {
+        $managerRegistry = self::getContainer()->get(ManagerRegistry::class);
+        self::assertInstanceOf(ManagerRegistry::class, $managerRegistry);
+        self::getContainer()->set(DayClassService::class, new class($managerRegistry) extends DayClassService {
+            public function recalculate(int $userId, string $day): void
+            {
+                throw new RuntimeException('day classification failed');
+            }
+        });
     }
 
     /**
@@ -988,7 +1107,7 @@ final class SyncEntryChangedDuringRunTest extends AbstractWebTestCase
     {
         $this->connectDeveloper();
         $this->publish(777, (int) strtotime('2030-05-14 13:00:00 UTC'), 30, 'imported first');
-        $this->publish(778, (int) strtotime('2030-05-14 15:00:00 UTC'), 30, 'read refused');
+        $this->publish(778, (int) strtotime('2030-05-14 15:00:00 UTC'), 30, 'read refused', issueKey: 'TIM-2');
         $this->duringNextWorklogRead = function (): void {
             $this->duringNextWorklogRead = function (): void {
                 $this->worklogReadFailure = new JiraApiUnauthorizedException('Jira: 401 - Unauthorized.', 401);

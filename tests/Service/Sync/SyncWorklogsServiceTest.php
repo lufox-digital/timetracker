@@ -66,6 +66,7 @@ use function array_map;
 use function array_shift;
 use function array_values;
 use function in_array;
+use function is_int;
 
 use const ARRAY_FILTER_USE_KEY;
 
@@ -168,6 +169,19 @@ final class SyncWorklogsServiceTest extends TestCase
         $this->api->method('getIssueWorklog')->willReturnCallback(
             fn (string $issueKey, int $worklogId): ?JiraWorkLog => in_array($worklogId, $this->unreadableWorklogIds, true)
                 ? throw new JiraApiException('Jira unavailable', 503) : $this->worklogsOnTheirIssue[$worklogId] ?? null,
+        );
+        // The read again of the worklogs an import is about to book (#1155).
+        $this->api->method('getWorklogsByIds')->willReturnCallback(
+            function (array $worklogIds): array {
+                $listed = [];
+                foreach ($worklogIds as $worklogId) {
+                    if (is_int($worklogId) && isset($this->worklogsOnTheirIssue[$worklogId])) {
+                        $listed[$worklogId] = $this->worklogsOnTheirIssue[$worklogId];
+                    }
+                }
+
+                return $listed;
+            },
         );
 
         $this->targetUser = new User()->setUsername('target');

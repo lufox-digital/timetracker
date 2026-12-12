@@ -48,6 +48,7 @@ use Symfony\Component\Routing\RouterInterface;
 use Throwable;
 use UnexpectedValueException;
 
+use function array_chunk;
 use function array_push;
 use function assert;
 use function count;
@@ -68,6 +69,9 @@ class JiraOAuthApiService
 {
     /** Defensive cap on issue-search pagination (ADR-023 read path 2) — an API that never advances stops here. */
     protected const int MAX_SEARCH_PAGES = 100;
+
+    /** Ids POST worklog/list takes per call; Jira answers more with a 400. */
+    private const int WORKLOG_LIST_MAX_IDS = 1000;
 
     private const string MSG_RESOURCE_NOT_AVAILABLE = '404 - Resource is not available: (';
 
@@ -1183,6 +1187,33 @@ class JiraOAuthApiService
         $response = $this->get('myself');
 
         return JiraUserIdentity::fromApiResponse(is_object($response) ? $response : new stdClass());
+    }
+
+    /**
+     * The worklogs of the given ids on this Jira, keyed by id (POST worklog/list). Jira lists
+     * at most 1000 ids per call, so longer lists take one call per 1000. Jira leaves out a
+     * worklog that is gone and one the user may not see.
+     *
+     * @param list<int> $worklogIds
+     *
+     * @throws JiraApiException
+     * @throws JsonException    when a response body is not JSON
+     *
+     * @return array<int, JiraWorkLog>
+     */
+    public function getWorklogsByIds(array $worklogIds): array
+    {
+        $worklogs = [];
+        foreach (array_chunk($worklogIds, self::WORKLOG_LIST_MAX_IDS) as $chunk) {
+            foreach ($this->getResponseArray('worklog/list', ['ids' => $chunk]) as $listed) {
+                $worklog = JiraWorkLog::fromApiResponse($listed);
+                if (null !== $worklog->id) {
+                    $worklogs[$worklog->id] = $worklog;
+                }
+            }
+        }
+
+        return $worklogs;
     }
 
     /**

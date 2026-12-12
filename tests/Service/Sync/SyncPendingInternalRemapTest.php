@@ -50,6 +50,7 @@ use function array_keys;
 use function array_map;
 use function array_values;
 use function date;
+use function in_array;
 use function is_numeric;
 use function is_scalar;
 use function json_encode;
@@ -471,6 +472,9 @@ final class SyncPendingInternalRemapTest extends AbstractWebTestCase
         );
         $api->method('getIssueWorklog')->willReturnCallback(
             fn (string $issueKey, int $worklogId): ?JiraWorkLog => 'own' === $system && $this->ownWorklog?->id === $worklogId ? $this->ownWorklog : null,
+        );
+        $api->method('getWorklogsByIds')->willReturnCallback(
+            fn (array $worklogIds): array => 'own' === $system && $this->ownWorklog instanceof JiraWorkLog && in_array($this->ownWorklog->id, $worklogIds, true) ? [(int) $this->ownWorklog->id => $this->ownWorklog] : [],
         );
         // The read of a decision about an open create (#1154).
         $api->method('boundRequests')->willReturnSelf();

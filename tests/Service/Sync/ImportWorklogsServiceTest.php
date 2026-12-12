@@ -51,6 +51,8 @@ use ReflectionProperty;
 use RuntimeException;
 use Symfony\Component\Clock\MockClock;
 
+use function is_int;
+
 #[CoversClass(ImportWorklogsService::class)]
 #[AllowMockObjectsWithoutExpectations]
 final class ImportWorklogsServiceTest extends TestCase
@@ -91,8 +93,17 @@ final class ImportWorklogsServiceTest extends TestCase
         $apiFactory = $this->createMock(JiraOAuthApiFactory::class);
         $apiFactory->method('create')->willReturn($this->api);
         $this->api->method('getMyself')->willReturn(new JiraUserIdentity(accountId: 'po'));
-        $this->api->method('getIssueWorklog')->willReturnCallback(
-            fn (string $issueKey, int $worklogId): ?JiraWorkLog => $this->jiraStillHoldsListedWorklogs ? $this->worklog($worklogId) : null,
+        $this->api->method('getWorklogsByIds')->willReturnCallback(
+            function (array $worklogIds): array {
+                $listed = [];
+                foreach ($worklogIds as $worklogId) {
+                    if ($this->jiraStillHoldsListedWorklogs && is_int($worklogId)) {
+                        $listed[$worklogId] = $this->worklog($worklogId);
+                    }
+                }
+
+                return $listed;
+            },
         );
 
         $this->activity = self::createStub(Activity::class);

@@ -41,6 +41,7 @@ use Psr\Clock\ClockInterface;
 use Throwable;
 
 use function array_key_exists;
+use function array_map;
 use function array_values;
 use function count;
 use function implode;
@@ -164,6 +165,8 @@ class ImportWorklogsService extends AbstractSyncRunService
                 foreach ($issueWorklogs as $jiraWorkLog) {
                     $this->processWorklog($importRunContext, $issueKey, $jiraWorkLog);
                 }
+
+                $this->importPending($importRunContext);
             }
         } finally {
             $this->classifyAffectedDays($importRunContext->affectedDays);
@@ -266,6 +269,11 @@ class ImportWorklogsService extends AbstractSyncRunService
         return new JiraUserIdentity(accountId: $remoteAccountId, name: $targetUser->getUsername());
     }
 
+    /**
+     * Checks one worklog for import. One that passes every check waits in the context's
+     * pending imports; importPending() books it once Jira was asked again whether it still
+     * holds it.
+     */
     public function processWorklog(ImportRunContext $importRunContext, string $issueKey, JiraWorkLog $jiraWorkLog): void
     {
         $syncRun = $importRunContext->syncRun;
@@ -361,40 +369,66 @@ class ImportWorklogsService extends AbstractSyncRunService
             return;
         }
 
-        if (!$this->stillInJira($importRunContext, $issueKey, $jiraWorkLog->id)) {
-            return;
-        }
-
-        $this->createEntry($importRunContext, $user, $project, $jiraWorkLog, $snapshot, $times);
+        $importRunContext->pendingImports[] = new PendingWorklogImport($issueKey, $jiraWorkLog->id, $user, $project, $jiraWorkLog, $snapshot, $times);
     }
 
     /**
-     * Whether Jira still holds a worklog the run read earlier (#1139). Deleting an entry removes
-     * its worklog in Jira and then the entry, and a ticket change removes the worklog before it
-     * unlinks the entry: a worklog read before such a change has no linked entry afterwards but
-     * is gone. Jira is asked after the link was looked up, so one of the two sees the change.
+     * Books the worklogs processWorklog() left pending, once Jira was asked again whether it
+     * still holds them (#1139). Deleting an entry removes its worklog in Jira and then the
+     * entry, and a ticket change removes the worklog before it unlinks the entry: a worklog read
+     * before such a change has no linked entry afterwards but is gone. Jira is asked after the
+     * links were looked up, so one of the two sees the change.
      *
-     * A worklog Jira no longer has counts in gone_before_import. Jira refusing this one read (a
-     * 4xx answer such as 403) is an item error with Jira's own words, and the next run imports
-     * the worklog. What would fail every further read the same way (a refused token, 429, 5xx,
-     * no answer) ends the run, as on a write, instead of sending one failing read per worklog
-     * left to import.
+     * Jira is asked once per issue for all of its pending worklogs (#1155). A worklog Jira no
+     * longer lists counts in gone_before_import. Jira failing that read (a 4xx answer, 429, 5xx,
+     * no answer) leaves the issue's pending worklogs out of this run as error items; the run goes
+     * on with the next issue, and the next run imports them. A refused token ends the run.
      *
-     * @throws JiraApiException
+     * @throws JiraApiUnauthorizedException
      */
-    private function stillInJira(ImportRunContext $importRunContext, string $issueKey, int $worklogId): bool
+    public function importPending(ImportRunContext $importRunContext): void
     {
-        try {
-            if ($importRunContext->api->getIssueWorklog($issueKey, $worklogId) instanceof JiraWorkLog) {
-                return true;
+        $byIssue = [];
+        foreach ($importRunContext->pendingImports as $pendingWorklogImport) {
+            $byIssue[$pendingWorklogImport->issueKey][] = $pendingWorklogImport;
+        }
+
+        $importRunContext->pendingImports = [];
+
+        foreach ($byIssue as $pendingWorklogImports) {
+            $listed = $this->readAgain($importRunContext, $pendingWorklogImports);
+            if (null === $listed) {
+                continue;
             }
 
-            $importRunContext->syncRun->incrementCounter('gone_before_import');
+            foreach ($pendingWorklogImports as $pendingWorklogImport) {
+                if (!isset($listed[$pendingWorklogImport->worklogId])) {
+                    $importRunContext->syncRun->incrementCounter('gone_before_import');
 
-            return false;
+                    continue;
+                }
+
+                $this->createEntry($importRunContext, $pendingWorklogImport->user, $pendingWorklogImport->project, $pendingWorklogImport->jiraWorkLog, $pendingWorklogImport->worklogSnapshot, $pendingWorklogImport->times);
+            }
+        }
+    }
+
+    /**
+     * Jira's list of the pending worklogs of one issue, keyed by id. Null when Jira failed the
+     * read: each worklog is then an error item with Jira's own words.
+     *
+     * @param non-empty-list<PendingWorklogImport> $pendingWorklogImports
+     *
+     * @throws JiraApiUnauthorizedException
+     *
+     * @return array<int, JiraWorkLog>|null
+     */
+    private function readAgain(ImportRunContext $importRunContext, array $pendingWorklogImports): ?array
+    {
+        try {
+            return $importRunContext->api->getWorklogsByIds(array_map(static fn (PendingWorklogImport $pendingWorklogImport): int => $pendingWorklogImport->worklogId, $pendingWorklogImports));
         } catch (JiraApiException $jiraApiException) {
-            $code = $jiraApiException->getCode();
-            if ($jiraApiException instanceof JiraApiUnauthorizedException || $code < 400 || $code >= 500 || 429 === $code) {
+            if ($this->isJiraUnauthorized($jiraApiException)) {
                 throw $jiraApiException;
             }
 
@@ -403,10 +437,12 @@ class ImportWorklogsService extends AbstractSyncRunService
             $reason = $this->itemReason($jsonException);
         }
 
-        $importRunContext->syncRun->incrementCounter('errors');
-        $this->addItem($importRunContext->syncRun, SyncItemKind::ERROR, issueKey: $issueKey, remoteWorklogId: $worklogId, reason: mb_substr('worklog not imported, Jira failed its read: ' . $reason, 0, 255));
+        foreach ($pendingWorklogImports as $pendingWorklogImport) {
+            $importRunContext->syncRun->incrementCounter('errors');
+            $this->addItem($importRunContext->syncRun, SyncItemKind::ERROR, issueKey: $pendingWorklogImport->issueKey, remoteWorklogId: $pendingWorklogImport->worklogId, reason: mb_substr('worklog not imported, Jira failed its read: ' . $reason, 0, 255));
+        }
 
-        return false;
+        return null;
     }
 
     /**

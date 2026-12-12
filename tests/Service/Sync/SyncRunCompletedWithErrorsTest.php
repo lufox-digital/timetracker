@@ -42,6 +42,7 @@ use function array_values;
 use function count;
 use function date;
 use function implode;
+use function is_int;
 use function json_encode;
 use function str_repeat;
 
@@ -96,6 +97,18 @@ final class SyncRunCompletedWithErrorsTest extends AbstractWebTestCase
         $api->method('getIssueWorklog')->willReturnCallback(
             fn (string $issueKey, int $worklogId): ?JiraWorkLog => ($this->jiraWorklogs[$worklogId]['issueKey'] ?? null) === $issueKey
                 ? $this->jiraWorklogs[$worklogId]['worklog'] : null,
+        );
+        $api->method('getWorklogsByIds')->willReturnCallback(
+            function (array $worklogIds): array {
+                $listed = [];
+                foreach ($worklogIds as $worklogId) {
+                    if (is_int($worklogId) && isset($this->jiraWorklogs[$worklogId])) {
+                        $listed[$worklogId] = $this->jiraWorklogs[$worklogId]['worklog'];
+                    }
+                }
+
+                return $listed;
+            },
         );
         $api->method('updateEntryJiraWorkLog')->willReturnCallback(function (Entry $entry): void {
             if ($this->everyWriteFails instanceof JiraApiException) {

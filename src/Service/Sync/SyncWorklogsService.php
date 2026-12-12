@@ -1262,6 +1262,8 @@ class SyncWorklogsService extends AbstractSyncRunService
             foreach ($context->unmatchedRemote as $candidate) {
                 $this->importWorklogsService->processWorklog($importRunContext, $candidate['issueKey'], $candidate['worklog']);
             }
+
+            $this->importWorklogsService->importPending($importRunContext);
         } finally {
             foreach ($importRunContext->affectedDays as $key => $affected) {
                 $context->affectedDays[$key] = $affected;

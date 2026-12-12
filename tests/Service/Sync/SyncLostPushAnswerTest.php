@@ -81,6 +81,8 @@ use function array_values;
 use function count;
 use function implode;
 use function in_array;
+use function is_array;
+use function is_int;
 use function is_string;
 use function json_decode;
 use function json_encode;
@@ -4253,6 +4255,10 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
             return $this->createWorklog($tokenOwner, $method, $url, $match[1], $body);
         }
 
+        if ('POST' === $method && 'worklog/list' === $url) {
+            return $this->worklogsById($tokenOwner, $body);
+        }
+
         self::fail(sprintf('The fake Jira has no answer for %s %s', $method, $url));
     }
 
@@ -4289,6 +4295,25 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         $issueKey = $this->currentIssueKey($issueIdOrKey);
 
         return self::json(['id' => $this->issueIdOf($issueKey), 'key' => $issueKey]);
+    }
+
+    /**
+     * The worklogs of the requested ids, without those Jira holds no longer or the token owner
+     * may not see.
+     *
+     * @param array<mixed> $body
+     */
+    private function worklogsById(string $tokenOwner, array $body): ResponseInterface
+    {
+        $listed = [];
+        foreach (is_array($body['ids'] ?? null) ? $body['ids'] : [] as $worklogId) {
+            $stored = is_int($worklogId) ? $this->jiraWorklogs[$worklogId] ?? null : null;
+            if (null !== $stored && !in_array($stored['issueKey'], $this->hiddenIssues[$tokenOwner] ?? [], true)) {
+                $listed[] = $stored['worklog'];
+            }
+        }
+
+        return self::json($listed);
     }
 
     private function worklogList(string $tokenOwner, string $method, string $url, string $issueIdOrKey): ResponseInterface
