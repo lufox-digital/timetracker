@@ -1688,6 +1688,36 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
     }
 
     /**
+     * CodeRabbit on #1130: on Jira Cloud the developer reconnected as another Atlassian account
+     * after the stored one (acc-old-account), and a create under the new account lost its
+     * answer. Its worklog's author is the new account: compared with the stored id it looked
+     * like someone else's, the create was closed, and the next push booked the entry again. The
+     * sender's token now tells its account first; a different one leaves the create open.
+     */
+    public function testACloudCreateUnderAnotherAccountThanTheStoredOneStaysOpen(): void
+    {
+        $this->cloud = true;
+        $this->ticketSystem->setDeploymentType(DeploymentType::CLOUD);
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->connect($this->developer);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync();
+        $this->leaseRunsOut();
+        $connection = $this->entityManager->getRepository(UserTicketsystem::class)->findOneBy(['user' => $this->developer->getId(), 'ticketSystem' => $this->ticketSystem->getId()]);
+        self::assertInstanceOf(UserTicketsystem::class, $connection);
+        $connection->setRemoteAccountId('acc-old-account');
+        $this->entityManager->flush();
+
+        $run = $this->sync();
+
+        self::assertSame(['POST issue/TIM-1/worklog'], $this->writes, self::describe($run));
+        self::assertSame([9001], array_keys($this->jiraWorklogs));
+        self::assertSame(['state' => 'unresolved', 'reason' => 'unattributable'], $this->openCreateState($entryId));
+    }
+
+    /**
      * A new entry, never sent before, is booked with one create; the ticket's worklogs are not
      * read, however many it holds.
      */
