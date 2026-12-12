@@ -205,6 +205,26 @@ final class JiraOAuthApiServiceReadTest extends TestCase
         })($service->readIssueWorklogsCounted('ABC-1', null)));
     }
 
+    /**
+     * Code review on #1130: a page without a total ends the read after it, so the counted read
+     * cannot tell the list complete; a lost create's decision would otherwise miss a worklog of
+     * a later page.
+     */
+    public function testACountedReadOfAPageWithoutATotalIsNotComplete(): void
+    {
+        $service = $this->serviceWithCannedResponses([
+            'issue/ABC-1/worklog?maxResults=1000&startAt=0' => (object) [
+                'worklogs' => [(object) ['id' => '1', 'started' => '2026-07-08T09:00:00.000+0200', 'timeSpentSeconds' => 3600]],
+            ],
+        ]);
+
+        self::assertSame([[1], false], (static function (?array $read): array {
+            self::assertNotNull($read);
+
+            return [array_map(static fn (JiraWorkLog $workLog): ?int => $workLog->id, $read[0]), $read[1]];
+        })($service->readIssueWorklogsCounted('ABC-1', null)));
+    }
+
     public function testSearchIssueKeysCollectsKeysAndDetectsTruncation(): void
     {
         // A server that keeps returning a full page (pageCount == limit) and

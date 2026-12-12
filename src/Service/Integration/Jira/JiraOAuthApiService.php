@@ -1014,7 +1014,7 @@ class JiraOAuthApiService
 
     /**
      * The issue's worklogs as readIssueWorklogs() reads them, and whether Jira listed as many as
-     * its total. An empty page can come before the total: Jira leaves out the worklogs the
+     * its total (not when it reported none). An empty page can come before the total: Jira leaves out the worklogs the
      * token's user may not see, and its documentation does not say whether the total counts
      * them. A caller that concludes from a worklog's absence (#1110) needs the list complete.
      *
@@ -1041,7 +1041,8 @@ class JiraOAuthApiService
             $startAt += $pageSize;
         } while ($pageSize > 0 && null !== $total && $startAt < $total);
 
-        return [$workLogs, null === $total || $startAt >= $total];
+        // Without a total the read ends after one page and cannot tell whether more follow.
+        return [$workLogs, null !== $total && $startAt >= $total];
     }
 
     /**
