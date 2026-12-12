@@ -99,12 +99,9 @@ final class SavePersonioConfigAction extends BaseController
             // The secret is stored encrypted at rest (ADR-024 §2 — stricter than
             // the plaintext Jira precedent). A blank submission keeps the stored
             // ciphertext; a non-blank one is encrypted before persist.
-            if ('' === $personioConfigSaveDto->clientSecret) {
-                if (null !== $storedSecret) {
-                    $personioConfig->setClientSecret($storedSecret);
-                }
-            } else {
-                $personioConfig->setClientSecret($this->tokenEncryptionService->encryptToken($personioConfigSaveDto->clientSecret));
+            $secret = '' === $personioConfigSaveDto->clientSecret ? $storedSecret : $this->tokenEncryptionService->encryptToken($personioConfigSaveDto->clientSecret);
+            if (null !== $secret) {
+                $personioConfig->setClientSecret($secret);
             }
 
             $em = $this->doctrineRegistry->getManager();

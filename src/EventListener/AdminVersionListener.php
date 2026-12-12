@@ -13,6 +13,8 @@ use App\Entity\AdminVersioned;
 use App\Service\Admin\AdminContent;
 use App\Service\Tracking\EntryContent;
 use Doctrine\Bundle\DoctrineBundle\Attribute\AsDoctrineListener;
+use Doctrine\DBAL\Platforms\AbstractPlatform;
+use Doctrine\DBAL\Types\Type;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\Event\OnFlushEventArgs;
 use Doctrine\ORM\Event\PreUpdateEventArgs;
@@ -21,7 +23,6 @@ use Doctrine\ORM\Mapping\ClassMetadata;
 use Doctrine\ORM\OptimisticLockException;
 use Doctrine\ORM\PersistentCollection;
 
-use function array_key_exists;
 use function is_array;
 use function is_iterable;
 use function is_numeric;
@@ -127,26 +128,27 @@ final class AdminVersionListener
                 continue;
             }
 
-            if (!array_key_exists($field, $changeSet)) {
-                continue;
-            }
-
-            $pair = $changeSet[$field];
-            if (!is_array($pair)) {
-                continue;
-            }
-
-            [$before, $after] = $pair;
             $typeName = $classMetadata->hasField($field) ? $classMetadata->getTypeOfField($field) : null;
-            $type = null === $typeName ? null : $types->get($typeName);
-            $before = EntryContent::stored($type, $before, $platform);
-            $after = EntryContent::stored($type, $after, $platform);
-            if (is_numeric($before) && is_numeric($after) ? (float) $before !== (float) $after : $before !== $after) {
+            if ($this->valueChanged($changeSet[$field] ?? null, null === $typeName ? null : $types->get($typeName), $platform)) {
                 return true;
             }
         }
 
         return false;
+    }
+
+    /** Whether a change set pair holds two values the database stores differently. */
+    private function valueChanged(mixed $pair, ?Type $type, AbstractPlatform $platform): bool
+    {
+        if (!is_array($pair)) {
+            return false;
+        }
+
+        [$before, $after] = $pair;
+        $before = EntryContent::stored($type, $before, $platform);
+        $after = EntryContent::stored($type, $after, $platform);
+
+        return is_numeric($before) && is_numeric($after) ? (float) $before !== (float) $after : $before !== $after;
     }
 
     /**

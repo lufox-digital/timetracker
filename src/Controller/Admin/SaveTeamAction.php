@@ -53,12 +53,6 @@ final class SaveTeamAction extends BaseController
 
         if (0 !== $id) {
             $team = $objectRepository->find($id);
-            if (null === $team) {
-                $message = $this->translator->trans('No entry for id.');
-
-                return new Error($message, \Symfony\Component\HttpFoundation\Response::HTTP_NOT_FOUND);
-            }
-
             if (!$team instanceof Team) {
                 return new Error($this->translate('No entry for id.'), \Symfony\Component\HttpFoundation\Response::HTTP_NOT_FOUND);
             }

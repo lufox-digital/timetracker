@@ -124,6 +124,12 @@ final class SaveContractAction extends BaseController
             return $this->savedResponse($contract);
         }
 
+        return $this->saveNewContract($objectManager, $contract, $user, $dateStart, $dateEnd);
+    }
+
+    /** Stores a new contract and ends the user's open one before it. */
+    private function saveNewContract(EntityManagerInterface $objectManager, Contract $contract, User $user, DateTime $dateStart, ?DateTime $dateEnd): Response|JsonResponse|Error
+    {
         $objectManager->persist($contract);
 
         try {

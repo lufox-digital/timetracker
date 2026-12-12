@@ -64,20 +64,9 @@ final readonly class AdminVersionGuard
         $connection = $entityManager->getConnection();
         try {
             return $connection->transactional(function () use ($entityManager, $connection, $adminVersioned, $table, $id, $expectedVersion): ?Error {
-                if (null !== $id && null !== $expectedVersion) {
-                    try {
-                        $stored = $this->storedVersion($connection, $table, $id, true);
-                    } catch (LockWaitTimeoutException) {
-                        return $this->conflictError();
-                    }
-
-                    if (null === $stored) {
-                        return $this->goneError();
-                    }
-
-                    if ($stored !== $expectedVersion) {
-                        return $this->conflictError();
-                    }
+                $refused = null !== $id && null !== $expectedVersion ? $this->versionError($connection, $table, $id, $expectedVersion) : null;
+                if ($refused instanceof Error) {
+                    return $refused;
                 }
 
                 $entityManager->persist($adminVersioned);
@@ -110,6 +99,22 @@ final readonly class AdminVersionGuard
 
             return $write();
         });
+    }
+
+    /** The refusal when the stored version, read under the row lock, is not $expectedVersion. */
+    private function versionError(Connection $connection, string $table, int $id, int $expectedVersion): ?Error
+    {
+        try {
+            $stored = $this->storedVersion($connection, $table, $id, true);
+        } catch (LockWaitTimeoutException) {
+            return $this->conflictError();
+        }
+
+        if (null === $stored) {
+            return $this->goneError();
+        }
+
+        return $stored !== $expectedVersion ? $this->conflictError() : null;
     }
 
     public function conflictError(): Error
