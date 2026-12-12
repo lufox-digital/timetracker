@@ -1412,19 +1412,7 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
      */
     public function testAWorklogTheDecisionsOwnUpdateChangedIsNotTakenForAnEditInJira(): void
     {
-        $entry = $this->createSyncEntry($this->developer, self::DAY);
-        $this->entityManager->flush();
-        $entryId = (int) $entry->getId();
-        $this->loseNextCreateAnswer = true;
-        $this->sync();
-        $this->leaseRunsOut();
-        $connection = $this->entityManager->getConnection();
-        $this->onWorklogPut = static function () use ($connection, $entryId): void {
-            $connection->executeStatement('UPDATE entries SET worklog_id = 8000, synced_to_ticketsystem = 1 WHERE id = ?', [$entryId]);
-        };
-        $reconciler = self::getContainer()->get(WorklogCreateReconciler::class);
-        self::assertInstanceOf(WorklogCreateReconciler::class, $reconciler);
-        $reconciler->settle($entryId, $this->reloadEntry($entryId), requestPath: false);
+        [$entryId, $reconciler] = $this->takeOverWhilePutRuns('UPDATE entries SET worklog_id = 8000, synced_to_ticketsystem = 1 WHERE id = ?');
         self::assertSame(['POST issue/TIM-1/worklog', 'PUT issue/TIM-1/worklog/9001'], $this->writes);
 
         $leftOpen = $reconciler->settle($entryId, $this->reloadEntry($entryId), requestPath: false);
@@ -2155,20 +2143,7 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
     {
         // A description of its own: the stored base then equals the entry, so the old worklog's
         // absence alone would delete it.
-        $entry = $this->createSyncEntry($this->developer, self::DAY)->setDescription('planning');
-        $this->entityManager->flush();
-        $entryId = (int) $entry->getId();
-        $this->sync();
-        self::assertSame(9001, $this->reloadEntry($entryId)->getWorklogId());
-        unset($this->jiraWorklogs[9001]);
-        $this->loseNextCreateAnswer = true;
-
-        try {
-            $this->forcePush($entryId);
-            self::fail('Expected the lost answer to fail the push');
-        } catch (JiraApiException) {
-            // The answer was lost: the create stays open.
-        }
+        $entryId = $this->entryWhoseForcedRecreationLostItsAnswer();
 
         $run = $this->sync();
 
@@ -2232,19 +2207,7 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
      */
     public function testATakeOverDoesNotLinkAnEntryThatChangedDuringItsPut(): void
     {
-        $entry = $this->createSyncEntry($this->developer, self::DAY);
-        $this->entityManager->flush();
-        $entryId = (int) $entry->getId();
-        $this->loseNextCreateAnswer = true;
-        $this->sync();
-        $this->leaseRunsOut();
-        $connection = $this->entityManager->getConnection();
-        $this->onWorklogPut = static function () use ($connection, $entryId): void {
-            $connection->executeStatement("UPDATE entries SET description = 'changed during the PUT', version = version + 1 WHERE id = ?", [$entryId]);
-        };
-        $reconciler = self::getContainer()->get(WorklogCreateReconciler::class);
-        self::assertInstanceOf(WorklogCreateReconciler::class, $reconciler);
-        $reconciler->settle($entryId, $this->reloadEntry($entryId), requestPath: false);
+        [$entryId, $reconciler] = $this->takeOverWhilePutRuns("UPDATE entries SET description = 'changed during the PUT', version = version + 1 WHERE id = ?");
 
         self::assertSame(['POST issue/TIM-1/worklog', 'PUT issue/TIM-1/worklog/9001'], $this->writes);
         self::assertNull($this->reloadEntry($entryId)->getWorklogId());
@@ -2271,19 +2234,7 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
      */
     public function testATakeOverDoesNotLinkAWorklogOnATicketTheEntryLeftMeanwhile(): void
     {
-        $entry = $this->createSyncEntry($this->developer, self::DAY);
-        $this->entityManager->flush();
-        $entryId = (int) $entry->getId();
-        $this->loseNextCreateAnswer = true;
-        $this->sync();
-        $this->leaseRunsOut();
-        $connection = $this->entityManager->getConnection();
-        $this->onWorklogPut = static function () use ($connection, $entryId): void {
-            $connection->executeStatement("UPDATE entries SET ticket = 'TIM-2' WHERE id = ?", [$entryId]);
-        };
-        $reconciler = self::getContainer()->get(WorklogCreateReconciler::class);
-        self::assertInstanceOf(WorklogCreateReconciler::class, $reconciler);
-        $reconciler->settle($entryId, $this->reloadEntry($entryId), requestPath: false);
+        [$entryId, $reconciler] = $this->takeOverWhilePutRuns("UPDATE entries SET ticket = 'TIM-2' WHERE id = ?");
 
         self::assertSame(['POST issue/TIM-1/worklog', 'PUT issue/TIM-1/worklog/9001'], $this->writes);
         self::assertNull($this->reloadEntry($entryId)->getWorklogId());
@@ -3746,6 +3697,31 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
     private function openCreateState(int $entryId): array|false
     {
         return $this->entityManager->getConnection()->fetchAssociative('SELECT state, reason FROM worklog_create_attempts WHERE entry_ref = ?', [$entryId]);
+    }
+
+    /**
+     * A decision takes over the worklog a create of a new entry booked (9001) without an answer;
+     * another request runs $sql on the entry while the decision's PUT is in Jira.
+     *
+     * @return array{int, WorklogCreateReconciler} the entry and the reconciler that decided once
+     */
+    private function takeOverWhilePutRuns(string $sql): array
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync();
+        $this->leaseRunsOut();
+        $connection = $this->entityManager->getConnection();
+        $this->onWorklogPut = static function () use ($connection, $entryId, $sql): void {
+            $connection->executeStatement($sql, [$entryId]);
+        };
+        $reconciler = self::getContainer()->get(WorklogCreateReconciler::class);
+        self::assertInstanceOf(WorklogCreateReconciler::class, $reconciler);
+        $reconciler->settle($entryId, $this->reloadEntry($entryId), requestPath: false);
+
+        return [$entryId, $reconciler];
     }
 
     /**
