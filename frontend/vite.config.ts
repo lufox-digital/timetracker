@@ -32,6 +32,14 @@ export default defineConfig({
         app: './src/main.tsx',
         login: './src/login.tsx',
       },
+      // A message the bundle imports but paraglide did not compile (its message-format
+      // plugin failed to load, say) only warns; the bundle would ship without its texts.
+      onwarn(warning, warn) {
+        if (warning.code === 'IMPORT_IS_UNDEFINED') {
+          throw new Error(warning.message)
+        }
+        warn(warning)
+      },
     },
   },
 })
