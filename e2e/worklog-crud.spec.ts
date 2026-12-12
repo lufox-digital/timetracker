@@ -160,9 +160,11 @@ test.describe('Worklog CRUD', () => {
       await page.keyboard.press('Enter');
     }
     const creates: unknown[] = [];
+    const updates: unknown[] = [];
     page.on('request', (request) => {
-      if (isSave(request) && Number((request.postDataJSON() as { id?: number }).id ?? 0) <= 0) {
-        creates.push(request.postDataJSON());
+      if (isSave(request)) {
+        const body = request.postDataJSON() as { id?: number };
+        (Number(body.id ?? 0) > 0 ? updates : creates).push(body);
       }
     });
     let releaseCreate: () => void = () => undefined;
@@ -181,7 +183,7 @@ test.describe('Worklog CRUD', () => {
     // refetch after it is done. An edit made to the new row while the create was
     // out must update that entry, never post the new row a second time.
     const stamp = `e2e-${Date.now()}`;
-    const { fresh, creates, updates, releaseCreate } = await newRowWithHeldCreate(page, stamp);
+    const { fresh, creates, releaseCreate } = await newRowWithHeldCreate(page, stamp);
     let releaseRefetch: () => void = () => undefined;
     const refetchHeld = new Promise<void>((resolve) => { releaseRefetch = resolve; });
     const description = await openTextEditor(page, fresh, 'description');
