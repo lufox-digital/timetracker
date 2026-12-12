@@ -54,6 +54,9 @@ final class ImportRunContext
 
     public int $createdSinceFlush = 0;
 
+    /** @var list<PendingWorklogImport> worklogs that passed every check but the read again; ImportWorklogsService::importPending() books them */
+    public array $pendingImports = [];
+
     /**
      * @param list<string> $targetUsernames empty = import for all mapped/creatable authors
      */

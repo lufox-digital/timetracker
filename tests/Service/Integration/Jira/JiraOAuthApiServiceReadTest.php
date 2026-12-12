@@ -24,7 +24,13 @@ use stdClass;
 use Symfony\Component\Routing\RouterInterface;
 use Tests\Traits\TokenEncryptionTestTrait;
 
+use function array_filter;
+use function array_map;
 use function array_slice;
+use function array_values;
+use function assert;
+use function is_array;
+use function range;
 
 /**
  * Unit tests for the ADR-023 read methods on the legacy Jira API service.
@@ -94,6 +100,48 @@ final class JiraOAuthApiServiceReadTest extends TestCase
                 return $this->searchResponse;
             }
         };
+    }
+
+    /**
+     * #1155: worklogs are listed by id, at most 1000 ids per call, and keyed by id; an id Jira
+     * does not list is left out.
+     */
+    public function testGetWorklogsByIdsListsAtMostAThousandIdsPerCall(): void
+    {
+        $user = self::createStub(User::class);
+        $ticketSystem = self::createStub(TicketSystem::class);
+        $managerRegistry = self::createStub(ManagerRegistry::class);
+        $router = self::createStub(RouterInterface::class);
+        $service = new class($user, $ticketSystem, $managerRegistry, $router, $this->createTokenEncryptionService()) extends JiraOAuthApiService {
+            /** @var list<array{string, list<int>}> the url and ids of each call */
+            public array $calls = [];
+
+            /**
+             * @param array<string, mixed> $data
+             *
+             * @return list<object>
+             */
+            protected function getResponseArray(string $url, array $data = []): array
+            {
+                $ids = $data['ids'] ?? [];
+                assert(is_array($ids));
+                $ids = array_values(array_filter($ids, is_int(...)));
+                $this->calls[] = [$url, $ids];
+
+                // Jira leaves out the worklog 1500: gone, or not visible to the user.
+                return array_values(array_map(
+                    static fn (int $id): object => (object) ['id' => (string) $id, 'issueId' => '10', 'started' => '2026-07-08T09:00:00.000+0200', 'timeSpentSeconds' => 60],
+                    array_filter($ids, static fn (int $id): bool => 1500 !== $id),
+                ));
+            }
+        };
+
+        $worklogs = $service->getWorklogsByIds(range(1, 2001));
+
+        self::assertSame([['worklog/list', range(1, 1000)], ['worklog/list', range(1001, 2000)], ['worklog/list', [2001]]], $service->calls);
+        self::assertCount(2000, $worklogs);
+        self::assertArrayNotHasKey(1500, $worklogs);
+        self::assertSame(2001, $worklogs[2001]->id);
     }
 
     public function testGetIssueWorklogsParsesWorklogArray(): void
