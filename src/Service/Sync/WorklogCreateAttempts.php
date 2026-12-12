@@ -314,6 +314,20 @@ class WorklogCreateAttempts
     }
 
     /**
+     * Whether another request works on the row right now: it holds the row's lease under a token
+     * (a create or a decision in flight). A row waiting out a lost answer holds its lease without
+     * one.
+     */
+    public function isWorkedOn(int $id): bool
+    {
+        return false !== $this->connection()->fetchOne(
+            'SELECT id FROM worklog_create_attempts WHERE id = ? AND lease_token IS NOT NULL AND lease_until >= ?',
+            [$id, $this->now()->format(self::DATETIME_FORMAT)],
+            [ParameterType::INTEGER, ParameterType::STRING],
+        );
+    }
+
+    /**
      * Whether the row was last tried (claimed) before the given number of seconds ago, or never:
      * the moment is the one claim() wrote, read the way it wrote it.
      */

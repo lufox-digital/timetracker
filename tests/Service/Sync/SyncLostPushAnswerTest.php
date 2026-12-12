@@ -1853,6 +1853,80 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
     }
 
     /**
+     * #1144: a create whose lease another request holds right now (its create in flight, or a
+     * decision of a save) is that request's to finish, not an error of the sync run. A create
+     * waiting out a lost answer holds its lease without a token and is still reported.
+     */
+    #[DataProvider('leaseOfAnOpenCreateProvider')]
+    public function testARunReportsAnOpenCreateOnlyWhenNoRequestWorksOnIt(?string $leaseToken, bool $reported): void
+    {
+        $entryId = $this->deletedEntryWithAnUndeletableLostCreate();
+        $this->entityManager->getConnection()->executeStatement("UPDATE worklog_create_attempts SET lease_token = ?, lease_until = '2999-01-01 00:00:00' WHERE entry_ref = ?", [$leaseToken, $entryId]);
+
+        $run = $this->sync();
+
+        self::assertSame($reported, str_contains(self::describe($run), 'entry ' . $entryId . ' may have reached Jira'), self::describe($run));
+        self::assertSame($reported ? SyncRunStatus::COMPLETED_WITH_ERRORS : SyncRunStatus::COMPLETED, $run->getStatus(), self::describe($run));
+        self::assertSame(1, $run->getCounters()['lost_push_open'] ?? 0, self::describe($run));
+        self::assertTrue($this->hasOpenCreate($entryId));
+    }
+
+    /**
+     * @return iterable<string, array{?string, bool}>
+     */
+    public static function leaseOfAnOpenCreateProvider(): iterable
+    {
+        yield 'held by another request' => ['another request', false];
+        yield 'waiting out a lost answer' => [null, true];
+    }
+
+    /**
+     * #1144: the cron's pass over the open creates of a ticket system leaves out a create whose
+     * lease another request holds, as a single run does.
+     */
+    public function testACronRunReportsNoOpenCreateAnotherRequestWorksOn(): void
+    {
+        $entryId = $this->deletedEntryWithAnUndeletableLostCreate();
+        $this->entityManager->getConnection()->executeStatement("UPDATE worklog_create_attempts SET lease_token = 'another request', lease_until = '2999-01-01 00:00:00' WHERE entry_ref = ?", [$entryId]);
+        $connection = $this->entityManager->getRepository(UserTicketsystem::class)->findOneBy(['user' => $this->developer->getId(), 'ticketSystem' => $this->ticketSystem->getId()]);
+        self::assertInstanceOf(UserTicketsystem::class, $connection);
+        $connection->setSyncEnabled(true);
+        $this->entityManager->flush();
+        [, $ticketSystem] = $this->freshRunArguments();
+        $service = self::getContainer()->get(SyncWorklogsService::class);
+        self::assertInstanceOf(SyncWorklogsService::class, $service);
+
+        $runs = $service->syncTicketSystem($ticketSystem, new DateTimeImmutable(self::DAY), new DateTimeImmutable(self::DAY));
+
+        self::assertNotSame([], $runs);
+        foreach ($runs as $run) {
+            self::assertStringNotContainsString('entry ' . $entryId . ' may have reached Jira', self::describe($run));
+        }
+    }
+
+    /**
+     * #1144: a run whose push of the entry is refused because the entry's create waits out a lost
+     * answer reports that create once, with the refusal, not a second time as left open.
+     */
+    public function testARunReportsTheCreateItsPushWasRefusedForOnce(): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->connect($this->developer);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync();
+        self::assertTrue($this->hasOpenCreate($entryId));
+
+        $run = $this->sync();
+
+        self::assertSame(['POST issue/TIM-1/worklog'], $this->writes, self::describe($run));
+        self::assertSame(1, $run->getCounters()['errors'] ?? 0, self::describe($run));
+        self::assertArrayNotHasKey('lost_push_unresolved', $run->getCounters(), self::describe($run));
+        self::assertStringContainsString('Entry ' . $entryId . ' is not booked', self::describe($run));
+    }
+
+    /**
      * Own review on #1130: a create is refused while any row of the entry is open that "local
      * wins" did not set aside under its lease, also one that holds no lease token.
      *

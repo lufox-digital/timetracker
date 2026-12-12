@@ -307,7 +307,9 @@ class WorklogCreateReconciler
                 $reason = WorklogCreateAttemptReason::LOOKUP_FAILED;
             }
 
-            if ($reason instanceof WorklogCreateAttemptReason) {
+            // Another request works on the create right now (#1144): its outcome is that
+            // request's, not an error of this pass.
+            if ($reason instanceof WorklogCreateAttemptReason && (WorklogCreateAttemptReason::BUSY !== $reason || !$this->worklogCreateAttempts->isWorkedOn($attempt->id))) {
                 $open[] = [$attempt, $reason];
             }
         }
@@ -337,6 +339,10 @@ class WorklogCreateReconciler
         $token = $this->worklogCreateAttempts->claim($attempt->id);
         $claimed = null === $token ? null : $this->worklogCreateAttempts->claimed($attempt->id, $token);
         if (null === $token || !$claimed instanceof OpenWorklogCreate) {
+            // Tried all the same: a sync run that found it busy for its push does not report it
+            // a second time as left open (#1144).
+            $this->triedAt[$attempt->id] = ++$this->tries;
+
             return WorklogCreateAttemptReason::BUSY;
         }
 
