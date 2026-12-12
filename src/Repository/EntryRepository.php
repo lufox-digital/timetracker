@@ -1550,6 +1550,7 @@ class EntryRepository extends ServiceEntityRepository
             ->join('e.project', 'p')
             ->where('e.worklogId = :worklogId')
             ->setParameter('worklogId', $worklogId)
+            ->orderBy('e.id', 'ASC')
             ->setMaxResults(1);
         $this->worklogOnTicketSystem($queryBuilder, $ticketSystem);
 
@@ -1575,7 +1576,8 @@ class EntryRepository extends ServiceEntityRepository
             ->join('e.project', 'p')
             ->where('e.worklogId IN (:worklogIds)')
             ->setParameter('worklogIds', $worklogIds)
-            ->addSelect('e.worklogId AS linkedWorklogId');
+            ->addSelect('e.worklogId AS linkedWorklogId')
+            ->orderBy('e.id', 'ASC');
         $this->worklogOnTicketSystem($queryBuilder, $ticketSystem);
 
         return $this->keyByLinkedWorklog($queryBuilder->getQuery()->getResult());
@@ -1587,7 +1589,10 @@ class EntryRepository extends ServiceEntityRepository
      * booked there (#1135). A project mirroring into an internal Jira that books worklogs books a
      * mirrored entry (original key set) and a ticket of its internal project there; an entry still
      * waiting for its remap holds a worklog of the project's own Jira. Worklog ids are per Jira,
-     * so an entry of such a project matched by id alone could claim another Jira's worklog.
+     * so an entry of such a project matched by id alone could claim another Jira's worklog: an
+     * entry whose sync state names another Jira (its booking after the remap failed, or the
+     * project mirrored into another internal Jira before) is not matched. An entry without a
+     * sync state, booked before ADR-023, is matched by its ticket alone.
      */
     private function worklogOnTicketSystem(QueryBuilder $queryBuilder, TicketSystem $ticketSystem): void
     {
@@ -1599,7 +1604,7 @@ class EntryRepository extends ServiceEntityRepository
                 continue;
             }
 
-            $onTicketSystem->add(sprintf("e.project = :mirroredProject%1\$d AND (e.internalJiraTicketOriginalKey != :noOriginalKey OR UPPER(SUBSTRING(e.ticket, 1, LOCATE('-', e.ticket) - 1)) IN (:mirroredKeys%1\$d))", $index));
+            $onTicketSystem->add(sprintf("e.project = :mirroredProject%1\$d AND (e.internalJiraTicketOriginalKey != :noOriginalKey OR UPPER(SUBSTRING(e.ticket, 1, LOCATE('-', e.ticket) - 1)) IN (:mirroredKeys%1\$d)) AND NOT EXISTS (SELECT mws%1\$d.id FROM App\\Entity\\WorklogSyncState mws%1\$d WHERE mws%1\$d.entry = e AND mws%1\$d.ticketSystem != :ticketSystem)", $index));
             $queryBuilder
                 ->setParameter('mirroredProject' . $index, $project->getId())
                 ->setParameter('mirroredKeys' . $index, $project->getInternalJiraProjectKeys())
