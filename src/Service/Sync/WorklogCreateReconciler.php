@@ -268,9 +268,13 @@ class WorklogCreateReconciler
         }
 
         $token = $this->worklogCreateAttempts->claim($attempt->id);
-        if (null === $token) {
+        $claimed = null === $token ? null : $this->worklogCreateAttempts->claimed($attempt->id, $token);
+        if (null === $token || !$claimed instanceof OpenWorklogCreate) {
             return WorklogCreateAttemptReason::BUSY;
         }
+
+        // Read before the claim, the copy may lack what the creator recorded since (its answer).
+        $attempt = $claimed;
 
         $this->triedAt[$attempt->id] = ++$this->tries;
         $this->writeInFlight = false;

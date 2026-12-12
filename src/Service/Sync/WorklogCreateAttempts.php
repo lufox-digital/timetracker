@@ -297,6 +297,16 @@ class WorklogCreateAttempts
     }
 
     /**
+     * The row as it is under a held lease: what a decision goes by, since the copy read before
+     * the claim may lack what the creator recorded meanwhile (its answer); null when the lease
+     * is lost.
+     */
+    public function claimed(int $id, string $token): ?OpenWorklogCreate
+    {
+        return $this->rows('SELECT * FROM worklog_create_attempts WHERE id = ? AND lease_token = ?', [$id, $token])[0] ?? null;
+    }
+
+    /**
      * Extends a held lease before the next Jira call; false when it was lost meanwhile.
      *
      * @phpstan-impure another process may have taken the lease since the last call

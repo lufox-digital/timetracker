@@ -40,6 +40,7 @@ use App\Service\Sync\VerifyWorklogsService;
 use App\Service\Sync\WorklogCreateAttempts;
 use App\Service\Sync\WorklogCreateReconciler;
 use App\Service\Sync\WorklogWriteService;
+use ArrayObject;
 use Closure;
 use DateTime;
 use DateTimeImmutable;
@@ -3219,6 +3220,57 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         } catch (RuntimeException $runtimeException) {
             self::assertStringContainsString('1205 Lock wait timeout exceeded', $runtimeException->getMessage());
         }
+    }
+
+    /**
+     * CodeRabbit on #1130: a decision read the create's row before it claimed it; meanwhile the
+     * creator recorded Jira's answer (worklog 9001), and an edit in Jira removed the marker from
+     * the worklog's comment. The decision goes by the row as it holds it after the claim: the
+     * answered worklog is the create's, and the next push does not book the entry again.
+     */
+    public function testADecisionUsesTheRowAsItHoldsItAfterTheClaim(): void
+    {
+        $entityManager = self::getContainer()->get(EntityManagerInterface::class);
+        self::assertInstanceOf(EntityManagerInterface::class, $entityManager);
+        $clock = self::getContainer()->get(ClockInterface::class);
+        self::assertInstanceOf(ClockInterface::class, $clock);
+        $allowed = self::getContainer()->getParameter('app.worklog_create_attempts.allowed_outer_transactions');
+        self::assertIsNumeric($allowed);
+        $answered = new ArrayObject();
+        self::getContainer()->set(WorklogCreateAttempts::class, new class($entityManager, $clock, (int) $allowed, $answered) extends WorklogCreateAttempts {
+            /** @param ArrayObject<int, int> $answered the worklog the creator records as answered before the next claim */
+            public function __construct(private readonly EntityManagerInterface $writer, ClockInterface $clock, int $allowedOuterTransactions, private readonly ArrayObject $answered)
+            {
+                parent::__construct($writer, $clock, $allowedOuterTransactions);
+            }
+
+            public function claim(int $id): ?string
+            {
+                foreach ($this->answered as $worklogId) {
+                    $this->answered->offsetUnset(0);
+                    $this->writer->getConnection()->executeStatement('UPDATE worklog_create_attempts SET answered_worklog_id = ? WHERE id = ?', [$worklogId, $id]);
+                }
+
+                return parent::claim($id);
+            }
+        });
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->connect($this->developer);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->entityManager->getConnection()->insert('worklog_create_attempts', ['entry_ref' => $entryId, 'ticket_system_id' => (int) $this->ticketSystem->getId(), 'issue_key' => 'TIM-1', 'sent_by_user_id' => (int) $this->developer->getId(), 'author_user_id' => (int) $this->developer->getId(), 'state' => 'pending']);
+        $this->jiraWorklogs[9001] = ['issueKey' => 'TIM-1', 'author' => 'developer', 'worklog' => $this->worklogJson(9001, 'Development: work', self::DAY . 'T09:00:00.000+0000', 3600)];
+        $answered[] = 9001;
+        $reconciler = self::getContainer()->get(WorklogCreateReconciler::class);
+        self::assertInstanceOf(WorklogCreateReconciler::class, $reconciler);
+
+        $reconciler->settle($entryId, $this->reloadEntry($entryId), requestPath: false);
+        $this->entityManager->clear();
+        $run = $this->sync();
+
+        self::assertCount(0, $answered, 'the creator recorded the answer before the claim');
+        self::assertNotContains('POST issue/TIM-1/worklog', $this->writes, self::describe($run));
+        self::assertSame([9001], array_keys($this->jiraWorklogs));
     }
 
     /**
