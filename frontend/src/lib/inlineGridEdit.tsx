@@ -1112,17 +1112,26 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
     const openCell = editCell()
     if (openCell !== null && openCell.rowId === id) {
       setEditCell({ rowId: persistedId, colKey: openCell.colKey })
-    } else if (opened !== undefined && openCell?.rowId === persistedId && !sameValue(moved[openCell.colKey], opened[openCell.colKey])) {
-      // The editor open there shows the value it opened with: reopen it on the
-      // value taken over, or its commit would put the old one back.
-      setEditCell(null)
-      beginEdit(persistedId, openCell.colKey)
+    } else if (opened !== undefined) {
+      reopenOnChangedValue(persistedId, opened, moved)
     }
     if (lastFocusedRowId === id) {
       lastFocusedRowId = persistedId
     }
 
     return persistedId
+  }
+
+  // An editor open on the row shows the value it opened with: when the row's
+  // draft now holds another value for that field, reopen the editor on it, or
+  // its commit would put the old one back. Text typed into it is the later edit
+  // and stays.
+  function reopenOnChangedValue(rowId: number, shown: FormValues, now: FormValues): void {
+    const open = editCell()
+    if (open?.rowId === rowId && !pendingInput() && !sameValue(now[open.colKey], shown[open.colKey])) {
+      setEditCell(null)
+      beginEdit(rowId, open.colKey)
+    }
   }
 
   // A save that re-keyed its row while an editor stayed open on it, nothing
@@ -1249,8 +1258,11 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
       // unchanged draft of an editor left open, takes them for the fields it did
       // not change, or its follow-up would send the old values back. The follow-up starts from that row (its version, #1118),
       // not from the row as the edit opened it.
-      setDrafts(id, rebaseOnPersisted({ ...drafts[id] }, sent, persisted))
+      const kept = { ...drafts[id] }
+      const rebased = rebaseOnPersisted(kept, sent, persisted)
+      setDrafts(id, rebased)
       setSeed(id, JSON.stringify(rebaseOnPersisted(sent, sent, persisted)))
+      reopenOnChangedValue(id, kept, rebased)
     }
 
     return draftId

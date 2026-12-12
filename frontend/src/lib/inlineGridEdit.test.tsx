@@ -28,6 +28,23 @@ const unloadAsks = (): boolean => {
   return event.defaultPrevented
 }
 
+/** What an editor shows is read when it opens: the value a host mounts it with. */
+function watchOpenedValues<R extends object>(edit: ReturnType<typeof createInlineGridEdit<R>>): { opened: unknown[]; stop: () => void } {
+  const opened: unknown[] = []
+  const stop = createRoot((dispose) => {
+    createEffect(() => {
+      const cell = edit.editCell()
+      if (cell !== null) {
+        opened.push(untrack(() => edit.draftValue(cell.rowId, cell.colKey)))
+      }
+    })
+
+    return dispose
+  })
+
+  return { opened, stop }
+}
+
 /** The controller needs a reactive owner; tests run it inside a throwaway root. */
 function withController<T>(
   overrides: Partial<InlineGridEditConfig<Row>>,
@@ -883,23 +900,6 @@ describe('createInlineGridEdit save after the grid is left (#1096)', () => {
     expect(saveRow).toHaveBeenLastCalledWith({ name: 'c', end: '10:00' }, { id: 7, name: 'b' })
   })
 
-  // What an editor shows is read when it opens: the value a host mounts it with.
-  function watchOpenedValues(edit: ReturnType<typeof createInlineGridEdit<Row>>): { opened: unknown[]; stop: () => void } {
-    const opened: unknown[] = []
-    const stop = createRoot((dispose) => {
-      createEffect(() => {
-        const cell = edit.editCell()
-        if (cell !== null) {
-          opened.push(untrack(() => edit.draftValue(cell.rowId, cell.colKey)))
-        }
-      })
-
-      return dispose
-    })
-
-    return { opened, stop }
-  }
-
   it('reopens an editor on the created row when the create-time edit of its field joins it', async () => {
     const { edit, dispose, saveRow, finishFirst } = rowSavingGrid({ id: -1, name: 'a' })
     edit.commitCell('10:00')
@@ -1298,12 +1298,16 @@ describe('an edit made during a save that answered with newer values', () => {
     dispose()
   })
 
-  it('takes the answered values into an editor left open on the row during the save', async () => {
-    type VersionedRow = { id: number; name: string; end: string; version: number }
+  type VersionedRow = { id: number; name: string; end: string; version: number }
+
+  // A row whose save of name 'b' is held open; it answers with the end another
+  // write stored meanwhile, and the page refetches that row.
+  function answeredGrid(): { edit: ReturnType<typeof createInlineGridEdit<VersionedRow>>; dispose: () => void; saveRow: ReturnType<typeof vi.fn>; finishFirst: () => void } {
     let finishFirst: (row: VersionedRow) => void = () => undefined
     const saveRow = vi.fn()
       .mockImplementationOnce(() => new Promise<VersionedRow>((resolve) => { finishFirst = resolve }))
       .mockImplementation(() => Promise.resolve())
+    const answered = { id: 1, name: 'b', end: '12:00', version: 6 }
     const [rows, setRows] = createSignal<VersionedRow[]>([{ id: 1, name: 'a', end: '10:30', version: 4 }])
     const { edit, dispose } = createRoot((dispose) => ({
       edit: createInlineGridEdit<VersionedRow>({
@@ -1313,20 +1317,59 @@ describe('an edit made during a save that answered with newer values', () => {
         seedDraft: (row) => ({ name: row.name, end: row.end }),
         saveRow,
         invalidFields: () => [],
-        onSaved: () => setRows([{ id: 1, name: 'b', end: '12:00', version: 6 }]), // the refetch
+        onSaved: () => setRows([answered]), // the refetch
       }),
       dispose,
     }))
     edit.beginEdit(1, 'name')
     edit.commitCell('b') // the save of 'b' starts and is held open
+
+    return { edit, dispose, saveRow, finishFirst: () => finishFirst(answered) }
+  }
+
+  it('takes the answered values into an editor left open on the row during the save', async () => {
+    const { edit, dispose, saveRow, finishFirst } = answeredGrid()
     edit.beginEdit(1, 'name') // reopened while it runs, nothing changed yet
-    finishFirst({ id: 1, name: 'b', end: '12:00', version: 6 })
+    finishFirst()
     await settle()
     edit.commitCell('c')
     await settle()
 
     expect(saveRow).toHaveBeenCalledTimes(2)
     expect(saveRow).toHaveBeenLastCalledWith({ name: 'c', end: '12:00' }, { id: 1, name: 'b', end: '12:00', version: 6 })
+    dispose()
+  })
+
+  it('reopens an editor left open during the save on a field the answer changed', async () => {
+    const { edit, dispose, saveRow, finishFirst } = answeredGrid()
+    edit.beginEdit(1, 'end') // opens showing 10:30
+    const { opened, stop } = watchOpenedValues(edit)
+    finishFirst()
+    await settle()
+    edit.commitCell(opened.at(-1) as string) // the editor commits the text it shows
+    await settle()
+    stop()
+
+    expect(opened).toEqual(['10:30', '12:00'])
+    for (const [values] of saveRow.mock.calls.slice(1)) {
+      expect(values).not.toMatchObject({ end: '10:30' })
+    }
+    dispose()
+  })
+
+  it('keeps text typed into an editor left open during the save on a field the answer changed', async () => {
+    const { edit, dispose, saveRow, finishFirst } = answeredGrid()
+    edit.beginEdit(1, 'end')
+    edit.notePendingInput(true, '11:00') // typed, not committed yet
+    const { opened, stop } = watchOpenedValues(edit)
+    finishFirst()
+    await settle()
+    edit.commitCell('11:00')
+    await settle()
+    stop()
+
+    expect(opened).toEqual(['10:30'])
+    expect(saveRow).toHaveBeenLastCalledWith({ name: 'b', end: '11:00' }, { id: 1, name: 'b', end: '12:00', version: 6 })
     dispose()
   })
 })
