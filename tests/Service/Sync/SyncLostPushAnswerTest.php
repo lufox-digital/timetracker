@@ -3276,9 +3276,9 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
 
             public function claim(int $id): ?string
             {
-                foreach ($this->answered as $worklogId) {
+                if ($this->answered->offsetExists(0)) {
+                    $this->writer->getConnection()->executeStatement('UPDATE worklog_create_attempts SET answered_worklog_id = ? WHERE id = ?', [$this->answered->offsetGet(0), $id]);
                     $this->answered->offsetUnset(0);
-                    $this->writer->getConnection()->executeStatement('UPDATE worklog_create_attempts SET answered_worklog_id = ? WHERE id = ?', [$worklogId, $id]);
                 }
 
                 return parent::claim($id);
