@@ -1902,6 +1902,67 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
     }
 
     /**
+     * #1144: another request opens a create of the entry, or books it and links it, after the
+     * run's push decided the entry's open creates: the push books nothing and is no error.
+     */
+    #[DataProvider('createOfAnotherRequestProvider')]
+    public function testARunLeavesAnEntryToTheRequestThatOpensOrLinksItsCreateMeanwhile(string $meanwhile): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->connect($this->developer);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $userId = (int) $this->developer->getId();
+        $connection = $this->entityManager->getConnection();
+        $this->onIssueRead = function () use ($connection, $entryId, $userId, $meanwhile): void {
+            $this->onIssueRead = null;
+            if ('linked' === $meanwhile) {
+                $connection->executeStatement('UPDATE entries SET worklog_id = 7777 WHERE id = ?', [$entryId]);
+
+                return;
+            }
+
+            $connection->insert('worklog_create_attempts', ['entry_ref' => $entryId, 'ticket_system_id' => (int) $this->ticketSystem->getId(), 'issue_key' => 'TIM-1', 'sent_by_user_id' => $userId, 'author_user_id' => $userId, 'state' => 'pending', 'lease_token' => 'another request', 'lease_until' => '2999-01-01 00:00:00']);
+        };
+
+        $run = $this->sync();
+
+        self::assertNull($this->onIssueRead, 'the push read the issue before its create');
+        self::assertSame([], $this->writes, self::describe($run));
+        self::assertArrayNotHasKey('errors', $run->getCounters(), self::describe($run));
+        self::assertSame(1, $run->getCounters()['push_in_flight'] ?? 0, self::describe($run));
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function createOfAnotherRequestProvider(): iterable
+    {
+        yield 'create opened' => ['opened'];
+        yield 'entry linked' => ['linked'];
+    }
+
+    /**
+     * #1144: of two open creates of the entry, one is busy and one is left open for a person.
+     * The run's push is refused naming the one left open, an error of the run.
+     */
+    public function testARunReportsTheCreateLeftOpenBesideABusyOne(): void
+    {
+        $entryId = $this->entryWithAnUnattributableCreate();
+        $userId = (int) $this->developer->getId();
+        $connection = $this->entityManager->getConnection();
+        // The busy one first, as the entry's creates are decided in the order they were opened.
+        $connection->executeStatement('UPDATE worklog_create_attempts SET id = id + 1000 WHERE entry_ref = ?', [$entryId]);
+        $connection->insert('worklog_create_attempts', ['id' => 1, 'entry_ref' => $entryId, 'ticket_system_id' => (int) $this->ticketSystem->getId(), 'issue_key' => 'TIM-1', 'sent_by_user_id' => $userId, 'author_user_id' => $userId, 'state' => 'pending', 'lease_token' => 'another request', 'lease_until' => '2999-01-01 00:00:00']);
+
+        $run = $this->sync();
+
+        self::assertSame(1, $run->getCounters()['errors'] ?? 0, self::describe($run));
+        self::assertArrayNotHasKey('push_in_flight', $run->getCounters(), self::describe($run));
+        self::assertStringContainsString(WorklogCreateAttemptReason::UNATTRIBUTABLE->message(), self::describe($run));
+    }
+
+    /**
      * #1144: the cron's pass over the open creates of a ticket system leaves out a create whose
      * lease another request holds, as a single run does.
      */

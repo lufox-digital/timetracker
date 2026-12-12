@@ -892,9 +892,18 @@ class SyncWorklogsService extends AbstractSyncRunService
         $this->handleWriteOutcome($context, $entry, $issueKey, $outcome, $successCounter);
     }
 
-    /** Whether the push was refused for a create another request works on right now (#1144). */
+    /**
+     * Whether the push was refused for a create another request works on right now, or one that
+     * linked the entry meanwhile (#1144). A refusal without a reason comes from the create's own
+     * outbox write, after the push decided the entry's open creates: another request opened its
+     * create since.
+     */
     private function isWorkedOnElsewhere(JiraWorklogCreateOpenException $jiraWorklogCreateOpenException): bool
     {
+        if (!$jiraWorklogCreateOpenException->reason instanceof WorklogCreateAttemptReason) {
+            return true;
+        }
+
         return WorklogCreateAttemptReason::BUSY === $jiraWorklogCreateOpenException->reason
             && null !== $jiraWorklogCreateOpenException->attemptId
             && $this->worklogCreateAttempts instanceof WorklogCreateAttempts

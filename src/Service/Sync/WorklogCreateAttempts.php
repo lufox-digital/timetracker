@@ -13,6 +13,7 @@ use App\Entity\Entry;
 use App\Enum\WorklogCreateAttemptReason;
 use App\Enum\WorklogCreateAttemptState;
 use App\Exception\Integration\Jira\JiraApiException;
+use App\Exception\Integration\Jira\JiraWorklogCreateOpenException;
 use Closure;
 use DateTimeImmutable;
 use Doctrine\DBAL\Connection;
@@ -110,11 +111,11 @@ class WorklogCreateAttempts
 
             $stored = self::intOrNull($row['worklog_id'] ?? null);
             if ($stored !== $loadedLink) {
-                throw new JiraApiException(sprintf('Entry %d was linked to worklog %d meanwhile; no second worklog is booked.', $entryId, (int) $stored), 409);
+                throw new JiraWorklogCreateOpenException(sprintf('Entry %d was linked to worklog %d meanwhile; no second worklog is booked.', $entryId, (int) $stored));
             }
 
             if ($this->hasRowNotSetAside($connection, $entryId)) {
-                throw new JiraApiException(sprintf('An earlier worklog create of entry %d may have reached Jira without an answer and is not resolved; nothing is booked until it is.', $entryId), 409);
+                throw new JiraWorklogCreateOpenException(sprintf('An earlier worklog create of entry %d may have reached Jira without an answer and is not resolved; nothing is booked until it is.', $entryId));
             }
 
             $token = $this->newToken();
