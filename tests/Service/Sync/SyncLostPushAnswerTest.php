@@ -1902,6 +1902,52 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
     }
 
     /**
+     * Code review on #1130: the sender was renamed in Jira Server after their Jira name was
+     * stored. Under the author's token the worklog's author no longer matches the stored name;
+     * that proves nothing unless another user's connection names that author. Read as someone
+     * else's, the create was closed and the entry booked twice.
+     *
+     * @param list<string> $writes
+     */
+    #[DataProvider('renamedSenderProvider')]
+    public function testAServerWorklogUnderTheSendersNewJiraNameKeepsTheCreateOpenUnlessAnotherUserClaimsIt(bool $claimedByAnother, array $writes): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->connect($this->developer);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync(asProjectOwner: true);
+        $this->leaseRunsOut();
+        $this->jiraWorklogs[9001]['worklog']['author'] = ['name' => 'sebastian.mendel.renamed'];
+        $this->entityManager->clear();
+        $rows = $this->entityManager->getRepository(UserTicketsystem::class);
+        $senderRow = $rows->findOneBy(['user' => $this->admin->getId(), 'ticketSystem' => $this->ticketSystem->getId()]);
+        $authorRow = $rows->findOneBy(['user' => $this->developer->getId(), 'ticketSystem' => $this->ticketSystem->getId()]);
+        self::assertInstanceOf(UserTicketsystem::class, $senderRow);
+        self::assertInstanceOf(UserTicketsystem::class, $authorRow);
+        $senderRow->setRemoteAccountId('sebastian.mendel')->setAvoidConnection(true);
+        $authorRow->setRemoteAccountId($claimedByAnother ? 'sebastian.mendel.renamed' : null);
+        $this->entityManager->flush();
+
+        $run = $this->sync();
+
+        self::assertSame($writes, $this->writes, self::describe($run));
+        if (!$claimedByAnother) {
+            self::assertSame(['state' => 'unresolved', 'reason' => 'unattributable'], $this->openCreateState($entryId));
+        }
+    }
+
+    /**
+     * @return iterable<string, array{bool, list<string>}>
+     */
+    public static function renamedSenderProvider(): iterable
+    {
+        yield 'nobody claims the new name' => [false, ['POST issue/TIM-1/worklog']];
+        yield "the new name is the author's" => [true, ['POST issue/TIM-1/worklog', 'POST issue/TIM-1/worklog']];
+    }
+
+    /**
      * With no Jira id stored for the sender, a Server worklog whose author name is the sender's
      * TimeTracker username is the sender's, as JiraAuthorMapper matches it, unless another
      * user's connection has that name stored as its Jira id.

@@ -708,8 +708,9 @@ class WorklogCreateReconciler
      * proof: a Jira user who merely shares the TimeTracker username is someone else. Without a
      * stored id the TimeTracker username is the user's Jira name, as JiraAuthorMapper itself
      * matches it, unless another user's connection claims that name. Another author name proves
-     * nothing then (round 6: a Jira name may differ from the username, and nothing stores it on
-     * Server): the worklog is someone else's only when another user's connection names its author.
+     * nothing, with a stored id or without (round 6: a Jira name may differ from the username,
+     * and nothing stores it on Server; a Server user may be renamed after their name was stored):
+     * the worklog is someone else's only when another user's connection names its author.
      */
     private function isWorklogOf(User $user, ?UserTicketsystem $userTicketSystem, TicketSystem $ticketSystem, JiraWorkLog $workLog): ?bool
     {
@@ -721,12 +722,14 @@ class WorklogCreateReconciler
 
         $storedId = $userTicketSystem?->getRemoteAccountId();
         if (null !== $storedId && '' !== $storedId) {
-            return $accountId === $storedId || (null !== $name && 0 === strcasecmp($storedId, $name));
-        }
-
-        $username = (string) $user->getUsername();
-        if (null !== $name && '' !== $username && 0 === strcasecmp($username, $name)) {
-            return !$this->claimedByAnother($user, $ticketSystem, $name);
+            if ($accountId === $storedId || (null !== $name && 0 === strcasecmp($storedId, $name))) {
+                return true;
+            }
+        } else {
+            $username = (string) $user->getUsername();
+            if (null !== $name && '' !== $username && 0 === strcasecmp($username, $name)) {
+                return !$this->claimedByAnother($user, $ticketSystem, $name);
+            }
         }
 
         return $this->claimedByAnother($user, $ticketSystem, $name) || $this->claimedByAnother($user, $ticketSystem, $accountId) ? false : null;
