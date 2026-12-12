@@ -23,6 +23,7 @@ use App\Entity\WorklogSyncState;
 use App\Enum\EntryClass;
 use App\Enum\SyncItemKind;
 use App\Enum\SyncRunStatus;
+use App\Enum\TicketSystemType;
 use App\Enum\WorklogSyncStatus;
 use App\Enum\WriteOutcome;
 use App\Exception\Integration\Jira\JiraApiException;
@@ -620,6 +621,86 @@ final class SyncEntryChangedDuringRunTest extends AbstractWebTestCase
         self::assertSame(1, $run->getCounters()['deleted_local'] ?? 0, self::describe($run));
         self::assertFalse($this->dbal->fetchOne('SELECT id FROM entries WHERE id = ?', [$entryId]));
         self::assertStringContainsString('local_only TIM-1: remote worklog absent; local entry removed', self::describe($run));
+    }
+
+    /**
+     * Own review of #1151: a pull refreshes the entry's sync state from the worklog the run read,
+     * and the state then names the Jira of that run, also when it named another one before (an
+     * entry first synced elsewhere). The linked-entry lookups trust that Jira (#1135).
+     */
+    public function testAPullMovesTheSyncStateToTheTicketSystemOfTheRun(): void
+    {
+        $entryId = (int) $this->linkedEntryChangedInJira(501, '08:00:00', '09:00:00')->getId();
+        $elsewhere = new TicketSystem()
+            ->setName('elsewhere')->setUrl('https://elsewhere.example.com')
+            ->setType(TicketSystemType::JIRA)->setBookTime(true);
+        $elsewhere->setTicketUrl('https://elsewhere.example.com/browse/{ticket}');
+        $elsewhere->setLogin('elsewhere');
+        $elsewhere->setPassword('elsewhere');
+        $this->entityManager->persist($elsewhere);
+        $this->entityManager->flush();
+        $this->dbal->executeStatement('UPDATE worklog_sync_state SET ticket_system_id = ? WHERE entry_id = ?', [$elsewhere->getId(), $entryId]);
+
+        $run = $this->sync();
+
+        self::assertSame(1, $run->getCounters()['pulled'] ?? 0, self::describe($run));
+        $stateTicketSystemId = $this->dbal->fetchOne('SELECT ticket_system_id FROM worklog_sync_state WHERE entry_id = ?', [$entryId]);
+        self::assertIsNumeric($stateTicketSystemId);
+        self::assertSame((int) $this->ticketSystem->getId(), (int) $stateTicketSystemId);
+    }
+
+    /**
+     * Own review of #1151: the user deletes the entry, or links it to another worklog, while the
+     * run reads its worklog (deleting the entry deletes that worklog in Jira, so the read finds
+     * none). The run leaves the entry: no deletion, no park, no error item.
+     */
+    #[DataProvider('changedBeforeTheAbsenceProvider')]
+    public function testAnEntryDeletedOrRelinkedWhileTheRunReadsItsWorklogIsLeftWithoutAnError(string $change): void
+    {
+        $entryId = $this->entryWhoseWorklogIsGone();
+        $this->duringNextWorklogRead = fn () => 'delete' === $change
+            ? $this->dbal->executeStatement('DELETE FROM entries WHERE id = ?', [$entryId])
+            : $this->linkAsUser($entryId, 9005);
+
+        $run = $this->sync();
+
+        self::assertSame(SyncRunStatus::COMPLETED, $run->getStatus(), self::describe($run));
+        self::assertSame(0, $run->getCounters()['errors'] ?? 0, self::describe($run));
+        self::assertSame(0, $run->getCounters()['deleted_local'] ?? 0, self::describe($run));
+        self::assertSame(0, $run->getCounters()['orphaned'] ?? 0, self::describe($run));
+        if ('link' === $change) {
+            self::assertSame(9005, $this->storedWorklogId($entryId));
+        }
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function changedBeforeTheAbsenceProvider(): iterable
+    {
+        yield 'entry deleted' => ['delete'];
+        yield 'entry linked to another worklog' => ['link'];
+    }
+
+    /**
+     * Own review of #1151: another entry of this Jira, created first and outside the run, holds the
+     * same worklog id. The run handles the absence for the entry it reconciled, not for whichever
+     * entry the id finds.
+     */
+    public function testAGoneWorklogIsHandledForTheEntryTheRunReconciledWhenAnotherEntryHoldsItsId(): void
+    {
+        $other = $this->createSyncEntry($this->admin, self::DAY)->setStart('14:00:00')->setEnd('15:00:00')->setDescription('another entry');
+        $other->setWorklogId(501)->setSyncedToTicketsystem(true);
+        $this->entityManager->flush();
+        $otherId = (int) $other->getId();
+        $entryId = $this->entryWhoseWorklogIsGone();
+
+        $run = $this->sync();
+
+        self::assertSame(1, $run->getCounters()['deleted_local'] ?? 0, self::describe($run));
+        self::assertFalse($this->dbal->fetchOne('SELECT id FROM entries WHERE id = ?', [$entryId]));
+        self::assertSame(0, $run->getCounters()['orphaned'] ?? 0, self::describe($run));
+        self::assertNotFalse($this->dbal->fetchOne('SELECT id FROM entries WHERE id = ?', [$otherId]));
     }
 
     /**

@@ -168,6 +168,30 @@ final class WorklogWriteServiceTest extends TestCase
         self::assertSame(WorklogSyncStatus::IN_SYNC, $state->getStatus());
     }
 
+    /**
+     * Own review of #1151: the sync state names the Jira the entry's worklog sits on. An entry first
+     * synced on its own Jira and then booked on the internal Jira it mirrors into keeps one state;
+     * the write on the internal Jira moves the state there, or the internal Jira's lookups skip it.
+     */
+    public function testAWriteMovesAnExistingStateToTheTicketSystemItWroteOn(): void
+    {
+        $entry = $this->entry('INT-5', null);
+        $earlier = self::createStub(TicketSystem::class);
+        $state = new WorklogSyncState()->setTicketSystem($earlier)->setBaseUpdatedAt('U0');
+
+        $this->api->method('updateEntryJiraWorkLog')->willReturnCallback(static function (Entry $entry): void {
+            $entry->setWorklogId(77);
+        });
+        $this->api->method('getIssueWorklog')->willReturn($this->remote('U1'));
+        $this->syncStateRepository->method('findOneBy')->willReturn($state);
+
+        $outcome = $this->service->push($this->api, $entry, $this->ticketSystem);
+
+        self::assertSame(WriteOutcome::WRITTEN, $outcome);
+        self::assertSame($this->ticketSystem, $state->getTicketSystem());
+        self::assertSame('U1', $state->getBaseUpdatedAt());
+    }
+
     public function testLeaseLostParksConflict(): void
     {
         $entry = $this->entry('ABC-1', 77);

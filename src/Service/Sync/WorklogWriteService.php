@@ -491,11 +491,15 @@ class WorklogWriteService
 
         $state = $this->worklogSyncStateRepository->findOneBy(['entry' => $entry]);
         if (!$state instanceof WorklogSyncState) {
-            $state = new WorklogSyncState()->setEntry($entry)->setTicketSystem($ticketSystem);
+            $state = new WorklogSyncState()->setEntry($entry);
             $this->entityManager->persist($state);
         }
 
-        $state->setStatus(WorklogSyncStatus::IN_SYNC)
+        // The state names the Jira the worklog was just written on, also when an earlier write
+        // put it on another one (a mirrored entry first synced on its own Jira): the linked-entry
+        // lookups trust it (#1135).
+        $state->setTicketSystem($ticketSystem)
+            ->setStatus(WorklogSyncStatus::IN_SYNC)
             ->setBasePayload($this->remoteWorklogNormalizer->normalize($fresh, $entry->getTicket())->toArray())
             ->setBaseUpdatedAt($fresh->updated ?? '')
             ->setConflictRemotePayload(null)
