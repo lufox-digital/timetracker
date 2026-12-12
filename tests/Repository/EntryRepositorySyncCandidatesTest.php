@@ -13,8 +13,10 @@ use App\Entity\Entry;
 use App\Entity\Project;
 use App\Entity\TicketSystem;
 use App\Entity\User;
+use App\Entity\WorklogSyncState;
 use App\Enum\EntrySource;
 use App\Enum\TicketSystemType;
+use App\Enum\WorklogSyncStatus;
 use App\Repository\EntryRepository;
 use App\Service\ClockInterface;
 use DateTime;
@@ -595,6 +597,70 @@ final class EntryRepositorySyncCandidatesTest extends AbstractWebTestCase
             yield $finder . ': mirrored entry outside the listed keys' => [$batched, 'OLD-7', 'EXT-1', true, true];
             yield $finder . ': entry waiting for its remap' => [$batched, 'EXT-2', null, true, false];
             yield $finder . ': internal system books no worklogs' => [$batched, 'INT-5', 'EXT-1', false, false];
+        }
+    }
+
+    /**
+     * Own review of #1151: worklog ids are per Jira, so a mirrored entry counts as linked on the
+     * internal Jira only while nothing says its worklog sits elsewhere. Its sync state names the
+     * Jira its worklog was booked on: the project's own Jira (the booking after the remap failed)
+     * or an internal Jira the project mirrored into before (the setting changed since).
+     */
+    #[DataProvider('provideMirroredWorklogStates')]
+    public function testTheLinkedEntryLookupsSkipAMirroredEntryWhoseWorklogSitsOnAnotherJira(bool $batched, ?string $stateOn, bool $expectedFound): void
+    {
+        $this->ticketSystem->setType(TicketSystemType::JIRA)->setBookTime(true);
+        $internal = $this->persistTicketSystem(true);
+        $this->project->setInternalJiraProjectKey('INT')->setInternalJiraTicketSystem((string) $internal->getId());
+        $entry = $this->persistEntry('INT-5', self::IN_RANGE_DAY, self::NINE, self::TEN)
+            ->setInternalJiraTicketOriginalKey('EXT-1')
+            ->setWorklogId(900021);
+        if (null !== $stateOn) {
+            $this->entityManager->persist(new WorklogSyncState()
+                ->setEntry($entry)
+                ->setTicketSystem(match ($stateOn) {
+                    'internal' => $internal,
+                    'own' => $this->ticketSystem,
+                    default => $this->persistFormerInternalTicketSystem(),
+                })
+                ->setStatus(WorklogSyncStatus::IN_SYNC)
+                ->setBasePayload([])
+                ->setBaseUpdatedAt('U1')
+                ->setLastSyncedAt(new DateTimeImmutable('2026-07-01 08:00:00')));
+        }
+
+        $this->entityManager->flush();
+
+        $found = $batched
+            ? $this->entryRepository->findByWorklogIdsAndTicketSystem([900021], $internal)[900021] ?? null
+            : $this->entryRepository->findOneByWorklogIdAndTicketSystem(900021, $internal);
+
+        self::assertSame($expectedFound ? $entry : null, $found);
+    }
+
+    private function persistFormerInternalTicketSystem(): TicketSystem
+    {
+        $ticketSystem = new TicketSystem()
+            ->setName('former internal mirror')->setUrl('https://former.example.com')
+            ->setType(TicketSystemType::JIRA)->setBookTime(true);
+        $ticketSystem->setTicketUrl('https://former.example.com/browse/{ticket}');
+        $ticketSystem->setLogin('former');
+        $ticketSystem->setPassword('former');
+        $this->entityManager->persist($ticketSystem);
+
+        return $ticketSystem;
+    }
+
+    /**
+     * @return iterable<string, array{bool, ?string, bool}>
+     */
+    public static function provideMirroredWorklogStates(): iterable
+    {
+        foreach (['findByWorklogIdsAndTicketSystem' => true, 'findOneByWorklogIdAndTicketSystem' => false] as $finder => $batched) {
+            yield $finder . ': state on the internal Jira' => [$batched, 'internal', true];
+            yield $finder . ': no state' => [$batched, null, true];
+            yield $finder . ': state on the own Jira' => [$batched, 'own', false];
+            yield $finder . ': state on a former internal Jira' => [$batched, 'former', false];
         }
     }
 }

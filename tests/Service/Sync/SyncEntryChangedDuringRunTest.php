@@ -558,6 +558,27 @@ final class SyncEntryChangedDuringRunTest extends AbstractWebTestCase
     }
 
     /**
+     * Own review of #1151: another entry of this Jira, created first and outside the run, holds the
+     * same worklog id. The run handles the absence for the entry it reconciled, not for whichever
+     * entry the id finds.
+     */
+    public function testAGoneWorklogIsHandledForTheEntryTheRunReconciledWhenAnotherEntryHoldsItsId(): void
+    {
+        $other = $this->createSyncEntry($this->admin, self::DAY)->setStart('14:00:00')->setEnd('15:00:00')->setDescription('another entry');
+        $other->setWorklogId(501)->setSyncedToTicketsystem(true);
+        $this->entityManager->flush();
+        $otherId = (int) $other->getId();
+        $entryId = $this->entryWhoseWorklogIsGone();
+
+        $run = $this->sync();
+
+        self::assertSame(1, $run->getCounters()['deleted_local'] ?? 0, self::describe($run));
+        self::assertFalse($this->dbal->fetchOne('SELECT id FROM entries WHERE id = ?', [$entryId]));
+        self::assertSame(0, $run->getCounters()['orphaned'] ?? 0, self::describe($run));
+        self::assertNotFalse($this->dbal->fetchOne('SELECT id FROM entries WHERE id = ?', [$otherId]));
+    }
+
+    /**
      * CodeRabbit on #1130: the user saves the entry after the run read it, before the run deletes
      * it for its worklog's absence. The entry is not deleted: the save is newer than the absence.
      */

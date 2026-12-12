@@ -368,12 +368,12 @@ class SyncWorklogsService extends AbstractSyncRunService
         $entries = $this->entryRepository->findJiraSyncCandidates($targetUser, $context->ticketSystem, $from, $to);
         $this->remoteReadGapClaimer->claimOwned($gaps, $entries, $context->ticketSystem);
 
-        $absentWorklogIds = $this->reconcileOwnedEntries($context, $entries, $remoteByWorklogId, $onNotice);
+        $absentEntries = $this->reconcileOwnedEntries($context, $entries, $remoteByWorklogId, $onNotice);
         $this->poolUnmatchedRemote($context, $remoteByWorklogId);
 
         $heldLookalikes = [];
-        foreach ($absentWorklogIds as $worklogId) {
-            $this->processDeletedWorklog($context, $worklogId, $gaps, $heldLookalikes);
+        foreach ($absentEntries as $absentEntry) {
+            $this->processDeletedWorklog($context, $absentEntry, $gaps, $heldLookalikes);
         }
 
         $this->reportHeldLookalikes($context, $heldLookalikes);
@@ -468,17 +468,17 @@ class SyncWorklogsService extends AbstractSyncRunService
     /**
      * Reconciles every candidate entry that already carries a worklog id (or creates the worklog
      * for one that never synced). Matched remote worklogs are removed from $remoteByWorklogId;
-     * the ids whose worklog is absent from the read — and still absent on its own issue — are returned.
+     * the entries whose worklog is absent from the read — and still absent on its own issue — are returned.
      *
      * @param list<Entry>                                                                                                                             $entries
      * @param array<int, array{snapshot: WorklogSnapshot, updated: ?string, author: ?string, issueKey: string, comment?: ?string, issueId?: ?string}> $remoteByWorklogId
      * @param callable(string, ?string=, ?Throwable=, ?int=): void                                                                                    $onNotice
      *
-     * @return list<int>
+     * @return list<Entry>
      */
     private function reconcileOwnedEntries(SyncRunContext $context, array $entries, array &$remoteByWorklogId, callable $onNotice): array
     {
-        $absentWorklogIds = [];
+        $absentEntries = [];
 
         foreach ($entries as $entry) {
             $worklogId = $entry->getWorklogId();
@@ -505,7 +505,7 @@ class SyncWorklogsService extends AbstractSyncRunService
             // before its absence is allowed to mean anything.
             $record = $this->remoteWorklogReader->readOne($context->api, (string) $entry->getTicket(), $worklogId, $onNotice);
             if (null === $record) {
-                $absentWorklogIds[] = $worklogId;
+                $absentEntries[] = $entry;
 
                 continue;
             }
@@ -513,7 +513,7 @@ class SyncWorklogsService extends AbstractSyncRunService
             $this->reconcileAndExecute($context, $entry, $record['snapshot'], $this->synthesizeWorklog($worklogId, $record), $record['issueKey']);
         }
 
-        return $absentWorklogIds;
+        return $absentEntries;
     }
 
     /**
@@ -989,12 +989,11 @@ class SyncWorklogsService extends AbstractSyncRunService
      * @param array<int, list<Entry>> $heldLookalikes collects, by worklog id, the remote worklogs that
      *                                                may be the move of entries left unverified
      */
-    private function processDeletedWorklog(SyncRunContext $context, int $deletedWorklogId, RemoteReadGaps $gaps, array &$heldLookalikes): void
+    private function processDeletedWorklog(SyncRunContext $context, Entry $entry, RemoteReadGaps $gaps, array &$heldLookalikes): void
     {
-        $entry = $this->entryRepository->findOneByWorklogIdAndTicketSystem($deletedWorklogId, $context->ticketSystem);
-        if (!$entry instanceof Entry) {
-            return; // never knew this worklog
-        }
+        // The entry the run reconciled, never a lookup by worklog id: another entry may hold the
+        // same id, and the absence concerns this one.
+        $deletedWorklogId = (int) $entry->getWorklogId();
 
         // A create of this entry whose answer may have been lost (#1110) may have booked the
         // worklog that replaces this one, which is held back above: until that create is
