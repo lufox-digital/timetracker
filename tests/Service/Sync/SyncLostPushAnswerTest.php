@@ -2932,6 +2932,8 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
      */
     public function testLocalWinsAnswersARefusalInTheUsersLanguageWhileACreateIsBusy(): void
     {
+        // "Local wins" must fall within the cooling lease the run wrote.
+        $this->freezeTheOutboxClock();
         $entry = $this->createSyncEntry($this->developer, self::DAY);
         $this->entityManager->flush();
         $entryId = (int) $entry->getId();
