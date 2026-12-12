@@ -625,24 +625,12 @@ class WorklogCreateReconciler
     {
         $row = $this->entityManager->getRepository(UserTicketsystem::class)->findOneBy(['user' => $sender, 'ticketSystem' => $ticketSystem]);
         $senderRow = $row instanceof UserTicketsystem ? $row : null;
-        $cloud = DeploymentType::CLOUD === $ticketSystem->getDeploymentType();
-        if ($cloud) {
-            $storedId = $senderRow?->getRemoteAccountId();
-            $stored = null !== $storedId && '' !== $storedId;
-            $myself = $bySender ? $this->myself($api, $cloud) : null;
-            if (!$myself instanceof JiraUserIdentity || $stored && $myself->accountId !== $storedId) {
-                return static fn (JiraWorkLog $workLog): ?bool => null;
-            }
-
-            if ($stored) {
-                return static fn (JiraWorkLog $workLog): ?bool => null === $workLog->authorAccountId ? null : $workLog->authorAccountId === $storedId;
-            }
-
-            return $myself->authored(...);
+        if (DeploymentType::CLOUD === $ticketSystem->getDeploymentType()) {
+            return $this->cloudSenderMatcher($senderRow?->getRemoteAccountId(), $api, $bySender);
         }
 
         if ($bySender) {
-            $myself = $this->myself($api, $cloud);
+            $myself = $this->myself($api, false);
             if (!$myself instanceof JiraUserIdentity) {
                 return static fn (JiraWorkLog $workLog): ?bool => null;
             }
@@ -651,6 +639,30 @@ class WorklogCreateReconciler
         }
 
         return fn (JiraWorkLog $workLog): ?bool => $this->isWorklogOf($sender, $senderRow, $ticketSystem, $workLog);
+    }
+
+    /**
+     * The Cloud half of senderMatcher(): only the sender's own token tells the account.
+     *
+     * @throws WorklogCreateLeftOpen
+     * @throws JiraApiUnauthorizedException
+     * @throws JiraApiException
+     *
+     * @return callable(JiraWorkLog): ?bool
+     */
+    private function cloudSenderMatcher(?string $storedId, JiraOAuthApiService $api, bool $bySender): callable
+    {
+        $stored = null !== $storedId && '' !== $storedId;
+        $myself = $bySender ? $this->myself($api, true) : null;
+        if (!$myself instanceof JiraUserIdentity || $stored && $myself->accountId !== $storedId) {
+            return static fn (JiraWorkLog $workLog): ?bool => null;
+        }
+
+        if ($stored) {
+            return static fn (JiraWorkLog $workLog): ?bool => null === $workLog->authorAccountId ? null : $workLog->authorAccountId === $storedId;
+        }
+
+        return $myself->authored(...);
     }
 
     /**
