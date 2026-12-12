@@ -124,8 +124,8 @@ final class SyncEntryChangedDuringRunTest extends AbstractWebTestCase
         $api->method('searchIssueKeysWithWorklogs')->willReturnCallback(
             fn (): JiraIssueKeySearchResult => new JiraIssueKeySearchResult($this->issueKeys(), false),
         );
-        $api->method('getIssueWorklogs')->willReturnCallback($this->listWorklogs(...));
-        $api->method('getIssueWorklog')->willReturnCallback($this->readWorklog(...));
+        $api->method('getIssueWorklogs')->willReturnCallback(fn (string $issueKey): array => $this->listWorklogs($issueKey));
+        $api->method('getIssueWorklog')->willReturnCallback(fn (string $issueKey, int $worklogId): ?JiraWorkLog => $this->readWorklog($issueKey, $worklogId));
         $api->method('updateEntryJiraWorkLog')->willReturnCallback(function (Entry $entry): void {
             $worklogId = $entry->getWorklogId();
             if (null === $worklogId) {
