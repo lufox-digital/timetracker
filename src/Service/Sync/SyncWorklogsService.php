@@ -813,7 +813,7 @@ class SyncWorklogsService extends AbstractSyncRunService
                 $this->handlePull($context, $entry, $state, $remoteSnapshot, $decision->fields, $worklog, $issueKey);
                 break;
             case SyncAction::MERGE:
-                $this->handleMerge($context, $entry, $base, $remoteSnapshot, $issueKey);
+                $this->handleMerge($context, $entry, $state, $base, $remoteSnapshot, $worklog, $issueKey);
                 break;
             case SyncAction::CONFLICT:
                 $this->handleConflict($context, $entry, $state, $decision->fields, $worklog, $issueKey);
@@ -909,7 +909,7 @@ class SyncWorklogsService extends AbstractSyncRunService
         $this->queueAffectedDays($context, $entry, $pullResult->affectedDays);
     }
 
-    private function handleMerge(SyncRunContext $context, Entry $entry, ?WorklogSnapshot $base, WorklogSnapshot $remoteSnapshot, string $issueKey): void
+    private function handleMerge(SyncRunContext $context, Entry $entry, ?WorklogSyncState $state, ?WorklogSnapshot $base, WorklogSnapshot $remoteSnapshot, JiraWorkLog $worklog, string $issueKey): void
     {
         if ($context->dryRun) {
             $context->syncRun->incrementCounter('would_merge');
@@ -917,7 +917,7 @@ class SyncWorklogsService extends AbstractSyncRunService
             return;
         }
 
-        if (!$base instanceof WorklogSnapshot) {
+        if (!$state instanceof WorklogSyncState || !$base instanceof WorklogSnapshot) {
             return; // MERGE is only ever decided with a base
         }
 
@@ -931,7 +931,11 @@ class SyncWorklogsService extends AbstractSyncRunService
 
         $this->queueAffectedDays($context, $entry, $pullResult->affectedDays);
 
-        // The lease write re-GETs and refreshes the base itself on WRITTEN.
+        // The merge holds the worklog the run read (#1133): it becomes the base the push's
+        // lease compares, so only a change in Jira after that read parks the merge. Only the
+        // base moves here: the lease write records the sync (status, sync time) on WRITTEN,
+        // and a refused push records none.
+        $state->setBasePayload($remoteSnapshot->toArray())->setBaseUpdatedAt($worklog->updated ?? '');
         $this->pushOne($context, $entry, $issueKey, 'merged');
     }
 

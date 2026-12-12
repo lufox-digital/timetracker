@@ -50,6 +50,7 @@ use App\Service\Sync\WorklogWriteService;
 use App\Service\Tracking\DayClassService;
 use App\ValueObject\Sync\PullResult;
 use App\ValueObject\Sync\WorklogSnapshot;
+use ArrayObject;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\Persistence\ManagerRegistry;
@@ -440,7 +441,7 @@ final class SyncWorklogsServiceTest extends TestCase
         $base = $this->projector->project($entry);
         // Local changed comment; remote changed duration — disjoint fields => merge.
         $entry->setDescription('local comment change');
-        $this->stateFor($entry, $base);
+        $state = $this->stateFor($entry, $base);
         $this->remoteWorklog(new WorklogSnapshot(
             issueKey: $base->issueKey,
             startedTimestamp: $base->startedTimestamp,
@@ -450,14 +451,21 @@ final class SyncWorklogsServiceTest extends TestCase
 
         $this->entryPullApplier->expects(self::once())->method('apply')
             ->willReturn(new PullResult(true, '', ['2026-06-10']));
+        // #1133: the push's lease compares the worklog the merge was made from, read at the push.
+        $leaseBases = new ArrayObject();
         $this->worklogWriteService->expects(self::once())->method('push')
             ->with(self::identicalTo($this->api), self::identicalTo($entry), self::identicalTo($this->ticketSystem))
-            ->willReturn(WriteOutcome::WRITTEN);
+            ->willReturnCallback(static function () use ($state, $leaseBases): WriteOutcome {
+                $leaseBases->append([$state->getBaseUpdatedAt(), $state->getBasePayload()['duration_minutes'] ?? null]);
+
+                return WriteOutcome::WRITTEN;
+            });
 
         $syncRun = $this->syncSelf();
 
         self::assertSame(SyncRunStatus::COMPLETED, $syncRun->getStatus());
         self::assertSame(1, $syncRun->getCounters()['merged'] ?? 0);
+        self::assertSame([['U2', 120]], $leaseBases->getArrayCopy());
     }
 
     public function testConflictParksWithRemotePayload(): void
