@@ -1666,19 +1666,7 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
      */
     public function testACloudWorklogWithoutAnAuthorAccountIdKeepsTheCreateOpen(): void
     {
-        $this->cloud = true;
-        $this->ticketSystem->setDeploymentType(DeploymentType::CLOUD);
-        $entry = $this->createSyncEntry($this->developer, self::DAY);
-        $this->connect($this->developer);
-        $this->entityManager->flush();
-        $entryId = (int) $entry->getId();
-        $this->loseNextCreateAnswer = true;
-        $this->sync();
-        $this->leaseRunsOut();
-        $connection = $this->entityManager->getRepository(UserTicketsystem::class)->findOneBy(['user' => $this->developer->getId(), 'ticketSystem' => $this->ticketSystem->getId()]);
-        self::assertInstanceOf(UserTicketsystem::class, $connection);
-        $connection->setRemoteAccountId('acc-developer');
-        $this->entityManager->flush();
+        $entryId = $this->loseACloudCreateOfTheDeveloper('acc-developer');
         $this->jiraWorklogs[9001]['worklog']['author'] = ['displayName' => 'Developer'];
 
         self::assertSame(200, $this->deleteThroughTheAction($entryId)->getStatusCode());
@@ -1697,19 +1685,7 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
      */
     public function testACloudCreateUnderAnotherAccountThanTheStoredOneStaysOpen(): void
     {
-        $this->cloud = true;
-        $this->ticketSystem->setDeploymentType(DeploymentType::CLOUD);
-        $entry = $this->createSyncEntry($this->developer, self::DAY);
-        $this->connect($this->developer);
-        $this->entityManager->flush();
-        $entryId = (int) $entry->getId();
-        $this->loseNextCreateAnswer = true;
-        $this->sync();
-        $this->leaseRunsOut();
-        $connection = $this->entityManager->getRepository(UserTicketsystem::class)->findOneBy(['user' => $this->developer->getId(), 'ticketSystem' => $this->ticketSystem->getId()]);
-        self::assertInstanceOf(UserTicketsystem::class, $connection);
-        $connection->setRemoteAccountId('acc-old-account');
-        $this->entityManager->flush();
+        $entryId = $this->loseACloudCreateOfTheDeveloper('acc-old-account');
 
         $run = $this->sync();
 
@@ -1726,19 +1702,7 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
      */
     public function testACloudCreateWhoseSendersAccountJiraDoesNotNameStaysOpen(): void
     {
-        $this->cloud = true;
-        $this->ticketSystem->setDeploymentType(DeploymentType::CLOUD);
-        $entry = $this->createSyncEntry($this->developer, self::DAY);
-        $this->connect($this->developer);
-        $this->entityManager->flush();
-        $entryId = (int) $entry->getId();
-        $this->loseNextCreateAnswer = true;
-        $this->sync();
-        $this->leaseRunsOut();
-        $connection = $this->entityManager->getRepository(UserTicketsystem::class)->findOneBy(['user' => $this->developer->getId(), 'ticketSystem' => $this->ticketSystem->getId()]);
-        self::assertInstanceOf(UserTicketsystem::class, $connection);
-        $connection->setRemoteAccountId('acc-old-account');
-        $this->entityManager->flush();
+        $entryId = $this->loseACloudCreateOfTheDeveloper('acc-old-account');
         $this->brokenMyself = 503;
 
         self::assertSame(200, $this->deleteThroughTheAction($entryId)->getStatusCode());
@@ -3928,6 +3892,29 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         self::getContainer()->set(WorklogCreateAttempts::class, new WorklogCreateAttempts($entityManager, $clock, (int) $allowed));
 
         return $clock;
+    }
+
+    /**
+     * On Jira Cloud the developer's push loses its answer, the lease runs out, and the
+     * developer's connection holds the given account id.
+     */
+    private function loseACloudCreateOfTheDeveloper(string $storedAccountId): int
+    {
+        $this->cloud = true;
+        $this->ticketSystem->setDeploymentType(DeploymentType::CLOUD);
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->connect($this->developer);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync();
+        $this->leaseRunsOut();
+        $connection = $this->entityManager->getRepository(UserTicketsystem::class)->findOneBy(['user' => $this->developer->getId(), 'ticketSystem' => $this->ticketSystem->getId()]);
+        self::assertInstanceOf(UserTicketsystem::class, $connection);
+        $connection->setRemoteAccountId($storedAccountId);
+        $this->entityManager->flush();
+
+        return $entryId;
     }
 
     private function leaseRunsOut(): void
