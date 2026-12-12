@@ -932,9 +932,10 @@ class SyncWorklogsService extends AbstractSyncRunService
         $this->queueAffectedDays($context, $entry, $pullResult->affectedDays);
 
         // The merge holds the worklog the run read (#1133): it becomes the base the push's
-        // lease compares, so only a change in Jira after that read parks the merge. The lease
-        // write re-GETs and refreshes the base itself on WRITTEN.
-        $this->refreshState($state, $remoteSnapshot, $worklog->updated ?? '');
+        // lease compares, so only a change in Jira after that read parks the merge. Only the
+        // base moves here: the lease write records the sync (status, sync time) on WRITTEN,
+        // and a refused push records none.
+        $state->setBasePayload($remoteSnapshot->toArray())->setBaseUpdatedAt($worklog->updated ?? '');
         $this->pushOne($context, $entry, $issueKey, 'merged');
     }
 

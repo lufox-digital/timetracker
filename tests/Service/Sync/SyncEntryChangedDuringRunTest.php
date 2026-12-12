@@ -90,6 +90,9 @@ final class SyncEntryChangedDuringRunTest extends AbstractWebTestCase
     /** Runs while Jira handles the next write: the user saving an entry meanwhile. */
     private ?Closure $duringNextWrite = null;
 
+    /** Jira's refusal of the next worklog write. */
+    private ?JiraApiException $writeFailure = null;
+
     /** Runs while Jira answers the next read of one worklog. */
     private ?Closure $duringNextWorklogRead = null;
 
@@ -124,6 +127,12 @@ final class SyncEntryChangedDuringRunTest extends AbstractWebTestCase
             return ($this->jiraWorklogs[$worklogId]['issueKey'] ?? null) === $issueKey ? $this->jiraWorklogs[$worklogId]['worklog'] : null;
         });
         $api->method('updateEntryJiraWorkLog')->willReturnCallback(function (Entry $entry): void {
+            $failure = $this->writeFailure;
+            $this->writeFailure = null;
+            if ($failure instanceof JiraApiException) {
+                throw $failure;
+            }
+
             $worklogId = $entry->getWorklogId();
             if (null === $worklogId) {
                 $worklogId = $this->nextWorklogId++;
@@ -703,6 +712,28 @@ final class SyncEntryChangedDuringRunTest extends AbstractWebTestCase
         self::assertSame(90, $this->storedDuration($entryId));
         self::assertSame('changed by the user', $this->storedDescription($entryId));
         self::assertSame('2030-05-14T18:00:00.000+0000', $this->storedBaseUpdatedAt($entryId));
+    }
+
+    /**
+     * #1133: Jira refuses the merge's push. The entry holds the pulled change, so the worklog
+     * the run read becomes its base, but the state records no sync: it keeps its status and
+     * its last sync time, as before the merge.
+     */
+    public function testARefusedMergePushRecordsNoSync(): void
+    {
+        $entryId = (int) $this->linkedEntryInSyncWithJira(501)->getId();
+        $this->dbal->executeStatement("UPDATE worklog_sync_state SET last_synced_at = '2030-05-01 10:00:00' WHERE entry_id = ?", [$entryId]);
+        $this->saveAsUser($entryId, 'changed by the user');
+        $this->publish(501, (int) strtotime($this->jiraWorklogs[501]['worklog']->started ?? ''), 90, 'planning', 'U2');
+        $this->writeFailure = new JiraApiException('Forbidden', 403);
+
+        $run = $this->sync();
+
+        self::assertSame(1, $run->getCounters()['errors'] ?? 0, self::describe($run));
+        self::assertArrayNotHasKey('merged', $run->getCounters(), self::describe($run));
+        self::assertSame('planning', $this->jiraWorklogs[501]['worklog']->comment);
+        $state = $this->dbal->fetchAssociative('SELECT status, last_synced_at, base_updated_at FROM worklog_sync_state WHERE entry_id = ?', [$entryId]);
+        self::assertSame(['status' => WorklogSyncStatus::IN_SYNC->value, 'last_synced_at' => '2030-05-01 10:00:00', 'base_updated_at' => 'U2'], $state, self::describe($run));
     }
 
     /**
