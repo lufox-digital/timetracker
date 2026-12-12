@@ -8,7 +8,7 @@ import { createComputed, createMemo, createSignal, createUniqueId, For, Match, o
 import { createStore, reconcile } from 'solid-js/store'
 import { Dynamic } from 'solid-js/web'
 
-import { apiErrorMessage, getJson, postJson, postMultipart } from '../api/client'
+import { ApiError, apiErrorMessage, getJson, postJson, postMultipart } from '../api/client'
 import { coerceActive, optionSourceKey } from '../api/queries'
 import { chipValues, createInlineGridEdit, fieldSelectOptions, InlineEditor, INLINE_OVERLAY_TYPES, INLINE_TYPES, numberEcho, numberInvalidMessage, numberPlaceholder, ReadonlyChips } from '../lib/inlineGridEdit'
 import { ChipSelect } from '../lib/chipSelect'
@@ -113,7 +113,45 @@ export function AdminCrudShell(props: {
     }))
   }
 
+  // Optimistic locking (#1134): a save names the version of the record its edit
+  // started from, and the server refuses it with a 409 once another save or a
+  // user's own locale change moved the record on. The listed row holds the
+  // version as the list was fetched; a save of this page answers the version it
+  // stored, which the next save of the same edit names even before the refetch
+  // lands (versions only grow, so the larger of the two is the newer).
+  const answeredVersions = new Map<number, number>()
+  function versionOf(row: Row | null): number | undefined {
+    if (row === null) {
+      return undefined
+    }
+    const listed = typeof row.version === 'number' ? row.version : undefined
+    const answered = answeredVersions.get(Number(row.id))
+
+    return listed === undefined || answered === undefined ? (listed ?? answered) : Math.max(listed, answered)
+  }
+  function withVersion(payload: Record<string, unknown>, version: number | undefined): Record<string, unknown> {
+    return version === undefined ? payload : { ...payload, version }
+  }
+  // Save answers are row-shaped ({ id, ... }) or positional ([id, ...] plus a
+  // version key); either way they name the id they stored.
+  function noteAnsweredVersion(saved: unknown): void {
+    const answer = (saved ?? {}) as { id?: unknown; 0?: unknown; version?: unknown }
+    const id = answer.id ?? answer[0]
+    if (typeof id === 'number' && typeof answer.version === 'number') {
+      answeredVersions.set(id, answer.version)
+    }
+  }
+  // A refused save leaves the record as the other writer stored it; the list is
+  // fetched again so a reset of the row, or a reopened form, starts from there.
+  async function refreshOnConflict(caught: unknown): Promise<void> {
+    if (caught instanceof ApiError && caught.status === 409) {
+      await refreshAfterMutation()
+    }
+  }
+
   const [editing, setEditing] = createSignal<FormValues | null>(null)
+  // The version of the record the open form was opened from (#1134).
+  let editingVersion: number | undefined
   // A store (not a signal) so typing in one field updates only that field's
   // control instead of recreating the whole object and re-evaluating every
   // FieldControl on each keystroke.
@@ -373,7 +411,9 @@ export function AdminCrudShell(props: {
 
   function bulkSetActive(active: boolean) {
     const { saveEndpoint, toForm, toPayload } = props.descriptor
-    void runBulk((row) => postJson(saveEndpoint, toPayload({ ...toForm(row), active })), () => m.admin_saved())
+    void runBulk(async (row) => {
+      noteAnsweredVersion(await postJson<unknown>(saveEndpoint, withVersion(toPayload({ ...toForm(row), active }), versionOf(row))))
+    }, () => m.admin_saved())
   }
   function bulkDelete() {
     if (!window.confirm(m.admin_bulk_delete_confirm({ count: String(selectedCount()) }))) {
@@ -406,7 +446,16 @@ export function AdminCrudShell(props: {
     isInlineEditable: isColInlineEditable,
     seedDraft: (row) => props.descriptor.toForm(row),
     saveRow: async (draft, row) => {
-      const saved = await postJson<unknown>(props.descriptor.saveEndpoint, props.descriptor.toPayload({ ...draft }))
+      // The version the edit started from, not that of a row refetched since.
+      const payload = withVersion(props.descriptor.toPayload({ ...draft }), versionOf(editor.editedFrom(row)))
+      let saved: unknown
+      try {
+        saved = await postJson<unknown>(props.descriptor.saveEndpoint, payload)
+      } catch (caught) {
+        await refreshOnConflict(caught)
+        throw caught
+      }
+      noteAnsweredVersion(saved)
       const persistedId = (saved as { id?: unknown } | null | undefined)?.id
       const persisted = typeof persistedId === 'number' ? { ...row, ...(saved as Row) } : undefined
       // A save that re-keys its row (a holiday moved to another day, #1074) lists
@@ -524,6 +573,8 @@ export function AdminCrudShell(props: {
     // the draft (not the now-stale list row) and drop the inline draft + open
     // editor so the inline and modal paths can't both save the same row.
     const rowId = row !== null ? Number(row.id) : 0
+    // Read before takeDraft: a taken-over draft saves from the row it was opened on.
+    editingVersion = row !== null ? versionOf(editor.editedFrom(row)) : undefined
     const draft = rowId ? editor.takeDraft(rowId) : undefined
     const form = draft ?? props.descriptor.toForm(row)
     // reconcile replaces every key (and drops stale ones) in one diffed update.
@@ -575,11 +626,12 @@ export function AdminCrudShell(props: {
 
     setSaving(true)
     try {
-      await postJson(props.descriptor.saveEndpoint, props.descriptor.toPayload({ ...values }))
+      noteAnsweredVersion(await postJson<unknown>(props.descriptor.saveEndpoint, withVersion(props.descriptor.toPayload({ ...values }), editingVersion)))
       await refreshAfterMutation()
       setEditing(null)
       flashNotice(m.admin_saved())
     } catch (caught) {
+      await refreshOnConflict(caught)
       setError(apiErrorMessage(caught, m.app_load_error()))
     } finally {
       setSaving(false)
@@ -979,6 +1031,11 @@ export function AdminCrudShell(props: {
                           Edit/Delete icons never shift when a row becomes dirty. */}
                       <button type="button" class="link-button is-icon is-unsaved" classList={{ 'action-slot-hidden': !editor.isDirty(Number(row.id)) }} aria-label={m.admin_save_row({ label: props.descriptor.rowLabel(row) })} title={m.app_save()} onClick={() => void editor.flushRow(Number(row.id))}>
                         <DiskIcon />
+                      </button>
+                      {/* Drops the row's unsaved edit and shows the row as listed: the way back
+                          from a save refused because the record changed meanwhile (#1134). */}
+                      <button type="button" class="link-button is-icon is-reset" classList={{ 'action-slot-hidden': !editor.isDirty(Number(row.id)) }} disabled={editor.savingRows[Number(row.id)]} aria-label={m.admin_reset_row({ label: props.descriptor.rowLabel(row) })} title={m.tracking_reset()} onClick={() => editor.resetRow(Number(row.id))}>
+                        <ResetIcon />
                       </button>
                     </td>
                   </tr>

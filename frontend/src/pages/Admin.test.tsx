@@ -1628,6 +1628,183 @@ describe('Admin list — row selection & bulk actions', () => {
   })
 })
 
+describe('Admin stale saves (#1134)', () => {
+  // Lists customer ACME at `version`; the list answers whatever `listed` holds
+  // when it is (re)fetched.
+  function mockCustomerAt(version: number): { list: (next: number, name?: string) => void } {
+    mockEndpoints()
+    let listed = version
+    let listedName = 'ACME'
+    const others = getJson.getMockImplementation() as (path: string) => Promise<unknown>
+    getJson.mockImplementation((path: string) =>
+      (path === '/getAllCustomers'
+        ? Promise.resolve([{ customer: { id: 1, name: listedName, active: true, global: false, teams: [2], version: listed } }])
+        : others(path)))
+
+    return { list: (next: number, name = listedName) => { listed = next; listedName = name } }
+  }
+
+  async function editAcmeName(getByRole: (role: string, options: { name: string }) => HTMLElement, from: string, to: string): Promise<void> {
+    const cell = getByRole('gridcell', { name: from })
+    cell.focus()
+    fireEvent.keyDown(cell, { key: 'Enter' })
+    const editor = (await screen.findByRole('textbox')) as HTMLInputElement
+    fireEvent.input(editor, { target: { value: to } })
+    fireEvent.keyDown(editor, { key: 'Enter' })
+  }
+
+  const conflict = (): ApiError => new ApiError(409, 'This record was changed since you opened it.')
+  const savedNames = (): unknown[] => postJson.mock.calls.filter(([path]) => path === '/customer/save').map(([, payload]) => payload)
+
+  it('an inline save names the version of the row it was edited from', async () => {
+    mockCustomerAt(3)
+    postJson.mockResolvedValue({ 0: 1, 1: 'ACME2', 2: true, 3: false, 4: [2], version: 4 })
+    const { getByRole, unmount } = renderAdmin()
+    await waitFor(() => expect(getByRole('gridcell', { name: 'ACME' })).toBeInTheDocument())
+
+    await editAcmeName(getByRole, 'ACME', 'ACME2')
+
+    await waitFor(() => expect(postJson).toHaveBeenCalledWith('/customer/save', expect.objectContaining({ id: 1, name: 'ACME2', version: 3 })))
+    unmount()
+  })
+
+  it('a later save names the version the earlier save answered while the list still shows the older one', async () => {
+    const customer = mockCustomerAt(3)
+    postJson.mockImplementationOnce(() => {
+      customer.list(3, 'ACME2') // the refetch shows the save, at the version it had before
+
+      return Promise.resolve({ 0: 1, version: 4 })
+    }).mockResolvedValue({ 0: 1, version: 5 })
+    const { getByRole, unmount } = renderAdmin()
+    await waitFor(() => expect(getByRole('gridcell', { name: 'ACME' })).toBeInTheDocument())
+
+    await editAcmeName(getByRole, 'ACME', 'ACME2')
+    await waitFor(() => expect(savedNames()).toHaveLength(1))
+    await waitFor(() => expect(getByRole('gridcell', { name: 'ACME2' })).toBeInTheDocument())
+    await editAcmeName(getByRole, 'ACME2', 'ACME3')
+
+    await waitFor(() => expect(savedNames()).toHaveLength(2))
+    expect(savedNames()[1]).toMatchObject({ name: 'ACME3', version: 4 })
+    unmount()
+  })
+
+  it('a refused inline save fails the row, fetches the list again, and its retry does not take the newer version', async () => {
+    const customer = mockCustomerAt(3)
+    postJson.mockImplementation(() => {
+      customer.list(7) // another admin saved meanwhile
+
+      return Promise.reject(conflict())
+    })
+    const { getByRole, unmount } = renderAdmin()
+    await waitFor(() => expect(getByRole('gridcell', { name: 'ACME' })).toBeInTheDocument())
+    const listFetches = (): number => getJson.mock.calls.filter(([path]) => path === '/getAllCustomers').length
+    const fetchedBefore = listFetches()
+
+    await editAcmeName(getByRole, 'ACME', 'ACME2')
+
+    await waitFor(() => expect(getByRole('alert')).toHaveTextContent('This record was changed since you opened it.'))
+    await waitFor(() => expect(listFetches()).toBeGreaterThan(fetchedBefore))
+    // The edit is kept, and a retry still names the version it was made on: the
+    // server refuses it again instead of writing over the newer save.
+    expect(getByRole('gridcell', { name: 'ACME2' })).toBeInTheDocument()
+    fireEvent.click(getByRole('button', { name: 'Save: ACME' }))
+    await waitFor(() => expect(savedNames()).toHaveLength(2))
+    expect(savedNames()[1]).toMatchObject({ name: 'ACME2', version: 3 })
+    unmount()
+  })
+
+  it('discarding a refused row shows it as listed, and the next edit names the listed version', async () => {
+    const customer = mockCustomerAt(3)
+    postJson.mockImplementationOnce(() => {
+      customer.list(7)
+
+      return Promise.reject(conflict())
+    }).mockResolvedValue({ 0: 1, version: 8 })
+    const { getByRole, unmount } = renderAdmin()
+    await waitFor(() => expect(getByRole('gridcell', { name: 'ACME' })).toBeInTheDocument())
+
+    await editAcmeName(getByRole, 'ACME', 'ACME2')
+    await waitFor(() => expect(getByRole('alert')).toBeInTheDocument())
+    fireEvent.click(getByRole('button', { name: 'Discard changes: ACME' }))
+    await waitFor(() => expect(getByRole('gridcell', { name: 'ACME' })).toBeInTheDocument())
+    await editAcmeName(getByRole, 'ACME', 'ACME3')
+
+    await waitFor(() => expect(savedNames()).toHaveLength(2))
+    expect(savedNames()[1]).toMatchObject({ name: 'ACME3', version: 7 })
+    unmount()
+  })
+
+  it('the edit dialog names the version of the row it opened from, and a refusal keeps it open with the message', async () => {
+    const customer = mockCustomerAt(3)
+    postJson.mockImplementation(() => {
+      customer.list(7)
+
+      return Promise.reject(conflict())
+    })
+    const { getByRole, unmount } = renderAdmin()
+    await waitFor(() => expect(getByRole('gridcell', { name: 'ACME' })).toBeInTheDocument())
+
+    fireEvent.click(getByRole('button', { name: /^Edit: / }))
+    const name = (await screen.findByRole('textbox')) as HTMLInputElement
+    fireEvent.input(name, { target: { value: 'ACME2' } })
+    const form = name.closest('form') as HTMLFormElement
+    fireEvent.submit(form)
+
+    await waitFor(() => expect(form.querySelector('[role=alert]')).toHaveTextContent('This record was changed since you opened it.'))
+    expect(savedNames()[0]).toMatchObject({ id: 1, name: 'ACME2', version: 3 })
+    expect(form).toBeInTheDocument()
+    unmount()
+  })
+
+  it('the edit dialog taking over a refused inline edit names the version that edit was made on', async () => {
+    const customer = mockCustomerAt(3)
+    postJson.mockImplementation(() => {
+      customer.list(7)
+
+      return Promise.reject(conflict())
+    })
+    const { getByRole, unmount } = renderAdmin()
+    await waitFor(() => expect(getByRole('gridcell', { name: 'ACME' })).toBeInTheDocument())
+    await editAcmeName(getByRole, 'ACME', 'ACME2')
+    await waitFor(() => expect(getByRole('alert')).toBeInTheDocument())
+
+    fireEvent.click(getByRole('button', { name: /^Edit: / }))
+    const name = (await screen.findByRole('textbox')) as HTMLInputElement
+    await waitFor(() => expect(name).toHaveValue('ACME2'))
+    fireEvent.submit(name.closest('form') as HTMLFormElement)
+
+    await waitFor(() => expect(savedNames()).toHaveLength(2))
+    expect(savedNames()[1]).toMatchObject({ name: 'ACME2', version: 3 })
+    unmount()
+  })
+
+  it('a bulk deactivation names the listed version of each row', async () => {
+    mockCustomerAt(3)
+    postJson.mockResolvedValue({ 0: 1, version: 4 })
+    const { getByRole, unmount } = renderAdmin()
+    await waitFor(() => expect(getByRole('gridcell', { name: 'ACME' })).toBeInTheDocument())
+
+    fireEvent.click(getByRole('checkbox', { name: 'Select ACME' }))
+    fireEvent.click(getByRole('button', { name: 'Deactivate' }))
+
+    await waitFor(() => expect(postJson).toHaveBeenCalledWith('/customer/save', expect.objectContaining({ id: 1, active: false, version: 3 })))
+    unmount()
+  })
+
+  it('a save of a row listed without a version names none', async () => {
+    mockEndpoints() // rows of an older server carry no version
+    postJson.mockResolvedValue([1])
+    const { getByRole, unmount } = renderAdmin()
+    await waitFor(() => expect(getByRole('gridcell', { name: 'ACME' })).toBeInTheDocument())
+
+    await editAcmeName(getByRole, 'ACME', 'ACME2')
+
+    await waitFor(() => expect(savedNames()).toHaveLength(1))
+    expect(savedNames()[0]).not.toHaveProperty('version')
+    unmount()
+  })
+})
+
 describe('Admin status page', () => {
   it('renders the diagnostics returned by /admin/status', async () => {
     getJson.mockImplementation((path: string) =>

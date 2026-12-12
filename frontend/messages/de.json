@@ -364,6 +364,7 @@
   "admin_sync_subtickets_row": "Subtickets synchronisieren: {label}",
   "admin_reset_2fa_row": "Zwei-Faktor zurücksetzen: {label}",
   "admin_save_row": "Speichern: {label}",
+  "admin_reset_row": "Änderungen verwerfen: {label}",
   "admin_table_region": "{entity} – Tabelle",
   "admin_fit_columns": "Spalten an Breite anpassen",
   "admin_fit_hidden_count": "Ausgeblendete Spalten: {count}",
