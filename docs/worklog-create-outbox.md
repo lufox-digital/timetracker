@@ -59,6 +59,7 @@ Events that need the lease token (the answer of a POST, PUT or DELETE, a stored 
 | PUT refused (4xx other than 408) | deciding | open, `unresolved`, `put_refused` | released | no | same |
 | PUT lost (timeout, 5xx, 408, an unreadable body, or an answer that does not name the worklog) | deciding | cooling, `pending`, `put_failed` | nobody, 150 s from now | yes: the PUT may still land | **`unresolved`, `put_refused`, lease released** (finding 3) |
 | DELETE ok, or 404 (gone already) | deciding | none | - | no | same |
+| DELETE ok, but a save moved the entry back to the row's issue meanwhile (it names the issue with a version other than the one the decision read) | deciding | open, state unchanged, `busy`; the next decision finds no worklog and closes the row, and the next push books the entry on the issue | released | no | **the row was closed as decided**, and the save that moved the entry back had been refused with 409 while the row was busy (CodeRabbit on #1130) |
 | a run's push took W over or deleted it for a create (worklog decided on its ticket system) | - | the run leaves W of that ticket system out of its import; the next run reads it anew and forgets the decision | - | - | **keyed by the worklog id alone and never forgotten**: a worklog with the same id on another Jira (an internal mirror) was left out of that system's import (round 4, finding 2) |
 | DELETE refused (4xx other than 404, 408) | deciding | open, `unresolved`, `delete_refused` | released | no | same |
 | DELETE lost (timeout, 5xx, 408, an unreadable body) | deciding | cooling, `pending`, `delete_failed` | nobody, 150 s from now | yes: the DELETE may still land | **`unresolved`, `delete_refused`, lease released** (finding 3) |
@@ -77,6 +78,8 @@ Every transaction that locks rows of both `entries` and `worklog_create_attempts
 | `WorklogCreateAttempts::open()` | `SELECT … FROM entries … FOR UPDATE`; `SELECT` of an open row (no lock); `INSERT INTO worklog_create_attempts` | one |
 | `WorklogWriteService::storeLink()` | `UPDATE entries SET worklog_id …`; `DELETE FROM worklog_create_attempts` (`deleteAnswered()`) | one |
 | `WorklogCreateAttempts::linkAndResolve()` | `SELECT … FROM entries … FOR UPDATE`; `SELECT … FROM worklog_create_attempts … FOR UPDATE`; `UPDATE entries`; `UPDATE` or `DELETE` of `worklog_sync_state` (the take-over's rebase); `DELETE FROM worklog_create_attempts` | one |
+| `WorklogCreateAttempts::resolveUnlessEntryReturned()` (after a decision's DELETE) | `SELECT … FROM entries … FOR UPDATE`; `DELETE FROM worklog_create_attempts` | one |
+| `SyncWorklogsService::deleteLocalEntry()` (through `EntryVersionGuard`) | `SELECT … FROM entries … FOR UPDATE`; `SELECT … FROM worklog_create_attempts … LOCK IN SHARE MODE` (`hasOpenLocked()`); the flush: `DELETE` of `worklog_sync_state` and `entries` | one |
 | `WorklogCreateAttempts::forgetLinked()` | `SELECT worklog_id FROM entries` (no lock); `DELETE FROM worklog_create_attempts` | none (each statement on its own) |
 | `WorklogWriteService`, `holdsLinkResolvingItsCreate()` | `SELECT … FROM entries` (no lock); `DELETE FROM worklog_create_attempts` | none |
 | `answered()`, `answerLost()`, `deleteAnswered()`, `claim()`, `renew()`, `resolve()`, `recordOwnWrite()`, `holdAfterUnknownWrite()`, `release()` | one `UPDATE` or `DELETE` of one outbox row | none |

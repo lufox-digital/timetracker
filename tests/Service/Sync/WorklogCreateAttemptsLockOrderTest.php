@@ -50,6 +50,14 @@ final class WorklogCreateAttemptsLockOrderTest extends TestCase
         self::assertSame(['entries', 'worklog_create_attempts'], $this->tablesInOrder());
     }
 
+    public function testResolveUnlessEntryReturnedLocksTheEntryBeforeTheOutboxRow(): void
+    {
+        $resolved = $this->attempts(['ticket' => 'TIM-2', 'version' => 3], 1)->resolveUnlessEntryReturned($this->openCreate(), 'token', 3);
+
+        self::assertTrue($resolved);
+        self::assertSame(['entries', 'worklog_create_attempts'], $this->tablesInOrder());
+    }
+
     public function testForgetLinkedTouchesTheEntryBeforeTheOutbox(): void
     {
         $this->attempts(['worklog_id' => 9001], false)->forgetLinked(7);

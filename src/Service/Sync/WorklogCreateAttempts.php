@@ -442,6 +442,27 @@ class WorklogCreateAttempts
         });
     }
 
+    /**
+     * Deletes the row after its decision deleted the worklog, while the lease holds, unless the
+     * entry names the row's issue again with a version other than $version, the one the decision
+     * read: a save that moved it back meanwhile leaves the row to the next decision, which finds
+     * no worklog there and lets the entry be booked anew. Locks the entry first, as
+     * linkAndResolve() does.
+     */
+    public function resolveUnlessEntryReturned(OpenWorklogCreate $attempt, string $token, int $version): bool
+    {
+        return $this->connection()->transactional(static function (Connection $connection) use ($attempt, $token, $version): bool {
+            $row = $connection->fetchAssociative('SELECT ticket, version FROM entries WHERE id = ? FOR UPDATE', [$attempt->entryRef], [ParameterType::INTEGER]);
+            if (false !== $row && is_string($row['ticket'] ?? null) && 0 === strcasecmp($row['ticket'], $attempt->issueKey) && self::intOrNull($row['version'] ?? null) !== $version) {
+                return false;
+            }
+
+            $connection->executeStatement('DELETE FROM worklog_create_attempts WHERE id = ? AND lease_token = ?', [$attempt->id, $token], [ParameterType::INTEGER, ParameterType::STRING]);
+
+            return true;
+        });
+    }
+
     /** The worklog link the entry's row holds; false when the row is gone. */
     public function storedLink(int $entryId): int|false|null
     {

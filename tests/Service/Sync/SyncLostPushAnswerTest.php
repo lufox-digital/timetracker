@@ -173,6 +173,9 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
     /** Runs once Jira applied a worklog PUT, as a request running meanwhile would. */
     private ?Closure $onWorklogPut = null;
 
+    /** Runs once Jira applied a worklog DELETE, as a request running meanwhile would. */
+    private ?Closure $onWorklogDelete = null;
+
     /** The status Jira answers the next worklog PUT with, without applying it. */
     private ?int $putStatus = null;
 
@@ -1119,6 +1122,44 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         self::assertSame(['POST issue/TIM-1/worklog'], $this->writes);
         self::assertSame([9001], array_keys($this->jiraWorklogs));
         self::assertTrue($this->hasOpenCreate($entryId));
+    }
+
+    /**
+     * CodeRabbit on #1130: a decision deletes the worklog a lost create left on TIM-1, which the
+     * entry, moved to TIM-2, no longer books; while the DELETE is in Jira, a save moves the entry
+     * back to TIM-1. The create is not closed as decided: the next decision finds no worklog on
+     * TIM-1 and closes it, and the next push books the entry there.
+     */
+    public function testADecisionDoesNotCloseTheCreateWhenTheEntryReturnsToItsIssueDuringTheDelete(): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->loseNextCreateAnswer = true;
+        $this->sync();
+        $this->leaseRunsOut();
+        $this->reloadEntry($entryId)->setTicket('TIM-2');
+        $this->entityManager->flush();
+        $connection = $this->entityManager->getConnection();
+        $this->onWorklogDelete = static function () use ($connection, $entryId): void {
+            $connection->executeStatement("UPDATE entries SET ticket = 'TIM-1', version = version + 1 WHERE id = ?", [$entryId]);
+        };
+        $reconciler = self::getContainer()->get(WorklogCreateReconciler::class);
+        self::assertInstanceOf(WorklogCreateReconciler::class, $reconciler);
+        $reconciler->settle($entryId, $this->reloadEntry($entryId), requestPath: false);
+
+        self::assertSame(['POST issue/TIM-1/worklog', 'DELETE issue/10001/worklog/9001'], $this->writes);
+        self::assertTrue($this->hasOpenCreate($entryId));
+        $this->entityManager->clear();
+
+        $leftOpen = $reconciler->settle($entryId, $this->reloadEntry($entryId), requestPath: false);
+
+        self::assertSame([], $leftOpen);
+        self::assertFalse($this->hasOpenCreate($entryId));
+        $run = $this->sync();
+
+        self::assertSame(['POST issue/TIM-1/worklog', 'DELETE issue/10001/worklog/9001', 'POST issue/TIM-1/worklog'], $this->writes, self::describe($run));
+        self::assertSame(9002, $this->reloadEntry($entryId)->getWorklogId());
     }
 
     /**
@@ -3460,6 +3501,11 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
 
         $this->writes[] = $method . ' ' . $url;
         unset($this->jiraWorklogs[$worklogId]);
+        if ($this->onWorklogDelete instanceof Closure) {
+            $hook = $this->onWorklogDelete;
+            $this->onWorklogDelete = null;
+            $hook();
+        }
 
         return new Response(204);
     }
