@@ -2012,6 +2012,8 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
      */
     public function testARunReportsTheCreateItsPushWasRefusedForOnce(): void
     {
+        // The second run must fall within the cooling lease the first one wrote.
+        $this->freezeTheOutboxClock();
         $entry = $this->createSyncEntry($this->developer, self::DAY);
         $this->connect($this->developer);
         $this->entityManager->flush();
