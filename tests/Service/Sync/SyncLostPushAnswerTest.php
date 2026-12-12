@@ -30,6 +30,7 @@ use App\Enum\WorklogSyncStatus;
 use App\Event\EntryEvent;
 use App\Exception\Integration\Jira\JiraApiException;
 use App\Exception\Integration\Jira\JiraApiUnauthorizedException;
+use App\Service\ClockInterface as AppClock;
 use App\Service\Integration\Jira\JiraOAuthApiFactory;
 use App\Service\Integration\Jira\JiraOAuthApiService;
 use App\Service\Security\TokenEncryptionService;
@@ -1820,6 +1821,94 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
         self::assertSame(['POST issue/TIM-1/worklog', 'PUT issue/TIM-1/worklog/9001'], $this->writes);
         self::assertSame(9001, $this->reloadEntry($entryId)->getWorklogId());
         self::assertFalse($this->hasOpenCreate($entryId));
+    }
+
+    /**
+     * Own review on #1130: the push after an authorization while a create's answer is lost and
+     * its lease still runs. The create is reported busy, and the push books nothing beside it.
+     */
+    public function testThePushAfterAnAuthorizationBooksNothingWhileALostCreateCools(): void
+    {
+        // The push after an authorization books the entries of the last days only.
+        $clock = self::getContainer()->get(AppClock::class);
+        self::assertInstanceOf(AppClock::class, $clock);
+        $entry = $this->createSyncEntry($this->developer, $clock->today()->format('Y-m-d'));
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        [$developer, $ticketSystem] = $this->freshRunArguments();
+        $this->loseNextCreateAnswer = true;
+        $this->jiraClient($developer, $ticketSystem)->updateEntriesJiraWorkLogsLimited(10, 1);
+        self::assertSame(['POST issue/TIM-1/worklog'], $this->writes);
+        $reconciler = self::getContainer()->get(WorklogCreateReconciler::class);
+        self::assertInstanceOf(WorklogCreateReconciler::class, $reconciler);
+
+        [$developer, $ticketSystem] = $this->freshRunArguments();
+        $leftOpen = $reconciler->settleOfAuthor($developer, $ticketSystem, 10);
+        $this->jiraClient($developer, $ticketSystem)->updateEntriesJiraWorkLogsLimited(10, 1);
+
+        self::assertSame(['POST issue/TIM-1/worklog'], $this->writes);
+        self::assertCount(1, $leftOpen);
+        self::assertSame(WorklogCreateAttemptReason::BUSY, $leftOpen[0][1]);
+        self::assertCount(1, $this->entityManager->getConnection()->fetchFirstColumn('SELECT id FROM worklog_create_attempts WHERE entry_ref = ?', [$entryId]));
+    }
+
+    /**
+     * Own review on #1130: a create is refused while any row of the entry is open that "local
+     * wins" did not set aside under its lease, also one that holds no lease token.
+     *
+     * @param array<string, string> $row
+     */
+    #[DataProvider('openRowWithoutTokenProvider')]
+    public function testACreateIsRefusedWhileARowWithoutALeaseTokenIsOpen(array $row): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $userId = (int) $this->developer->getId();
+        $connection = $this->entityManager->getConnection();
+        $connection->insert('worklog_create_attempts', $row + ['entry_ref' => $entryId, 'ticket_system_id' => (int) $this->ticketSystem->getId(), 'issue_key' => 'TIM-1', 'sent_by_user_id' => $userId, 'author_user_id' => $userId]);
+
+        try {
+            $this->attempts()->open($entry, (int) $this->ticketSystem->getId(), 'TIM-1', null, $userId, null);
+            self::fail('Expected the create to be refused');
+        } catch (JiraApiException $jiraApiException) {
+            self::assertSame(409, $jiraApiException->getCode());
+            self::assertStringContainsString('may have reached Jira without an answer', $jiraApiException->getMessage());
+        }
+
+        self::assertCount(1, $connection->fetchFirstColumn('SELECT id FROM worklog_create_attempts WHERE entry_ref = ?', [$entryId]));
+    }
+
+    /**
+     * @return iterable<string, array{array<string, string>}>
+     */
+    public static function openRowWithoutTokenProvider(): iterable
+    {
+        yield 'released' => [['state' => 'pending']];
+        yield 'answer lost, cooling' => [['state' => 'pending', 'lease_until' => '2999-01-01 00:00:00']];
+        yield 'unresolved' => [['state' => 'unresolved', 'reason' => 'unattributable']];
+    }
+
+    /** "Local wins" sets a row it holds aside: its forced push opens a create beside it. */
+    public function testACreateGoesThroughBesideARowSetAsideUnderItsLease(): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $userId = (int) $this->developer->getId();
+        $connection = $this->entityManager->getConnection();
+        $connection->insert('worklog_create_attempts', ['entry_ref' => $entryId, 'ticket_system_id' => (int) $this->ticketSystem->getId(), 'issue_key' => 'TIM-1', 'sent_by_user_id' => $userId, 'author_user_id' => $userId, 'state' => 'unresolved', 'reason' => 'unattributable', 'lease_token' => 'held', 'lease_until' => '2999-01-01 00:00:00']);
+        $heldId = (int) $connection->lastInsertId();
+        $attempts = $this->attempts();
+        $attempts->setAside($heldId, 'held');
+
+        try {
+            [$id] = $attempts->open($entry, (int) $this->ticketSystem->getId(), 'TIM-1', null, $userId, null);
+        } finally {
+            $attempts->putBack($heldId);
+        }
+
+        self::assertGreaterThan($heldId, $id);
     }
 
     /**

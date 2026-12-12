@@ -213,12 +213,21 @@ class WorklogCreateAttempts
         ));
     }
 
+    /**
+     * Whether the row is set aside (setAside()) and still holds the lease it was set aside under.
+     * A row without a lease token (released, or waiting out a lost answer) is never set aside.
+     */
+    private function isSetAside(int $id, mixed $leaseToken): bool
+    {
+        return is_string($leaseToken) && ($this->setAside[$id] ?? null) === $leaseToken;
+    }
+
     /** Whether the entry has a row other than those set aside under their lease (setAside()). */
     private function hasRowNotSetAside(Connection $connection, int $entryId): bool
     {
         return array_any(
             $connection->fetchAllAssociative('SELECT id, lease_token FROM worklog_create_attempts WHERE entry_ref = ?', [$entryId], [ParameterType::INTEGER]),
-            fn (array $row): bool => ($this->setAside[self::int($row['id'] ?? null)] ?? null) !== ($row['lease_token'] ?? null),
+            fn (array $row): bool => !$this->isSetAside(self::int($row['id'] ?? null), $row['lease_token'] ?? null),
         );
     }
 
