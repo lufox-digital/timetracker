@@ -1067,9 +1067,14 @@ class JiraOAuthApiService
 
         $workLogs = [];
         foreach ($response->worklogs as $workLog) {
-            if (is_object($workLog)) {
-                $workLogs[] = JiraWorkLog::fromApiResponse($workLog);
+            $read = is_object($workLog) ? JiraWorkLog::fromApiResponse($workLog) : null;
+            // An item that is no worklog with an id is no answer either: left out, the page
+            // would count as complete without it (#1110).
+            if (!$read instanceof JiraWorkLog || !$read->hasValidId()) {
+                throw new JiraApiException(sprintf('Jira returned a worklog of %s that cannot be read.', $issueKey), 502);
             }
+
+            $workLogs[] = $read;
         }
 
         $total = isset($response->total) && is_numeric($response->total) ? (int) $response->total : null;

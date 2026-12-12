@@ -18,6 +18,7 @@ use App\Service\Integration\Jira\JiraOAuthApiService;
 use App\Service\Security\TokenEncryptionService;
 use Doctrine\Persistence\ManagerRegistry;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use stdClass;
 use Symfony\Component\Routing\RouterInterface;
@@ -129,6 +130,29 @@ final class JiraOAuthApiServiceReadTest extends TestCase
         $this->expectExceptionMessageIsOrContains('without a worklog list');
         $this->expectExceptionCode(502);
         $service->getIssueWorklogs('ABC-1');
+    }
+
+    /**
+     * #1110: a listed item that is no worklog with an id, read as missing, would make the
+     * page look complete without it, and a lost create's worklog look absent.
+     */
+    #[DataProvider('unreadableWorklogItemProvider')]
+    public function testGetIssueWorklogsRejectsAPageWithAnUnreadableWorklog(mixed $item): void
+    {
+        $service = $this->serviceWithCannedResponses(['issue/ABC-1/worklog?maxResults=1000&startAt=0' => (object) ['total' => 1, 'worklogs' => [$item]]]);
+
+        $this->expectException(JiraApiException::class);
+        $this->expectExceptionCode(502);
+        $service->readIssueWorklogsCounted('ABC-1', null);
+    }
+
+    /**
+     * @return iterable<string, array{mixed}>
+     */
+    public static function unreadableWorklogItemProvider(): iterable
+    {
+        yield 'null' => [null];
+        yield 'without an id' => [(object) ['comment' => '#7: work', 'timeSpentSeconds' => 3600]];
     }
 
     public function testGetIssueWorklogsPaginatesUntilTotal(): void
