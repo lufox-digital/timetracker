@@ -1881,6 +1881,27 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
     }
 
     /**
+     * #1144, the issue's case: a save of the entry books it while the run goes on. The run's push
+     * of the entry finds its create in flight and leaves the entry to that save, without an error.
+     */
+    public function testARunLeavesAnEntryWhoseCreateIsInFlightToTheRequestThatSendsIt(): void
+    {
+        $entry = $this->sentCreate($this->createSyncEntry($this->developer, self::DAY), 'TIM-1');
+        $this->connect($this->developer);
+        $this->entityManager->flush();
+        $entryId = (int) $entry->getId();
+        $this->entityManager->getConnection()->executeStatement("UPDATE worklog_create_attempts SET lease_token = 'another request', lease_until = '2999-01-01 00:00:00' WHERE entry_ref = ?", [$entryId]);
+
+        $run = $this->sync();
+
+        self::assertSame([], $this->writes, self::describe($run));
+        self::assertSame(SyncRunStatus::COMPLETED, $run->getStatus(), self::describe($run));
+        self::assertArrayNotHasKey('errors', $run->getCounters(), self::describe($run));
+        self::assertSame(1, $run->getCounters()['push_in_flight'] ?? 0, self::describe($run));
+        self::assertTrue($this->hasOpenCreate($entryId));
+    }
+
+    /**
      * #1144: the cron's pass over the open creates of a ticket system leaves out a create whose
      * lease another request holds, as a single run does.
      */

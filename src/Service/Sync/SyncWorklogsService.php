@@ -28,6 +28,7 @@ use App\Enum\WorklogSyncStatus;
 use App\Enum\WriteOutcome;
 use App\Exception\Integration\Jira\JiraApiException;
 use App\Exception\Integration\Jira\JiraApiUnauthorizedException;
+use App\Exception\Integration\Jira\JiraWorklogCreateOpenException;
 use App\Exception\Integration\Jira\JiraWorklogLeftUnauthorizedException;
 use App\Repository\EntryRepository;
 use App\Repository\UserTicketsystemRepository;
@@ -873,6 +874,15 @@ class SyncWorklogsService extends AbstractSyncRunService
                 throw $jiraApiException;
             }
 
+            // Another request books the entry, or decides its create, right now (#1144): the
+            // entry is that request's, not an error of this run. A create waiting out a lost
+            // answer still is one.
+            if ($jiraApiException instanceof JiraWorklogCreateOpenException && $this->isWorkedOnElsewhere($jiraApiException)) {
+                $context->syncRun->incrementCounter('push_in_flight');
+
+                return;
+            }
+
             $context->syncRun->incrementCounter('errors');
             $this->addItem($context->syncRun, SyncItemKind::ERROR, issueKey: $issueKey, remoteWorklogId: $entry->getWorklogId(), entry: $entry, reason: $this->refusalReason($jiraApiException));
 
@@ -880,6 +890,15 @@ class SyncWorklogsService extends AbstractSyncRunService
         }
 
         $this->handleWriteOutcome($context, $entry, $issueKey, $outcome, $successCounter);
+    }
+
+    /** Whether the push was refused for a create another request works on right now (#1144). */
+    private function isWorkedOnElsewhere(JiraWorklogCreateOpenException $jiraWorklogCreateOpenException): bool
+    {
+        return WorklogCreateAttemptReason::BUSY === $jiraWorklogCreateOpenException->reason
+            && null !== $jiraWorklogCreateOpenException->attemptId
+            && $this->worklogCreateAttempts instanceof WorklogCreateAttempts
+            && !$this->worklogCreateAttempts->waitsOutLostAnswer($jiraWorklogCreateOpenException->attemptId);
     }
 
     /**

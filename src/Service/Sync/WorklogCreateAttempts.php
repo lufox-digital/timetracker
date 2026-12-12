@@ -314,14 +314,14 @@ class WorklogCreateAttempts
     }
 
     /**
-     * Whether another request works on the row right now: it holds the row's lease under a token
-     * (a create or a decision in flight). A row waiting out a lost answer holds its lease without
-     * one.
+     * Whether the row waits out a lost answer: it holds its lease without a token. A row another
+     * request works on (a create or a decision in flight) holds it under a token, and one that
+     * request has closed meanwhile is gone (#1144).
      */
-    public function isWorkedOn(int $id): bool
+    public function waitsOutLostAnswer(int $id): bool
     {
         return false !== $this->connection()->fetchOne(
-            'SELECT id FROM worklog_create_attempts WHERE id = ? AND lease_token IS NOT NULL AND lease_until >= ?',
+            'SELECT id FROM worklog_create_attempts WHERE id = ? AND lease_token IS NULL AND lease_until >= ?',
             [$id, $this->now()->format(self::DATETIME_FORMAT)],
             [ParameterType::INTEGER, ParameterType::STRING],
         );

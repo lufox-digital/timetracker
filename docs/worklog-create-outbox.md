@@ -95,7 +95,7 @@ The ORM's flush writes `entries` (and `worklog_sync_state`) but no outbox row. `
 
 ## What a run reports
 
-A row left open is an `error` item of the run of the user whose entry it is, and counts in `errors`. So is a row the run found cooling, with the reason `busy`: the entry cannot be booked while it is, and the next run decides it. A row another request works on right now (sending, answered or deciding: its lease is held under a token) is no error of the run (#1144): that request finishes it, and a row it leaves open is reported by the next run. A row the run's own push was refused for is reported once, with that refusal.
+A row left open is an `error` item of the run of the user whose entry it is, and counts in `errors`. So is a row the run found cooling, with the reason `busy`: the entry cannot be booked while it is, and the next run decides it. A row another request works on right now (sending, answered or deciding: its lease is held under a token) is no error of the run (#1144): that request finishes it, and a row it leaves open is reported by the next run. The run's push of such an entry books nothing and counts in `push_in_flight`. A row the run's own push was refused for is reported once, with that refusal.
 
 ## Known limits
 

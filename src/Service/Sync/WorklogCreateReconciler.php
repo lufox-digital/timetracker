@@ -25,6 +25,7 @@ use App\Enum\WorklogSyncStatus;
 use App\Exception\Integration\Jira\JiraApiException;
 use App\Exception\Integration\Jira\JiraApiInvalidResourceException;
 use App\Exception\Integration\Jira\JiraApiUnauthorizedException;
+use App\Exception\Integration\Jira\JiraWorklogCreateOpenException;
 use App\Repository\EntryRepository;
 use App\Service\Integration\Jira\JiraOAuthApiFactory;
 use App\Service\Integration\Jira\JiraOAuthApiService;
@@ -207,9 +208,9 @@ class WorklogCreateReconciler
     }
 
     /** The refusal to book an entry while a create of it is open (409). */
-    public static function notBooked(int $entryId, OpenWorklogCreate $attempt, WorklogCreateAttemptReason $reason): JiraApiException
+    public static function notBooked(int $entryId, OpenWorklogCreate $attempt, WorklogCreateAttemptReason $reason): JiraWorklogCreateOpenException
     {
-        return new JiraApiException(sprintf('Entry %d is not booked: an earlier worklog create on %s may have reached Jira without an answer and is not resolved: %s.', $entryId, $attempt->issueKey, $reason->message()), 409);
+        return new JiraWorklogCreateOpenException(sprintf('Entry %d is not booked: an earlier worklog create on %s may have reached Jira without an answer and is not resolved: %s.', $entryId, $attempt->issueKey, $reason->message()), $attempt->id, $reason);
     }
 
     /**
@@ -256,7 +257,8 @@ class WorklogCreateReconciler
 
     /**
      * Whether a decision tried the create after the given number of tries: a run's push that
-     * did has decided it, or reported it left open, already.
+     * did has decided it, reported it left open, or found another request working on it
+     * already.
      */
     public function triedAfter(int $attemptId, int $triedSince): bool
     {
@@ -309,7 +311,7 @@ class WorklogCreateReconciler
 
             // Another request works on the create right now (#1144): its outcome is that
             // request's, not an error of this pass.
-            if ($reason instanceof WorklogCreateAttemptReason && (WorklogCreateAttemptReason::BUSY !== $reason || !$this->worklogCreateAttempts->isWorkedOn($attempt->id))) {
+            if ($reason instanceof WorklogCreateAttemptReason && (WorklogCreateAttemptReason::BUSY !== $reason || $this->worklogCreateAttempts->waitsOutLostAnswer($attempt->id))) {
                 $open[] = [$attempt, $reason];
             }
         }
