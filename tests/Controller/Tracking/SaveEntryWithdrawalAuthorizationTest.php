@@ -37,6 +37,12 @@ final class SaveEntryWithdrawalAuthorizationTest extends AbstractWebTestCase
 {
     use ActsAsApiTokenUser;
 
+    /** whether Jira refuses the token on the delete */
+    private bool $refuses = true;
+
+    /** @var list<int> worklog ids Jira deleted */
+    private array $deleted = [];
+
     public function testARefusedTokenDuringTheWithdrawalAsksForTheReconnect(): void
     {
         $this->useToken(['entries:write']);
@@ -63,6 +69,33 @@ final class SaveEntryWithdrawalAuthorizationTest extends AbstractWebTestCase
         self::assertSame(42, $this->storedWorklogId($entryId), 'the worklog is still in Jira, so the entry stays linked');
     }
 
+    /**
+     * The entry stays an agent entry linked to its worklog after the refusal. The first save
+     * after the reconnect withdraws the worklog, since the sync never pushes agent entries.
+     */
+    public function testTheFirstSaveAfterTheReconnectWithdrawsTheWorklog(): void
+    {
+        $this->useToken(['entries:write']);
+        $user = $this->tokenUser();
+        $this->stubJira();
+        $connection = $this->connection();
+        $connection->executeStatement("UPDATE ticket_systems SET type = 'JIRA', book_time = 1 WHERE id = 1");
+        $connection->executeStatement("UPDATE projects SET ticket_system = 1, jira_id = 'EXT' WHERE id = 1");
+        $created = $this->save($this->dto(source: 'human'), $user);
+        self::assertIsArray($created['result']);
+        self::assertIsInt($created['result']['id']);
+        $entryId = $created['result']['id'];
+        $this->save($this->dto(source: 'agent', id: $entryId), $user);
+        self::assertSame(42, $this->storedWorklogId($entryId));
+
+        $this->refuses = false;
+        $resaved = $this->save($this->dto(source: 'agent', id: $entryId), $user);
+
+        self::assertArrayNotHasKey('jiraAuthorization', $resaved);
+        self::assertSame([42], $this->deleted);
+        self::assertNull($this->storedWorklogId($entryId));
+    }
+
     private function dto(string $source, ?int $id = null): EntrySaveDto
     {
         return new EntrySaveDto(
@@ -86,8 +119,15 @@ final class SaveEntryWithdrawalAuthorizationTest extends AbstractWebTestCase
             $entry->setWorklogId(42);
             $entry->setSyncedToTicketsystem(true);
         });
-        $api->method('deleteEntryJiraWorkLog')
-            ->willThrowException(new JiraApiUnauthorizedException('401 - Unauthorized', 401, 'https://jira.example.com/authorize'));
+        $api->method('deleteEntryJiraWorkLog')->willReturnCallback(function (Entry $entry): bool {
+            if ($this->refuses) {
+                throw new JiraApiUnauthorizedException('401 - Unauthorized', 401, 'https://jira.example.com/authorize');
+            }
+
+            $this->deleted[] = (int) $entry->getWorklogId();
+
+            return true;
+        });
         $factory = self::createStub(JiraOAuthApiFactory::class);
         $factory->method('create')->willReturn($api);
         self::getContainer()->set(JiraOAuthApiFactory::class, $factory);

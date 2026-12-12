@@ -96,8 +96,10 @@ class EntryEventSubscriber implements EventSubscriberInterface
 
         // ADR-025 §7: an entry re-attributed to the agent leaves the human labour line.
         // Its worklog would otherwise stay booked in Jira, and since the sync ignores
-        // agent entries, nothing else would ever take it down.
-        if ($previousEntry instanceof Entry && $this->becameAgentWalltime($entry, $previousEntry)) {
+        // agent entries, nothing else would ever take it down. An agent entry still
+        // linked to a worklog (a withdrawal Jira refused, #1137) is withdrawn on its next
+        // save, so the save after the reconnect removes it.
+        if ($previousEntry instanceof Entry && $this->agentWalltimeStillBooked($entry, $previousEntry)) {
             try {
                 if ($this->withdrawWorklog($entryEvent, $entry, $previousEntry)) {
                     $this->logger?->info('JIRA worklog withdrawn from agent walltime entry');
@@ -387,10 +389,9 @@ class EntryEventSubscriber implements EventSubscriberInterface
         }
     }
 
-    private function becameAgentWalltime(Entry $entry, Entry $previousEntry): bool
+    private function agentWalltimeStillBooked(Entry $entry, Entry $previousEntry): bool
     {
         return EntrySource::AGENT === $entry->getSource()
-            && EntrySource::AGENT !== $previousEntry->getSource()
             && null !== $previousEntry->getWorklogId();
     }
 
