@@ -28,6 +28,7 @@ use App\Enum\WorklogSyncStatus;
 use App\Enum\WriteOutcome;
 use App\Exception\Integration\Jira\JiraApiException;
 use App\Exception\Integration\Jira\JiraApiUnauthorizedException;
+use App\Exception\Integration\Jira\JiraWorklogCreateOpenException;
 use App\Exception\Integration\Jira\JiraWorklogLeftUnauthorizedException;
 use App\Repository\EntryRepository;
 use App\Repository\UserTicketsystemRepository;
@@ -451,6 +452,13 @@ class SyncWorklogsService extends AbstractSyncRunService
         try {
             $outcome = $this->internalTicketRemapper->bookRemapped($entry, $internalTicketSystem);
         } catch (JiraApiException|JsonException $exception) {
+            // Another request books the remapped entry right now (#1144), as in pushOne().
+            if ($exception instanceof JiraWorklogCreateOpenException && $this->isWorkedOnElsewhere($exception)) {
+                $context->syncRun->incrementCounter('push_in_flight');
+
+                return;
+            }
+
             $context->syncRun->incrementCounter('errors');
             $this->addItem($context->syncRun, SyncItemKind::ERROR, issueKey: $entry->getTicket(), entry: $entry, reason: $this->exceptionReason($exception));
 
@@ -873,6 +881,15 @@ class SyncWorklogsService extends AbstractSyncRunService
                 throw $jiraApiException;
             }
 
+            // Another request books the entry, or decides its create, right now (#1144): the
+            // entry is that request's, not an error of this run. A create waiting out a lost
+            // answer still is one.
+            if ($jiraApiException instanceof JiraWorklogCreateOpenException && $this->isWorkedOnElsewhere($jiraApiException)) {
+                $context->syncRun->incrementCounter('push_in_flight');
+
+                return;
+            }
+
             $context->syncRun->incrementCounter('errors');
             $this->addItem($context->syncRun, SyncItemKind::ERROR, issueKey: $issueKey, remoteWorklogId: $entry->getWorklogId(), entry: $entry, reason: $this->refusalReason($jiraApiException));
 
@@ -880,6 +897,24 @@ class SyncWorklogsService extends AbstractSyncRunService
         }
 
         $this->handleWriteOutcome($context, $entry, $issueKey, $outcome, $successCounter);
+    }
+
+    /**
+     * Whether the push was refused for a create another request works on right now, or one that
+     * linked the entry meanwhile (#1144). A refusal without a reason comes from the create's own
+     * outbox write, after the push decided the entry's open creates: another request opened its
+     * create since.
+     */
+    private function isWorkedOnElsewhere(JiraWorklogCreateOpenException $jiraWorklogCreateOpenException): bool
+    {
+        if (!$jiraWorklogCreateOpenException->reason instanceof WorklogCreateAttemptReason) {
+            return true;
+        }
+
+        return WorklogCreateAttemptReason::BUSY === $jiraWorklogCreateOpenException->reason
+            && null !== $jiraWorklogCreateOpenException->attemptId
+            && $this->worklogCreateAttempts instanceof WorklogCreateAttempts
+            && !$this->worklogCreateAttempts->waitsOutLostAnswer($jiraWorklogCreateOpenException->attemptId);
     }
 
     /**

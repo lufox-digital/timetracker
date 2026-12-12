@@ -95,7 +95,7 @@ The ORM's flush writes `entries` (and `worklog_sync_state`) but no outbox row. `
 
 ## What a run reports
 
-A row left open is an `error` item of the run of the user whose entry it is, and counts in `errors`. So is a row the run found busy (sending, answered, cooling or deciding), with the reason `busy`: the entry cannot be booked while it is, and the next run decides it.
+A row left open is an `error` item of the run of the user whose entry it is, and counts in `errors`. So is a row the run found cooling, with the reason `busy`: the entry cannot be booked while it is, and the next run decides it. A row another request works on right now (sending, answered or deciding: its lease is held under a token) is no error of the run (#1144): the entry is left to that request, and to the next run, which reports a row it leaves open or books an entry it leaves unbooked. The run's push of such an entry books nothing and counts in `push_in_flight`, as does a push refused because another request opened a create of the entry, or linked it, after the push decided its open creates. A run's booking of a remapped entry in the internal Jira is treated the same way. A push refused for several open creates of the entry names one that is open for another reason first, then one waiting out a lost answer, and one another request works on last, so the run still reports a create that needs a person or waits out a lost answer. A row the run's own push was refused for is reported once, with that refusal.
 
 ## Known limits
 

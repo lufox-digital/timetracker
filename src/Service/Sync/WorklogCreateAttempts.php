@@ -13,6 +13,7 @@ use App\Entity\Entry;
 use App\Enum\WorklogCreateAttemptReason;
 use App\Enum\WorklogCreateAttemptState;
 use App\Exception\Integration\Jira\JiraApiException;
+use App\Exception\Integration\Jira\JiraWorklogCreateOpenException;
 use Closure;
 use DateTimeImmutable;
 use Doctrine\DBAL\Connection;
@@ -110,11 +111,11 @@ class WorklogCreateAttempts
 
             $stored = self::intOrNull($row['worklog_id'] ?? null);
             if ($stored !== $loadedLink) {
-                throw new JiraApiException(sprintf('Entry %d was linked to worklog %d meanwhile; no second worklog is booked.', $entryId, (int) $stored), 409);
+                throw new JiraWorklogCreateOpenException(sprintf('Entry %d was linked to worklog %d meanwhile; no second worklog is booked.', $entryId, (int) $stored));
             }
 
             if ($this->hasRowNotSetAside($connection, $entryId)) {
-                throw new JiraApiException(sprintf('An earlier worklog create of entry %d may have reached Jira without an answer and is not resolved; nothing is booked until it is.', $entryId), 409);
+                throw new JiraWorklogCreateOpenException(sprintf('An earlier worklog create of entry %d may have reached Jira without an answer and is not resolved; nothing is booked until it is.', $entryId));
             }
 
             $token = $this->newToken();
@@ -311,6 +312,20 @@ class WorklogCreateAttempts
         );
 
         return 1 === $claimed ? $token : null;
+    }
+
+    /**
+     * Whether the row waits out a lost answer: it holds its lease without a token. A row another
+     * request works on (a create or a decision in flight) holds it under a token, and one that
+     * request has closed meanwhile is gone (#1144).
+     */
+    public function waitsOutLostAnswer(int $id): bool
+    {
+        return false !== $this->connection()->fetchOne(
+            'SELECT id FROM worklog_create_attempts WHERE id = ? AND lease_token IS NULL AND lease_until >= ?',
+            [$id, $this->now()->format(self::DATETIME_FORMAT)],
+            [ParameterType::INTEGER, ParameterType::STRING],
+        );
     }
 
     /**
