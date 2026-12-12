@@ -476,11 +476,13 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
   // can still save on unmount even if the parent already cleared the rows list
   // (e.g. route/tab change) — rowById() would then return undefined.
   const originalRows = new Map<number, R>()
-  // The last save of each row that succeeded, numbered in the order the saves
-  // were sent: a save that settles late can tell whether the row was saved after
-  // it was sent.
+  // The saves of each row that succeeded, numbered in the order they were
+  // sent, with the fields each changed against the seed its draft started from:
+  // a save that settles late can tell which fields were saved after it was
+  // sent. Kept only while a save is running; a save sent later has a higher
+  // number than every one kept so far.
   let saveCount = 0
-  const lastSaves = new Map<number, { order: number; sent: FormValues }>()
+  const doneSaves = new Map<number, { order: number; changed: FormValues }[]>()
   // The seed each draft was taken from, as sent through JSON.stringify. A seed
   // can depend on the clock (the worklog suggests "now" as a new row's end), so
   // a fresh seed taken later is no measure of what the user changed (#1096).
@@ -1193,26 +1195,32 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
   // The host lists a created row before its create settles (the worklog does,
   // then waits for its refetch), and the user can save that row meanwhile. When
   // such a save, sent after the create, already succeeded, a field it changed
-  // keeps its value over the edit made during the create; fields it left alone
-  // keep that edit, and the rest comes from the listed row, which holds that
-  // save. Without such a save the draft and the row the create answered with
+  // keeps the value the listed row holds (that save's, or a later write outside
+  // the grid such as the worklog's Prolong) over the edit made during the
+  // create; fields it left alone (measured against the seed it started from,
+  // the listed row, which can differ from the create's answer) keep that edit,
+  // and the rest comes from the listed row too. Without a listed row the
+  // saves' own values count. Without such a save the draft and the row the create answered with
   // stay as they are: the listed row can differ from the answer without a
   // newer write (the server leaves a description "0" out of its answer).
   function againstLaterSave(draft: FormValues, persistedRow: R, order: number): { edits: FormValues; base: R } {
     const persistedId = idOf(persistedRow)
-    const later = lastSaves.get(persistedId)
-    if (later === undefined || later.order < order) {
+    const later = (doneSaves.get(persistedId) ?? []).filter((save) => save.order > order)
+    if (later.length === 0) {
       return { edits: draft, base: persistedRow }
     }
-    const created = config.seedDraft(persistedRow)
+    const changed: FormValues = Object.assign({}, ...later.map((save) => save.changed))
+    const listedRow = config.rows().find((row) => idOf(row) === persistedId)
+    if (listedRow === undefined) {
+      return { edits: { ...draft, ...changed }, base: persistedRow }
+    }
+    const listed = config.seedDraft(listedRow)
     const edits: FormValues = { ...draft }
-    for (const [key, value] of Object.entries(later.sent)) {
-      if (!sameValue(value, created[key])) {
-        edits[key] = value
-      }
+    for (const [key, value] of Object.entries(changed)) {
+      edits[key] = listed[key] ?? value
     }
 
-    return { edits, base: config.rows().find((row) => idOf(row) === persistedId) ?? persistedRow }
+    return { edits, base: listedRow }
   }
 
   // An editor open on the row shows the value it opened with: when the row's
@@ -1319,7 +1327,8 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
   // draft unless it changed since it was sent (else follow a re-keyed row with
   // it), tell the owner, and — for a new row the server re-keyed — resume the
   // edit on the persisted id. Returns the id the row's draft lives under.
-  function settleSavedRow(id: number, persisted: R | void, sent: FormValues, sentJson: string, order: number): number {
+  function settleSavedRow(id: number, persisted: R | void, sent: FormValues, sentJson: string, save: { order: number; from: FormValues }): number {
+    const { order } = save
     const persistedId = persisted === undefined ? id : idOf(persisted)
     // Consume the resume intent before clearDraftState drops it with the
     // draft; it may come from THIS call or from an earlier flush this save
@@ -1328,7 +1337,8 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
     const rekeyed = persisted !== undefined && persistedId !== id
     const wentOn = rekeyed && takeOverRekeyedEditor(id, persistedId)
     const draftId = settleDraftOfSavedRow(id, persisted, sent, sentJson, rekeyed, order)
-    lastSaves.set(persistedId, { order, sent })
+    const changed = Object.fromEntries(Object.entries(sent).filter(([key, value]) => !sameValue(value, save.from[key])))
+    doneSaves.set(persistedId, [...(doneSaves.get(persistedId) ?? []), { order, changed }])
     // A draft kept under its id is saved next from the row this save answered
     // with (its version, #1118), not from the row as the edit opened it.
     if (persisted !== undefined && !rekeyed && drafts[id] !== undefined) {
@@ -1497,16 +1507,20 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
     const sentJson = JSON.stringify(snapshot)
     const label = describeRow(id, snapshot, row)
     const order = ++saveCount
+    const from = JSON.parse(seeds.get(id) ?? JSON.stringify(config.seedDraft(row))) as FormValues
     let draftId = id
     let saved = false
     try {
-      draftId = settleSavedRow(id, await config.saveRow(snapshot, row), snapshot, sentJson, order)
+      draftId = settleSavedRow(id, await config.saveRow(snapshot, row), snapshot, sentJson, { order, from })
       saved = true
     } catch (caught) {
       takeSentAsStoredWhenUnknown(id, caught, snapshot, sentJson)
       showFailedSave(id, label, caught, resumeEdit, sentJson)
     } finally {
       setSavingRows(id, false)
+      if (!Object.values(savingRows).some(Boolean)) {
+        doneSaves.clear()
+      }
     }
     // Edits arrived during the save (draft kept + changed) → persist the newer
     // state (recomputes hints; auto-saves again only if still complete). The

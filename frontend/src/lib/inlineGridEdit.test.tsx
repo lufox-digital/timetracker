@@ -1843,7 +1843,7 @@ describe('an edit made during a create, after a newer save of the created row', 
   // Starts a create of name B (held), applies duringCreate on the new row, lists
   // the created row, applies onCreated there (each save of it answers at once and
   // lands in the list), then settles the create.
-  async function createdAfterNewerSave(duringCreate: (edit: ReturnType<typeof createInlineGridEdit<EndRow>>) => void, onCreated: (edit: ReturnType<typeof createInlineGridEdit<EndRow>>) => void, afterCreate: (edit: ReturnType<typeof createInlineGridEdit<EndRow>>) => void = () => undefined, listedAs?: EndRow) {
+  async function createdAfterNewerSave(duringCreate: (edit: ReturnType<typeof createInlineGridEdit<EndRow>>) => void, onCreated: (edit: ReturnType<typeof createInlineGridEdit<EndRow>>) => void, afterCreate: (edit: ReturnType<typeof createInlineGridEdit<EndRow>>) => void = () => undefined, listedAs?: EndRow, listedLater?: EndRow | null) {
     let finishCreate: (saved: EndRow) => void = () => undefined
     const [rows, setRows] = createSignal<EndRow[]>([{ id: -1, name: 'a', end: '09:00' }])
     const saveRow = vi.fn()
@@ -1873,6 +1873,9 @@ describe('an edit made during a create, after a newer save of the created row', 
     setRows([listedAs ?? created]) // listed before the create settles
     onCreated(edit)
     await settle()
+    if (listedLater !== undefined) {
+      setRows(listedLater === null ? [] : [listedLater]) // written or gone meanwhile, without a save of the grid
+    }
     finishCreate(created)
     await settle()
     afterCreate(edit)
@@ -1920,13 +1923,81 @@ describe('an edit made during a create, after a newer save of the created row', 
     expect(saveRow).toHaveBeenLastCalledWith({ name: 'new text', end: '09:00' }, { id: 7, name: 'b', end: '09:00' })
   })
 
+  it('measures a newer save against the row it started from, which the list holds in another form', async () => {
+    // The newer save starts from the listed row ("b0"), not from the create's
+    // answer ("b"), and changes only the end: the name edited during the create stays.
+    const saveRow = await createdAfterNewerSave((edit) => {
+      edit.beginEdit(-1, 'name')
+      edit.commitCell('z')
+    }, (edit) => {
+      edit.beginEdit(7, 'end')
+      edit.commitCell('11:00')
+    }, () => undefined, { id: 7, name: 'b0', end: '09:00' })
+
+    expect(saveRow).toHaveBeenCalledTimes(3)
+    expect(saveRow).toHaveBeenLastCalledWith({ name: 'z', end: '11:00' }, { id: 7, name: 'b0', end: '11:00' })
+  })
+
+  it('keeps every newer save of the created row over the edit made during the create', async () => {
+    // Two saves after the create: the second starts from what the first left, so
+    // only both together say which fields were saved after the create.
+    const saveRow = await createdAfterNewerSave((edit) => {
+      edit.beginEdit(-1, 'end')
+      edit.commitCell('10:00')
+    }, (edit) => {
+      edit.beginEdit(7, 'end')
+      edit.commitCell('11:00')
+      edit.beginEdit(7, 'name')
+      edit.commitCell('c')
+    })
+
+    expect(saveRow.mock.calls.slice(1).map(([draft]) => draft)).toEqual([
+      { name: 'b', end: '11:00' },
+      { name: 'c', end: '11:00' },
+    ])
+  })
+
+  it('takes a field a newer save changed from the listed row, which can be newer still', async () => {
+    // The list can show a later write of that field than the newer save (the
+    // worklog's Prolong): the create's follow-up sends none of the older values.
+    const saveRow = await createdAfterNewerSave((edit) => {
+      edit.beginEdit(-1, 'name')
+      edit.commitCell('z')
+    }, (edit) => {
+      edit.beginEdit(7, 'end')
+      edit.commitCell('11:00')
+    }, () => undefined, undefined, { id: 7, name: 'b', end: '12:00' })
+
+    expect(saveRow.mock.calls.slice(1).map(([draft]) => draft)).toEqual([
+      { name: 'b', end: '11:00' },
+      { name: 'z', end: '12:00' },
+    ])
+  })
+
+  it('takes a field a newer save changed from that save when the list no longer holds the row', async () => {
+    const saveRow = await createdAfterNewerSave((edit) => {
+      edit.beginEdit(-1, 'name')
+      edit.commitCell('z')
+    }, (edit) => {
+      edit.beginEdit(7, 'end')
+      edit.commitCell('11:00')
+    }, () => undefined, undefined, null)
+
+    expect(saveRow.mock.calls.slice(1).map(([draft]) => draft)).toEqual([
+      { name: 'b', end: '11:00' },
+      { name: 'z', end: '11:00' },
+    ])
+  })
+
   it('takes no save of the persisted row sent before the create as a newer save', async () => {
     // A holiday moved back to a day it was saved under before re-keys onto an id
-    // the grid saved already; only a save sent after this one is newer.
+    // the grid saved already; only a save sent after this one is newer, not one
+    // sent before it that finishes while it runs.
+    let finishFirst: (saved: EndRow) => void = () => undefined
     let finishMove: (saved: EndRow) => void = () => undefined
     const [rows, setRows] = createSignal<EndRow[]>([{ id: 7, name: 'x', end: '09:00' }])
     const saveRow = vi.fn()
-      .mockImplementationOnce((draft: FormValues) => Promise.resolve({ id: 7, name: String(draft.name), end: '09:00' }))
+      .mockImplementationOnce(() => new Promise<EndRow>((resolve) => { finishFirst = resolve }))
       .mockImplementationOnce(() => new Promise<EndRow>((resolve) => { finishMove = resolve }))
       .mockImplementation((draft: FormValues, row: EndRow) => Promise.resolve({ id: row.id, name: String(draft.name), end: String(draft.end) }))
     const { edit, dispose } = createRoot((dispose) => ({
@@ -1941,13 +2012,14 @@ describe('an edit made during a create, after a newer save of the created row', 
       dispose,
     }))
     edit.beginEdit(7, 'name')
-    edit.commitCell('y') // saved under id 7
-    await settle()
+    edit.commitCell('y') // saved under id 7, held
     setRows([{ id: 8, name: 'y', end: '09:00' }]) // moved away to id 8 meanwhile
     edit.beginEdit(8, 'name')
     edit.commitCell('b') // the move back to id 7 is held
     edit.beginEdit(8, 'end')
     edit.commitCell('10:00') // an edit made during the move
+    finishFirst({ id: 7, name: 'y', end: '09:00' })
+    await settle()
     const moved = { id: 7, name: 'b', end: '09:00' }
     setRows([moved])
     finishMove(moved)
