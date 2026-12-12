@@ -1290,6 +1290,56 @@ describe('Admin inline cell editing', () => {
     unmount()
   })
 
+  // A save answers with the row as it was stored; the list refetched after it can
+  // already hold another admin's later change. An edit made during the save goes
+  // out over the refetched row, so its follow-up save does not undo that change.
+  it.each([
+    ['an answer without the changed field', { id: 6, name: 'J1', type: 'JIRA', url: 'https://x' }, false],
+    ['an answer holding the field as stored before the change', { id: 6, name: 'J1', type: 'JIRA', bookTime: true, url: 'https://x' }, false],
+    ['an editor left open during the save, committed after it', { id: 6, name: 'J1', type: 'JIRA', url: 'https://x' }, true],
+  ])('keeps a change listed after a save when an edit made during the save goes out (%s)', async (_case, answer, commitAfter) => {
+    mockEndpoints()
+    const listed = getJson.getMockImplementation() as (path: string) => Promise<unknown>
+    let ticketSystem = { id: 6, name: 'Jira', type: 'JIRA', bookTime: true, url: 'https://x' }
+    getJson.mockImplementation((path: string) => (path === '/getTicketSystems' ? Promise.resolve([{ ticketSystem }]) : listed(path)))
+    let finishFirst!: () => void
+    postJson
+      .mockImplementationOnce(() => new Promise((resolve) => {
+        finishFirst = () => {
+          // Another admin turns booking off after this save was stored.
+          ticketSystem = { ...ticketSystem, name: 'J1', bookTime: false }
+          resolve(answer)
+        }
+      }))
+      .mockImplementation((_path: string, payload: Record<string, unknown>) => Promise.resolve({ ...payload, id: 6 }))
+    const { getByRole, unmount } = renderAdmin('/admin/ticketsystems')
+    await waitFor(() => expect(getByRole('gridcell', { name: 'Jira' })).toBeInTheDocument())
+
+    await commitCellEdit(getByRole('gridcell', { name: 'Jira' }), 'J1')
+    await waitFor(() => expect(postJson).toHaveBeenCalledTimes(1))
+    if (commitAfter) {
+      const cell = getByRole('gridcell', { name: 'https://x' })
+      cell.focus()
+      fireEvent.keyDown(cell, { key: 'Enter' })
+      await screen.findByRole('textbox')
+      finishFirst()
+      await screen.findByText('Saved.') // the save settled, after its refetch
+      // The refetched row renders anew, and the editor open on it with it.
+      const editor = (await screen.findByRole('textbox')) as HTMLInputElement
+      expect(editor.value).toBe('https://x')
+      fireEvent.input(editor, { target: { value: 'https://y' } })
+      fireEvent.keyDown(editor, { key: 'Enter' })
+    } else {
+      await commitCellEdit(getByRole('gridcell', { name: 'https://x' }), 'https://y')
+      finishFirst()
+    }
+
+    await waitFor(() => expect(postJson).toHaveBeenCalledTimes(2))
+    expect(postJson).toHaveBeenLastCalledWith('/ticketsystem/save', expect.objectContaining({ name: 'J1', url: 'https://y', bookTime: false }))
+
+    unmount()
+  })
+
   it('saves a refused row to its own entity when the grid is left for another one (#1116)', async () => {
     mockEndpoints()
     postJson
