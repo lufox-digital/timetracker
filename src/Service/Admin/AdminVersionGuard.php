@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace App\Service\Admin;
 
 use App\Entity\AdminVersioned;
+use App\Exception\EntityAlreadyDeletedException;
 use App\Response\Error;
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\Exception\LockWaitTimeoutException;
@@ -82,11 +83,19 @@ final readonly class AdminVersionGuard
      * admin changed the record is refused instead of removing the newer
      * record. The version is read under a row lock in the transaction of the
      * flush. A delete naming no version (an older client) is not compared.
+     * A record the request did not find answers 404 when the delete named a
+     * version, and throws for an older client, as before.
+     *
+     * @throws EntityAlreadyDeletedException when the record is gone and the delete named no version
      *
      * @return Error|null the refusal; null when the record was removed
      */
-    public function remove(EntityManagerInterface $entityManager, AdminVersioned $adminVersioned, ?int $expectedVersion): ?Error
+    public function remove(EntityManagerInterface $entityManager, ?AdminVersioned $adminVersioned, ?int $expectedVersion): ?Error
     {
+        if (!$adminVersioned instanceof AdminVersioned) {
+            return null !== $expectedVersion ? $this->goneError() : throw new EntityAlreadyDeletedException('Already deleted');
+        }
+
         [$table, $id] = $this->row($entityManager, $adminVersioned);
 
         return $entityManager->getConnection()->transactional(function (Connection $connection) use ($entityManager, $adminVersioned, $table, $id, $expectedVersion): ?Error {

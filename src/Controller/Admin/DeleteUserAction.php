@@ -12,7 +12,6 @@ namespace App\Controller\Admin;
 use App\Controller\BaseController;
 use App\Dto\AdminDeleteDto;
 use App\Entity\User;
-use App\Exception\EntityAlreadyDeletedException;
 use App\Model\JsonResponse;
 use App\Model\Response;
 use App\Response\Error;
@@ -44,16 +43,10 @@ final class DeleteUserAction extends BaseController
 
             $em = $doctrine->getManager();
             assert($em instanceof EntityManagerInterface);
-            if ($user instanceof User) {
-                // The version the list showed (#1159): a record changed since is not removed.
-                $refused = $this->adminVersionGuard->remove($em, $user, $adminDeleteDto->version);
-                if ($refused instanceof Error) {
-                    return $refused;
-                }
-            } elseif (null !== $adminDeleteDto->version) {
-                return $this->adminVersionGuard->goneError();
-            } else {
-                throw new EntityAlreadyDeletedException('Already deleted');
+            // The version the list showed (#1159): a record changed since is not removed.
+            $refused = $this->adminVersionGuard->remove($em, $user, $adminDeleteDto->version);
+            if ($refused instanceof Error) {
+                return $refused;
             }
         } catch (Exception $exception) {
             $reason = '';

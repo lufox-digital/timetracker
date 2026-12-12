@@ -12,7 +12,6 @@ namespace App\Controller\Admin;
 use App\Controller\BaseController;
 use App\Dto\AdminDeleteDto;
 use App\Entity\TicketSystem;
-use App\Exception\EntityAlreadyDeletedException;
 use App\Model\JsonResponse;
 use App\Model\Response;
 use App\Response\Error;
@@ -45,16 +44,10 @@ final class DeleteTicketSystemAction extends BaseController
 
             $em = $doctrine->getManager();
             assert($em instanceof EntityManagerInterface);
-            if ($ticketSystem instanceof TicketSystem) {
-                // The version the list showed (#1159): a record changed since is not removed.
-                $refused = $this->adminVersionGuard->remove($em, $ticketSystem, $adminDeleteDto->version);
-                if ($refused instanceof Error) {
-                    return $refused;
-                }
-            } elseif (null !== $adminDeleteDto->version) {
-                return $this->adminVersionGuard->goneError();
-            } else {
-                throw new EntityAlreadyDeletedException('Already deleted');
+            // The version the list showed (#1159): a record changed since is not removed.
+            $refused = $this->adminVersionGuard->remove($em, $ticketSystem, $adminDeleteDto->version);
+            if ($refused instanceof Error) {
+                return $refused;
             }
         } catch (Exception $exception) {
             $reason = '';
