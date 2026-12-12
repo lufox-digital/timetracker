@@ -4217,6 +4217,25 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
     }
 
     /**
+     * The fake Jira's answer to a POST that creates a worklog or lists worklogs by id; null for
+     * any other POST.
+     *
+     * @param array<mixed> $body
+     */
+    private function post(string $tokenOwner, string $method, string $url, array $body): ?ResponseInterface
+    {
+        if ('worklog/list' === $url) {
+            return $this->worklogsById($tokenOwner, $body);
+        }
+
+        if (1 === preg_match('~^issue/([A-Z]+-\d+)/worklog$~', $url, $match)) {
+            return $this->createWorklog($tokenOwner, $method, $url, $match[1], $body);
+        }
+
+        return null;
+    }
+
+    /**
      * The fake Jira: the few REST v2 resources a sync run touches, answering $tokenOwner.
      *
      * @param array<mixed> $options
@@ -4251,12 +4270,9 @@ final class SyncLostPushAnswerTest extends AbstractWebTestCase
             return $this->worklogItem($tokenOwner, $method, $url, $this->currentIssueKey($match[1]), (int) $match[2], $body);
         }
 
-        if ('POST' === $method && 1 === preg_match('~^issue/([A-Z]+-\d+)/worklog$~', $url, $match)) {
-            return $this->createWorklog($tokenOwner, $method, $url, $match[1], $body);
-        }
-
-        if ('POST' === $method && 'worklog/list' === $url) {
-            return $this->worklogsById($tokenOwner, $body);
+        $posted = 'POST' === $method ? $this->post($tokenOwner, $method, $url, $body) : null;
+        if ($posted instanceof ResponseInterface) {
+            return $posted;
         }
 
         self::fail(sprintf('The fake Jira has no answer for %s %s', $method, $url));

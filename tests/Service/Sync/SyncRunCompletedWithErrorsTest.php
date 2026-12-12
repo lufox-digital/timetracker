@@ -98,18 +98,7 @@ final class SyncRunCompletedWithErrorsTest extends AbstractWebTestCase
             fn (string $issueKey, int $worklogId): ?JiraWorkLog => ($this->jiraWorklogs[$worklogId]['issueKey'] ?? null) === $issueKey
                 ? $this->jiraWorklogs[$worklogId]['worklog'] : null,
         );
-        $api->method('getWorklogsByIds')->willReturnCallback(
-            function (array $worklogIds): array {
-                $listed = [];
-                foreach ($worklogIds as $worklogId) {
-                    if (is_int($worklogId) && isset($this->jiraWorklogs[$worklogId])) {
-                        $listed[$worklogId] = $this->jiraWorklogs[$worklogId]['worklog'];
-                    }
-                }
-
-                return $listed;
-            },
-        );
+        $api->method('getWorklogsByIds')->willReturnCallback($this->listedWorklogs(...));
         $api->method('updateEntryJiraWorkLog')->willReturnCallback(function (Entry $entry): void {
             if ($this->everyWriteFails instanceof JiraApiException) {
                 throw $this->everyWriteFails;
@@ -131,6 +120,25 @@ final class SyncRunCompletedWithErrorsTest extends AbstractWebTestCase
         $factory = self::createStub(JiraOAuthApiFactory::class);
         $factory->method('create')->willReturn($api);
         self::getContainer()->set(JiraOAuthApiFactory::class, $factory);
+    }
+
+    /**
+     * The worklogs Jira lists by id: those of $worklogIds it holds.
+     *
+     * @param array<mixed> $worklogIds
+     *
+     * @return array<int, JiraWorkLog>
+     */
+    private function listedWorklogs(array $worklogIds): array
+    {
+        $listed = [];
+        foreach ($worklogIds as $worklogId) {
+            if (is_int($worklogId) && isset($this->jiraWorklogs[$worklogId])) {
+                $listed[$worklogId] = $this->jiraWorklogs[$worklogId]['worklog'];
+            }
+        }
+
+        return $listed;
     }
 
     public function testASecondSyncRunDoesNotPushAgainWhatTheFirstRunTransferred(): void
