@@ -558,4 +558,43 @@ final class EntryRepositorySyncCandidatesTest extends AbstractWebTestCase
         yield 'findByWorklogIdsAndTicketSystem' => [false];
         yield 'findByWorklogIdsBookedOn' => [true];
     }
+
+    /**
+     * #1135: an entry of a project that mirrors into an internal Jira books its worklog there
+     * when it is mirrored (original key set) or carries a ticket of the internal project. The
+     * linked-entry lookups of the internal ticket system find it, so its worklog does not look
+     * unlinked to that system's sync, verify and import. An entry still waiting for its remap
+     * holds a worklog of the own Jira and is not found there.
+     */
+    #[DataProvider('provideMirroredWorklogLookups')]
+    public function testTheLinkedEntryLookupsOfAnInternalSystemFindItsMirroredWorklogs(bool $batched, string $ticket, ?string $originalKey, bool $internalBooks, bool $expectedFound): void
+    {
+        $this->ticketSystem->setType(TicketSystemType::JIRA)->setBookTime(true);
+        $internal = $this->persistTicketSystem($internalBooks);
+        $this->project->setInternalJiraProjectKey('INT, ops')->setInternalJiraTicketSystem((string) $internal->getId());
+        $entry = $this->persistEntry($ticket, self::IN_RANGE_DAY, self::NINE, self::TEN)
+            ->setInternalJiraTicketOriginalKey($originalKey)
+            ->setWorklogId(900020);
+        $this->entityManager->flush();
+
+        $found = $batched
+            ? $this->entryRepository->findByWorklogIdsAndTicketSystem([900020], $internal)[900020] ?? null
+            : $this->entryRepository->findOneByWorklogIdAndTicketSystem(900020, $internal);
+
+        self::assertSame($expectedFound ? $entry : null, $found);
+    }
+
+    /**
+     * @return iterable<string, array{bool, string, ?string, bool, bool}>
+     */
+    public static function provideMirroredWorklogLookups(): iterable
+    {
+        foreach (['findByWorklogIdsAndTicketSystem' => true, 'findOneByWorklogIdAndTicketSystem' => false] as $finder => $batched) {
+            yield $finder . ': mirrored entry' => [$batched, 'INT-5', 'EXT-1', true, true];
+            yield $finder . ': ticket of the internal project' => [$batched, 'OPS-6', null, true, true];
+            yield $finder . ': mirrored entry outside the listed keys' => [$batched, 'OLD-7', 'EXT-1', true, true];
+            yield $finder . ': entry waiting for its remap' => [$batched, 'EXT-2', null, true, false];
+            yield $finder . ': internal system books no worklogs' => [$batched, 'INT-5', 'EXT-1', false, false];
+        }
+    }
 }
