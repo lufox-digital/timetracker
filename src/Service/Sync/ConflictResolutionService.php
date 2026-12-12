@@ -148,15 +148,15 @@ class ConflictResolutionService
 
     private function resolveRemoteWins(JiraOAuthApiService $api, WorklogSyncState $state, Entry $entry, TicketSystem $ticketSystem): ResolutionResult
     {
-        if (WorklogSyncStatus::ORPHANED !== $state->getStatus()) {
-            $worklogId = $entry->getWorklogId();
-            $live = null !== $worklogId && $worklogId > 0
-                ? $api->getIssueWorklog($entry->getTicket(), $worklogId)
-                : null;
+        // Read for an orphaned entry too: a park may have raced a link, or the worklog came back
+        // in Jira; deleting the entry would then drop time Jira still holds.
+        $worklogId = $entry->getWorklogId();
+        $live = null !== $worklogId && $worklogId > 0
+            ? $api->getIssueWorklog($entry->getTicket(), $worklogId)
+            : null;
 
-            if ($live instanceof JiraWorkLog) {
-                return $this->pullLiveRemote($state, $entry, $ticketSystem, $live);
-            }
+        if ($live instanceof JiraWorkLog) {
+            return $this->pullLiveRemote($state, $entry, $ticketSystem, $live);
         }
 
         // Remote is gone — remote winning means the deletion wins. Not for an entry

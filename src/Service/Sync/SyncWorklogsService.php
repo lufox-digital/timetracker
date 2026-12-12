@@ -1059,8 +1059,27 @@ class SyncWorklogsService extends AbstractSyncRunService
             return;
         }
 
-        if ($state instanceof WorklogSyncState) {
-            $state->setStatus(WorklogSyncStatus::ORPHANED);
+        // Written at once under the entry's row lock, and only while the entry is as the run read
+        // it, still linked to the absent worklog, and no create of it is open: a save, a link or
+        // a create since then keeps it from being parked, as for the deletion.
+        $openCreate = false;
+        $parked = EntryVersionGuard::applyUnlessChanged($this->entityManager, $entry, function () use ($entry, $state, &$openCreate): void {
+            $openCreate = $this->worklogCreateAttempts?->hasOpenLocked((int) $entry->getId()) ?? false;
+            if (!$openCreate && $state instanceof WorklogSyncState) {
+                $state->setStatus(WorklogSyncStatus::ORPHANED);
+            }
+        });
+        if (!$parked) {
+            $context->syncRun->incrementCounter('errors');
+            $this->addItem($context->syncRun, SyncItemKind::ERROR, issueKey: $entry->getTicket(), remoteWorklogId: $deletedWorklogId, entry: $entry, reason: 'park failed: ' . EntryPullApplier::CHANGED_MEANWHILE);
+
+            return;
+        }
+
+        if ($openCreate) {
+            $context->syncRun->incrementCounter('absence_lost_push');
+
+            return;
         }
 
         $context->syncRun->incrementCounter('orphaned');
