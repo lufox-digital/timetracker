@@ -50,6 +50,7 @@ use App\Service\Sync\WorklogWriteService;
 use App\Service\Tracking\DayClassService;
 use App\ValueObject\Sync\PullResult;
 use App\ValueObject\Sync\WorklogSnapshot;
+use ArrayObject;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\Persistence\ManagerRegistry;
@@ -450,12 +451,12 @@ final class SyncWorklogsServiceTest extends TestCase
 
         $this->entryPullApplier->expects(self::once())->method('apply')
             ->willReturn(new PullResult(true, '', ['2026-06-10']));
-        // #1133: the push's lease compares the worklog the merge was made from.
-        $leaseBase = null;
+        // #1133: the push's lease compares the worklog the merge was made from, read at the push.
+        $leaseBases = new ArrayObject();
         $this->worklogWriteService->expects(self::once())->method('push')
             ->with(self::identicalTo($this->api), self::identicalTo($entry), self::identicalTo($this->ticketSystem))
-            ->willReturnCallback(static function () use ($state, &$leaseBase): WriteOutcome {
-                $leaseBase = [$state->getBaseUpdatedAt(), $state->getBasePayload()['duration_minutes'] ?? null];
+            ->willReturnCallback(static function () use ($state, $leaseBases): WriteOutcome {
+                $leaseBases->append([$state->getBaseUpdatedAt(), $state->getBasePayload()['duration_minutes'] ?? null]);
 
                 return WriteOutcome::WRITTEN;
             });
@@ -464,7 +465,7 @@ final class SyncWorklogsServiceTest extends TestCase
 
         self::assertSame(SyncRunStatus::COMPLETED, $syncRun->getStatus());
         self::assertSame(1, $syncRun->getCounters()['merged'] ?? 0);
-        self::assertSame(['U2', 120], $leaseBase);
+        self::assertSame([['U2', 120]], $leaseBases->getArrayCopy());
     }
 
     public function testConflictParksWithRemotePayload(): void
