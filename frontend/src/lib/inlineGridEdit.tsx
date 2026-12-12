@@ -1265,15 +1265,20 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
   // blur in Firefox and WebKit (#1122): what was typed there is an edit made
   // during the save. The editor follows the row only while the user has not
   // gone on to a control outside the grid or to a cell of another row, as
-  // the focus it takes on opening would pull them back.
-  function takeOverRekeyedEditor(id: number, persistedId: number): void {
+  // the focus it takes on opening would pull them back. Returns true when the
+  // user went on so: the edit is not resumed on the row either.
+  function takeOverRekeyedEditor(id: number, persistedId: number): boolean {
     if (editCell()?.rowId !== id) {
-      return
+      return false
     }
     takeOverPendingInput()
     if (focusLeftGrid() || focusOnOtherRow(id, persistedId)) {
       setEditCell(null)
+
+      return true
     }
+
+    return false
   }
 
   // What a successful save settles, in order: consume the resume intent, drop the
@@ -1287,9 +1292,7 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
     // superseded (see resumePending) — a successful save always consumes it.
     const resume = resumePending.delete(id)
     const rekeyed = persisted !== undefined && persistedId !== id
-    if (rekeyed) {
-      takeOverRekeyedEditor(id, persistedId)
-    }
+    const wentOn = rekeyed && takeOverRekeyedEditor(id, persistedId)
     const draftId = settleDraftOfSavedRow(id, persisted, sent, sentJson, rekeyed)
     // A draft kept under its id is saved next from the row this save answered
     // with (its version, #1118), not from the row as the edit opened it.
@@ -1297,7 +1300,7 @@ export function createInlineGridEdit<R extends object>(config: InlineGridEditCon
       originalRows.set(id, persisted)
     }
     config.onSaved?.(persistedId)
-    if (resume && persistedId !== id) {
+    if (resume && persistedId !== id && !wentOn) {
       resumeEditAfterRekey(id, persistedId)
     }
 

@@ -257,6 +257,36 @@ describe('createInlineGridEdit flushRow', () => {
     })
   })
 
+  // An editor open on the new row goes when the user moved to a cell of another
+  // row during the create (#1122); the edit resumed after the create must not
+  // pull the focus back from that cell either.
+  it('does not resume the edit on the created row when the user moved to a cell of another row during the create', async () => {
+    const table = document.createElement('table')
+    const other = table.createTBody().insertRow().insertCell()
+    other.dataset.rowId = '3'
+    other.tabIndex = 0
+    document.body.append(table)
+    let release: () => void = () => undefined
+    const saveRow = vi.fn(() => new Promise<Row>((resolve) => { release = () => resolve({ id: 7, name: 'a' }) }))
+    const focusCell = vi.fn()
+    try {
+      await withController({ rows: () => [{ id: -1, name: 'a' }], saveRow, isNewRow: (row) => row.id < 0, invalidFields: () => [], resumeColAfterCreate: 'name' }, async (edit) => {
+        edit.setMoveHandle({ move: vi.fn(), focusActive: vi.fn(), focusCell })
+        edit.setTableEl(table)
+        edit.beginEdit(-1, 'name')
+        const flushing = edit.flushRow(-1, true) // an in-row Enter commit
+        other.focus() // the user clicks a cell of another row
+        release()
+        await flushing
+
+        expect(focusCell).not.toHaveBeenCalled()
+        expect(edit.editCell()).toBeNull()
+      })
+    } finally {
+      table.remove()
+    }
+  })
+
   it('drops an untouched draft of an existing row without posting', async () => {
     const saveRow = vi.fn(() => Promise.resolve())
     await withController({ saveRow }, async (edit) => {
