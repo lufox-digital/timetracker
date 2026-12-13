@@ -95,8 +95,14 @@
   --color-warning-text: light-dark(#594400, #f1d68c);
   --color-danger-bg: light-dark(#fae1e1, #421b1d);
   --color-danger-text: light-dark(#761219, #f5bdc0);
-  /* Saturated danger accent for solid fills / borders (overlap row, delete button). */
+  /* Saturated danger accent for borders and markers (overlap row, invalid field). */
   --color-danger: light-dark(#e5484d, #f0696e);
+  /* Solid danger fill with its text colour (delete confirm button): 8.1:1 in
+     light mode (white on #9e181e, still 7:1 under the hover brightness(1.08))
+     and 7.6:1 in dark mode (#10171a on #f28b8f, 8.3:1 on hover). --color-danger
+     itself is only 3.9:1 / 3.0:1 under text. */
+  --color-danger-fill: light-dark(#9e181e, #f28b8f);
+  --color-danger-on-fill: light-dark(#ffffff, #10171a);
 
   /* Worklog row-class border colours — shared by the row borders and the legend. */
   --color-class-daybreak: light-dark(#2563eb, #60a5fa);
@@ -444,8 +450,11 @@ main:has(.tracking) {
   border-style: dashed;
 }
 
+/* Future days show only their number, in the muted text colour; no opacity,
+   which took that number to 2.27:1 (WCAG 1.4.3). The dotted border tells them
+   apart from worked days. */
 .cell-future {
-  opacity: 0.45;
+  border-style: dotted;
 }
 
 .cell-empty {
@@ -1165,9 +1174,9 @@ main:has(.tracking) {
 
 /* Destructive confirm (delete dialog): a red fill so the action reads as risky. */
 .primary-button.is-danger {
-  background: var(--color-danger);
-  border-color: var(--color-danger);
-  color: #ffffff;
+  background: var(--color-danger-fill);
+  border-color: var(--color-danger-fill);
+  color: var(--color-danger-on-fill);
 }
 
 .primary-button:disabled,
@@ -1758,6 +1767,16 @@ main:has(.tracking) {
   margin-top: 0.5rem;
 }
 
+/* Instance notice under the credentials form (APP_LOGIN_NOTICE): real text,
+   so it can be read, selected and translated; pre-line keeps its line breaks. */
+.login-notice {
+  color: var(--color-text-muted);
+  font-size: 0.9rem;
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
 /* 2FA challenge step: one-line explainer above the code field, and a quiet
    text-style escape hatch back to the credentials form. */
 .login-2fa-hint {
@@ -1959,7 +1978,9 @@ kbd {
 .effort-charts {
   display: grid;
   gap: 1.4rem;
-  grid-template-columns: repeat(auto-fit, minmax(22rem, 1fr));
+  /* min(): below 22rem of room one column takes the full width instead of
+     pushing the page sideways (WCAG 1.4.10 Reflow) */
+  grid-template-columns: repeat(auto-fit, minmax(min(22rem, 100%), 1fr));
   margin-bottom: 1.4rem;
 }
 
@@ -2276,7 +2297,7 @@ kbd {
 }
 
 .action-menu-pop [role='menuitem'].is-danger {
-  color: var(--color-danger);
+  color: var(--color-danger-text);
 }
 
 /* A long detail list scrolls inside its own box instead of stretching the page;
@@ -5339,6 +5360,13 @@ main:has(.admin-crud),
   font: inherit;
   font-size: 1.05rem;
   outline: none;
+}
+
+/* The palette clips its children (overflow: hidden, rounded corners), so the
+   focus ring sits inside the input instead of around it (WCAG 2.4.7). */
+.command-input:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: -4px;
 }
 
 .command-list {

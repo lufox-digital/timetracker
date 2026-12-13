@@ -376,4 +376,19 @@ describe('LoginForm', () => {
     expect(await findByRole('alert')).toHaveTextContent('“Sign in with a passkey from tt.example.com”')
     unmount()
   })
+  it('shows the instance login notice as text, keeping its line breaks', () => {
+    const notice = 'Please sign in with your Acme account.\nHelp: help@example.com'
+    const { container, unmount } = render(() => <LoginForm config={{ ...config, loginNotice: notice }} />)
+
+    const p = container.querySelector('form .login-notice')
+    expect(p?.textContent).toBe(notice)
+    unmount()
+  })
+
+  it('renders no login notice when none is configured', () => {
+    const { container, unmount } = render(() => <LoginForm config={config} />)
+
+    expect(container.querySelector('.login-notice')).toBeNull()
+    unmount()
+  })
 })

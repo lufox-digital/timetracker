@@ -75,12 +75,14 @@ class SecurityController extends AbstractController
         // Works for both GET (initial display) and POST (after failed authentication)
         $logoUrl = $this->getParameter('app_logo_url');
         $appTitle = $this->getParameter('app_title');
+        $loginNotice = $this->getParameter('app_login_notice');
         $locale = $this->requestStack->getCurrentRequest()?->getLocale() ?? 'en';
 
         return $this->render('login.html.twig', [
             'locale' => $locale,
             'apptitle' => is_string($appTitle) ? $appTitle : '',
             'logo_url' => is_string($logoUrl) ? $logoUrl : '',
+            'login_notice' => is_string($loginNotice) ? $loginNotice : '',
             'last_username' => $this->authenticationUtils->getLastUsername(),
             'error' => $this->authenticationUtils->getLastAuthenticationError(),
             'passkey_legacy_rp_id' => $this->passkeyRpIds->legacy(),

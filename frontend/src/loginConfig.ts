@@ -20,6 +20,9 @@ export interface LoginConfig {
   error: string | null
   /** RP ID of passkeys registered before a move to a new host, or null. */
   passkeyLegacyRpId?: string | null
+  /** Instance notice under the credentials form (APP_LOGIN_NOTICE), plain
+   *  text with line breaks; empty when unset. Optional for a stale shell. */
+  loginNotice?: string
 }
 
 declare global {

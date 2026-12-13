@@ -107,6 +107,19 @@ describe('Month page', () => {
     unmount()
   })
 
+  it('names a day button by its visible text and describes it with the spoken date and balance', async () => {
+    const { container, unmount } = renderMonth()
+    await waitFor(() => expect(container.querySelectorAll('td.cell')).toHaveLength(30))
+
+    const dayButtons = [...container.querySelectorAll<HTMLButtonElement>('button.cell-btn')]
+    const june2 = dayButtons.find((b) => b.querySelector('.cell-num')?.textContent === '2') as HTMLButtonElement
+    // WCAG 2.5.3: an aria-label would replace the visible "2 00:00 -08:00".
+    expect(june2).not.toHaveAttribute('aria-label')
+    expect(june2).toHaveAccessibleDescription(/worked 00:00 of 08:00, balance -08:00/)
+
+    unmount()
+  })
+
   it('has no automatically detectable accessibility violations', async () => {
     const { container, getAllByRole, unmount } = renderMonth()
 

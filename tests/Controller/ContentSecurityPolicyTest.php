@@ -91,9 +91,9 @@ final class ContentSecurityPolicyTest extends AbstractWebTestCase
      * inline <style> block — the one place style-src is exercised rather than
      * assumed, now that 'unsafe-inline' is gone outside debug builds.
      *
-     * Rendered directly rather than reached over HTTP: every /ui/* path is
-     * served by the SPA shell with a 200 and gates the admin area client-side,
-     * so no request produces this template deterministically.
+     * Rendered directly rather than reached over HTTP: a request reaches it
+     * only with debug off (a tokenless GET /logout, for one), and with debug
+     * on Symfony shows its exception page instead.
      */
     public function testTheAccessDeniedTemplateNoncesItsInlineStyle(): void
     {

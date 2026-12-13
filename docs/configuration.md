@@ -33,6 +33,7 @@ defaults in [.env](../.env):
 | `APP_LOGO_URL` | `/images/lufox_kopf_blau-favicon.svg` | Logo shown in the UI |
 | `APP_HEADER_URL` | empty | Optional link target for the header/logo |
 | `APP_THEME_STYLESHEET_URL` | empty | Optional stylesheet loaded after the app's CSS on the login page and in the app, for an instance theme. It overrides the `--color-*` tokens in [frontend/src/styles/app.css](../frontend/src/styles/app.css), e.g. `--color-accent`. Must be same-origin (CSP `style-src 'self'`). See [Variables compose.yml does not forward](#variables-composeyml-does-not-forward) |
+| `APP_LOGIN_NOTICE` | empty | Optional plain-text notice shown under the login form, e.g. which account to use and whom to contact; line breaks are kept. See [Variables compose.yml does not forward](#variables-composeyml-does-not-forward) |
 | `APP_SHOW_BILLABLE_FIELD_IN_EXPORT` | `false` | Include the billable column in exports |
 | `REQUIRE_TWO_FACTOR` | `false` | Org-wide mandatory 2FA: every user must enrol a second factor (authenticator app or passkey) before they can use the app. A user whose only factor is a passkey must sign in with it; the password login is refused. See [Variables compose.yml does not forward](#variables-composeyml-does-not-forward) |
 | `MCP_ALLOWED_HOSTS` | `localhost,127.0.0.1,[::1]` when missing | Comma-separated host names (no port, no spaces) the MCP endpoint `/mcp` accepts; list the public domain to use MCP there. See [Variables compose.yml does not forward](#variables-composeyml-does-not-forward) |
@@ -41,8 +42,8 @@ defaults in [.env](../.env):
 
 The bundled `compose.yml` does not forward `REQUIRE_TWO_FACTOR`,
 `WEBAUTHN_RP_ID`, `WEBAUTHN_ALLOWED_ORIGINS`, `WEBAUTHN_LEGACY_RP_ID`,
-`WEBAUTHN_LEGACY_RP_ID_DEADLINE`, `MCP_ALLOWED_HOSTS` and
-`APP_THEME_STYLESHEET_URL` to the
+`WEBAUTHN_LEGACY_RP_ID_DEADLINE`, `MCP_ALLOWED_HOSTS`,
+`APP_THEME_STYLESHEET_URL` and `APP_LOGIN_NOTICE` to the
 production `app` service. Setting one of them in the Compose `.env` or in the
 shell has no effect there. When they are missing from the container, the
 defaults in [config/services.yaml](../config/services.yaml) apply: no mandatory

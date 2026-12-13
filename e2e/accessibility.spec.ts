@@ -8,17 +8,19 @@ import { test, expect } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { loginAs, loginIsolated } from './helpers/auth';
 import { goToWorklogPage, goToAuswertungPage, goToAdminPage, hideDebugToolbar } from './helpers/navigation';
+import { cleanupWorklogEntries, clickRowAction, createWorklogEntry, rowByStamp } from './helpers/worklog';
 
 /**
- * First real-browser accessibility gate for the SolidJS UI: axe-core (WCAG 2.0/2.1
- * A + AA) against the key pages, asserting zero serious/critical violations.
+ * First real-browser accessibility gate for the SolidJS UI: axe-core (WCAG 2.0/2.1/2.2
+ * A + AA) against the key pages and the delete dialog, in the light and the dark
+ * colour scheme, asserting zero serious/critical violations.
  * Until now a11y stopped at jsdom vitest-axe component tests, which can't catch
  * computed-contrast, focus-order or live-region issues that only exist once the
  * page is actually rendered and styled in a browser.
  *
  * Each test navigates with the existing goTo* helpers (which already
  * waitForSelector on the page's settled marker) BEFORE analyzing — no fixed
- * sleeps. The scan is read-only: no entry creation, no teardown.
+ * sleeps. Only the delete-dialog scan writes: it creates one entry and removes it.
  */
 
 /**
@@ -66,7 +68,7 @@ async function expectNoSeriousA11y(page: Page, scopeSelector?: string): Promise<
     await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
   });
   let builder = new AxeBuilder({ page })
-    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
+    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
     .exclude('.sf-toolbar');  // Symfony web debug toolbar — not shipped code
   if (scopeSelector) builder = builder.include(scopeSelector);
   const { violations } = await builder.analyze();
@@ -75,31 +77,58 @@ async function expectNoSeriousA11y(page: Page, scopeSelector?: string): Promise<
   expect(serious, JSON.stringify(summary, null, 2)).toEqual([]);
 }
 
-test.describe('Accessibility (axe-core, WCAG 2.1 AA, serious/critical)', () => {
-  test('/login has no serious/critical a11y violations', async ({ page }) => {
-    await page.goto('/login');
-    await page.waitForSelector('#form-submit');
-    await expectNoSeriousA11y(page);
-  });
+for (const colorScheme of ['light', 'dark'] as const) {
+  test.describe(`Accessibility (axe-core, WCAG 2.2 AA, serious/critical, ${colorScheme})`, () => {
+    // No saved theme preference, so theme-init follows the emulated scheme.
+    test.beforeEach(async ({ page }) => {
+      await page.emulateMedia({ colorScheme });
+    });
 
-  test('/ui/tracking has no serious/critical a11y violations', async ({ page }) => {
-    await loginIsolated(page);
-    await goToWorklogPage(page);
-    await expectNoSeriousA11y(page, 'main');
-  });
+    test('/login has no serious/critical a11y violations', async ({ page }) => {
+      await page.goto('/login');
+      await page.waitForSelector('#form-submit');
+      await expectNoSeriousA11y(page);
+    });
 
-  test('/ui/auswertung has no serious/critical a11y violations', async ({ page }) => {
-    await loginIsolated(page);
-    await goToAuswertungPage(page);
-    await expectNoSeriousA11y(page, 'main');
-  });
+    test('/ui/tracking has no serious/critical a11y violations', async ({ page }) => {
+      await loginIsolated(page);
+      await goToWorklogPage(page);
+      await expectNoSeriousA11y(page, 'main');
+    });
 
-  test('/ui/admin has no serious/critical a11y violations', async ({ page }) => {
-    // The admin page is ROLE_ADMIN-only; the per-worker 'developer' isolation slot
-    // can't reach it, so log in explicitly as the admin user. loginAs pulls the
-    // password from TEST_USERS (env-var-backed, no credential literal in the spec).
-    await loginAs(page, 'myself');
-    await goToAdminPage(page);
-    await expectNoSeriousA11y(page, 'section.admin-page');
+    test('the worklog delete dialog has no serious/critical a11y violations', async ({ page }) => {
+      await loginIsolated(page);
+      await goToWorklogPage(page);
+      try {
+        // Inside the cleanup scope: createWorklogEntry can fail after the save
+        // (refetch or render wait), and the saved row must still be removed.
+        const stamp = await createWorklogEntry(page);
+        await clickRowAction(rowByStamp(page, stamp), /^(Delete|Löschen)$/i);
+        const dialog = page.getByRole('dialog');
+        await expect(dialog).toBeVisible();
+        // The red confirm button is the state this scan exists for.
+        await expect(dialog.locator('.primary-button.is-danger')).toBeVisible();
+        await expectNoSeriousA11y(page, '[role="dialog"]');
+        await dialog.getByRole('button', { name: /^(Cancel|Abbrechen)$/i }).click();
+        await expect(dialog).toBeHidden();
+      } finally {
+        await cleanupWorklogEntries(page);
+      }
+    });
+
+    test('/ui/auswertung has no serious/critical a11y violations', async ({ page }) => {
+      await loginIsolated(page);
+      await goToAuswertungPage(page);
+      await expectNoSeriousA11y(page, 'main');
+    });
+
+    test('/ui/admin has no serious/critical a11y violations', async ({ page }) => {
+      // The admin page is ROLE_ADMIN-only; the per-worker 'developer' isolation slot
+      // can't reach it, so log in explicitly as the admin user. loginAs pulls the
+      // password from TEST_USERS (env-var-backed, no credential literal in the spec).
+      await loginAs(page, 'myself');
+      await goToAdminPage(page);
+      await expectNoSeriousA11y(page, 'section.admin-page');
+    });
   });
-});
+}

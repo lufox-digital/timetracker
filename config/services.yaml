@@ -14,6 +14,7 @@ parameters:
     env(WEBAUTHN_LEGACY_RP_ID_DEADLINE): ''
     env(MCP_ALLOWED_HOSTS): 'localhost,127.0.0.1,[::1]'
     env(APP_THEME_STYLESHEET_URL): ''
+    env(APP_LOGIN_NOTICE): ''
     locale: 'en'
     # Transactions a caller may hold open around a worklog create's outbox row (#1110):
     # none, or the row is not committed before the create is sent. services_test.yaml
@@ -30,6 +31,9 @@ parameters:
     # Optional instance stylesheet, loaded after the app's own CSS on the login
     # page and the app shell (overrides the --color-* tokens, for example).
     app_theme_stylesheet_url: '%env(APP_THEME_STYLESHEET_URL)%'
+    # Optional plain-text notice under the login form (who to contact, which
+    # account to use). Line breaks are kept.
+    app_login_notice: '%env(APP_LOGIN_NOTICE)%'
     app_show_billable_field_in_export: '%env(bool:APP_SHOW_BILLABLE_FIELD_IN_EXPORT)%'
     # Org-wide mandatory 2FA (ADR-018): force every user to enrol a second factor.
     app_require_two_factor: '%env(bool:REQUIRE_TWO_FACTOR)%'

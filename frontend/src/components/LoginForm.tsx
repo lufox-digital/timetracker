@@ -304,6 +304,10 @@ export function LoginForm(props: { config: LoginConfig }) {
               )}
             </Show>
           </Show>
+
+          <Show when={cfg.loginNotice}>
+            {(notice) => <p class="login-notice">{notice()}</p>}
+          </Show>
         </form>
       </Show>
     </main>
