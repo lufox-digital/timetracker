@@ -263,7 +263,8 @@ describe('LoginForm', () => {
 
   it('keeps focus on the submit button while the request runs and after a rejection', async () => {
     let answer: (value: unknown) => void = () => undefined
-    vi.stubGlobal('fetch', vi.fn(() => new Promise((resolve) => (answer = resolve))))
+    const fetchMock = vi.fn(() => new Promise((resolve) => (answer = resolve)))
+    vi.stubGlobal('fetch', fetchMock)
     const { container, getByRole, findByRole, unmount } = render(() => <LoginForm config={config} />)
 
     fireEvent.input(container.querySelector('input[name="_username"]')!, { target: { value: 'developer' } })
@@ -276,6 +277,10 @@ describe('LoginForm', () => {
     await waitFor(() => expect(submit).toHaveAttribute('aria-disabled', 'true'))
     expect(submit).not.toBeDisabled()
     expect(document.activeElement).toBe(submit)
+    // aria-disabled does not block activation: a second click or Enter must not post again.
+    fireEvent.click(submit)
+    fireEvent.submit(submit.form!)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
 
     answer({ ok: false, status: 401, json: () => Promise.resolve({ ok: false, error: 'Invalid credentials.' }) })
     expect(await findByRole('alert')).toHaveTextContent('Login failed')
