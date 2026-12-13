@@ -1,6 +1,6 @@
 # Breaking Changes
 
-## 2026-12-12 — next release: admin saves carry a version (#1134)
+## 2026-12-12 — v7.0.0: admin saves carry a version (#1134)
 
 The ten admin entities (activities, contracts, customers, holidays, Personio configurations, presets, projects, teams, ticket systems, users) have a `version`. A save that names an older version than the stored one is refused with `409 Conflict` instead of overwriting another admin's change. See [Saving a record another admin changed](api.md#saving-a-record-another-admin-changed-1134).
 
@@ -15,7 +15,7 @@ The ten admin entities (activities, contracts, customers, holidays, Personio con
 
 Read the id with `answer[0]` or `answer.id`, not by destructuring. To be protected against overwriting, send back the `version` the list row or the last save answer carried, and treat 409 as a failed save: load the record again before retrying. A holiday edit sends the listed `id` with it; a holiday edit without one is found by `originalDay`, so its version check cannot tell a holiday from one deleted and stored again on the same day.
 
-## 2026-12-08 — next release: `GET /syncentries/jira` removed
+## 2026-12-08 — v7.0.0: `GET /syncentries/jira` removed
 
 The admin endpoint `GET /syncentries/jira` and its `SyncJiraEntriesAction` are gone (#1072). The endpoint took the caller's 50 newest entries that carry a ticket, synced or not, and wrote their worklogs to whichever ticket system the database returned first; older pending entries were never reached. Its documented response shape never matched the `{"success": bool}` it returned.
 
