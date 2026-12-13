@@ -3143,14 +3143,21 @@ describe('Tracking (Worklog grid)', () => {
     unmount()
   })
 
-  it('opens the kebab menu from the keyboard on its first item, moves with the arrow keys and returns the focus on Escape', async () => {
+  // One saved row with its kebab button focused, as a keyboard user reaches it.
+  const renderWithFocusedKebab = async (): Promise<ReturnType<typeof renderTracking> & { kebab: HTMLElement }> => {
     mockTracking({
       entries: [{ entry: { ...DEFAULT_ENTRY, id: 1, date: '16/06/2026', ticket: 'ABC-1', customer: 1, project: 4 } }],
     })
-    const { container, getByRole, unmount } = renderTracking()
-    await waitFor(() => expect(container.querySelector('.action-menu')).toBeInTheDocument())
-    const kebab = getByRole('button', { name: 'Row actions' })
+    const view = renderTracking()
+    await waitFor(() => expect(view.container.querySelector('.action-menu')).toBeInTheDocument())
+    const kebab = view.getByRole('button', { name: 'Row actions' })
     kebab.focus()
+
+    return { ...view, kebab }
+  }
+
+  it('opens the kebab menu from the keyboard on its first item, moves with the arrow keys and returns the focus on Escape', async () => {
+    const { container, unmount, kebab } = await renderWithFocusedKebab()
 
     // detail 0: the click a keyboard Enter/Space produces.
     fireEvent.click(kebab, { detail: 0 })
@@ -3175,13 +3182,7 @@ describe('Tracking (Worklog grid)', () => {
   })
 
   it('leaves the focus on the kebab when a pointer opens the menu', async () => {
-    mockTracking({
-      entries: [{ entry: { ...DEFAULT_ENTRY, id: 1, date: '16/06/2026', ticket: 'ABC-1', customer: 1, project: 4 } }],
-    })
-    const { container, getByRole, unmount } = renderTracking()
-    await waitFor(() => expect(container.querySelector('.action-menu')).toBeInTheDocument())
-    const kebab = getByRole('button', { name: 'Row actions' })
-    kebab.focus()
+    const { getByRole, unmount, kebab } = await renderWithFocusedKebab()
 
     fireEvent.click(kebab, { detail: 1 })
     await waitFor(() => getByRole('menuitem', { name: /Continue/ }))
@@ -3191,13 +3192,7 @@ describe('Tracking (Worklog grid)', () => {
   })
 
   it('returns the focus to the kebab when the delete dialog opened from the menu is cancelled', async () => {
-    mockTracking({
-      entries: [{ entry: { ...DEFAULT_ENTRY, id: 1, date: '16/06/2026', ticket: 'ABC-1', customer: 1, project: 4 } }],
-    })
-    const { container, getByRole, unmount } = renderTracking()
-    await waitFor(() => expect(container.querySelector('.action-menu')).toBeInTheDocument())
-    const kebab = getByRole('button', { name: 'Row actions' })
-    kebab.focus()
+    const { getByRole, unmount, kebab } = await renderWithFocusedKebab()
 
     fireEvent.click(kebab, { detail: 0 })
     const del = await waitFor(() => getByRole('menuitem', { name: /Delete/ }))
