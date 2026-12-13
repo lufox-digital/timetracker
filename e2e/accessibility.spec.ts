@@ -99,8 +99,10 @@ for (const colorScheme of ['light', 'dark'] as const) {
     test('the worklog delete dialog has no serious/critical a11y violations', async ({ page }) => {
       await loginIsolated(page);
       await goToWorklogPage(page);
-      const stamp = await createWorklogEntry(page);
       try {
+        // Inside the cleanup scope: createWorklogEntry can fail after the save
+        // (refetch or render wait), and the saved row must still be removed.
+        const stamp = await createWorklogEntry(page);
         await clickRowAction(rowByStamp(page, stamp), /^(Delete|Löschen)$/i);
         const dialog = page.getByRole('dialog');
         await expect(dialog).toBeVisible();
