@@ -31,3 +31,10 @@ export function formatMonthTitle(date: Date, locale: string): string {
 export function formatDay(date: Date, locale: string): string {
   return new Intl.DateTimeFormat(locale, { dateStyle: 'medium' }).format(date)
 }
+
+/** 'June 9, 2026' / '9. Juni 2026': the name of a calendar day button. The day
+ *  number stays a word of its own, so the name contains the visible label
+ *  (WCAG 2.5.3); the medium German form '09.06.2026' does not. */
+export function formatCalendarDay(date: Date, locale: string): string {
+  return new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'long', year: 'numeric' }).format(date)
+}
