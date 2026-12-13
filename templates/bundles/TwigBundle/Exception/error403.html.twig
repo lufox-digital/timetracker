@@ -5,18 +5,18 @@
 
 {% extends 'partials/error-page.html.twig' %}
 
-{% block error_title %}Access Denied{% endblock %}
+{% block error_title %}{{ 'Access Denied'|trans }}{% endblock %}
 
 {% block error_message %}
     {# No exception message: it comes from the security layer (CSRF
        checks, access decisions) and is not written for visitors. #}
-    You don't have permission to access this page.
+    {{ "You don't have permission to access this page."|trans }}
 {% endblock %}
 
 {% block error_actions %}
-    <a href="{{ path('_start') }}" class="btn btn-primary">Go to Homepage</a>
+    <a href="{{ path('_start') }}" class="btn btn-primary">{{ 'Go to Homepage'|trans }}</a>
     {# logout_path() needs firewall/request context, which the
        global error handler rendering this page does not have —
        append the stateless token manually instead. #}
-    <a href="{{ path('_logout') }}?_csrf_token={{ csrf_token('logout') }}" class="btn">Logout</a>
+    <a href="{{ path('_logout') }}?_csrf_token={{ csrf_token('logout') }}" class="btn">{{ 'Logout'|trans }}</a>
 {% endblock %}

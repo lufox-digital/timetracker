@@ -162,7 +162,8 @@ final class RememberMeRedirectTest extends AbstractWebTestCase
         $this->client->request('GET', self::PATH_LOGOUT);
 
         self::assertResponseStatusCodeSame(403);
-        self::assertStringContainsString('Access Denied - TimeTracker', (string) $this->client->getResponse()->getContent());
+        // The user's saved locale is de (sql/unittest/002_testdata.sql).
+        self::assertStringContainsString('Zugriff verweigert - TimeTracker', (string) $this->client->getResponse()->getContent());
     }
 
     /**
