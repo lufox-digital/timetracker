@@ -5,6 +5,8 @@
 
 import { cleanup, fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { expectBusyButtonKeepsFocus, never } from '../../test/busyButton'
 import { axe } from 'vitest-axe'
 
 import { AccountSection } from './AccountSection'
@@ -157,5 +159,18 @@ describe('AccountSection', () => {
     expect(form.querySelector('input[name="personio_sync_enabled"]')).toBeNull()
 
     expect(await axe(container)).toHaveNoViolations()
+  })
+})
+
+describe('AccountSection while saving', () => {
+  it('keeps the save button focusable and ignores a second submit', async () => {
+    patchSettings.mockReturnValue(never())
+    render(() => <AccountSection />)
+    const save = screen.getByRole('button', { name: /save|speichern/i })
+    fireEvent.click(save)
+
+    await waitFor(() => expectBusyButtonKeepsFocus(save))
+    fireEvent.click(save)
+    expect(patchSettings).toHaveBeenCalledOnce()
   })
 })

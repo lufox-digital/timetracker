@@ -58,6 +58,9 @@ export function BulkEntryForm(props: { onSaved?: () => void }) {
 
   async function onSubmit(event: SubmitEvent) {
     event.preventDefault()
+    if (status().kind === 'saving') {
+      return
+    }
     const error = clientError()
     if (error !== null) {
       setStatus({ kind: 'error', message: error })
@@ -140,7 +143,9 @@ export function BulkEntryForm(props: { onSaved?: () => void }) {
         </label>
 
         <div class="form-actions">
-          <button type="submit" class="primary-button" disabled={status().kind === 'saving'}>
+          {/* aria-disabled, not disabled: a disabled button drops the keyboard focus
+              it holds to <body> while the request runs (WCAG 2.4.3). */}
+          <button type="submit" class="primary-button" aria-disabled={status().kind === 'saving' ? 'true' : undefined}>
             {status().kind === 'saving' ? m.app_saving() : m.extras_submit()}
           </button>
           <Show when={status().kind === 'ok'}>

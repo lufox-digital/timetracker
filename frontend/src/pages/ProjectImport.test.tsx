@@ -5,6 +5,8 @@
 
 import { cleanup, fireEvent, screen, waitFor } from '@solidjs/testing-library'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { expectBusyButtonKeepsFocus, never } from '../test/busyButton'
 import { axe } from 'vitest-axe'
 
 import { renderWithProviders } from '../test/renderWithProviders'
@@ -229,5 +231,23 @@ describe('ProjectImport', () => {
 
     expect(screen.queryByText('Project import')).not.toBeInTheDocument()
     expect(screen.queryByRole('table')).not.toBeInTheDocument()
+  })
+})
+
+describe('ProjectImport while confirming', () => {
+  it('keeps the confirm button focusable and ignores a second click', async () => {
+    mockRefs()
+    confirmProjectImport.mockReturnValue(never())
+    renderWithProviders(() => <ProjectImport />)
+    await selectTicketSystem()
+    const row = screen.getByLabelText('Confirm — SRVMO') as HTMLInputElement
+    await waitFor(() => expect(row).not.toBeDisabled())
+    fireEvent.input(row, { target: { checked: true } })
+    const confirm = screen.getByRole('button', { name: 'Confirm selected' })
+    fireEvent.click(confirm)
+
+    await waitFor(() => expectBusyButtonKeepsFocus(confirm))
+    fireEvent.click(confirm)
+    expect(confirmProjectImport).toHaveBeenCalledTimes(1)
   })
 })

@@ -75,6 +75,9 @@ export function WorklogImportSection(): JSX.Element {
   }
 
   async function runImport(dryRun: boolean): Promise<void> {
+    if (!canRun()) {
+      return
+    }
     setBusy(true)
     setError('')
     // Unmount the previous outcome before the request: a role="alert" node that
@@ -142,7 +145,9 @@ export function WorklogImportSection(): JSX.Element {
           />
 
           <div class="form-actions">
-            <button type="button" class="primary-button" disabled={!canRun()} onClick={() => void runImport(true)}>
+            {/* aria-disabled while a run starts: a disabled button drops the keyboard
+                focus it holds to <body> (WCAG 2.4.3). runImport() ignores a second click. */}
+            <button type="button" class="primary-button" disabled={ticketSystemId() <= 0} aria-disabled={busy() ? 'true' : undefined} onClick={() => void runImport(true)}>
               {busy() ? m.app_saving() : m.worklogsync_preview()}
             </button>
           </div>
@@ -169,7 +174,7 @@ export function WorklogImportSection(): JSX.Element {
                 <SyncRunSummary run={run()} showStatus={false} />
                 <Show when={finished(run())}>
                   <div class="form-actions">
-                    <button type="button" class="primary-button" disabled={!canRun()} onClick={() => void runImport(false)}>
+                    <button type="button" class="primary-button" disabled={ticketSystemId() <= 0} aria-disabled={busy() ? 'true' : undefined} onClick={() => void runImport(false)}>
                       {busy() ? m.app_saving() : m.worklogsync_execute()}
                     </button>
                   </div>

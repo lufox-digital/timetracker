@@ -6,6 +6,8 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { expectBusyButtonKeepsFocus, never } from '../test/busyButton'
+
 import type { ApiToken, ApiTokenList, CreatedApiToken } from '../lib/apiTokens'
 import { dateFormatPlaceholder } from '../lib/dateFormat'
 
@@ -260,5 +262,40 @@ describe('ApiTokenControls', () => {
 
     expect(await screen.findByText('Revoked')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Revoke' })).not.toBeInTheDocument()
+  })
+})
+
+describe('ApiTokenControls while a request runs', () => {
+  beforeEach(() => {
+    listApiTokens.mockReset().mockResolvedValue(list())
+    createApiToken.mockReset()
+    revokeApiToken.mockReset()
+  })
+  afterEach(cleanup)
+
+  it('keeps the create button focusable and ignores a second submit', async () => {
+    createApiToken.mockReturnValue(never())
+    render(() => <ApiTokenControls />)
+    await waitFor(() => screen.getByLabelText('entries:read'))
+    fireEvent.input(screen.getByPlaceholderText('e.g. CI pipeline'), { target: { value: 'CI' } })
+    fireEvent.change(screen.getByLabelText('Full access', { exact: false }), { target: { checked: true } })
+    const create = screen.getByRole('button', { name: 'Create token' })
+    fireEvent.click(create)
+
+    await waitFor(() => expectBusyButtonKeepsFocus(create))
+    fireEvent.click(create)
+    expect(createApiToken).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the revoke button focusable and ignores a second click', async () => {
+    revokeApiToken.mockReturnValue(never())
+    listApiTokens.mockResolvedValue(list([{ id: 42, name: 'old', scopes: ['entries:read'], createdAt: '2026-01-01T00:00:00+00:00', lastUsedAt: null, expiresAt: null, revokedAt: null }]))
+    render(() => <ApiTokenControls />)
+    const revoke = await screen.findByRole('button', { name: 'Revoke' })
+    fireEvent.click(revoke)
+
+    await waitFor(() => expectBusyButtonKeepsFocus(revoke))
+    fireEvent.click(revoke)
+    expect(revokeApiToken).toHaveBeenCalledTimes(1)
   })
 })

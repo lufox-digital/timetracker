@@ -5,6 +5,8 @@
 
 import { cleanup, fireEvent, screen, waitFor } from '@solidjs/testing-library'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { expectBusyButtonKeepsFocus, never } from '../test/busyButton'
 import { axe } from 'vitest-axe'
 
 import type { EmployeeMatchProposal } from '../api/personioEmployeeMatch'
@@ -83,5 +85,19 @@ describe('PersonioEmployeeMatch', () => {
         { user_id: 3, person_id: '901' },
       ]),
     )
+  })
+})
+
+describe('PersonioEmployeeMatch while confirming', () => {
+  it('keeps the confirm button focusable and ignores a second click', async () => {
+    confirmEmployeeMatches.mockReturnValue(never())
+    renderWithProviders(() => <PersonioEmployeeMatch />)
+    await waitFor(() => expect(screen.getByText('developer')).toBeInTheDocument())
+    const confirm = screen.getByRole('button', { name: 'Confirm selected' })
+    fireEvent.click(confirm)
+
+    await waitFor(() => expectBusyButtonKeepsFocus(confirm))
+    fireEvent.click(confirm)
+    expect(confirmEmployeeMatches).toHaveBeenCalledTimes(1)
   })
 })

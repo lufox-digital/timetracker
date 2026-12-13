@@ -693,6 +693,14 @@ main:has(.tracking) {
   cursor: pointer;
 }
 
+/* A running request: aria-disabled keeps the keyboard focus on the button,
+   which the disabled attribute would drop to <body> (WCAG 2.4.3). */
+.action-button[aria-disabled='true'],
+.link-button[aria-disabled='true'] {
+  cursor: progress;
+  opacity: 0.6;
+}
+
 /* ---- Form pages (Settings, Extras, Billing) ---- */
 
 .form-page,
@@ -1682,11 +1690,12 @@ main:has(.tracking) {
   min-height: 44px;
   padding: 0 1.2rem;
 }
-.ghost-button:hover:not(:disabled) {
+.ghost-button:hover:not(:disabled):not([aria-disabled='true']) {
   border-color: var(--color-accent);
   color: var(--color-accent);
 }
-.ghost-button:disabled {
+.ghost-button:disabled,
+.ghost-button[aria-disabled='true'] {
   cursor: progress;
   opacity: 0.6;
 }

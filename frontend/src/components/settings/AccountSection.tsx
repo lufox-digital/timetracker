@@ -81,6 +81,9 @@ export function AccountSection() {
 
   async function onSubmit(event: SubmitEvent) {
     event.preventDefault()
+    if (status().kind === 'saving') {
+      return
+    }
     const form = event.currentTarget as HTMLFormElement
     const data = new FormData(form)
     const rawLocale = data.get('locale')
@@ -154,7 +157,9 @@ export function AccountSection() {
       </fieldset>
 
       <div class="form-actions">
-        <button type="submit" class="primary-button" disabled={status().kind === 'saving'}>
+        {/* aria-disabled, not disabled: a disabled button drops the keyboard focus
+            it holds to <body> while the request runs (WCAG 2.4.3). */}
+        <button type="submit" class="primary-button" aria-disabled={status().kind === 'saving' ? 'true' : undefined}>
           {status().kind === 'saving' ? m.app_saving() : m.app_save()}
         </button>
         <Show when={status().kind === 'ok'}>

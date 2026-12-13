@@ -6,6 +6,8 @@
 import type { Component } from 'solid-js'
 import { fireEvent, waitFor } from '@solidjs/testing-library'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { expectBusyButtonKeepsFocus, never } from '../test/busyButton'
 import { axe } from 'vitest-axe'
 
 import { dateFormatPlaceholder } from '../lib/dateFormat'
@@ -168,6 +170,31 @@ describe('Help', () => {
     expect(getByText('Alt + 1…7')).toBeInTheDocument()
     expect(getByText('Ctrl + Home / End')).toBeInTheDocument()
     expect(await axe(container)).toHaveNoViolations()
+    unmount()
+  })
+})
+
+describe('Bulk entry form while saving', () => {
+  it('keeps the create button focusable and ignores a second submit', async () => {
+    getJson.mockResolvedValue([{ preset: { id: 3, name: 'Standard' } }])
+    postForm.mockReturnValue(never())
+    const { container, getByText, getByRole, unmount } = renderPage('/bulk', () => <BulkEntryForm />)
+    await waitFor(() => expect(getByText('Standard')).toBeInTheDocument())
+    const select = container.querySelector('select') as HTMLSelectElement
+    select.value = '3'
+    fireEvent.input(select)
+    const dates = container.querySelectorAll<HTMLInputElement>('input.date-field')
+    fireEvent.input(dates[0]!, { target: { value: '2026-06-01' } })
+    fireEvent.change(dates[0]!)
+    fireEvent.input(dates[1]!, { target: { value: '2026-06-05' } })
+    fireEvent.change(dates[1]!)
+    const create = getByRole('button', { name: /Create entries/i })
+    const form = create.closest('form') as HTMLFormElement
+    fireEvent.submit(form)
+
+    await waitFor(() => expectBusyButtonKeepsFocus(create))
+    fireEvent.submit(form)
+    expect(postForm).toHaveBeenCalledTimes(1)
     unmount()
   })
 })

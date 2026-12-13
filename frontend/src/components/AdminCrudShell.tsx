@@ -243,6 +243,9 @@ export function AdminCrudShell(props: {
 
   async function runImport(event: SubmitEvent): Promise<void> {
     event.preventDefault()
+    if (importBusy()) {
+      return
+    }
     const action = props.descriptor.importAction
     if (!action) {
       return
@@ -452,7 +455,7 @@ export function AdminCrudShell(props: {
     }, () => m.admin_saved())
   }
   function bulkDelete() {
-    if (!window.confirm(m.admin_bulk_delete_confirm({ count: String(selectedCount()) }))) {
+    if (bulkBusy() || !window.confirm(m.admin_bulk_delete_confirm({ count: String(selectedCount()) }))) {
       return
     }
     // Hoist the (reactive) descriptor reads out of the per-row closure; most
@@ -656,6 +659,9 @@ export function AdminCrudShell(props: {
 
   async function submit(event: SubmitEvent) {
     event.preventDefault()
+    if (saving()) {
+      return
+    }
     setError('')
     const errors = props.descriptor.validate?.({ ...values }, editing() ?? {}) ?? {}
     setFieldErrors(errors)
@@ -791,11 +797,11 @@ export function AdminCrudShell(props: {
               </Show>
             </div>
             <Show when={hasActiveField()}>
-              <button type="button" class="action-button" disabled={bulkBusy()} onClick={() => bulkSetActive(true)}>{m.admin_bulk_activate()}</button>
-              <button type="button" class="action-button" disabled={bulkBusy()} onClick={() => bulkSetActive(false)}>{m.admin_bulk_deactivate()}</button>
+              <button type="button" class="action-button" aria-disabled={bulkBusy() ? 'true' : undefined} onClick={() => bulkSetActive(true)}>{m.admin_bulk_activate()}</button>
+              <button type="button" class="action-button" aria-disabled={bulkBusy() ? 'true' : undefined} onClick={() => bulkSetActive(false)}>{m.admin_bulk_deactivate()}</button>
             </Show>
             <button type="button" class="action-button is-icon" disabled={bulkBusy()} aria-label={m.admin_bulk_export()} title={m.admin_bulk_export()} onClick={() => exportCsv(selectedRows())}><DownloadIcon /></button>
-            <button type="button" class="link-button is-icon is-danger" disabled={bulkBusy()} aria-label={m.admin_delete()} title={m.admin_delete()} onClick={() => bulkDelete()}><TrashIcon /></button>
+            <button type="button" class="link-button is-icon is-danger" aria-disabled={bulkBusy() ? 'true' : undefined} aria-label={m.admin_delete()} title={m.admin_delete()} onClick={() => bulkDelete()}><TrashIcon /></button>
             <button type="button" class="link-button" disabled={bulkBusy()} onClick={() => clearSelection()}>{m.admin_bulk_clear()}</button>
           </div>
         </Show>
@@ -1158,7 +1164,9 @@ export function AdminCrudShell(props: {
             )}
           </Show>
           <div class="form-actions">
-            <button type="submit" class="primary-button" disabled={saving()}>
+            {/* aria-disabled, not disabled: a disabled button drops the keyboard
+                focus it holds to <body> while the request runs (WCAG 2.4.3). */}
+            <button type="submit" class="primary-button" aria-disabled={saving() ? 'true' : undefined}>
               {saving() ? m.app_saving() : m.app_save()}
             </button>
             <button type="button" class="action-button" onClick={() => setEditing(null)}>{m.admin_cancel()}</button>
@@ -1183,7 +1191,7 @@ export function AdminCrudShell(props: {
                 <input ref={(el) => { fileInputEl = el }} type="file" name="file" accept={action().fileAccept} onChange={(event) => setImportFile(event.currentTarget.files?.[0] ?? null)} />
               </label>
               <div class="form-actions">
-                <button type="submit" class="primary-button" disabled={importBusy()}>
+                <button type="submit" class="primary-button" aria-disabled={importBusy() ? 'true' : undefined}>
                   {importBusy() ? action().busyLabel() : action().label()}
                 </button>
                 <button type="button" class="action-button" onClick={() => { setImporting(false); resetImport() }}>{m.admin_cancel()}</button>
