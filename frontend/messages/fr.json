@@ -30,6 +30,17 @@
   "login_submit": "Se connecter",
   "login_submitting": "Connexion en cours…",
   "login_error": "Échec de la connexion — vérifiez votre nom d'utilisateur et votre mot de passe.",
+  "login_throttled": [
+    {
+      "declarations": ["input minutes", "local minutesPlural = minutes: plural"],
+      "selectors": ["minutesPlural"],
+      "match": {
+        "minutesPlural=one": "Plusieurs tentatives de connexion ont échoué, veuillez réessayer dans {minutes} minute.",
+        "minutesPlural=other": "Trop de tentatives de connexion échouées, veuillez réessayer dans {minutes} minutes."
+      }
+    }
+  ],
+  "login_throttled_later": "Plusieurs tentatives de connexion ont échoué, veuillez réessayer plus tard.",
   "login_required": "Veuillez saisir votre nom d'utilisateur et votre mot de passe.",
   "session_expired_title": "Session expirée",
   "session_expired_body": "Vous avez été déconnecté — reconnectez-vous pour continuer. Votre travail sur cette page est conservé.",

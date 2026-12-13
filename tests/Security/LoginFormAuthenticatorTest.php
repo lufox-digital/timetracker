@@ -41,6 +41,7 @@ use Symfony\Component\PasswordHasher\Hasher\PasswordHasherFactoryInterface;
 use Symfony\Component\PasswordHasher\PasswordHasherInterface;
 use Symfony\Component\Routing\RouterInterface;
 use Symfony\Component\Security\Core\Exception\CustomUserMessageAuthenticationException;
+use Symfony\Component\Security\Core\Exception\TooManyLoginAttemptsAuthenticationException;
 use Symfony\Component\Security\Core\Exception\UserNotFoundException;
 use Symfony\Component\Security\Http\Authenticator\Passport\Credentials\PasswordCredentials;
 use Tests\Fixtures\TokenStub;
@@ -570,6 +571,24 @@ final class LoginFormAuthenticatorTest extends TestCase
         $payload = json_decode((string) $response->getContent(), true);
         self::assertIsArray($payload);
         self::assertFalse($payload['ok']);
+        self::assertArrayNotHasKey('retryAfterMinutes', $payload);
+    }
+
+    public function testOnAuthenticationFailureGivesAThrottledXhrLoginItsWait(): void
+    {
+        $authenticator = $this->makeSubject();
+
+        $request = new Request();
+        $request->headers->set('X-Requested-With', 'XMLHttpRequest');
+
+        $response = $authenticator->onAuthenticationFailure($request, new TooManyLoginAttemptsAuthenticationException(3));
+
+        $payload = json_decode((string) $response->getContent(), true);
+        self::assertIsArray($payload);
+        self::assertFalse($payload['ok']);
+        // A number, not a sentence: the SPA words it in the language it shows.
+        self::assertSame(3, $payload['retryAfterMinutes']);
+        self::assertArrayNotHasKey('message', $payload);
     }
 
     // ==================== getLoginUrl() tests ====================

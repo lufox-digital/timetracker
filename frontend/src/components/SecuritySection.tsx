@@ -71,6 +71,9 @@ export function PasskeyControls(props: Readonly<{ onRegistered?: () => void }> =
   const [error, setError] = createSignal('')
 
   async function add(): Promise<void> {
+    if (busy()) {
+      return
+    }
     setBusy(true)
     setError('')
     try {
@@ -87,6 +90,9 @@ export function PasskeyControls(props: Readonly<{ onRegistered?: () => void }> =
   }
 
   async function remove(id: number): Promise<void> {
+    if (busy()) {
+      return
+    }
     setBusy(true)
     setError('')
     try {
@@ -120,7 +126,7 @@ export function PasskeyControls(props: Readonly<{ onRegistered?: () => void }> =
                     {' '}<span class="entry-badge is-estimated">{m.settings_passkey_legacy({ host: passkey.rpId })}</span>
                   </Show>
                 </span>
-                <button type="button" class="ghost-button" disabled={busy()} onClick={() => void remove(passkey.id)}>
+                <button type="button" class="ghost-button" aria-disabled={busy() ? 'true' : undefined} onClick={() => void remove(passkey.id)}>
                   {m.settings_passkey_remove()}
                 </button>
               </li>
@@ -130,7 +136,10 @@ export function PasskeyControls(props: Readonly<{ onRegistered?: () => void }> =
       </Show>
 
       <div class="security-row">
-        <button type="button" class="primary-button" disabled={busy()} onClick={() => void add()}>
+        {/* aria-disabled on the buttons that start a request: a disabled button drops
+            the keyboard focus it holds to <body> (WCAG 2.4.3). Each handler ignores a
+            second activation. */}
+        <button type="button" class="primary-button" aria-disabled={busy() ? 'true' : undefined} onClick={() => void add()}>
           {busy() ? m.app_saving() : m.settings_passkey_add()}
         </button>
       </div>
@@ -152,6 +161,9 @@ function PasswordChange(): JSX.Element {
 
   async function submit(event: Event): Promise<void> {
     event.preventDefault()
+    if (busy()) {
+      return
+    }
     if (next() !== confirm()) {
       setFeedback({ kind: 'error', message: m.settings_password_mismatch() })
 
@@ -189,7 +201,7 @@ function PasswordChange(): JSX.Element {
         <input id="security-confirm-password" name="confirm-password" type="password" autocomplete="new-password" required minLength={8} value={confirm()} onInput={(e) => setConfirm(e.currentTarget.value)} />
       </label>
       <div class="form-actions">
-        <button type="submit" class="primary-button" disabled={busy()}>
+        <button type="submit" class="primary-button" aria-disabled={busy() ? 'true' : undefined}>
           {busy() ? m.app_saving() : m.settings_password_submit()}
         </button>
         <Show when={feedback()}>
@@ -222,6 +234,9 @@ export function TwoFactorControls(props: Readonly<{ initiallyEnabled: boolean; o
   const [disableCode, setDisableCode] = createSignal('')
 
   async function start(): Promise<void> {
+    if (busy()) {
+      return
+    }
     setBusy(true)
     setError('')
     try {
@@ -235,6 +250,9 @@ export function TwoFactorControls(props: Readonly<{ initiallyEnabled: boolean; o
 
   async function confirm(event: Event): Promise<void> {
     event.preventDefault()
+    if (busy()) {
+      return
+    }
     setBusy(true)
     setError('')
     try {
@@ -252,6 +270,9 @@ export function TwoFactorControls(props: Readonly<{ initiallyEnabled: boolean; o
 
   async function disable(event: Event): Promise<void> {
     event.preventDefault()
+    if (busy()) {
+      return
+    }
     setBusy(true)
     setError('')
     try {
@@ -320,7 +341,7 @@ export function TwoFactorControls(props: Readonly<{ initiallyEnabled: boolean; o
               fallback={
                 <div class="security-row">
                   <p class="field-hint">{m.settings_2fa_off_hint()}</p>
-                  <button type="button" class="primary-button" disabled={busy()} onClick={() => void start()}>
+                  <button type="button" class="primary-button" aria-disabled={busy() ? 'true' : undefined} onClick={() => void start()}>
                     {m.settings_2fa_enable()}
                   </button>
                 </div>
@@ -341,7 +362,7 @@ export function TwoFactorControls(props: Readonly<{ initiallyEnabled: boolean; o
                     <input type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]*" required value={code()} onInput={(e) => setCode(e.currentTarget.value)} />
                   </label>
                   <div class="form-actions">
-                    <button type="submit" class="primary-button" disabled={busy()}>
+                    <button type="submit" class="primary-button" aria-disabled={busy() ? 'true' : undefined}>
                       {busy() ? m.app_saving() : m.settings_2fa_confirm()}
                     </button>
                     <button type="button" class="ghost-button" disabled={busy()} onClick={cancelEnrolment}>
@@ -372,7 +393,7 @@ export function TwoFactorControls(props: Readonly<{ initiallyEnabled: boolean; o
                 <input type="text" autocomplete="one-time-code" autocapitalize="off" spellcheck={false} required value={disableCode()} onInput={(e) => setDisableCode(e.currentTarget.value)} />
               </label>
               <div class="form-actions">
-                <button type="submit" class="primary-button is-danger" disabled={busy()}>
+                <button type="submit" class="primary-button is-danger" aria-disabled={busy() ? 'true' : undefined}>
                   {busy() ? m.app_saving() : m.settings_2fa_disable()}
                 </button>
                 <button type="button" class="ghost-button" disabled={busy()} onClick={cancelDisable}>

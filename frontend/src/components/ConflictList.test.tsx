@@ -5,6 +5,8 @@
 
 import { cleanup, fireEvent, screen, waitFor } from '@solidjs/testing-library'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { expectBusyButtonKeepsFocus, never } from '../test/busyButton'
 import { axe } from 'vitest-axe'
 
 import { renderWithProviders } from '../test/renderWithProviders'
@@ -174,5 +176,20 @@ describe('ConflictList', () => {
     renderWithProviders(() => <ConflictList user="jdoe" />)
 
     await waitFor(() => expect(conflictsQueryFn).toHaveBeenCalled())
+  })
+})
+
+describe('ConflictList while a conflict resolves', () => {
+  it('keeps the pressed button focusable and ignores a second click', async () => {
+    conflictsQueryFn.mockResolvedValue({ conflicts: [makeConflict()], count: 1 })
+    resolveConflict.mockReturnValue(never())
+    renderWithProviders(() => <ConflictList />)
+    await waitFor(() => expect(screen.getByText('Local work')).toBeInTheDocument())
+    const keepLocal = screen.getByRole('button', { name: 'Keep local: ABC-1' })
+    fireEvent.click(keepLocal)
+
+    await waitFor(() => expectBusyButtonKeepsFocus(keepLocal))
+    fireEvent.click(keepLocal)
+    expect(resolveConflict).toHaveBeenCalledTimes(1)
   })
 })

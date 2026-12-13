@@ -5,6 +5,8 @@
 
 import { cleanup, fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { expectBusyButtonKeepsFocus, never } from '../test/busyButton'
 import { axe } from 'vitest-axe'
 
 const postJson = vi.fn()
@@ -237,5 +239,93 @@ describe('SecuritySection', () => {
     // Rejected re-auth leaves 2FA on: no flip to the enable state.
     expect(screen.queryByRole('button', { name: 'Enable two-factor' })).toBeNull()
     expect(postJson).toHaveBeenCalledWith('/settings/2fa/disable', { code: '000000' })
+  })
+})
+
+describe('SecuritySection while a request runs', () => {
+  beforeEach(() => {
+    postJson.mockReset()
+    registerPasskey.mockReset()
+    deletePasskey.mockReset()
+    listPasskeys.mockReset().mockResolvedValue([])
+    passkeysAvailable = false
+    configure({})
+  })
+  afterEach(cleanup)
+
+  it('keeps the change-password button focusable and ignores a second submit', async () => {
+    postJson.mockReturnValue(never())
+    render(() => <SecuritySection />)
+    fireEvent.input(screen.getByLabelText('Current password'), { target: { value: 'oldpass12' } })
+    fireEvent.input(screen.getByLabelText('New password'), { target: { value: 'brandnew34' } })
+    fireEvent.input(screen.getByLabelText('Confirm new password'), { target: { value: 'brandnew34' } })
+    const submit = screen.getByRole('button', { name: 'Change password' })
+    fireEvent.click(submit)
+
+    await waitFor(() => expectBusyButtonKeepsFocus(submit))
+    fireEvent.click(submit)
+    expect(postJson).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the enable and confirm buttons of the TOTP enrolment focusable', async () => {
+    postJson.mockReturnValueOnce(never())
+    render(() => <SecuritySection />)
+    const enable = screen.getByRole('button', { name: 'Enable two-factor' })
+    fireEvent.click(enable)
+    await waitFor(() => expectBusyButtonKeepsFocus(enable))
+    fireEvent.click(enable)
+    expect(postJson).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the TOTP confirm button focusable and ignores a second submit', async () => {
+    postJson.mockResolvedValueOnce({ provisioningUri: 'otpauth://totp/x', secret: 'JBSWY3DPEHPK3PXP' }).mockReturnValueOnce(never())
+    render(() => <SecuritySection />)
+    fireEvent.click(screen.getByRole('button', { name: 'Enable two-factor' }))
+    fireEvent.input(await screen.findByLabelText('Verification code'), { target: { value: '123456' } })
+    const confirm = screen.getByRole('button', { name: 'Confirm' })
+    fireEvent.click(confirm)
+
+    await waitFor(() => expectBusyButtonKeepsFocus(confirm))
+    fireEvent.click(confirm)
+    expect(postJson).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps the disable button focusable and ignores a second submit', async () => {
+    configure({ totpEnabled: true })
+    postJson.mockReturnValue(never())
+    render(() => <SecuritySection />)
+    fireEvent.click(screen.getByRole('button', { name: 'Disable two-factor' }))
+    fireEvent.input(screen.getByLabelText('Verification code'), { target: { value: '654321' } })
+    const disable = screen.getByRole('button', { name: 'Disable two-factor' })
+    fireEvent.click(disable)
+
+    await waitFor(() => expectBusyButtonKeepsFocus(disable))
+    fireEvent.click(disable)
+    expect(postJson).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the add-passkey button focusable and ignores a second click', async () => {
+    passkeysAvailable = true
+    registerPasskey.mockReturnValue(never())
+    render(() => <SecuritySection />)
+    const add = await screen.findByRole('button', { name: 'Add a passkey' })
+    fireEvent.click(add)
+
+    await waitFor(() => expectBusyButtonKeepsFocus(add))
+    fireEvent.click(add)
+    expect(registerPasskey).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the remove-passkey button focusable and ignores a second click', async () => {
+    passkeysAvailable = true
+    listPasskeys.mockResolvedValue([{ id: 7, fingerprint: 'abcdef0123', transports: ['internal'] }])
+    deletePasskey.mockReturnValue(never())
+    render(() => <SecuritySection />)
+    const remove = await screen.findByRole('button', { name: 'Remove' })
+    fireEvent.click(remove)
+
+    await waitFor(() => expectBusyButtonKeepsFocus(remove))
+    fireEvent.click(remove)
+    expect(deletePasskey).toHaveBeenCalledTimes(1)
   })
 })

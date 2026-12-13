@@ -37,6 +37,9 @@ export function ConflictList(props: { user?: string } = {}): JSX.Element {
   const list = (): SyncConflict[] => conflicts.data?.conflicts ?? []
 
   async function resolve(id: number, winner: 'local' | 'remote'): Promise<void> {
+    if (busyId() === id) {
+      return
+    }
     setBusyId(id)
     setError('')
     // Clear the previous success so the live region re-announces (and doesn't
@@ -134,7 +137,9 @@ function ConflictCard(props: {
         <button
           type="button"
           class="primary-button"
-          disabled={props.busy}
+          // aria-disabled, not disabled: the pressed button keeps the keyboard
+          // focus while the conflict resolves (WCAG 2.4.3).
+          aria-disabled={props.busy ? 'true' : undefined}
           aria-label={`${m.worklogsync_resolve_local()}: ${entry().ticket}`}
           onClick={() => props.onResolve(props.conflict.id, 'local')}
         >
@@ -143,7 +148,7 @@ function ConflictCard(props: {
         <button
           type="button"
           class="ghost-button"
-          disabled={props.busy}
+          aria-disabled={props.busy ? 'true' : undefined}
           aria-label={`${m.worklogsync_resolve_remote()}: ${entry().ticket}`}
           onClick={() => props.onResolve(props.conflict.id, 'remote')}
         >

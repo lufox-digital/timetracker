@@ -148,6 +148,9 @@ function WorklogSyncArea(): JSX.Element {
   }
 
   async function trigger(): Promise<void> {
+    if (!canRun()) {
+      return
+    }
     setBusy(true)
     setError('')
     // Unmount the previous run's outcome first: a role="alert" node that stays in
@@ -243,7 +246,9 @@ function WorklogSyncArea(): JSX.Element {
             </label>
 
             <div class="form-actions">
-              <button type="button" class="primary-button" disabled={!canRun()} onClick={() => void trigger()}>
+              {/* aria-disabled while a run starts: a disabled button drops the keyboard
+                  focus it holds to <body> (WCAG 2.4.3). trigger() ignores a second click. */}
+              <button type="button" class="primary-button" disabled={ticketSystemId() <= 0} aria-disabled={busy() ? 'true' : undefined} onClick={() => void trigger()}>
                 {busy() ? m.app_saving() : m.worklogsync_trigger()}
               </button>
             </div>

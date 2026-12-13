@@ -8,6 +8,7 @@ import { createEffect, createSignal, onCleanup, Show } from 'solid-js'
 import { Portal } from 'solid-js/web'
 
 import { ApiError } from '../api/client'
+import { loginThrottleMessage } from '../lib/loginThrottle'
 import { appConfig } from '../config'
 import { PasskeyIcon } from '../lib/icons'
 import { cancelPasskeyCeremony, passkeyRequiredMessage, loginWithLegacyPasskey, loginWithPasskey, loginWithPasskeyAutofill, passkeyAutofillSupported, passkeysSupported } from '../lib/passkeys'
@@ -96,7 +97,8 @@ export function SessionExpiredOverlay(props: { onSuccess: () => void }) {
         return
       }
       // Mandatory 2FA and the account's only second factor is a passkey.
-      setError(data?.passkeyRequired === true ? passkeyRequiredMessage(cfg.passkeyLegacyRpId) : m.login_error())
+      // A throttled login answers with its wait, worded in the overlay's language.
+      setError(data?.passkeyRequired === true ? passkeyRequiredMessage(cfg.passkeyLegacyRpId) : (loginThrottleMessage(data) ?? m.login_error()))
       setPassword('')
       passwordEl?.focus()
     } catch {
@@ -128,7 +130,8 @@ export function SessionExpiredOverlay(props: { onSuccess: () => void }) {
 
         return
       }
-      setError(m.login_2fa_error())
+      // A throttled login answers with its wait.
+      setError(loginThrottleMessage(data) ?? m.login_2fa_error())
     } catch {
       setError(m.login_2fa_error())
     } finally {
@@ -150,9 +153,10 @@ export function SessionExpiredOverlay(props: { onSuccess: () => void }) {
       // nothing to preserve and nothing to silently grant.
       await (legacy ? loginWithLegacyPasskey : loginWithPasskey)(() => false)
       props.onSuccess()
-    } catch {
-      // Includes the user dismissing the native prompt — a quiet inline message.
-      setError(m.login_passkey_error())
+    } catch (caught) {
+      // Includes the user dismissing the native prompt — a quiet inline message;
+      // a throttled sign-in names its wait.
+      setError((caught instanceof ApiError ? loginThrottleMessage(caught.body) : null) ?? m.login_passkey_error())
     } finally {
       setSubmitting(false)
     }
@@ -188,7 +192,7 @@ export function SessionExpiredOverlay(props: { onSuccess: () => void }) {
         props.onSuccess()
       } catch (caught) {
         if (caught instanceof ApiError) {
-          setError(m.login_passkey_error())
+          setError(loginThrottleMessage(caught.body) ?? m.login_passkey_error())
         }
       }
     })()
@@ -239,7 +243,10 @@ export function SessionExpiredOverlay(props: { onSuccess: () => void }) {
                     />
                   </label>
 
-                  <button type="submit" class="primary-button session-submit" disabled={submitting()}>
+                  {/* aria-disabled, not disabled: a disabled button drops the keyboard
+                      focus it holds to <body> while the request runs (WCAG 2.4.3).
+                      submitCode() ignores a second submit. */}
+                  <button type="submit" class="primary-button session-submit" aria-disabled={submitting() ? 'true' : undefined}>
                     {submitting() ? m.login_submitting() : m.login_2fa_submit()}
                   </button>
                   <button type="button" class="login-2fa-back" onClick={backToCredentials}>
@@ -287,12 +294,14 @@ export function SessionExpiredOverlay(props: { onSuccess: () => void }) {
                   />
                 </label>
 
-                <button type="submit" class="primary-button session-submit" disabled={submitting()}>
+                {/* aria-disabled, not disabled: see the code step above. submit()
+                    and signInWithPasskey() ignore a second activation. */}
+                <button type="submit" class="primary-button session-submit" aria-disabled={submitting() ? 'true' : undefined}>
                   {submitting() ? m.login_submitting() : m.login_submit()}
                 </button>
 
                 <Show when={passkeysSupported()}>
-                  <button type="button" class="login-passkey" disabled={submitting()} onClick={() => void signInWithPasskey()}>
+                  <button type="button" class="login-passkey" aria-disabled={submitting() ? 'true' : undefined} onClick={() => void signInWithPasskey()}>
                     {/* No whitespace text node between the two children: the button
                         is a flex row with gap, so a stray space would become a
                         third flex item and double the gap. */}
@@ -300,7 +309,7 @@ export function SessionExpiredOverlay(props: { onSuccess: () => void }) {
                   </button>
                   <Show when={cfg.passkeyLegacyRpId}>
                     {(host) => (
-                      <button type="button" class="login-passkey" disabled={submitting()} onClick={() => void signInWithPasskey(true)}>
+                      <button type="button" class="login-passkey" aria-disabled={submitting() ? 'true' : undefined} onClick={() => void signInWithPasskey(true)}>
                         <PasskeyIcon /><span>{m.login_passkey_legacy({ host: host() })}</span>
                       </button>
                     )}

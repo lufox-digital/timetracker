@@ -5,7 +5,8 @@
 
 {# JSON_HEX_* flags so |json_encode output cannot break out of <script> #}
 {% set jsonHexFlags = constant('JSON_HEX_TAG') b-or constant('JSON_HEX_AMP') b-or constant('JSON_HEX_APOS') b-or constant('JSON_HEX_QUOT') %}
-{% set errorMessage = error ? error.messageKey|trans({}, 'security') : null %}
+{# messageData fills the placeholders, e.g. %minutes% of the login throttle #}
+{% set errorMessage = error ? error.messageKey|trans(error.messageData, 'security') : null %}
 <!DOCTYPE html>
 <html lang="{{ locale }}">
     <head>

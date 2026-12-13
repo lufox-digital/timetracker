@@ -10,8 +10,11 @@ declare(strict_types=1);
 namespace Tests\Controller;
 
 use PHPUnit\Framework\Attributes\DataProvider;
+use RuntimeException;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
 use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\HttpKernel\Event\RequestEvent;
+use Symfony\Component\HttpKernel\KernelEvents;
 use Symfony\Component\Translation\LocaleSwitcher;
 use Symfony\Component\Translation\TranslatorBagInterface;
 
@@ -59,6 +62,45 @@ final class ErrorPageTest extends WebTestCase
         self::assertStringNotContainsString('Page Not Found', $html);
         self::assertStringContainsString('<main class="error-container">', $html);
         self::assertStringNotContainsString('Oops! An Error Occurred', $html);
+    }
+
+    /**
+     * An exception thrown while a request runs ends in the generic error page
+     * with status 500, as production serves it: translated, without the
+     * exception message, and with its inline style nonced by the policy the
+     * response carries (style-src has no 'unsafe-inline').
+     */
+    public function testAnUncaughtExceptionRendersTheGenericErrorPage(): void
+    {
+        $client = self::createClient(['debug' => false]);
+        $client->getContainer()->get('event_dispatcher')->addListener(
+            KernelEvents::REQUEST,
+            static function (RequestEvent $event): void {
+                // Only the main request: the error page renders in a sub-request.
+                if ($event->isMainRequest()) {
+                    throw new RuntimeException('internal detail SQLSTATE[HY000]');
+                }
+            },
+        );
+
+        $client->request('GET', '/login', server: ['HTTP_ACCEPT' => 'text/html']);
+
+        self::assertResponseStatusCodeSame(500);
+        $response = $client->getResponse();
+        $html = (string) $response->getContent();
+        self::assertStringContainsString('<html lang="de">', $html);
+        self::assertStringContainsString('<title>Fehler 500 - TimeTracker</title>', $html);
+        self::assertMatchesRegularExpression('#<h1 class="error-header">\s*Fehler 500\s*</h1>#', $html);
+        self::assertStringContainsString('Bei uns ist etwas schiefgegangen. Bitte später erneut versuchen.', $html);
+        self::assertStringContainsString('>Zur Startseite</a>', $html);
+        self::assertStringNotContainsString('internal detail', $html);
+        self::assertStringNotContainsString('SQLSTATE', $html);
+        self::assertStringNotContainsString('Oops! An Error Occurred', $html);
+
+        $policy = (string) $response->headers->get('Content-Security-Policy');
+        self::assertSame(1, preg_match("/style-src [^;]*'nonce-([A-Za-z0-9+\/=]+)'/", $policy, $match), $policy);
+        self::assertStringNotContainsString("'unsafe-inline'", $policy);
+        self::assertStringContainsString(sprintf('<style nonce="%s">', $match[1]), $html);
     }
 
     /**

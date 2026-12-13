@@ -5,6 +5,8 @@
 
 import { cleanup, fireEvent, screen, waitFor } from '@solidjs/testing-library'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { expectBusyButtonKeepsFocus, never } from '../test/busyButton'
 import { axe } from 'vitest-axe'
 
 import { renderWithProviders } from '../test/renderWithProviders'
@@ -378,5 +380,20 @@ describe('WorklogSync', () => {
 
     expect(screen.queryByText('Trigger a run')).not.toBeInTheDocument()
     expect(screen.queryByRole('table')).not.toBeInTheDocument()
+  })
+})
+
+describe('WorklogSync while a run starts', () => {
+  it('keeps the trigger focusable and ignores a second click', async () => {
+    mockRefs()
+    createSyncRun.mockReturnValue(never())
+    renderWithProviders(() => <WorklogSync />)
+    await pickTriggerTicketSystem()
+    const trigger = screen.getByRole('button', { name: 'Trigger a run' })
+    fireEvent.click(trigger)
+
+    await waitFor(() => expectBusyButtonKeepsFocus(trigger))
+    fireEvent.click(trigger)
+    expect(createSyncRun).toHaveBeenCalledTimes(1)
   })
 })

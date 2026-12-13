@@ -18,6 +18,8 @@ export class ApiError extends Error {
   constructor(
     public readonly status: number,
     message: string,
+    /** The parsed JSON body of the refusal, where it had one (sendJson). */
+    public readonly body?: unknown,
   ) {
     super(message)
     this.name = 'ApiError'
@@ -189,6 +191,33 @@ export function postJson<T = unknown>(
   payload: Record<string, unknown>,
 ): Promise<T> {
   return sendJson<T>('POST', path, payload)
+}
+
+/**
+ * POSTs a sign-in (the passkey assertion). Its 401 is the refused sign-in, not
+ * a lost session: it rejects with an ApiError that carries the parsed body
+ * (e.g. the throttle's wait, App\Security\LoginThrottleWait) and leaves the
+ * re-login state alone, where postJson would raise the session-expired overlay.
+ */
+export async function postSignIn<T = unknown>(path: string, payload: Record<string, unknown>): Promise<T> {
+  const response = await fetch(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    credentials: 'same-origin',
+    body: JSON.stringify(payload),
+  })
+  const text = await response.text()
+  let body: unknown = null
+  try {
+    body = text ? JSON.parse(text) : null
+  } catch {
+    // Not JSON: the refusal carries no details.
+  }
+  if (!response.ok) {
+    throw new ApiError(response.status, `${path}: HTTP ${response.status}`, body)
+  }
+
+  return body as T
 }
 
 /**

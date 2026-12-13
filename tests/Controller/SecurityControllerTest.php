@@ -10,6 +10,11 @@ declare(strict_types=1);
 namespace Tests\Controller;
 
 use RuntimeException;
+use Symfony\Component\HttpKernel\Event\RequestEvent;
+use Symfony\Component\HttpKernel\KernelEvents;
+use Symfony\Component\Security\Core\Exception\TooManyLoginAttemptsAuthenticationException;
+use Symfony\Component\Security\Http\SecurityRequestAttributes;
+use Symfony\Contracts\Translation\TranslatorInterface;
 use Tests\AbstractWebTestCase;
 
 use function assert;
@@ -144,6 +149,37 @@ final class SecurityControllerTest extends AbstractWebTestCase
                 $_ENV['APP_TITLE'] = $previousEnv;
             }
         }
+    }
+
+    /**
+     * A throttled login names the wait: the message's placeholders are filled
+     * from the exception's message data, in the no-JS form and in the config
+     * the SolidJS form reads.
+     */
+    public function testLoginPageFillsInTheThrottlingWait(): void
+    {
+        self::ensureKernelShutdown();
+        $kernelBrowser = self::createClient();
+        $exception = new TooManyLoginAttemptsAuthenticationException(3);
+        // AuthenticationUtils reads a request attribute before the session.
+        $kernelBrowser->getContainer()->get('event_dispatcher')->addListener(
+            KernelEvents::REQUEST,
+            static function (RequestEvent $event) use ($exception): void {
+                $event->getRequest()->attributes->set(SecurityRequestAttributes::AUTHENTICATION_ERROR, $exception);
+            },
+        );
+
+        $kernelBrowser->request(\Symfony\Component\HttpFoundation\Request::METHOD_GET, '/login');
+
+        self::assertResponseIsSuccessful();
+        $content = (string) $kernelBrowser->getResponse()->getContent();
+        $translator = $kernelBrowser->getContainer()->get('translator');
+        assert($translator instanceof TranslatorInterface);
+        $expected = $translator->trans($exception->getMessageKey(), $exception->getMessageData(), 'security');
+
+        self::assertStringContainsString('3', $expected);
+        self::assertStringNotContainsString('%minutes%', $content);
+        self::assertStringContainsString('<p class="form-status is-error" role="alert">' . htmlspecialchars($expected) . '</p>', $content);
     }
 
     public function testLoginPageShowsConfiguredLoginNoticeAsText(): void

@@ -354,6 +354,8 @@ class LoginFormAuthenticator extends AbstractLoginFormAuthenticator
                 // The SPA shows its own translated hint for this case.
                 $body['passkeyRequired'] = true;
             }
+            // A throttled login carries the wait the SPA cannot know.
+            $body += LoginThrottleWait::forJson($exception);
 
             return new JsonResponse($body, Response::HTTP_UNAUTHORIZED);
         }

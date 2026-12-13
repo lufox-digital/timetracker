@@ -238,6 +238,9 @@ export function ApiTokenControls(): JSX.Element {
 
   async function submit(event: Event): Promise<void> {
     event.preventDefault()
+    if (busy()) {
+      return
+    }
     setError('')
 
     const chosen = effectiveScopes()
@@ -274,6 +277,9 @@ export function ApiTokenControls(): JSX.Element {
   }
 
   async function revoke(id: number): Promise<void> {
+    if (busy()) {
+      return
+    }
     setBusy(true)
     setError('')
     try {
@@ -440,7 +446,10 @@ export function ApiTokenControls(): JSX.Element {
         <LabeledDateField label={m.settings_apitoken_expiry_label()} value={expiresAt()} onChange={setExpiresAt} calendar />
 
         <div class="security-row">
-          <button type="submit" class="primary-button" disabled={busy()}>
+          {/* aria-disabled, not disabled: a disabled button drops the keyboard focus
+              it holds to <body> while the request runs (WCAG 2.4.3). submit() and
+              revoke() ignore a second activation. */}
+          <button type="submit" class="primary-button" aria-disabled={busy() ? 'true' : undefined}>
             {busy() ? m.app_saving() : m.settings_apitoken_create()}
           </button>
         </div>
@@ -503,7 +512,7 @@ export function ApiTokenControls(): JSX.Element {
                     </span>
                   </div>
                   <Show when={state === 'active'}>
-                    <button type="button" class="ghost-button" disabled={busy()} onClick={() => void revoke(token.id)}>
+                    <button type="button" class="ghost-button" aria-disabled={busy() ? 'true' : undefined} onClick={() => void revoke(token.id)}>
                       {m.settings_apitoken_revoke()}
                     </button>
                   </Show>

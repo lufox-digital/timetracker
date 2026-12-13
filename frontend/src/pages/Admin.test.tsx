@@ -5,6 +5,8 @@
 
 import { cleanup, fireEvent, isInaccessible, screen, waitFor, within } from '@solidjs/testing-library'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { expectBusyButtonKeepsFocus, never } from '../test/busyButton'
 import { axe } from 'vitest-axe'
 
 import { ApiError } from '../api/client'
@@ -2241,4 +2243,56 @@ describe('Admin grid leave notice', () => {
       dismissGridLeaveNotices()
     })
   }
+})
+
+describe('Admin while a bulk action or import runs', () => {
+  it('keeps the bulk Deactivate button focusable and ignores a second click', async () => {
+    mockEndpoints()
+    postJson.mockReturnValue(never())
+    const { getByRole, unmount } = renderAdmin()
+    await waitFor(() => expect(getByRole('gridcell', { name: 'ACME' })).toBeInTheDocument())
+    fireEvent.click(getByRole('checkbox', { name: 'Select ACME' }))
+    const deactivate = getByRole('button', { name: 'Deactivate' })
+    fireEvent.click(deactivate)
+
+    await waitFor(() => expectBusyButtonKeepsFocus(deactivate))
+    fireEvent.click(deactivate)
+    expect(postJson).toHaveBeenCalledTimes(1)
+    unmount()
+  })
+
+  it('keeps the bulk Delete button focusable and asks no second confirm', async () => {
+    mockEndpoints()
+    postJson.mockReturnValue(never())
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const { getByRole, unmount } = renderAdmin()
+    await waitFor(() => expect(getByRole('gridcell', { name: 'ACME' })).toBeInTheDocument())
+    fireEvent.click(getByRole('checkbox', { name: 'Select ACME' }))
+    const remove = within(getByRole('region', { name: 'Bulk actions' })).getByRole('button', { name: 'Delete' })
+    fireEvent.click(remove)
+
+    await waitFor(() => expectBusyButtonKeepsFocus(remove))
+    fireEvent.click(remove)
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(postJson).toHaveBeenCalledTimes(1)
+    unmount()
+  })
+
+  it('keeps the iCal import button focusable and ignores a second submit', async () => {
+    mockEndpoints()
+    postMultipart.mockReturnValue(never())
+    const { getByRole, getByText, unmount } = renderAdmin('/admin/holidays')
+    await waitFor(() => expect(getByText('New Year')).toBeInTheDocument())
+    fireEvent.click(getByRole('button', { name: 'Import iCal' }))
+    const url = (await screen.findByRole('textbox', { name: 'iCal feed URL' })) as HTMLInputElement
+    fireEvent.input(url, { target: { value: 'https://example.com/holidays.ics' } })
+    const form = url.closest('form') as HTMLFormElement
+    const submit = form.querySelector('button[type="submit"]') as HTMLButtonElement
+    fireEvent.submit(form)
+
+    await waitFor(() => expectBusyButtonKeepsFocus(submit))
+    fireEvent.submit(form)
+    expect(postMultipart).toHaveBeenCalledTimes(1)
+    unmount()
+  })
 })

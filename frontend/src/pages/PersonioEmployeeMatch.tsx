@@ -85,7 +85,7 @@ function PersonioEmployeeMatchArea(): JSX.Element {
 
   async function confirmSelected(): Promise<void> {
     const payload = selected()
-    if (payload.length === 0) {
+    if (payload.length === 0 || busy()) {
       return
     }
     setBusy(true)
@@ -168,7 +168,9 @@ function PersonioEmployeeMatchArea(): JSX.Element {
             <button
               type="button"
               class="primary-button"
-              disabled={!canConfirm()}
+              // aria-disabled, not disabled: the button keeps the keyboard focus
+              // while it saves and after the confirmed rows leave the list (WCAG 2.4.3).
+              aria-disabled={canConfirm() ? undefined : 'true'}
               onClick={() => void confirmSelected()}
             >
               {busy() ? m.app_saving() : m.personiomatch_confirm_selected()}

@@ -30,6 +30,19 @@
   "login_submit": "Войти",
   "login_submitting": "Выполняется вход…",
   "login_error": "Не удалось войти — проверьте имя пользователя и пароль.",
+  "login_throttled": [
+    {
+      "declarations": ["input minutes", "local minutesPlural = minutes: plural"],
+      "selectors": ["minutesPlural"],
+      "match": {
+        "minutesPlural=one": "Слишком много неудачных попыток входа, повторите попытку через {minutes} минуту.",
+        "minutesPlural=few": "Слишком много неудачных попыток входа, повторите попытку через {minutes} минуты.",
+        "minutesPlural=many": "Слишком много неудачных попыток входа, повторите попытку через {minutes} минут.",
+        "minutesPlural=other": "Слишком много неудачных попыток входа, повторите попытку через {minutes} минуты."
+      }
+    }
+  ],
+  "login_throttled_later": "Слишком много неудачных попыток входа, пожалуйста, попробуйте позже.",
   "login_required": "Введите имя пользователя и пароль.",
   "session_expired_title": "Сеанс истёк",
   "session_expired_body": "Вы вышли из системы — войдите снова, чтобы продолжить. Ваша работа на этой странице сохранена.",

@@ -221,6 +221,79 @@ describe('LoginForm', () => {
     unmount()
   })
 
+  it('marks only the empty field invalid, ties it to the error and focuses it (WCAG 3.3.1)', async () => {
+    mockFetchOnce(200, { ok: true })
+    const { container, getByRole, findByRole, unmount } = render(() => <LoginForm config={config} />)
+    const usernameInput = container.querySelector('input[name="_username"]')!
+    const passwordInput = container.querySelector('input[name="_password"]')!
+    expect(usernameInput).toHaveAttribute('aria-invalid', 'false')
+    expect(passwordInput).toHaveAttribute('aria-invalid', 'false')
+
+    fireEvent.input(usernameInput, { target: { value: 'developer' } })
+    fireEvent.click(getByRole('button', { name: 'Sign in' }))
+
+    const alert = await findByRole('alert')
+    expect(alert).toHaveAttribute('id', 'login-error')
+    expect(usernameInput).toHaveAttribute('aria-invalid', 'false')
+    expect(usernameInput).not.toHaveAttribute('aria-describedby')
+    expect(passwordInput).toHaveAttribute('aria-invalid', 'true')
+    expect(passwordInput).toHaveAttribute('aria-describedby', 'login-error')
+    expect(document.activeElement).toBe(passwordInput)
+
+    fireEvent.input(passwordInput, { target: { value: 's' } })
+    expect(passwordInput).toHaveAttribute('aria-invalid', 'false')
+    expect(passwordInput).not.toHaveAttribute('aria-describedby')
+
+    unmount()
+  })
+
+  it('marks both fields invalid and focuses the username when both are empty', async () => {
+    const { container, getByRole, findByRole, unmount } = render(() => <LoginForm config={config} />)
+
+    fireEvent.click(getByRole('button', { name: 'Sign in' }))
+
+    await findByRole('alert')
+    const usernameInput = container.querySelector('input[name="_username"]')!
+    expect(usernameInput).toHaveAttribute('aria-invalid', 'true')
+    expect(container.querySelector('input[name="_password"]')).toHaveAttribute('aria-invalid', 'true')
+    expect(document.activeElement).toBe(usernameInput)
+
+    unmount()
+  })
+
+  it('keeps focus on the submit button while the request runs and after a rejection', async () => {
+    let answer: (value: unknown) => void = () => undefined
+    const fetchMock = vi.fn(() => new Promise((resolve) => (answer = resolve)))
+    vi.stubGlobal('fetch', fetchMock)
+    const { container, getByRole, findByRole, unmount } = render(() => <LoginForm config={config} />)
+
+    fireEvent.input(container.querySelector('input[name="_username"]')!, { target: { value: 'developer' } })
+    fireEvent.input(container.querySelector('input[name="_password"]')!, { target: { value: 'wrong' } })
+    const submit = container.querySelector<HTMLButtonElement>('#form-submit')!
+    submit.focus()
+    fireEvent.click(submit)
+
+    // A disabled button would drop the focus to <body>; aria-disabled keeps it.
+    await waitFor(() => expect(submit).toHaveAttribute('aria-disabled', 'true'))
+    expect(submit).not.toBeDisabled()
+    expect(document.activeElement).toBe(submit)
+    // aria-disabled does not block activation: a second click or Enter must not post again.
+    fireEvent.click(submit)
+    fireEvent.submit(submit.form!)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+
+    answer({ ok: false, status: 401, json: () => Promise.resolve({ ok: false, error: 'Invalid credentials.' }) })
+    expect(await findByRole('alert')).toHaveTextContent('Login failed')
+    expect(submit).not.toHaveAttribute('aria-disabled')
+    expect(document.activeElement).toBe(submit)
+    // The server does not say which of the two is wrong; the text names both.
+    expect(container.querySelector('input[name="_username"]')).toHaveAttribute('aria-invalid', 'false')
+    expect(container.querySelector('input[name="_password"]')).toHaveAttribute('aria-invalid', 'false')
+    expect(getByRole('button', { name: 'Sign in' })).toBe(submit)
+
+    unmount()
+  })
+
   it('posts credentials and redirects on success', async () => {
     const fetchMock = mockFetchOnce(200, { ok: true, redirect: '/' })
     const assign = vi.fn()
@@ -316,6 +389,12 @@ describe('LoginForm', () => {
 
     expect(await findByRole('alert')).toHaveTextContent('That code is not valid')
     expect(container.querySelector('input[name="_auth_code"]')).toBeInTheDocument()
+    // The code is the one field in error: marked, described and focused.
+    expect(codeInput).toHaveAttribute('aria-invalid', 'true')
+    expect(codeInput).toHaveAttribute('aria-describedby', 'login-error')
+    expect(document.activeElement).toBe(codeInput)
+    fireEvent.input(codeInput, { target: { value: '1' } })
+    expect(codeInput).toHaveAttribute('aria-invalid', 'false')
 
     unmount()
   })
@@ -389,6 +468,76 @@ describe('LoginForm', () => {
     const { container, unmount } = render(() => <LoginForm config={config} />)
 
     expect(container.querySelector('.login-notice')).toBeNull()
+    unmount()
+  })
+})
+
+// The JSON body of a throttled login (App\Security\LoginThrottleWait): the wait
+// is a number, worded by the form in the language it is shown in.
+const THROTTLED = {
+  ok: false,
+  error: 'Too many failed login attempts, please try again in %minutes% minutes.',
+  retryAfterMinutes: 3,
+}
+const THROTTLED_TEXT = 'Too many failed login attempts, please try again in 3 minutes.'
+// What the passkey sign-in rejects with when the throttle refuses it.
+const throttledPasskey = () => new ApiError(401, '/login/passkey: HTTP 401', { ok: false, error: 'passkey_authentication_failed', retryAfterMinutes: 2 })
+const THROTTLED_PASSKEY_TEXT = 'Too many failed login attempts, please try again in 2 minutes.'
+
+describe('LoginForm when the login is throttled', () => {
+  it('words the wait the server names, not the credentials hint', async () => {
+    mockFetchOnce(401, THROTTLED)
+    const { container, getByRole, findByRole, unmount } = render(() => <LoginForm config={config} />)
+
+    fireEvent.input(container.querySelector('input[name="_username"]')!, { target: { value: 'developer' } })
+    fireEvent.input(container.querySelector('input[name="_password"]')!, { target: { value: 'secret' } })
+    fireEvent.click(getByRole('button', { name: 'Sign in' }))
+
+    expect(await findByRole('alert')).toHaveTextContent(THROTTLED_TEXT)
+
+    unmount()
+  })
+
+  it('shows the wait at the code step and marks the code as valid', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce({ ok: false, status: 401, json: () => Promise.resolve({ ok: false, twoFactorRequired: true }) })
+      .mockResolvedValueOnce({ ok: false, status: 401, json: () => Promise.resolve(THROTTLED) })
+    vi.stubGlobal('fetch', fetchMock)
+    const { container, getByRole, findByLabelText, findByRole, unmount } = render(() => <LoginForm config={config} />)
+
+    fireEvent.input(container.querySelector('input[name="_username"]')!, { target: { value: 'developer' } })
+    fireEvent.input(container.querySelector('input[name="_password"]')!, { target: { value: 'secret' } })
+    fireEvent.click(getByRole('button', { name: 'Sign in' }))
+    const codeInput = await findByLabelText('Verification code')
+    fireEvent.input(codeInput, { target: { value: '123456' } })
+    fireEvent.click(getByRole('button', { name: 'Verify' }))
+
+    expect(await findByRole('alert')).toHaveTextContent(THROTTLED_TEXT)
+    // The code may be right: the throttle refused it unchecked.
+    expect(codeInput).toHaveAttribute('aria-invalid', 'false')
+
+    unmount()
+  })
+
+  it('shows the wait when the throttle refuses a passkey sign-in', async () => {
+    passkeysSupported.mockReturnValue(true)
+    loginWithPasskey.mockRejectedValue(throttledPasskey())
+    const { getByRole, findByRole, unmount } = render(() => <LoginForm config={config} />)
+
+    fireEvent.click(getByRole('button', { name: 'Sign in with a passkey' }))
+
+    expect(await findByRole('alert')).toHaveTextContent(THROTTLED_PASSKEY_TEXT)
+
+    unmount()
+  })
+
+  it('shows the wait when the throttle refuses a passkey picked from autofill', async () => {
+    passkeyAutofillSupported.mockResolvedValue(true)
+    loginWithPasskeyAutofill.mockRejectedValue(throttledPasskey())
+    const { findByRole, unmount } = render(() => <LoginForm config={config} />)
+
+    expect(await findByRole('alert')).toHaveTextContent(THROTTLED_PASSKEY_TEXT)
+
     unmount()
   })
 })

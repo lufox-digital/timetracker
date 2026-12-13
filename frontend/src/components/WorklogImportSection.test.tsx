@@ -5,6 +5,8 @@
 
 import { cleanup, fireEvent, screen, waitFor } from '@solidjs/testing-library'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { expectBusyButtonKeepsFocus, never } from '../test/busyButton'
 import { axe } from 'vitest-axe'
 
 import { renderWithProviders } from '../test/renderWithProviders'
@@ -408,5 +410,21 @@ describe('WorklogImportSection for a non-admin (#1073)', () => {
 
     await waitFor(() => expect(createSyncRun).toHaveBeenCalledWith(expect.objectContaining({ ticket_system_id: 1, dry_run: true })))
     expect(getJson.mock.calls.map((call) => call[0])).not.toContain('/getTicketSystems')
+  })
+})
+
+describe('WorklogImportSection while a run starts', () => {
+  it('keeps the preview button focusable and ignores a second click', async () => {
+    mockRefs()
+    createSyncRun.mockReturnValue(never())
+    renderWithProviders(() => <WorklogImportSection />)
+    await pickOption('Ticket system', 'Jira Cloud')
+    const preview = screen.getByRole('button', { name: 'Preview' })
+    await waitFor(() => expect(preview).toBeEnabled())
+    fireEvent.click(preview)
+
+    await waitFor(() => expectBusyButtonKeepsFocus(preview))
+    fireEvent.click(preview)
+    expect(createSyncRun).toHaveBeenCalledTimes(1)
   })
 })

@@ -6,6 +6,8 @@
 import { cleanup, fireEvent, screen, waitFor, within } from '@solidjs/testing-library'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { expectBusyButtonKeepsFocus, never } from '../test/busyButton'
+
 import type { EntityDescriptor } from '../admin/types'
 import { renderWithProviders } from '../test/renderWithProviders'
 import { AdminCrudShell } from './AdminCrudShell'
@@ -118,6 +120,21 @@ describe('AdminCrudShell number fields in a form with its own validate (#1075)',
     form.requestSubmit()
 
     await waitFor(() => expect(postJson).toHaveBeenCalledWith('/widget/save', expect.objectContaining({ day: 7.5 })))
+
+    unmount()
+  })
+})
+
+describe('AdminCrudShell while saving', () => {
+  it('keeps the save button focusable and ignores a second submit', async () => {
+    postJson.mockReturnValue(never())
+    const { dialog, form, unmount } = await openAddDialog()
+    const save = within(dialog).getByRole('button', { name: 'Save' })
+    form.requestSubmit()
+
+    await waitFor(() => expectBusyButtonKeepsFocus(save))
+    form.requestSubmit()
+    expect(postJson).toHaveBeenCalledTimes(1)
 
     unmount()
   })

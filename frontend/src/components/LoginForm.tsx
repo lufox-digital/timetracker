@@ -6,6 +6,7 @@
 import { createEffect, createSignal, onCleanup, onMount, Show } from 'solid-js'
 
 import { ApiError } from '../api/client'
+import { loginThrottleMessage } from '../lib/loginThrottle'
 import type { LoginConfig } from '../loginConfig'
 import { PasskeyIcon } from '../lib/icons'
 import { cancelPasskeyCeremony, passkeyRequiredMessage, loginWithLegacyPasskey, loginWithPasskey, loginWithPasskeyAutofill, passkeyAutofillSupported, passkeysSupported } from '../lib/passkeys'
@@ -23,6 +24,11 @@ import { m } from '../paraglide/messages.js'
  * `_auth_code` to /2fa_check (a TOTP code or a one-time backup code). The no-JS
  * fallback is redirected server-side to the /2fa form instead.
  */
+/** The error paragraph's id, referenced by aria-describedby on invalid fields. */
+const ERROR_ID = 'login-error'
+
+type Field = 'username' | 'password' | 'code'
+
 export function LoginForm(props: { config: LoginConfig }) {
   // The config is injected once at page load and never changes, so reading it
   // for the signals' initial values is a deliberate one-time read.
@@ -35,6 +41,26 @@ export function LoginForm(props: { config: LoginConfig }) {
   const [submitting, setSubmitting] = createSignal(false)
   const [phase, setPhase] = createSignal<'credentials' | 'code'>('credentials')
   const [code, setCode] = createSignal('')
+  // Fields the form itself knows to be wrong (empty, or the rejected 2FA
+  // code), marked aria-invalid and tied to the error text (WCAG 3.3.1). A
+  // rejected username/password pair marks neither field: the server does not
+  // say which one is wrong, and the error text names both.
+  const [invalid, setInvalid] = createSignal<readonly Field[]>([])
+  const fields: Partial<Record<Field, HTMLInputElement>> = {}
+  const isInvalid = (field: Field) => invalid().includes(field)
+  const markInvalid = (list: Field[]) => {
+    setInvalid(list)
+    // novalidate turns off the browser's own focus move to the first invalid field.
+    const first = list[0]
+    if (first) {
+      fields[first]?.focus()
+    }
+  }
+  const clearInvalid = (field: Field) => {
+    if (isInvalid(field)) {
+      setInvalid(invalid().filter((f) => f !== field))
+    }
+  }
 
   const postForm = (path: string, body: Record<string, string>) => fetch(path, {
     method: 'POST',
@@ -51,13 +77,22 @@ export function LoginForm(props: { config: LoginConfig }) {
     if (submitting()) {
       return
     }
-    if (username().trim() === '' || password() === '') {
+    const missing: Field[] = []
+    if (username().trim() === '') {
+      missing.push('username')
+    }
+    if (password() === '') {
+      missing.push('password')
+    }
+    if (missing.length > 0) {
       setError(m.login_required())
+      markInvalid(missing)
 
       return
     }
     setSubmitting(true)
     setError(null)
+    setInvalid([])
     try {
       const response = await postForm(props.config.loginPath, {
         _username: username(),
@@ -78,7 +113,8 @@ export function LoginForm(props: { config: LoginConfig }) {
         return
       }
       // Mandatory 2FA and the account's only second factor is a passkey.
-      setError(data?.passkeyRequired === true ? passkeyRequiredMessage(cfg.passkeyLegacyRpId) : m.login_error())
+      // A throttled login answers with its wait.
+      setError(data?.passkeyRequired === true ? passkeyRequiredMessage(cfg.passkeyLegacyRpId) : (loginThrottleMessage(data) ?? m.login_error()))
     } catch {
       setError(m.login_error())
     } finally {
@@ -94,11 +130,13 @@ export function LoginForm(props: { config: LoginConfig }) {
     if (code().trim() === '') {
       // novalidate disables the browser's own message — say why nothing happened.
       setError(m.login_2fa_error())
+      markInvalid(['code'])
 
       return
     }
     setSubmitting(true)
     setError(null)
+    setInvalid([])
     try {
       const response = await postForm(props.config.twoFactorPath ?? '/2fa_check', {
         _auth_code: code().trim(),
@@ -109,7 +147,15 @@ export function LoginForm(props: { config: LoginConfig }) {
 
         return
       }
+      // A throttled login is no wrong code: it shows the wait and marks no field.
+      const throttled = loginThrottleMessage(data)
+      if (throttled !== null) {
+        setError(throttled)
+
+        return
+      }
       setError(m.login_2fa_error())
+      markInvalid(['code'])
     } catch {
       setError(m.login_2fa_error())
     } finally {
@@ -125,9 +171,10 @@ export function LoginForm(props: { config: LoginConfig }) {
     setError(null)
     try {
       globalThis.location.assign(await (legacy ? loginWithLegacyPasskey : loginWithPasskey)(remember))
-    } catch {
-      // Includes the user dismissing the native prompt — a quiet inline message.
-      setError(m.login_passkey_error())
+    } catch (caught) {
+      // Includes the user dismissing the native prompt — a quiet inline message;
+      // a throttled sign-in names its wait.
+      setError((caught instanceof ApiError ? loginThrottleMessage(caught.body) : null) ?? m.login_passkey_error())
     } finally {
       setSubmitting(false)
     }
@@ -137,6 +184,7 @@ export function LoginForm(props: { config: LoginConfig }) {
     setPhase('credentials')
     setCode('')
     setError(null)
+    setInvalid([])
   }
 
   // Conditional UI (passkey autofill): from page load, quietly ask the browser
@@ -162,7 +210,7 @@ export function LoginForm(props: { config: LoginConfig }) {
         // unsupported, and the in-try support probe rejecting) stays silent so
         // the password form is never disrupted.
         if (caught instanceof ApiError) {
-          setError(m.login_passkey_error())
+          setError(loginThrottleMessage(caught.body) ?? m.login_passkey_error())
         }
       }
     })()
@@ -195,7 +243,7 @@ export function LoginForm(props: { config: LoginConfig }) {
             <h1 class="login-title">{props.config.appTitle}</h1>
 
             <Show when={error()}>
-              <p class="form-status is-error" role="alert">
+              <p class="form-status is-error" id={ERROR_ID} role="alert">
                 {error()}
               </p>
             </Show>
@@ -216,13 +264,24 @@ export function LoginForm(props: { config: LoginConfig }) {
                 // No inputmode=numeric: backup codes are hex, so mobile users
                 // need the full keyboard. Ref-focus because autofocus only fires
                 // on document load, not on this dynamically mounted phase.
-                ref={(el) => setTimeout(() => el.focus())}
+                ref={(el) => {
+                  fields.code = el
+                  setTimeout(() => el.focus())
+                }}
+                aria-invalid={isInvalid('code') ? 'true' : 'false'}
+                aria-describedby={isInvalid('code') ? ERROR_ID : undefined}
                 value={code()}
-                onInput={(e) => setCode(e.currentTarget.value)}
+                onInput={(e) => {
+                  setCode(e.currentTarget.value)
+                  clearInvalid('code')
+                }}
               />
             </label>
 
-            <button type="submit" id="form-submit" class="primary-button login-submit" disabled={submitting()}>
+            {/* aria-disabled, not disabled: a disabled button drops the keyboard
+                focus it holds to <body> while the request runs. submitCode()
+                ignores a second submit. */}
+            <button type="submit" id="form-submit" class="primary-button login-submit" aria-disabled={submitting() ? 'true' : undefined}>
               {submitting() ? m.login_submitting() : m.login_2fa_submit()}
             </button>
             <button type="button" class="login-2fa-back" onClick={backToCredentials}>
@@ -236,7 +295,7 @@ export function LoginForm(props: { config: LoginConfig }) {
           <h1 class="login-title">{props.config.appTitle}</h1>
 
           <Show when={error()}>
-            <p class="form-status is-error" role="alert">
+            <p class="form-status is-error" id={ERROR_ID} role="alert">
               {error()}
             </p>
           </Show>
@@ -256,8 +315,14 @@ export function LoginForm(props: { config: LoginConfig }) {
               spellcheck={false}
               required
               autofocus
+              ref={(el) => (fields.username = el)}
+              aria-invalid={isInvalid('username') ? 'true' : 'false'}
+              aria-describedby={isInvalid('username') ? ERROR_ID : undefined}
               value={username()}
-              onInput={(e) => setUsername(e.currentTarget.value)}
+              onInput={(e) => {
+                setUsername(e.currentTarget.value)
+                clearInvalid('username')
+              }}
             />
           </label>
 
@@ -268,8 +333,14 @@ export function LoginForm(props: { config: LoginConfig }) {
               name="_password"
               autocomplete="current-password"
               required
+              ref={(el) => (fields.password = el)}
+              aria-invalid={isInvalid('password') ? 'true' : 'false'}
+              aria-describedby={isInvalid('password') ? ERROR_ID : undefined}
               value={password()}
-              onInput={(e) => setPassword(e.currentTarget.value)}
+              onInput={(e) => {
+                setPassword(e.currentTarget.value)
+                clearInvalid('password')
+              }}
             />
           </label>
 
@@ -283,12 +354,14 @@ export function LoginForm(props: { config: LoginConfig }) {
             <span>{m.login_remember()}</span>
           </label>
 
-          <button type="submit" id="form-submit" class="primary-button login-submit" disabled={submitting()}>
+          {/* aria-disabled, not disabled: see the code step above. submit() and
+              signInWithPasskey() ignore a second activation. */}
+          <button type="submit" id="form-submit" class="primary-button login-submit" aria-disabled={submitting() ? 'true' : undefined}>
             {submitting() ? m.login_submitting() : m.login_submit()}
           </button>
 
           <Show when={passkeysSupported()}>
-            <button type="button" class="login-passkey" disabled={submitting()} onClick={() => void signInWithPasskey()}>
+            <button type="button" class="login-passkey" aria-disabled={submitting() ? 'true' : undefined} onClick={() => void signInWithPasskey()}>
               {/* No whitespace text node between the two children: the button is a
                   flex row with gap, so a stray space would become a third flex
                   item and double the gap. */}
@@ -298,7 +371,7 @@ export function LoginForm(props: { config: LoginConfig }) {
                 autofill above offers only those of the current one. */}
             <Show when={cfg.passkeyLegacyRpId}>
               {(host) => (
-                <button type="button" class="login-passkey" disabled={submitting()} onClick={() => void signInWithPasskey(true)}>
+                <button type="button" class="login-passkey" aria-disabled={submitting() ? 'true' : undefined} onClick={() => void signInWithPasskey(true)}>
                   <PasskeyIcon /><span>{m.login_passkey_legacy({ host: host() })}</span>
                 </button>
               )}
