@@ -30,6 +30,17 @@
             body {
                 /* plain-color fallbacks precede light-dark() for browsers
                    without support (docs/FAQ.md baseline) */
+                box-sizing: border-box;
+                /* A grid centres the card and keeps it in the document flow:
+                   a card taller than the viewport (320x256 CSS px at 400%
+                   zoom) grows the page and scrolls instead of being cut off
+                   above the top edge (WCAG 1.4.10). The 1fr column with a
+                   zero minimum stops the 400px card from widening the page. */
+                display: grid;
+                grid-template-columns: minmax(0, 1fr);
+                place-items: center;
+                min-height: 100vh;
+                min-height: 100dvh;
                 background-color: #e4e6e8;
                 background-color: light-dark(#e4e6e8, #171a1f);
                 color: #1f2937;
@@ -37,13 +48,9 @@
                 font-family: Arial, sans-serif;
                 font-size: 13px;
                 margin: 0;
-                padding: 0;
+                padding: 16px;
             }
             .error-container {
-                position: absolute;
-                top: 50%;
-                left: 50%;
-                transform: translate(-50%, -50%);
                 background: #fff;
                 background: light-dark(#fff, #1d2127);
                 border: 1px solid #c3c8cd;
