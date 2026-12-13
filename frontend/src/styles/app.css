@@ -95,8 +95,14 @@
   --color-warning-text: light-dark(#594400, #f1d68c);
   --color-danger-bg: light-dark(#fae1e1, #421b1d);
   --color-danger-text: light-dark(#761219, #f5bdc0);
-  /* Saturated danger accent for solid fills / borders (overlap row, delete button). */
+  /* Saturated danger accent for borders and markers (overlap row, invalid field). */
   --color-danger: light-dark(#e5484d, #f0696e);
+  /* Solid danger fill with its text colour (delete confirm button): 8.1:1 in
+     light mode (white on #9e181e, still 7:1 under the hover brightness(1.08))
+     and 7.6:1 in dark mode (#10171a on #f28b8f, 8.3:1 on hover). --color-danger
+     itself is only 3.9:1 / 3.0:1 under text. */
+  --color-danger-fill: light-dark(#9e181e, #f28b8f);
+  --color-danger-on-fill: light-dark(#ffffff, #10171a);
 
   /* Worklog row-class border colours — shared by the row borders and the legend. */
   --color-class-daybreak: light-dark(#2563eb, #60a5fa);
@@ -1165,9 +1171,9 @@ main:has(.tracking) {
 
 /* Destructive confirm (delete dialog): a red fill so the action reads as risky. */
 .primary-button.is-danger {
-  background: var(--color-danger);
-  border-color: var(--color-danger);
-  color: #ffffff;
+  background: var(--color-danger-fill);
+  border-color: var(--color-danger-fill);
+  color: var(--color-danger-on-fill);
 }
 
 .primary-button:disabled,
@@ -2276,7 +2282,7 @@ kbd {
 }
 
 .action-menu-pop [role='menuitem'].is-danger {
-  color: var(--color-danger);
+  color: var(--color-danger-text);
 }
 
 /* A long detail list scrolls inside its own box instead of stretching the page;
