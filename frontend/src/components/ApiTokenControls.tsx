@@ -276,6 +276,8 @@ export function ApiTokenControls(): JSX.Element {
     }
   }
 
+  let tokenList: HTMLUListElement | undefined
+
   async function revoke(id: number): Promise<void> {
     if (busy()) {
       return
@@ -285,6 +287,9 @@ export function ApiTokenControls(): JSX.Element {
     try {
       await revokeApiToken(id)
       await refetch()
+      // The Revoke button leaves with the token's active state; hand the focus to
+      // the token's entry, which now reads "Revoked", not to <body> (WCAG 2.4.3).
+      tokenList?.querySelector<HTMLElement>(`[data-token-id="${id}"]`)?.focus()
     } catch (caught) {
       setError(apiErrorMessage(caught, m.settings_apitoken_error()))
     } finally {
@@ -483,12 +488,12 @@ export function ApiTokenControls(): JSX.Element {
         when={(data()?.tokens.length ?? 0) > 0}
         fallback={<p class="field-hint">{m.settings_apitoken_none()}</p>}
       >
-        <ul class="apitoken-list">
+        <ul class="apitoken-list" ref={tokenList}>
           <For each={data()?.tokens}>
             {(token) => {
               const state = tokenState(token)
               return (
-                <li class={`apitoken-item${state === 'active' ? '' : ' is-inactive'}`}>
+                <li class={`apitoken-item${state === 'active' ? '' : ' is-inactive'}`} data-token-id={token.id} tabindex="-1">
                   <div class="apitoken-item-main">
                     <span class="apitoken-name">{token.name}</span>
                     <Show when={state === 'revoked'}>

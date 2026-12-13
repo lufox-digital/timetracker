@@ -35,6 +35,19 @@ const TWO_FACTOR_PATH = '/2fa_check'
  * in APP_CONFIG is still valid after expiry.
  */
 export function SessionExpiredOverlay(props: { onSuccess: () => void }) {
+  // The overlay opens over whatever the user was doing and is unmounted (not closed
+  // through Ark) once the re-login succeeds, so Ark never restores the focus. Hand it
+  // back to the element that held it before, or to the main region when that element
+  // is gone; without this a keyboard user resumes from <body> (WCAG 2.4.3).
+  const focusBefore = document.activeElement instanceof HTMLElement && document.activeElement !== document.body
+    ? document.activeElement
+    : null
+  onCleanup(() => {
+    setTimeout(() => {
+      const target = focusBefore?.isConnected === true ? focusBefore : document.getElementById('main-content')
+      target?.focus()
+    })
+  })
   const cfg = appConfig()
   const [username, setUsername] = createSignal(cfg.userName)
   const [password, setPassword] = createSignal('')

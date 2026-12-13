@@ -3143,6 +3143,78 @@ describe('Tracking (Worklog grid)', () => {
     unmount()
   })
 
+  it('opens the kebab menu from the keyboard on its first item, moves with the arrow keys and returns the focus on Escape', async () => {
+    mockTracking({
+      entries: [{ entry: { ...DEFAULT_ENTRY, id: 1, date: '16/06/2026', ticket: 'ABC-1', customer: 1, project: 4 } }],
+    })
+    const { container, getByRole, unmount } = renderTracking()
+    await waitFor(() => expect(container.querySelector('.action-menu')).toBeInTheDocument())
+    const kebab = getByRole('button', { name: 'Row actions' })
+    kebab.focus()
+
+    // detail 0: the click a keyboard Enter/Space produces.
+    fireEvent.click(kebab, { detail: 0 })
+    await waitFor(() => expect(document.activeElement?.textContent?.trim()).toBe('Continue'))
+    const key = (k: string): void => { fireEvent.keyDown(document.activeElement!, { key: k }) }
+    key('ArrowDown')
+    expect(document.activeElement?.textContent?.trim()).toBe('Info')
+    key('End')
+    expect(document.activeElement?.textContent?.trim()).toBe('Delete')
+    key('ArrowDown')
+    expect(document.activeElement?.textContent?.trim()).toBe('Continue')
+    key('ArrowUp')
+    expect(document.activeElement?.textContent?.trim()).toBe('Delete')
+    key('Home')
+    expect(document.activeElement?.textContent?.trim()).toBe('Continue')
+
+    key('Escape')
+    await waitFor(() => expect(container.querySelector('.action-menu-pop')).not.toBeInTheDocument())
+    expect(document.activeElement).toBe(kebab)
+
+    unmount()
+  })
+
+  it('leaves the focus on the kebab when a pointer opens the menu', async () => {
+    mockTracking({
+      entries: [{ entry: { ...DEFAULT_ENTRY, id: 1, date: '16/06/2026', ticket: 'ABC-1', customer: 1, project: 4 } }],
+    })
+    const { container, getByRole, unmount } = renderTracking()
+    await waitFor(() => expect(container.querySelector('.action-menu')).toBeInTheDocument())
+    const kebab = getByRole('button', { name: 'Row actions' })
+    kebab.focus()
+
+    fireEvent.click(kebab, { detail: 1 })
+    await waitFor(() => getByRole('menuitem', { name: /Continue/ }))
+    expect(document.activeElement).toBe(kebab)
+
+    unmount()
+  })
+
+  it('returns the focus to the kebab when the delete dialog opened from the menu is cancelled', async () => {
+    mockTracking({
+      entries: [{ entry: { ...DEFAULT_ENTRY, id: 1, date: '16/06/2026', ticket: 'ABC-1', customer: 1, project: 4 } }],
+    })
+    const { container, getByRole, unmount } = renderTracking()
+    await waitFor(() => expect(container.querySelector('.action-menu')).toBeInTheDocument())
+    const kebab = getByRole('button', { name: 'Row actions' })
+    kebab.focus()
+
+    fireEvent.click(kebab, { detail: 0 })
+    const del = await waitFor(() => getByRole('menuitem', { name: /Delete/ }))
+    del.focus()
+    fireEvent.click(del)
+    const dialog = await waitFor(() => screen.getByRole('dialog', { name: 'Delete entry?' }))
+    // A keyboard user presses Cancel with the focus on it (inside the dialog).
+    const cancel = within(dialog).getByRole('button', { name: 'Cancel' })
+    cancel.focus()
+    fireEvent.click(cancel)
+
+    await waitFor(() => expect(document.querySelector('[role="dialog"]')).not.toBeInTheDocument())
+    await waitFor(() => expect(document.activeElement).toBe(kebab))
+
+    unmount()
+  })
+
   it('closes the kebab menu on scroll (the fixed popup must not strand from its button)', async () => {
     mockTracking({
       entries: [{ entry: { ...DEFAULT_ENTRY, id: 1, date: '16/06/2026', ticket: 'ABC-1', customer: 1, project: 4 } }],

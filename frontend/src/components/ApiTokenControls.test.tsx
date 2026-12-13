@@ -247,6 +247,21 @@ describe('ApiTokenControls', () => {
     await waitFor(() => expect(revokeApiToken).toHaveBeenCalledWith(42))
   })
 
+  it('hands the focus to the revoked token, not to <body>', async () => {
+    const active = { id: 42, name: 'old', scopes: ['entries:read'], createdAt: '2026-01-01T00:00:00+00:00', lastUsedAt: null, expiresAt: null, revokedAt: null }
+    listApiTokens
+      .mockResolvedValueOnce(list([active]))
+      .mockResolvedValue(list([{ ...active, revokedAt: '2026-02-01T00:00:00+00:00' }]))
+    render(() => <ApiTokenControls />)
+
+    const revokeButton = await screen.findByRole('button', { name: 'Revoke' })
+    revokeButton.focus()
+    fireEvent.click(revokeButton)
+
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Revoke' })).toBeNull())
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByText('old').closest('li')))
+  })
+
   it('shows a badge and no revoke action for a revoked token', async () => {
     const token: ApiToken = {
       id: 7,

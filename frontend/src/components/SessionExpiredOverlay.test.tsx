@@ -4,6 +4,7 @@
  */
 
 import { cleanup, fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
+import { createSignal, Show } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ApiError } from '../api/client'
@@ -241,6 +242,39 @@ describe('SessionExpiredOverlay', () => {
     await waitFor(() => expect(loginWithPasskeyAutofill).toHaveBeenCalled())
     unmount()
     expect(cancelPasskeyCeremony).toHaveBeenCalled()
+  })
+
+  it('hands the focus back to the element that held it once the overlay is gone', async () => {
+    const before = document.createElement('button')
+    before.textContent = 'Was focused'
+    document.body.append(before)
+    before.focus()
+    const [shown, setShown] = createSignal(true)
+    render(() => <Show when={shown()}><SessionExpiredOverlay onSuccess={vi.fn()} /></Show>)
+    await waitFor(() => expect(document.activeElement).not.toBe(before))
+
+    setShown(false)
+    await waitFor(() => expect(document.activeElement).toBe(before))
+    before.remove()
+  })
+
+  it('falls back to the main region when the element that held the focus is gone', async () => {
+    const main = document.createElement('main')
+    main.id = 'main-content'
+    main.tabIndex = -1
+    const before = document.createElement('button')
+    main.append(before)
+    document.body.append(main)
+    before.focus()
+    const [shown, setShown] = createSignal(true)
+    render(() => <Show when={shown()}><SessionExpiredOverlay onSuccess={vi.fn()} /></Show>)
+    await waitFor(() => expect(document.activeElement).not.toBe(before))
+
+    // The resumed page re-renders and replaces the control the user was on.
+    before.remove()
+    setShown(false)
+    await waitFor(() => expect(document.activeElement).toBe(main))
+    main.remove()
   })
 
   it('passes an AbortSignal to the autofill ceremony so it can be aborted', async () => {

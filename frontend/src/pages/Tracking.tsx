@@ -519,6 +519,45 @@ export default function Tracking() {
   let actionsMenuCloseTimer: ReturnType<typeof setTimeout> | undefined
   const cancelActionsMenuClose = (): void => { clearTimeout(actionsMenuCloseTimer) }
   const closeActionsMenu = (): void => { cancelActionsMenuClose(); setActionsMenuRow(null) }
+  // A menu opened from the keyboard starts on its first item (menu button pattern);
+  // a pointer-opened one leaves the focus on the kebab.
+  let focusActionsMenuOnOpen = false
+  // Arrow keys move between the items and Escape hands the focus back to the kebab,
+  // as role="menu" promises; the popup is removed on close, so without that the
+  // focus would fall out of the row.
+  const onActionsMenuKeyDown = (event: KeyboardEvent & { currentTarget: HTMLElement }): void => {
+    const kebab = event.currentTarget.querySelector<HTMLElement>('[aria-haspopup="menu"]')
+    if (event.key === 'Escape') {
+      const fromMenu = event.target instanceof HTMLElement && event.target.getAttribute('role') === 'menuitem'
+      closeActionsMenu()
+      if (fromMenu) {
+        kebab?.focus()
+      }
+      return
+    }
+    const items = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]'))
+    const current = items.indexOf(event.target as HTMLElement)
+    if (current < 0 || !['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
+      return
+    }
+    event.preventDefault()
+    const next = event.key === 'Home' ? 0
+      : event.key === 'End' ? items.length - 1
+        : (current + (event.key === 'ArrowUp' ? -1 : 1) + items.length) % items.length
+    items[next]?.focus()
+  }
+  // The Delete item lives in the kebab menu, which is gone by the time the delete
+  // dialog closes, so the dialog has nothing to return the focus to and it falls to
+  // <body>. A cancelled delete hands it to the row's kebab instead (WCAG 2.4.3).
+  let deleteReturnFocus: HTMLElement | null = null
+  const cancelDelete = (): void => {
+    setPendingDelete(null)
+    const target = deleteReturnFocus
+    deleteReturnFocus = null
+    if (target?.isConnected === true) {
+      queueMicrotask(() => target.focus())
+    }
+  }
   const scheduleActionsMenuClose = (id: number): void => {
     cancelActionsMenuClose()
     actionsMenuCloseTimer = setTimeout(() => { if (actionsMenuRow() === id) { setActionsMenuRow(null) } }, 150)
@@ -556,6 +595,10 @@ export default function Tracking() {
       popup.style.left = `${left}px`
       popup.style.top = `${flipUp ? anchor.top - menu.height - gap : below}px`
       popup.style.visibility = 'visible'
+      if (focusActionsMenuOnOpen) {
+        focusActionsMenuOnOpen = false
+        popup.querySelector<HTMLElement>('[role="menuitem"]')?.focus()
+      }
     })
   }
   // The fixed popup would strand from its button on scroll/resize; attach a dismiss
@@ -2239,7 +2282,7 @@ export default function Tracking() {
                                 <RowAction label={m.tracking_prolong()} keyshortcut={rowShortcut('Alt+P')} onClick={() => void prolongLast(entry)}><ProlongIcon /></RowAction>
                               </Show>
                             </Show>
-                            <RowAction label={m.admin_delete()} danger onClick={() => setPendingDelete(entry)}><TrashIcon /></RowAction>
+                            <RowAction label={m.admin_delete()} danger onClick={() => { deleteReturnFocus = null; setPendingDelete(entry) }}><TrashIcon /></RowAction>
                           </span>
                           {/* Collapsed variant: one always-visible kebab, opening on hover
                               (pointer) or click/tap (touch, keyboard). Save/Reset stay OUTSIDE
@@ -2248,7 +2291,7 @@ export default function Tracking() {
                             class="action-menu"
                             onPointerEnter={(event) => { if (event.pointerType === 'mouse') { cancelActionsMenuClose(); setActionsMenuRow(id) } }}
                             onPointerLeave={(event) => { if (event.pointerType === 'mouse' && actionsMenuRow() === id) { scheduleActionsMenuClose(id) } }}
-                            onKeyDown={(event) => { if (event.key === 'Escape') { closeActionsMenu() } }}
+                            onKeyDown={onActionsMenuKeyDown}
                           >
                             <button
                               type="button"
@@ -2257,7 +2300,12 @@ export default function Tracking() {
                               aria-expanded={actionsMenuRow() === id}
                               aria-label={m.tracking_row_actions()}
                               title={m.tracking_row_actions()}
-                              onClick={() => setActionsMenuRow((current) => (current === id ? null : id))}
+                              onClick={(event) => {
+                                const opening = actionsMenuRow() !== id
+                                // detail 0: activated by Enter/Space, not by a pointer.
+                                focusActionsMenuOnOpen = opening && event.detail === 0
+                                setActionsMenuRow(opening ? id : null)
+                              }}
                             >
                               <KebabIcon />
                             </button>
@@ -2270,7 +2318,7 @@ export default function Tracking() {
                                     <button type="button" role="menuitem" onClick={() => { closeActionsMenu(); void prolongLast(entry) }}><ProlongIcon /> {m.tracking_prolong()}</button>
                                   </Show>
                                 </Show>
-                                <button type="button" role="menuitem" class="is-danger" onClick={() => { closeActionsMenu(); setPendingDelete(entry) }}><TrashIcon /> {m.admin_delete()}</button>
+                                <button type="button" role="menuitem" class="is-danger" onClick={(event) => { deleteReturnFocus = event.currentTarget.closest('.action-menu')?.querySelector<HTMLElement>('[aria-haspopup="menu"]') ?? null; closeActionsMenu(); setPendingDelete(entry) }}><TrashIcon /> {m.admin_delete()}</button>
                               </div>
                             </Show>
                           </span>
@@ -2635,11 +2683,11 @@ export default function Tracking() {
       </PageDialog>
 
       {/* Accessible delete confirmation (replaces native window.confirm). */}
-      <PageDialog open={pendingDelete() !== null} onClose={() => setPendingDelete(null)} title={m.tracking_delete_title()}>
+      <PageDialog open={pendingDelete() !== null} onClose={cancelDelete} title={m.tracking_delete_title()}>
         <p class="dialog-body">{(pendingDelete()?.pairedEntry ?? null) !== null ? m.tracking_delete_body_paired() : m.tracking_delete_body()}</p>
         <div class="form-actions">
           <button type="button" class="primary-button is-danger" onClick={() => void confirmDelete()}>{m.tracking_delete_confirm()}</button>
-          <button type="button" class="action-button" onClick={() => setPendingDelete(null)}>{m.admin_cancel()}</button>
+          <button type="button" class="action-button" onClick={cancelDelete}>{m.admin_cancel()}</button>
         </div>
       </PageDialog>
     </section>
