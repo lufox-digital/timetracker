@@ -5347,6 +5347,13 @@ main:has(.admin-crud),
   outline: none;
 }
 
+/* The palette clips its children (overflow: hidden, rounded corners), so the
+   focus ring sits inside the input instead of around it (WCAG 2.4.7). */
+.command-input:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: -4px;
+}
+
 .command-list {
   margin: 0;
   padding: 0.4rem;
