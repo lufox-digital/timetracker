@@ -221,6 +221,74 @@ describe('LoginForm', () => {
     unmount()
   })
 
+  it('marks only the empty field invalid, ties it to the error and focuses it (WCAG 3.3.1)', async () => {
+    mockFetchOnce(200, { ok: true })
+    const { container, getByRole, findByRole, unmount } = render(() => <LoginForm config={config} />)
+    const usernameInput = container.querySelector('input[name="_username"]')!
+    const passwordInput = container.querySelector('input[name="_password"]')!
+    expect(usernameInput).toHaveAttribute('aria-invalid', 'false')
+    expect(passwordInput).toHaveAttribute('aria-invalid', 'false')
+
+    fireEvent.input(usernameInput, { target: { value: 'developer' } })
+    fireEvent.click(getByRole('button', { name: 'Sign in' }))
+
+    const alert = await findByRole('alert')
+    expect(alert).toHaveAttribute('id', 'login-error')
+    expect(usernameInput).toHaveAttribute('aria-invalid', 'false')
+    expect(usernameInput).not.toHaveAttribute('aria-describedby')
+    expect(passwordInput).toHaveAttribute('aria-invalid', 'true')
+    expect(passwordInput).toHaveAttribute('aria-describedby', 'login-error')
+    expect(document.activeElement).toBe(passwordInput)
+
+    fireEvent.input(passwordInput, { target: { value: 's' } })
+    expect(passwordInput).toHaveAttribute('aria-invalid', 'false')
+    expect(passwordInput).not.toHaveAttribute('aria-describedby')
+
+    unmount()
+  })
+
+  it('marks both fields invalid and focuses the username when both are empty', async () => {
+    const { container, getByRole, findByRole, unmount } = render(() => <LoginForm config={config} />)
+
+    fireEvent.click(getByRole('button', { name: 'Sign in' }))
+
+    await findByRole('alert')
+    const usernameInput = container.querySelector('input[name="_username"]')!
+    expect(usernameInput).toHaveAttribute('aria-invalid', 'true')
+    expect(container.querySelector('input[name="_password"]')).toHaveAttribute('aria-invalid', 'true')
+    expect(document.activeElement).toBe(usernameInput)
+
+    unmount()
+  })
+
+  it('keeps focus on the submit button while the request runs and after a rejection', async () => {
+    let answer: (value: unknown) => void = () => undefined
+    vi.stubGlobal('fetch', vi.fn(() => new Promise((resolve) => (answer = resolve))))
+    const { container, getByRole, findByRole, unmount } = render(() => <LoginForm config={config} />)
+
+    fireEvent.input(container.querySelector('input[name="_username"]')!, { target: { value: 'developer' } })
+    fireEvent.input(container.querySelector('input[name="_password"]')!, { target: { value: 'wrong' } })
+    const submit = container.querySelector<HTMLButtonElement>('#form-submit')!
+    submit.focus()
+    fireEvent.click(submit)
+
+    // A disabled button would drop the focus to <body>; aria-disabled keeps it.
+    await waitFor(() => expect(submit).toHaveAttribute('aria-disabled', 'true'))
+    expect(submit).not.toBeDisabled()
+    expect(document.activeElement).toBe(submit)
+
+    answer({ ok: false, status: 401, json: () => Promise.resolve({ ok: false, error: 'Invalid credentials.' }) })
+    expect(await findByRole('alert')).toHaveTextContent('Login failed')
+    expect(submit).not.toHaveAttribute('aria-disabled')
+    expect(document.activeElement).toBe(submit)
+    // The server does not say which of the two is wrong; the text names both.
+    expect(container.querySelector('input[name="_username"]')).toHaveAttribute('aria-invalid', 'false')
+    expect(container.querySelector('input[name="_password"]')).toHaveAttribute('aria-invalid', 'false')
+    expect(getByRole('button', { name: 'Sign in' })).toBe(submit)
+
+    unmount()
+  })
+
   it('posts credentials and redirects on success', async () => {
     const fetchMock = mockFetchOnce(200, { ok: true, redirect: '/' })
     const assign = vi.fn()
@@ -316,6 +384,12 @@ describe('LoginForm', () => {
 
     expect(await findByRole('alert')).toHaveTextContent('That code is not valid')
     expect(container.querySelector('input[name="_auth_code"]')).toBeInTheDocument()
+    // The code is the one field in error: marked, described and focused.
+    expect(codeInput).toHaveAttribute('aria-invalid', 'true')
+    expect(codeInput).toHaveAttribute('aria-describedby', 'login-error')
+    expect(document.activeElement).toBe(codeInput)
+    fireEvent.input(codeInput, { target: { value: '1' } })
+    expect(codeInput).toHaveAttribute('aria-invalid', 'false')
 
     unmount()
   })
