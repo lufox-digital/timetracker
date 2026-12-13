@@ -3214,7 +3214,9 @@ th[aria-sort='descending'] .th-sort-glyph {
 
 .status-list {
   display: grid;
-  grid-template-columns: minmax(8rem, auto) 1fr;
+  /* Same cap as .subsystem-config below: an auto column grew to the longest
+     package name and left the versions 15px wide at 320px (WCAG 1.4.10). */
+  grid-template-columns: fit-content(50%) 1fr;
   gap: 0.3rem 1rem;
   margin: 0;
 }

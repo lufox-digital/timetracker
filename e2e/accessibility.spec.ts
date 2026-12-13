@@ -216,11 +216,11 @@ test.describe('Reflow at 320 CSS px', () => {
 
   // Fitting the page is not enough when a value column shrinks to a few pixels:
   // "localhost" then stands one letter per line. Each value keeps room for a word.
-  test('/ui/admin/status keeps its subsystem values readable', async ({ page }) => {
+  test('/ui/admin/status keeps its values readable', async ({ page }) => {
     await loginAs(page, 'myself');
     await page.goto('/ui/admin/status');
     await page.waitForSelector('.subsystem-config dd');
-    const widths = await page.locator('.subsystem-config dd').evaluateAll((dds) =>
+    const widths = await page.locator('.status-list dd, .subsystem-config dd').evaluateAll((dds) =>
       dds.map((dd) => dd.getBoundingClientRect().width));
     expect(widths.length).toBeGreaterThan(0);
     expect(Math.min(...widths)).toBeGreaterThanOrEqual(64);
