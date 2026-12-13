@@ -12,8 +12,8 @@ namespace Tests\Security;
 use App\Entity\User;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Component\BrowserKit\Cookie;
-use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 use Symfony\Component\Security\Core\Authentication\Token\RememberMeToken;
+use Symfony\Component\Security\Core\Exception\LogoutException;
 use Tests\AbstractWebTestCase;
 
 use function assert;
@@ -155,17 +155,28 @@ final class RememberMeRedirectTest extends AbstractWebTestCase
      * fetch metadata either).
      *
      * The firewall wraps the LogoutException into AccessDeniedHttpException
-     * (403). This app runs with error_controller: null, so the kernel
-     * rethrows for HTML requests and the global error handler renders the
-     * 403 page in production — in tests the wrapped exception surfaces.
+     * (403), and the error controller renders the 403 page for it.
      */
     public function testLogoutWithoutCsrfTokenIsRejected(): void
     {
+        $this->client->request('GET', self::PATH_LOGOUT);
+
+        self::assertResponseStatusCodeSame(403);
+        self::assertStringContainsString('Access Denied - TimeTracker', (string) $this->client->getResponse()->getContent());
+    }
+
+    /**
+     * The 403 above comes from the CSRF check, not from some other denial.
+     */
+    public function testTokenlessLogoutIsRejectedForItsCsrfToken(): void
+    {
+        $this->client->catchExceptions(false);
+
         try {
             $this->client->request('GET', self::PATH_LOGOUT);
             self::fail('Tokenless logout must be rejected');
-        } catch (AccessDeniedHttpException $accessDeniedHttpException) {
-            self::assertStringContainsString('Invalid CSRF token', $accessDeniedHttpException->getMessage());
+        } catch (LogoutException $logoutException) {
+            self::assertStringContainsString('Invalid CSRF token', $logoutException->getMessage());
         }
     }
 

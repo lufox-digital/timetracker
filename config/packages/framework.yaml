@@ -25,7 +25,10 @@ framework:
 
 
 
-    error_controller: null
+    # No error_controller override: the default one renders the Twig error
+    # templates in templates/bundles/TwigBundle/Exception/. With
+    # "error_controller: null" no listener turned an exception into a page, and
+    # the runtime's bare "Oops! An Error Occurred" page answered every 404.
     handle_all_throwables: false
 
     # Removed templating engines as it's deprecated
