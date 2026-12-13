@@ -269,3 +269,95 @@ describe('SessionExpiredOverlay', () => {
     expect(cancelPasskeyCeremony).toHaveBeenCalled()
   })
 })
+
+// While a request runs the sign-in buttons carry aria-disabled, never the
+// disabled attribute: disabling the button that holds the keyboard focus drops
+// the focus to <body> (WCAG 2.4.3), the same defect the /login form had. The
+// handlers ignore a second activation instead.
+describe('SessionExpiredOverlay while a request runs', () => {
+  function pendingResponse(): { promise: Promise<unknown>; release: (value: unknown) => void } {
+    let release!: (value: unknown) => void
+    const promise = new Promise((resolve) => {
+      release = resolve
+    })
+
+    return { promise, release }
+  }
+
+  it('keeps the submit and passkey buttons enabled but aria-disabled during the password POST', async () => {
+    passkeysSupported.mockReturnValue(true)
+    const pending = pendingResponse()
+    const fetchMock = vi.fn().mockReturnValue(pending.promise)
+    vi.stubGlobal('fetch', fetchMock)
+    render(() => <SessionExpiredOverlay onSuccess={vi.fn()} />)
+
+    fireEvent.input(screen.getByLabelText('Password'), { target: { value: 'secret' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
+
+    const submit = await screen.findByRole('button', { name: 'Signing in…' })
+    const passkey = screen.getByRole('button', { name: 'Sign in with a passkey' })
+    for (const button of [submit, passkey]) {
+      expect(button).toHaveAttribute('aria-disabled', 'true')
+      expect(button).not.toBeDisabled()
+    }
+
+    // A second activation of either button starts nothing.
+    fireEvent.click(submit)
+    fireEvent.click(passkey)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(loginWithPasskey).not.toHaveBeenCalled()
+
+    pending.release({ ok: false, status: 401, json: async () => ({ ok: false }) })
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Sign in' })).not.toHaveAttribute('aria-disabled'))
+  })
+
+  it('keeps the Verify button enabled but aria-disabled during the code POST', async () => {
+    const pending = pendingResponse()
+    const fetchMock = vi.fn().mockImplementation((url: string) =>
+      String(url) === '/2fa_check'
+        ? pending.promise
+        : Promise.resolve({ ok: false, status: 401, json: async () => ({ ok: false, twoFactorRequired: true }) }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    render(() => <SessionExpiredOverlay onSuccess={vi.fn()} />)
+
+    fireEvent.input(screen.getByLabelText('Password'), { target: { value: 'secret' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
+    fireEvent.input(await screen.findByLabelText('Verification code'), { target: { value: '123456' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Verify' }))
+
+    const verify = await screen.findByRole('button', { name: 'Signing in…' })
+    expect(verify).toHaveAttribute('aria-disabled', 'true')
+    expect(verify).not.toBeDisabled()
+
+    fireEvent.click(verify)
+    expect(fetchMock.mock.calls.filter(([url]) => String(url) === '/2fa_check')).toHaveLength(1)
+
+    pending.release({ ok: false, status: 401, json: async () => ({ ok: false }) })
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Verify' })).not.toHaveAttribute('aria-disabled'))
+  })
+
+  it('keeps the submit button enabled but aria-disabled during a passkey sign-in', async () => {
+    passkeysSupported.mockReturnValue(true)
+    const pending = pendingResponse()
+    loginWithPasskey.mockReturnValue(pending.promise as Promise<string>)
+    const fetchMock = mockLoginFetch(false)
+    render(() => <SessionExpiredOverlay onSuccess={vi.fn()} />)
+
+    const passkey = screen.getByRole('button', { name: 'Sign in with a passkey' })
+    fireEvent.click(passkey)
+
+    const submit = await screen.findByRole('button', { name: 'Signing in…' })
+    for (const button of [submit, passkey]) {
+      expect(button).toHaveAttribute('aria-disabled', 'true')
+      expect(button).not.toBeDisabled()
+    }
+    fireEvent.click(passkey)
+    fireEvent.input(screen.getByLabelText('Password'), { target: { value: 'secret' } })
+    fireEvent.click(submit)
+    expect(loginWithPasskey).toHaveBeenCalledTimes(1)
+    expect(fetchMock).not.toHaveBeenCalled()
+
+    pending.release('/')
+  })
+})

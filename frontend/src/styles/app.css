@@ -1168,7 +1168,7 @@ main:has(.tracking) {
   text-decoration: none;
 }
 
-.primary-button:hover:not(:disabled):not(.is-disabled) {
+.primary-button:hover:not(:disabled):not(.is-disabled):not([aria-disabled='true']) {
   filter: brightness(1.08);
 }
 
@@ -1179,8 +1179,11 @@ main:has(.tracking) {
   color: var(--color-danger-on-fill);
 }
 
+/* aria-disabled marks a button whose request is running: unlike disabled, it
+   keeps the keyboard focus on the button (WCAG 2.4.3). */
 .primary-button:disabled,
-.primary-button.is-disabled {
+.primary-button.is-disabled,
+.primary-button[aria-disabled='true'] {
   cursor: progress;
   opacity: 0.6;
 }
@@ -1650,6 +1653,10 @@ main:has(.tracking) {
   margin-top: 0.4rem;
   min-height: 44px;
   text-decoration: underline;
+}
+
+.login-passkey[aria-disabled='true'] {
+  cursor: progress;
 }
 
 /* The passkey glyph next to the button label, scaled to the text. */

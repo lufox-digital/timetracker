@@ -271,7 +271,7 @@ export function LoginForm(props: { config: LoginConfig }) {
             {/* aria-disabled, not disabled: a disabled button drops the keyboard
                 focus it holds to <body> while the request runs. submitCode()
                 ignores a second submit. */}
-            <button type="submit" id="form-submit" class="primary-button login-submit" classList={{ 'is-disabled': submitting() }} aria-disabled={submitting() ? 'true' : undefined}>
+            <button type="submit" id="form-submit" class="primary-button login-submit" aria-disabled={submitting() ? 'true' : undefined}>
               {submitting() ? m.login_submitting() : m.login_2fa_submit()}
             </button>
             <button type="button" class="login-2fa-back" onClick={backToCredentials}>
@@ -346,7 +346,7 @@ export function LoginForm(props: { config: LoginConfig }) {
 
           {/* aria-disabled, not disabled: see the code step above. submit() and
               signInWithPasskey() ignore a second activation. */}
-          <button type="submit" id="form-submit" class="primary-button login-submit" classList={{ 'is-disabled': submitting() }} aria-disabled={submitting() ? 'true' : undefined}>
+          <button type="submit" id="form-submit" class="primary-button login-submit" aria-disabled={submitting() ? 'true' : undefined}>
             {submitting() ? m.login_submitting() : m.login_submit()}
           </button>
 

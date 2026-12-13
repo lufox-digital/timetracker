@@ -239,7 +239,10 @@ export function SessionExpiredOverlay(props: { onSuccess: () => void }) {
                     />
                   </label>
 
-                  <button type="submit" class="primary-button session-submit" disabled={submitting()}>
+                  {/* aria-disabled, not disabled: a disabled button drops the keyboard
+                      focus it holds to <body> while the request runs (WCAG 2.4.3).
+                      submitCode() ignores a second submit. */}
+                  <button type="submit" class="primary-button session-submit" aria-disabled={submitting() ? 'true' : undefined}>
                     {submitting() ? m.login_submitting() : m.login_2fa_submit()}
                   </button>
                   <button type="button" class="login-2fa-back" onClick={backToCredentials}>
@@ -287,12 +290,14 @@ export function SessionExpiredOverlay(props: { onSuccess: () => void }) {
                   />
                 </label>
 
-                <button type="submit" class="primary-button session-submit" disabled={submitting()}>
+                {/* aria-disabled, not disabled: see the code step above. submit()
+                    and signInWithPasskey() ignore a second activation. */}
+                <button type="submit" class="primary-button session-submit" aria-disabled={submitting() ? 'true' : undefined}>
                   {submitting() ? m.login_submitting() : m.login_submit()}
                 </button>
 
                 <Show when={passkeysSupported()}>
-                  <button type="button" class="login-passkey" disabled={submitting()} onClick={() => void signInWithPasskey()}>
+                  <button type="button" class="login-passkey" aria-disabled={submitting() ? 'true' : undefined} onClick={() => void signInWithPasskey()}>
                     {/* No whitespace text node between the two children: the button
                         is a flex row with gap, so a stray space would become a
                         third flex item and double the gap. */}
@@ -300,7 +305,7 @@ export function SessionExpiredOverlay(props: { onSuccess: () => void }) {
                   </button>
                   <Show when={cfg.passkeyLegacyRpId}>
                     {(host) => (
-                      <button type="button" class="login-passkey" disabled={submitting()} onClick={() => void signInWithPasskey(true)}>
+                      <button type="button" class="login-passkey" aria-disabled={submitting() ? 'true' : undefined} onClick={() => void signInWithPasskey(true)}>
                         <PasskeyIcon /><span>{m.login_passkey_legacy({ host: host() })}</span>
                       </button>
                     )}
