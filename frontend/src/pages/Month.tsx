@@ -5,7 +5,7 @@
 
 import { A, useSearchParams } from '@solidjs/router'
 import { useQueries, useQuery } from '@tanstack/solid-query'
-import { createMemo, For, Index, Match, Show, Switch } from 'solid-js'
+import { createMemo, createUniqueId, For, Index, Match, Show, Switch } from 'solid-js'
 
 import { contractHoursQuery, type ContractHoursRecord, holidaysQuery, type HolidayRecord, monthTimesQuery, type WorktimeRecord } from '../api/queries'
 import { appConfig } from '../config'
@@ -125,8 +125,12 @@ function fillPercent(day: DayRow): string {
 }
 
 /** One calendar day cell — a toggle button that adds/removes the day from the
- *  selection. Extracted so the table render doesn't nest closures too deeply. */
+ *  selection. Extracted so the table render doesn't nest closures too deeply.
+ *  The button is named by what it shows (day number, worked time, balance), so
+ *  the name holds the visible text (WCAG 2.5.3 Label in Name); the spoken
+ *  date and balance sentence is its description. */
 function CalendarDayCell(props: { cell: CalendarCell; locale: string; selected: boolean; onToggle: (key: string) => void }) {
+  const descriptionId = createUniqueId()
   return (
     <Show when={props.cell.day} fallback={<td class="cell-empty" />}>
       {(day) => (
@@ -135,7 +139,7 @@ function CalendarDayCell(props: { cell: CalendarCell; locale: string; selected: 
             type="button"
             class="cell-btn"
             aria-pressed={props.selected}
-            aria-label={cellAriaLabel(day(), props.locale)}
+            aria-describedby={descriptionId}
             onClick={() => props.onToggle(isoDate(day().date))}
           >
             <span class="cell-num">{day().date.getDate()}</span>
@@ -150,6 +154,9 @@ function CalendarDayCell(props: { cell: CalendarCell; locale: string; selected: 
               </Match>
             </Switch>
           </button>
+          <span id={descriptionId} class="visually-hidden">
+            {cellAriaLabel(day(), props.locale)}
+          </span>
         </td>
       )}
     </Show>
