@@ -3620,16 +3620,16 @@
         },
         {
             "name": "scheb/2fa-backup-code",
-            "version": "v8.9.0",
+            "version": "v8.9.1",
             "source": {
                 "type": "git",
                 "url": "https://github.com/scheb/2fa-backup-code.git",
-                "reference": "0cde72df00349de4d23cd58e14b41329e4201ac6"
+                "reference": "8cbc983eb452151c7982329f6dc05fe22730cdf9"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/scheb/2fa-backup-code/zipball/0cde72df00349de4d23cd58e14b41329e4201ac6",
-                "reference": "0cde72df00349de4d23cd58e14b41329e4201ac6",
+                "url": "https://api.github.com/repos/scheb/2fa-backup-code/zipball/8cbc983eb452151c7982329f6dc05fe22730cdf9",
+                "reference": "8cbc983eb452151c7982329f6dc05fe22730cdf9",
                 "shasum": ""
             },
             "require": {
@@ -3649,7 +3649,7 @@
             "authors": [
                 {
                     "name": "Christian Scheb",
-                    "email": "me@christianscheb.de"
+                    "email": "git@christianscheb.de"
                 }
             ],
             "description": "Extends scheb/2fa-bundle with backup codes support",
@@ -3663,23 +3663,29 @@
                 "two-step"
             ],
             "support": {
-                "source": "https://github.com/scheb/2fa-backup-code/tree/v8.9.0"
+                "source": "https://github.com/scheb/2fa-backup-code/tree/v8.9.1"
             },
-            "time": "2026-11-28T14:51:44+00:00",
-            "published-time": "2026-11-28T15:00:08+00:00"
+            "funding": [
+                {
+                    "url": "https://github.com/scheb",
+                    "type": "github"
+                }
+            ],
+            "time": "2026-12-06T12:54:02+00:00",
+            "published-time": "2026-12-10T21:49:46+00:00"
         },
         {
             "name": "scheb/2fa-bundle",
-            "version": "v8.9.0",
+            "version": "v8.9.1",
             "source": {
                 "type": "git",
                 "url": "https://github.com/scheb/2fa-bundle.git",
-                "reference": "56becece2a18dab01e0c73a92e1044fd3da348be"
+                "reference": "2cd26c40ab08d5173986bcea91037ab742b9a71b"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/scheb/2fa-bundle/zipball/56becece2a18dab01e0c73a92e1044fd3da348be",
-                "reference": "56becece2a18dab01e0c73a92e1044fd3da348be",
+                "url": "https://api.github.com/repos/scheb/2fa-bundle/zipball/2cd26c40ab08d5173986bcea91037ab742b9a71b",
+                "reference": "2cd26c40ab08d5173986bcea91037ab742b9a71b",
                 "shasum": ""
             },
             "require": {
@@ -3718,7 +3724,7 @@
             "authors": [
                 {
                     "name": "Christian Scheb",
-                    "email": "me@christianscheb.de"
+                    "email": "git@christianscheb.de"
                 }
             ],
             "description": "A generic interface to implement two-factor authentication in Symfony applications",
@@ -3731,23 +3737,29 @@
                 "two-step"
             ],
             "support": {
-                "source": "https://github.com/scheb/2fa-bundle/tree/v8.9.0"
+                "source": "https://github.com/scheb/2fa-bundle/tree/v8.9.1"
             },
-            "time": "2026-11-28T14:51:44+00:00",
-            "published-time": "2026-11-28T14:59:33+00:00"
+            "funding": [
+                {
+                    "url": "https://github.com/scheb",
+                    "type": "github"
+                }
+            ],
+            "time": "2026-12-10T21:38:09+00:00",
+            "published-time": "2026-12-10T21:49:47+00:00"
         },
         {
             "name": "scheb/2fa-totp",
-            "version": "v8.9.0",
+            "version": "v8.9.1",
             "source": {
                 "type": "git",
                 "url": "https://github.com/scheb/2fa-totp.git",
-                "reference": "8afd2b0b79c43bbfcac44dcd2d97b34ea606d9df"
+                "reference": "35ca1fd2d1f1422e1c1bc9047fd9622044fe4150"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/scheb/2fa-totp/zipball/8afd2b0b79c43bbfcac44dcd2d97b34ea606d9df",
-                "reference": "8afd2b0b79c43bbfcac44dcd2d97b34ea606d9df",
+                "url": "https://api.github.com/repos/scheb/2fa-totp/zipball/35ca1fd2d1f1422e1c1bc9047fd9622044fe4150",
+                "reference": "35ca1fd2d1f1422e1c1bc9047fd9622044fe4150",
                 "shasum": ""
             },
             "require": {
@@ -3771,7 +3783,7 @@
             "authors": [
                 {
                     "name": "Christian Scheb",
-                    "email": "me@christianscheb.de"
+                    "email": "git@christianscheb.de"
                 }
             ],
             "description": "Extends scheb/2fa-bundle with two-factor authentication using TOTP",
@@ -3785,10 +3797,16 @@
                 "two-step"
             ],
             "support": {
-                "source": "https://github.com/scheb/2fa-totp/tree/v8.9.0"
+                "source": "https://github.com/scheb/2fa-totp/tree/v8.9.1"
             },
-            "time": "2026-11-28T14:51:44+00:00",
-            "published-time": "2026-11-28T14:59:32+00:00"
+            "funding": [
+                {
+                    "url": "https://github.com/scheb",
+                    "type": "github"
+                }
+            ],
+            "time": "2026-12-06T12:54:02+00:00",
+            "published-time": "2026-12-10T21:50:50+00:00"
         },
         {
             "name": "sentry/sentry",
