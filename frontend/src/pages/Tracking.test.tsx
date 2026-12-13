@@ -3144,8 +3144,9 @@ describe('Tracking (Worklog grid)', () => {
   })
 
   // One saved row with its kebab button focused, as a keyboard user reaches it.
-  const renderWithFocusedKebab = async (): Promise<ReturnType<typeof renderTracking> & { kebab: HTMLElement }> => {
+  const renderWithFocusedKebab = async (extra: Omit<MockData, 'entries'> = {}): Promise<ReturnType<typeof renderTracking> & { kebab: HTMLElement }> => {
     mockTracking({
+      ...extra,
       entries: [{ entry: { ...DEFAULT_ENTRY, id: 1, date: '16/06/2026', ticket: 'ABC-1', customer: 1, project: 4 } }],
     })
     const view = renderTracking()
@@ -3208,6 +3209,86 @@ describe('Tracking (Worklog grid)', () => {
     await waitFor(() => expect(document.activeElement).toBe(kebab))
 
     unmount()
+  })
+
+  // Every way the menu closes unmounts its items. A focus inside them must go back
+  // to the kebab, not fall to <body> (WCAG 2.4.3).
+  const openMenuFromKeyboard = async (view: Awaited<ReturnType<typeof renderWithFocusedKebab>>, item: RegExp): Promise<HTMLElement> => {
+    fireEvent.click(view.kebab, { detail: 0 })
+    await waitFor(() => expect(document.activeElement?.textContent?.trim()).toBe('Continue'))
+    const target = view.getByRole('menuitem', { name: item })
+    target.focus()
+
+    return target
+  }
+
+  it('returns the focus to the kebab when a scroll dismisses the menu it was in', async () => {
+    const view = await renderWithFocusedKebab()
+    await openMenuFromKeyboard(view, /Info/)
+
+    fireEvent.scroll(window)
+
+    await waitFor(() => expect(view.container.querySelector('.action-menu-pop')).not.toBeInTheDocument())
+    expect(document.activeElement).toBe(view.kebab)
+    view.unmount()
+  })
+
+  it('returns the focus to the kebab when the hover grace timer closes the menu it was in', async () => {
+    const view = await renderWithFocusedKebab()
+    await openMenuFromKeyboard(view, /Info/)
+    const wrapper = view.container.querySelector('.action-menu')!
+
+    vi.useFakeTimers()
+    try {
+      wrapper.dispatchEvent(Object.assign(new Event('pointerleave'), { pointerType: 'mouse' }))
+      vi.advanceTimersByTime(200)
+    } finally {
+      vi.useRealTimers()
+    }
+
+    expect(view.container.querySelector('.action-menu-pop')).not.toBeInTheDocument()
+    expect(document.activeElement).toBe(view.kebab)
+    view.unmount()
+  })
+
+  it('returns the focus to the kebab when the Info dialog opened from the menu closes', async () => {
+    const scope = (name: string) => ({ scope: name, name, entries: 1, total: 60, own: 60, estimation: 0 })
+    const view = await renderWithFocusedKebab({
+      summary: { customer: scope('customer'), project: scope('project'), activity: scope('activity'), ticket: scope('ticket'), warnings: [] },
+    })
+    const info = await openMenuFromKeyboard(view, /Info/)
+    fireEvent.click(info)
+
+    const dialog = await waitFor(() => screen.getByRole('dialog', { name: 'Info' }))
+    const close = within(dialog).getByRole('button', { name: 'Close' })
+    close.focus()
+    fireEvent.click(close)
+
+    await waitFor(() => expect(document.querySelector('[role="dialog"]')).not.toBeInTheDocument())
+    await waitFor(() => expect(document.activeElement).toBe(view.getByRole('button', { name: 'Row actions' })))
+    view.unmount()
+  })
+
+  it('returns the focus to the row kebab after Prolong from the menu re-renders the row', async () => {
+    postJson.mockResolvedValue({ result: { ...DEFAULT_ENTRY, id: 1, date: '2026-06-16', ticket: 'ABC-1', customer: 1, project: 4, end: '12:00', version: 6 } })
+    const view = await renderWithFocusedKebab()
+    const prolong = await openMenuFromKeyboard(view, /Prolong/)
+    fireEvent.click(prolong)
+
+    await waitFor(() => expect(postJson).toHaveBeenCalledWith('/tracking/save', expect.objectContaining({ id: 1 })))
+    await waitFor(() => expect(document.activeElement).toBe(view.getByRole('button', { name: 'Row actions' })))
+    view.unmount()
+  })
+
+  it('hands the focus to the new row after Continue from the menu, not back to the kebab', async () => {
+    const view = await renderWithFocusedKebab()
+    const cont = await openMenuFromKeyboard(view, /Continue/)
+    fireEvent.click(cont)
+
+    await waitFor(() => expect(document.activeElement?.closest('tr')).not.toBeNull())
+    expect(document.activeElement?.closest('[aria-haspopup="menu"]')).toBeNull()
+    expect(document.activeElement).not.toBe(document.body)
+    view.unmount()
   })
 
   it('closes the kebab menu on scroll (the fixed popup must not strand from its button)', async () => {
