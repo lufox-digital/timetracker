@@ -22,6 +22,7 @@
                 'locale': locale,
                 'appTitle': apptitle,
                 'logoUrl': logo_url,
+                'loginNotice': login_notice,
                 'csrfToken': csrf_token('authenticate'),
                 'loginPath': path('_login'),
                 'twoFactorPath': path('2fa_login_check'),
@@ -60,6 +61,9 @@
                         <span>{{ 'Stay signed in'|trans }}</span>
                     </label>
                     <button type="submit" id="form-submit" class="primary-button login-submit">{{ 'Sign in'|trans }}</button>
+                    {% if login_notice %}
+                        <p class="login-notice">{{ login_notice }}</p>
+                    {% endif %}
                 </form>
             </main>
         </div>

@@ -1764,6 +1764,15 @@ main:has(.tracking) {
   margin-top: 0.5rem;
 }
 
+/* Instance notice under the credentials form (APP_LOGIN_NOTICE): real text,
+   so it can be read, selected and translated; pre-line keeps its line breaks. */
+.login-notice {
+  color: var(--color-text-muted);
+  font-size: 0.9rem;
+  margin: 0;
+  white-space: pre-line;
+}
+
 /* 2FA challenge step: one-line explainer above the code field, and a quiet
    text-style escape hatch back to the credentials form. */
 .login-2fa-hint {

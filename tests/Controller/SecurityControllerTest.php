@@ -146,6 +146,73 @@ final class SecurityControllerTest extends AbstractWebTestCase
         }
     }
 
+    public function testLoginPageShowsConfiguredLoginNoticeAsText(): void
+    {
+        self::ensureKernelShutdown();
+
+        $previousServer = $_SERVER['APP_LOGIN_NOTICE'] ?? null;
+        $previousEnv = $_ENV['APP_LOGIN_NOTICE'] ?? null;
+        $notice = "Use your <b>Acme</b> account.\nHelp: help@example.com";
+        $_SERVER['APP_LOGIN_NOTICE'] = $notice;
+        $_ENV['APP_LOGIN_NOTICE'] = $notice;
+
+        try {
+            $kernelBrowser = self::createClient();
+            $kernelBrowser->request(\Symfony\Component\HttpFoundation\Request::METHOD_GET, '/login');
+
+            self::assertResponseIsSuccessful();
+            $content = (string) $kernelBrowser->getResponse()->getContent();
+
+            // Real, escaped text in the no-JS form and in the SolidJS config.
+            self::assertStringContainsString('<p class="login-notice">Use your &lt;b&gt;Acme&lt;/b&gt; account.', $content);
+            self::assertStringContainsString('"loginNotice":"Use your \u003Cb\u003EAcme\u003C\/b\u003E account.\nHelp: help@example.com"', $content);
+        } finally {
+            if (null === $previousServer) {
+                unset($_SERVER['APP_LOGIN_NOTICE']);
+            } else {
+                $_SERVER['APP_LOGIN_NOTICE'] = $previousServer;
+            }
+            if (null === $previousEnv) {
+                unset($_ENV['APP_LOGIN_NOTICE']);
+            } else {
+                $_ENV['APP_LOGIN_NOTICE'] = $previousEnv;
+            }
+        }
+    }
+
+    public function testLoginPageHasNoLoginNoticeByDefault(): void
+    {
+        self::ensureKernelShutdown();
+
+        // Pinned to the default, so a notice set in the environment of the
+        // machine that runs the suite cannot decide the outcome.
+        $previousServer = $_SERVER['APP_LOGIN_NOTICE'] ?? null;
+        $previousEnv = $_ENV['APP_LOGIN_NOTICE'] ?? null;
+        $_SERVER['APP_LOGIN_NOTICE'] = '';
+        $_ENV['APP_LOGIN_NOTICE'] = '';
+
+        try {
+            $kernelBrowser = self::createClient();
+            $kernelBrowser->request(\Symfony\Component\HttpFoundation\Request::METHOD_GET, '/login');
+
+            self::assertResponseIsSuccessful();
+            $content = (string) $kernelBrowser->getResponse()->getContent();
+            self::assertStringNotContainsString('class="login-notice"', $content);
+            self::assertStringContainsString('"loginNotice":""', $content);
+        } finally {
+            if (null === $previousServer) {
+                unset($_SERVER['APP_LOGIN_NOTICE']);
+            } else {
+                $_SERVER['APP_LOGIN_NOTICE'] = $previousServer;
+            }
+            if (null === $previousEnv) {
+                unset($_ENV['APP_LOGIN_NOTICE']);
+            } else {
+                $_ENV['APP_LOGIN_NOTICE'] = $previousEnv;
+            }
+        }
+    }
+
     #[\PHPUnit\Framework\Attributes\Group('network')]
     public function testLogoutClearsAuthenticationAndReturnsForbidden(): void
     {
