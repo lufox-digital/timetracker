@@ -158,6 +158,14 @@ body {
   outline-offset: 2px;
 }
 
+/* Placeholders carry instructions ("z. B. CI-Pipeline", the date format), so they
+   use the muted text token like .combobox-input and .inline-editor; the browser
+   default grey measured 3.2:1 (WCAG 1.4.3). */
+::placeholder {
+  color: var(--color-text-muted);
+  opacity: 1;
+}
+
 /* iOS Safari auto-zooms the viewport whenever a focused form control renders
    below 16px (the body is 15px, inherited by inputs). Bump controls to 16px on
    touch devices so focusing a grid cell / field doesn't zoom the page. */
@@ -333,8 +341,11 @@ main:has(.tracking) {
   color: light-dark(#ffffff, #10171a);
 }
 
+/* A month that has not started yet: no surface fill and a dashed border mark it as
+   not selectable. Not opacity, which took the label to 2.3:1 (WCAG 1.4.3). */
 .month-chip.is-future {
-  opacity: 0.45;
+  background: transparent;
+  border-style: dashed;
 }
 
 /* ---- Layout ---- */
@@ -1395,8 +1406,16 @@ main:has(.tracking) {
   border: 1px solid var(--color-border);
   border-radius: 8px;
 }
+/* Revoked or expired: muted text on the page background instead of opacity,
+   which took the name, badge and chips below 4.5:1 (WCAG 1.4.3). */
 .apitoken-item.is-inactive {
-  opacity: 0.6;
+  background: var(--color-bg);
+  color: var(--color-text-muted);
+}
+.apitoken-item.is-inactive .apitoken-chip {
+  background: transparent;
+  color: var(--color-text-muted);
+  outline: 1px solid var(--color-border);
 }
 .apitoken-item-main {
   display: flex;
@@ -1486,7 +1505,9 @@ main:has(.tracking) {
 }
 .apitoken-mode-options {
   display: inline-flex;
+  flex-wrap: wrap;
   inline-size: fit-content;
+  max-inline-size: 100%;
   gap: 0.2rem;
   padding: 0.2rem;
   border: 1px solid var(--color-border);
@@ -3165,7 +3186,9 @@ th[aria-sort='descending'] .th-sort-glyph {
 .status-page {
   display: grid;
   gap: 1.5rem;
-  grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr));
+  /* min(): one column never asks for more than the page offers (320 CSS px,
+     WCAG 1.4.10 Reflow). */
+  grid-template-columns: repeat(auto-fit, minmax(min(20rem, 100%), 1fr));
 }
 
 /* Stack the sync sections with the same card rhythm the settings page uses
@@ -3216,7 +3239,7 @@ th[aria-sort='descending'] .th-sort-glyph {
 
 .subsystem-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(16em, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(16em, 100%), 1fr));
   gap: 0.8rem;
 }
 
@@ -3290,7 +3313,9 @@ th[aria-sort='descending'] .th-sort-glyph {
 
 .subsystem-config {
   display: grid;
-  grid-template-columns: minmax(6em, auto) 1fr;
+  /* The label column may take half the card at most: an auto column grew to its
+     longest label and left the values a few pixels at 320px (WCAG 1.4.10). */
+  grid-template-columns: fit-content(50%) 1fr;
   gap: 0.2rem 0.8rem;
   margin: 0;
   padding-top: 0.4rem;

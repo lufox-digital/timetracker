@@ -122,6 +122,65 @@ for (const colorScheme of ['light', 'dark'] as const) {
       await expectNoSeriousA11y(page, 'main');
     });
 
+    test('a revoked API token keeps readable contrast', async ({ page }) => {
+      await loginIsolated(page);
+      await page.goto('/ui/settings/tokens');
+      const name = `a11y-revoked-${colorScheme}-${Date.now()}`;
+      await page.getByLabel(/^(Token name|Token-Name)$/).fill(name);
+      // Full access, so the scope grid needs no picks.
+      await page.locator('input[name="apitoken-mode"]').last().check();
+      await page.getByRole('button', { name: /^(Create token|Token erstellen)$/ }).click();
+      const item = page.locator('.apitoken-item', { hasText: name });
+      await item.getByRole('button', { name: /^(Revoke|Widerrufen)$/ }).click();
+      await expect(item).toHaveClass(/is-inactive/);
+      await expectNoSeriousA11y(page, '.apitoken-list');
+    });
+
+    test('future months in the month chips keep readable contrast', async ({ page }) => {
+      // Early in the year, so most month chips are in the future.
+      await page.clock.setFixedTime(new Date('2026-01-15T12:00:00'));
+      await loginIsolated(page);
+      await page.goto('/ui/month');
+      await page.waitForSelector('.month-chip.is-future');
+      await expectNoSeriousA11y(page, '.month-chips');
+    });
+
+    test('input placeholders reach 4.5:1 against their field', async ({ page }) => {
+      await loginIsolated(page);
+      await page.goto('/ui/settings/tokens');
+      const field = page.getByLabel(/^(Token name|Token-Name)$/);
+      await expect(field).toHaveAttribute('placeholder', /.+/);
+      // axe does not check ::placeholder; compute the ratio the way 1.4.3 does,
+      // compositing a translucent placeholder colour over the field background.
+      const ratio = await field.evaluate((input) => {
+        const rgba = (c: string): number[] => {
+          const probe = document.createElement('canvas').getContext('2d')!;
+          probe.fillStyle = c;
+          probe.fillRect(0, 0, 1, 1);
+          return Array.from(probe.getImageData(0, 0, 1, 1).data);
+        };
+        let host: Element | null = input;
+        let bg = rgba(getComputedStyle(input).backgroundColor);
+        while (bg[3] === 0 && host?.parentElement) {
+          host = host.parentElement;
+          bg = rgba(getComputedStyle(host).backgroundColor);
+        }
+        const fg = rgba(getComputedStyle(input, '::placeholder').color);
+        const a = fg[3] / 255;
+        const mixed = [0, 1, 2].map((i) => fg[i] * a + bg[i] * (1 - a));
+        const lum = (c: number[]): number => {
+          const [r, g, b] = c.map((v) => {
+            const s = v / 255;
+            return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+          });
+          return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        };
+        const [hi, lo] = [lum(mixed), lum(bg)].sort((x, y) => y - x);
+        return (hi + 0.05) / (lo + 0.05);
+      });
+      expect(ratio).toBeGreaterThanOrEqual(4.5);
+    });
+
     test('/ui/admin has no serious/critical a11y violations', async ({ page }) => {
       // The admin page is ROLE_ADMIN-only; the per-worker 'developer' isolation slot
       // can't reach it, so log in explicitly as the admin user. loginAs pulls the
@@ -132,3 +191,38 @@ for (const colorScheme of ['light', 'dark'] as const) {
     });
   });
 }
+
+/**
+ * WCAG 1.4.10 Reflow: at 320 CSS px (1280px at 400% zoom) a page must not scroll
+ * sideways. Tables and the settings tab strip scroll inside their own box, which
+ * 1.4.10 allows; the document itself has to fit.
+ */
+test.describe('Reflow at 320 CSS px', () => {
+  test.use({ viewport: { width: 320, height: 800 } });
+
+  for (const path of ['/ui/tracking', '/ui/settings/tokens', '/ui/admin/status']) {
+    test(`${path} does not scroll sideways`, async ({ page }) => {
+      await loginAs(page, 'myself');
+      await page.goto(path);
+      await page.waitForSelector('main h1');
+      await page.evaluate(async () => { await document.fonts?.ready; });
+      const { scrollWidth, clientWidth } = await page.evaluate(() => ({
+        scrollWidth: document.documentElement.scrollWidth,
+        clientWidth: document.documentElement.clientWidth,
+      }));
+      expect(scrollWidth).toBeLessThanOrEqual(clientWidth);
+    });
+  }
+
+  // Fitting the page is not enough when a value column shrinks to a few pixels:
+  // "localhost" then stands one letter per line. Each value keeps room for a word.
+  test('/ui/admin/status keeps its subsystem values readable', async ({ page }) => {
+    await loginAs(page, 'myself');
+    await page.goto('/ui/admin/status');
+    await page.waitForSelector('.subsystem-config dd');
+    const widths = await page.locator('.subsystem-config dd').evaluateAll((dds) =>
+      dds.map((dd) => dd.getBoundingClientRect().width));
+    expect(widths.length).toBeGreaterThan(0);
+    expect(Math.min(...widths)).toBeGreaterThanOrEqual(64);
+  });
+});
