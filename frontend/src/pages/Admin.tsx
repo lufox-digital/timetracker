@@ -24,6 +24,24 @@ const WORKLOG_SYNC_KEY = 'worklog-sync'
 const PROJECT_IMPORT_KEY = 'project-import'
 const PERSONIO_MATCH_KEY = 'personio-employee-match'
 
+/** The label of an Admin section (the :entity segment), as its sub-nav shows it;
+ *  an unknown or missing key falls back to the first entity, like the page does. */
+export function adminSectionTitle(key: string | undefined): string {
+  const pages: Record<string, () => string> = {
+    [STATUS_KEY]: m.admin_status,
+    [WORKLOG_SYNC_KEY]: m.worklogsync_admin_title,
+    [PROJECT_IMPORT_KEY]: m.projectimport_admin_title,
+    [PERSONIO_MATCH_KEY]: m.personiomatch_admin_title,
+  }
+  const page = key === undefined ? undefined : pages[key]
+  if (page !== undefined) {
+    return page()
+  }
+  const entities = adminEntities()
+
+  return (entities.find((entity) => entity.key === key) ?? entities[0]!).title()
+}
+
 // Remembers the entity the Admin URL last selected. When a page-level modal
 // (e.g. /ui/help) opens over Admin, App.tsx re-renders Admin as the modal's
 // background — but the live route is the modal's, so useParams() no longer

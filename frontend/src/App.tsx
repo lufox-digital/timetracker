@@ -21,7 +21,7 @@ import { sessionExpired, setSessionExpired, startSessionMonitor } from './lib/se
 import { initHeaderDynamics, refreshLoginStatus } from './header'
 import { syncNav } from './nav'
 import { m } from './paraglide/messages.js'
-import Admin from './pages/Admin'
+import Admin, { adminSectionTitle } from './pages/Admin'
 import Auswertung from './pages/Auswertung'
 import Billing from './pages/Billing'
 import Help from './pages/Help'
@@ -151,6 +151,11 @@ function Layout(props: ParentProps) {
     // document title and the route-change announcement name the section (a11y).
     if (segment === 'settings') {
       return `${base} – ${(SETTINGS_SECTION_TITLES[settingsSectionOf(location.pathname)] ?? m.settings_nav_account)()}`
+    }
+    // The Admin sections share /admin/:entity the same way; without the section
+    // every admin tab had the title "Administration" (WCAG 2.4.2).
+    if (segment === 'admin') {
+      return `${base} – ${adminSectionTitle(location.pathname.replace(/^\/ui\/?/, '').split('/')[1] || undefined)}`
     }
 
     return base

@@ -165,3 +165,17 @@ test.describe('Administration UI', () => {
     }
   });
 });
+
+test.describe('Administration page titles', () => {
+  // Every admin section is its own page and needs its own document title
+  // (WCAG 2.4.2); they share one /admin/:entity route, like the settings sections.
+  test('each admin section names itself in the document title', async ({ page }) => {
+    await loginAs(page, 'myself');
+    await page.goto('/ui/admin/projects');
+    await expect(page).toHaveTitle(/^Administration – (Projekte|Projects) – /);
+    await page.goto('/ui/admin/status');
+    await expect(page).toHaveTitle(/^Administration – Status – /);
+    await page.goto('/ui/admin/worklog-sync');
+    await expect(page).toHaveTitle(/^Administration – (Worklog-Synchronisation|Worklog sync) – /);
+  });
+});
