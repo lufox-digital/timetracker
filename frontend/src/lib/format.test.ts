@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from 'vitest'
 
-import { formatDay, formatMinutes, formatMonthTitle, isoDate, pad2 } from './format'
+import { formatCalendarDay, formatDay, formatMinutes, formatMonthTitle, isoDate, pad2 } from './format'
 
 describe('formatMinutes', () => {
   it('formats positive minutes as HH:MM', () => {
@@ -37,6 +37,11 @@ describe('date formatting', () => {
   it('formats day rows per locale', () => {
     expect(formatDay(date, 'en')).toBe('Jun 9, 2026')
     expect(formatDay(date, 'de')).toBe('09.06.2026')
+  })
+
+  it('names a calendar day with the day number as a word of its own', () => {
+    expect(formatCalendarDay(new Date(2026, 5, 1), 'de')).toBe('1. Juni 2026')
+    expect(formatCalendarDay(new Date(2026, 5, 1), 'en')).toBe('June 1, 2026')
   })
 
   it('pads to two digits', () => {

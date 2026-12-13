@@ -6,7 +6,7 @@
 import { createEffect, createMemo, createSignal, For, on } from 'solid-js'
 
 import { appConfig } from '../config'
-import { formatDay, formatMonthTitle, pad2 } from '../lib/format'
+import { formatCalendarDay, formatMonthTitle, pad2 } from '../lib/format'
 import { m } from '../paraglide/messages.js'
 
 interface CalendarProps {
@@ -250,7 +250,7 @@ export function Calendar(props: CalendarProps) {
                       data-future={cell.iso > props.todayIso ? '' : undefined}
                       tabindex={cell.iso === focusedIso() ? 0 : -1}
                       aria-current={cell.iso === props.todayIso ? 'date' : undefined}
-                      aria-label={formatDay(new Date(toParts(cell.iso).y, toParts(cell.iso).m0, cell.day), locale())}
+                      aria-label={formatCalendarDay(new Date(toParts(cell.iso).y, toParts(cell.iso).m0, cell.day), locale())}
                       onClick={() => select(cell.iso)}
                     >
                       {cell.day}

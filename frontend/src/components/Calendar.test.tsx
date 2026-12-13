@@ -160,6 +160,29 @@ describe('Calendar', () => {
     unmount()
   })
 
+  // WCAG 2.5.3 Label in Name: a day button shows only its number, so its name must
+  // contain that number as a word. The German medium date ('01.07.2026') hid it.
+  it.each(['de', 'en', 'fr', 'es', 'ru'] as const)('keeps the visible day number in each day name (%s)', (locale) => {
+    const before = window.APP_CONFIG
+    window.APP_CONFIG = { ...window.APP_CONFIG!, locale }
+    try {
+      const { container, unmount } = render(() => (
+        <Calendar value="2026-07-15" todayIso={TODAY} onSelect={() => {}} />
+      ))
+      // axe's label-content-name-mismatch needs layout, which jsdom lacks; check
+      // the rule directly: the visible number is one of the words of the name.
+      const days = Array.from(container.querySelectorAll<HTMLButtonElement>('button.calendar-day'))
+      expect(days.length).toBeGreaterThan(27)
+      for (const day of days) {
+        const words = (day.getAttribute('aria-label') ?? '').split(/[^\p{L}\p{N}]+/u)
+        expect(words, day.getAttribute('aria-label') ?? '').toContain(day.textContent?.trim())
+      }
+      unmount()
+    } finally {
+      window.APP_CONFIG = before
+    }
+  })
+
   it('has no accessibility violations', async () => {
     vi.useRealTimers() // axe-core drives internal timers; don't run it under fake ones
     const { container, unmount } = render(() => (
