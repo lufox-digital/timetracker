@@ -8,6 +8,7 @@ import { createEffect, createSignal, onCleanup, Show } from 'solid-js'
 import { Portal } from 'solid-js/web'
 
 import { ApiError } from '../api/client'
+import { loginThrottleMessage } from '../lib/loginThrottle'
 import { appConfig } from '../config'
 import { PasskeyIcon } from '../lib/icons'
 import { cancelPasskeyCeremony, passkeyRequiredMessage, loginWithLegacyPasskey, loginWithPasskey, loginWithPasskeyAutofill, passkeyAutofillSupported, passkeysSupported } from '../lib/passkeys'
@@ -79,7 +80,7 @@ export function SessionExpiredOverlay(props: { onSuccess: () => void }) {
         _password: password(),
         _csrf_token: cfg.csrfToken,
       })
-      const data = (await response.json().catch(() => null)) as { ok?: boolean; twoFactorRequired?: boolean; passkeyRequired?: boolean; message?: string } | null
+      const data = (await response.json().catch(() => null)) as { ok?: boolean; twoFactorRequired?: boolean; passkeyRequired?: boolean } | null
       if (response.ok && data?.ok === true) {
         // A new session without a passkey sign-in carries no legacy notice.
         setLegacyPasskeyNotice(null)
@@ -96,8 +97,8 @@ export function SessionExpiredOverlay(props: { onSuccess: () => void }) {
         return
       }
       // Mandatory 2FA and the account's only second factor is a passkey.
-      // A throttled login answers with its wait (App\Security\ThrottledLoginMessage).
-      setError(data?.passkeyRequired === true ? passkeyRequiredMessage(cfg.passkeyLegacyRpId) : (data?.message ?? m.login_error()))
+      // A throttled login answers with its wait, worded in the overlay's language.
+      setError(data?.passkeyRequired === true ? passkeyRequiredMessage(cfg.passkeyLegacyRpId) : (loginThrottleMessage(data) ?? m.login_error()))
       setPassword('')
       passwordEl?.focus()
     } catch {
@@ -121,7 +122,7 @@ export function SessionExpiredOverlay(props: { onSuccess: () => void }) {
     setError(null)
     try {
       const response = await postForm(TWO_FACTOR_PATH, { _auth_code: code().trim() })
-      const data = (await response.json().catch(() => null)) as { ok?: boolean; message?: string } | null
+      const data = (await response.json().catch(() => null)) as { ok?: boolean } | null
       if (response.ok && data?.ok === true) {
         // A new session without a passkey sign-in carries no legacy notice.
         setLegacyPasskeyNotice(null)
@@ -129,8 +130,8 @@ export function SessionExpiredOverlay(props: { onSuccess: () => void }) {
 
         return
       }
-      // A throttled login answers with its wait (App\Security\ThrottledLoginMessage).
-      setError(data?.message ?? m.login_2fa_error())
+      // A throttled login answers with its wait.
+      setError(loginThrottleMessage(data) ?? m.login_2fa_error())
     } catch {
       setError(m.login_2fa_error())
     } finally {
@@ -152,9 +153,10 @@ export function SessionExpiredOverlay(props: { onSuccess: () => void }) {
       // nothing to preserve and nothing to silently grant.
       await (legacy ? loginWithLegacyPasskey : loginWithPasskey)(() => false)
       props.onSuccess()
-    } catch {
-      // Includes the user dismissing the native prompt — a quiet inline message.
-      setError(m.login_passkey_error())
+    } catch (caught) {
+      // Includes the user dismissing the native prompt — a quiet inline message;
+      // a throttled sign-in names its wait.
+      setError((caught instanceof ApiError ? loginThrottleMessage(caught.body) : null) ?? m.login_passkey_error())
     } finally {
       setSubmitting(false)
     }
@@ -190,7 +192,7 @@ export function SessionExpiredOverlay(props: { onSuccess: () => void }) {
         props.onSuccess()
       } catch (caught) {
         if (caught instanceof ApiError) {
-          setError(m.login_passkey_error())
+          setError(loginThrottleMessage(caught.body) ?? m.login_passkey_error())
         }
       }
     })()

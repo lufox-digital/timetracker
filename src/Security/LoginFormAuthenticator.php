@@ -67,7 +67,7 @@ class LoginFormAuthenticator extends AbstractLoginFormAuthenticator
     /** Lazily hashed dummy, reused to burn constant time on the no-such-account path. */
     private static ?string $dummyHash = null;
 
-    public function __construct(private EntityManagerInterface $entityManager, private RouterInterface $router, private ParameterBagInterface $parameterBag, private LoggerInterface $logger, private LdapClientService $ldapClientService, private PasswordHasherFactoryInterface $passwordHasherFactory, private TwoFactorStatusService $twoFactorStatus, private ThrottledLoginMessage $throttledLoginMessage)
+    public function __construct(private EntityManagerInterface $entityManager, private RouterInterface $router, private ParameterBagInterface $parameterBag, private LoggerInterface $logger, private LdapClientService $ldapClientService, private PasswordHasherFactoryInterface $passwordHasherFactory, private TwoFactorStatusService $twoFactorStatus)
     {
     }
 
@@ -355,7 +355,7 @@ class LoginFormAuthenticator extends AbstractLoginFormAuthenticator
                 $body['passkeyRequired'] = true;
             }
             // A throttled login carries the wait the SPA cannot know.
-            $body += $this->throttledLoginMessage->forJson($exception);
+            $body += LoginThrottleWait::forJson($exception);
 
             return new JsonResponse($body, Response::HTTP_UNAUTHORIZED);
         }

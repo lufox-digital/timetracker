@@ -30,6 +30,17 @@
   "login_submit": "Iniciar sesión",
   "login_submitting": "Iniciando sesión…",
   "login_error": "Error al iniciar sesión — compruebe su nombre de usuario y contraseña.",
+  "login_throttled": [
+    {
+      "declarations": ["input minutes", "local minutesPlural = minutes: plural"],
+      "selectors": ["minutesPlural"],
+      "match": {
+        "minutesPlural=one": "Demasiados intentos fallidos de inicio de sesión, inténtelo de nuevo en {minutes} minuto.",
+        "minutesPlural=other": "Demasiados intentos fallidos de inicio de sesión, inténtelo de nuevo en {minutes} minutos."
+      }
+    }
+  ],
+  "login_throttled_later": "Demasiados intentos fallidos de inicio de sesión, inténtelo de nuevo más tarde.",
   "login_required": "Introduzca su nombre de usuario y contraseña.",
   "session_expired_title": "Sesión caducada",
   "session_expired_body": "Se ha cerrado su sesión — inicie sesión para continuar. Su trabajo en esta página se conserva.",

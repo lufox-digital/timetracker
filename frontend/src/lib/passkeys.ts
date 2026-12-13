@@ -6,7 +6,7 @@
 import { startAuthentication, startRegistration, WebAuthnAbortService } from '@simplewebauthn/browser'
 import type { PublicKeyCredentialCreationOptionsJSON, PublicKeyCredentialRequestOptionsJSON } from '@simplewebauthn/browser'
 
-import { getJson, postJson } from '../api/client'
+import { getJson, postJson, postSignIn } from '../api/client'
 import type { LegacyPasskeyNoticeData } from '../config'
 import { m } from '../paraglide/messages.js'
 import { setLegacyPasskeyNotice } from './legacyPasskeyNotice'
@@ -76,7 +76,9 @@ async function requestPasskeyLogin(useBrowserAutofill: boolean, remember: () => 
   // query string instead, and read it at submit time (not ceremony start) so
   // the checkbox state at the moment the user picks a passkey counts.
   const resultPath = remember() ? '/login/passkey?_remember_me=1' : '/login/passkey'
-  const result = await postJson<{ ok?: boolean; redirect?: string; legacyPasskey?: LegacyPasskeyNoticeData | null }>(resultPath, assertion as unknown as Record<string, unknown>)
+  // A refused assertion (401) is a refused sign-in with a reason, not a lost
+  // session: postSignIn rejects with an ApiError carrying the body.
+  const result = await postSignIn<{ ok?: boolean; redirect?: string; legacyPasskey?: LegacyPasskeyNoticeData | null }>(resultPath, assertion as unknown as Record<string, unknown>)
   // The full login navigates and reads the notice from APP_CONFIG; the in-place
   // re-login stays on the page and needs it from here.
   setLegacyPasskeyNotice(result.legacyPasskey ?? null)

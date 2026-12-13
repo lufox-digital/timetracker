@@ -6,6 +6,7 @@
 import { createEffect, createSignal, onCleanup, onMount, Show } from 'solid-js'
 
 import { ApiError } from '../api/client'
+import { loginThrottleMessage } from '../lib/loginThrottle'
 import type { LoginConfig } from '../loginConfig'
 import { PasskeyIcon } from '../lib/icons'
 import { cancelPasskeyCeremony, passkeyRequiredMessage, loginWithLegacyPasskey, loginWithPasskey, loginWithPasskeyAutofill, passkeyAutofillSupported, passkeysSupported } from '../lib/passkeys'
@@ -99,7 +100,7 @@ export function LoginForm(props: { config: LoginConfig }) {
         _csrf_token: props.config.csrfToken,
         ...(remember() ? { _remember_me: 'on' } : {}),
       })
-      const data = (await response.json().catch(() => null)) as { ok?: boolean; redirect?: string; twoFactorRequired?: boolean; passkeyRequired?: boolean; message?: string } | null
+      const data = (await response.json().catch(() => null)) as { ok?: boolean; redirect?: string; twoFactorRequired?: boolean; passkeyRequired?: boolean } | null
       if (response.ok && data?.ok === true) {
         globalThis.location.assign(data.redirect ?? '/')
 
@@ -112,8 +113,8 @@ export function LoginForm(props: { config: LoginConfig }) {
         return
       }
       // Mandatory 2FA and the account's only second factor is a passkey.
-      // A throttled login answers with its wait (App\Security\ThrottledLoginMessage).
-      setError(data?.passkeyRequired === true ? passkeyRequiredMessage(cfg.passkeyLegacyRpId) : (data?.message ?? m.login_error()))
+      // A throttled login answers with its wait.
+      setError(data?.passkeyRequired === true ? passkeyRequiredMessage(cfg.passkeyLegacyRpId) : (loginThrottleMessage(data) ?? m.login_error()))
     } catch {
       setError(m.login_error())
     } finally {
@@ -140,15 +141,16 @@ export function LoginForm(props: { config: LoginConfig }) {
       const response = await postForm(props.config.twoFactorPath ?? '/2fa_check', {
         _auth_code: code().trim(),
       })
-      const data = (await response.json().catch(() => null)) as { ok?: boolean; redirect?: string; message?: string } | null
+      const data = (await response.json().catch(() => null)) as { ok?: boolean; redirect?: string } | null
       if (response.ok && data?.ok === true) {
         globalThis.location.assign(data.redirect ?? '/')
 
         return
       }
       // A throttled login is no wrong code: it shows the wait and marks no field.
-      if (data?.message !== undefined) {
-        setError(data.message)
+      const throttled = loginThrottleMessage(data)
+      if (throttled !== null) {
+        setError(throttled)
 
         return
       }
@@ -169,9 +171,10 @@ export function LoginForm(props: { config: LoginConfig }) {
     setError(null)
     try {
       globalThis.location.assign(await (legacy ? loginWithLegacyPasskey : loginWithPasskey)(remember))
-    } catch {
-      // Includes the user dismissing the native prompt — a quiet inline message.
-      setError(m.login_passkey_error())
+    } catch (caught) {
+      // Includes the user dismissing the native prompt — a quiet inline message;
+      // a throttled sign-in names its wait.
+      setError((caught instanceof ApiError ? loginThrottleMessage(caught.body) : null) ?? m.login_passkey_error())
     } finally {
       setSubmitting(false)
     }
@@ -207,7 +210,7 @@ export function LoginForm(props: { config: LoginConfig }) {
         // unsupported, and the in-try support probe rejecting) stays silent so
         // the password form is never disrupted.
         if (caught instanceof ApiError) {
-          setError(m.login_passkey_error())
+          setError(loginThrottleMessage(caught.body) ?? m.login_passkey_error())
         }
       }
     })()

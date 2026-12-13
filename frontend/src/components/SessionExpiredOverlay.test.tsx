@@ -6,6 +6,8 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { ApiError } from '../api/client'
+
 // Passkeys (WebAuthn) — unsupported in jsdom; stub so the explicit button can be
 // exercised. The default keeps the button hidden (passkeysSupported → false),
 // matching real jsdom, so the password/2FA tests behave exactly as before.
@@ -362,23 +364,41 @@ describe('SessionExpiredOverlay while a request runs', () => {
   })
 })
 
-// The JSON body of a throttled login (App\Security\ThrottledLoginMessage): the
-// server's message names the wait, which the client cannot know.
+// The JSON body of a throttled login (App\Security\LoginThrottleWait): the wait
+// is a number, worded by the form in the language it is shown in.
 const THROTTLED = {
   ok: false,
   error: 'Too many failed login attempts, please try again in %minutes% minutes.',
-  message: 'Too many failed login attempts, please try again in 3 minutes.',
+  retryAfterMinutes: 3,
 }
+const THROTTLED_TEXT = 'Too many failed login attempts, please try again in 3 minutes.'
+// What the passkey sign-in rejects with when the throttle refuses it.
+const throttledPasskey = () => new ApiError(401, '/login/passkey: HTTP 401', { ok: false, error: 'passkey_authentication_failed', retryAfterMinutes: 2 })
+const THROTTLED_PASSKEY_TEXT = 'Too many failed login attempts, please try again in 2 minutes.'
 
 describe('SessionExpiredOverlay when the login is throttled', () => {
-  it('shows the wait the server names, not the credentials hint', async () => {
+  it('words the wait the server names, not the credentials hint', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 401, json: async () => THROTTLED }))
     render(() => <SessionExpiredOverlay onSuccess={vi.fn()} />)
 
     fireEvent.input(screen.getByLabelText('Password'), { target: { value: 'secret' } })
     fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
 
-    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(THROTTLED.message))
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(THROTTLED_TEXT))
+  })
+
+  it('words the wait in the language of the overlay, not of the request', async () => {
+    // The anonymous re-login request carries no saved user locale, so a
+    // server-side sentence came out German for an English user.
+    const germanSentence = 'Zu viele fehlgeschlagene Anmeldeversuche, bitte versuchen Sie es in 3 Minuten noch einmal.'
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 401, json: async () => ({ ...THROTTLED, message: germanSentence }) }))
+    render(() => <SessionExpiredOverlay onSuccess={vi.fn()} />)
+
+    fireEvent.input(screen.getByLabelText('Password'), { target: { value: 'secret' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
+
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(THROTTLED_TEXT))
+    expect(screen.getByRole('alert')).not.toHaveTextContent(germanSentence)
   })
 
   it('shows the wait at the code step', async () => {
@@ -396,6 +416,24 @@ describe('SessionExpiredOverlay when the login is throttled', () => {
     fireEvent.input(await screen.findByLabelText('Verification code'), { target: { value: '123456' } })
     fireEvent.click(screen.getByRole('button', { name: 'Verify' }))
 
-    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(THROTTLED.message))
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(THROTTLED_TEXT))
+  })
+
+  it('shows the wait when the throttle refuses a passkey sign-in', async () => {
+    passkeysSupported.mockReturnValue(true)
+    loginWithPasskey.mockRejectedValue(throttledPasskey())
+    render(() => <SessionExpiredOverlay onSuccess={vi.fn()} />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in with a passkey' }))
+
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(THROTTLED_PASSKEY_TEXT))
+  })
+
+  it('shows the wait when the throttle refuses a passkey picked from autofill', async () => {
+    passkeyAutofillSupported.mockResolvedValue(true)
+    loginWithPasskeyAutofill.mockRejectedValue(throttledPasskey())
+    render(() => <SessionExpiredOverlay onSuccess={vi.fn()} />)
+
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(THROTTLED_PASSKEY_TEXT))
   })
 })

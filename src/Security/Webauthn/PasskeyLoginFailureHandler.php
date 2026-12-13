@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace App\Security\Webauthn;
 
+use App\Security\LoginThrottleWait;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -28,7 +29,14 @@ final class PasskeyLoginFailureHandler implements FailureHandler, Authentication
         // Never echo the raw exception message — a WebAuthn verification failure can
         // carry internal detail (RP/origin mismatch, counter regression). The SPA
         // shows its own localized message; a generic marker is enough on the wire.
-        return new JsonResponse(['ok' => false, 'error' => 'passkey_authentication_failed'], Response::HTTP_UNAUTHORIZED);
+        // The login throttle applies to a passkey too (the passport carries a
+        // UserBadge); its wait is a number the SPA words.
+        $body = ['ok' => false, 'error' => 'passkey_authentication_failed'];
+        if ($exception instanceof AuthenticationException) {
+            $body += LoginThrottleWait::forJson($exception);
+        }
+
+        return new JsonResponse($body, Response::HTTP_UNAUTHORIZED);
     }
 
     public function onAuthenticationFailure(Request $request, AuthenticationException $exception): JsonResponse

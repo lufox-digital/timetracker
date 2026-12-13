@@ -10,6 +10,9 @@ const startRegistration = vi.fn()
 const cancelCeremony = vi.fn()
 const getJson = vi.fn()
 const postJson = vi.fn()
+// The assertion goes through postSignIn; it records the path and shares the
+// postJson spy so the endpoint sequence reads as one list.
+const signInPaths: string[] = []
 
 // Mock the browser WebAuthn primitives and the API client so the real
 // requestPasskeyLogin body runs — this is exactly the boundary LoginForm's
@@ -24,13 +27,30 @@ vi.mock('@simplewebauthn/browser', () => ({
 vi.mock('../api/client', () => ({
   getJson: (...args: unknown[]) => getJson(...args),
   postJson: (...args: unknown[]) => postJson(...args),
+  postSignIn: (...args: unknown[]) => {
+    signInPaths.push(String(args[0]))
+
+    return postJson(...args)
+  },
 }))
 
 const { loginWithLegacyPasskey, loginWithPasskey, loginWithPasskeyAutofill, cancelPasskeyCeremony } = await import('./passkeys')
 const { legacyPasskeyNotice, setLegacyPasskeyNotice } = await import('./legacyPasskeyNotice')
 
 describe('passkeys login', () => {
-  afterEach(() => vi.clearAllMocks())
+  afterEach(() => {
+    vi.clearAllMocks()
+    signInPaths.length = 0
+  })
+
+  it('posts the assertion as a sign-in, whose refusal is no lost session', async () => {
+    postJson.mockResolvedValueOnce({ challenge: 'c' }).mockResolvedValueOnce({ ok: true, redirect: '/' })
+    startAuthentication.mockResolvedValueOnce({ id: 'assertion' })
+
+    await loginWithPasskey(() => false)
+
+    expect(signInPaths).toEqual(['/login/passkey'])
+  })
 
   it('autofill login uses conditional mediation and posts options then the assertion', async () => {
     postJson

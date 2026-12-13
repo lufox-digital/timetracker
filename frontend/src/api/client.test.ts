@@ -6,7 +6,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { sessionExpired, setSessionExpired } from '../lib/session'
-import { ApiError, apiErrorMessage, getFile, getJson, JiraAuthorizationRequiredError, postForm, postJson, SessionExpiredError, ValidationError } from './client'
+import { ApiError, apiErrorMessage, getFile, getJson, JiraAuthorizationRequiredError, postForm, postJson, postSignIn, SessionExpiredError, ValidationError } from './client'
 
 interface FakeResponse {
   ok?: boolean
@@ -182,6 +182,31 @@ describe('api/client', () => {
       mockFetch({ status: 200, redirected: true, url: 'http://localhost/ui/tracking', contentType: 'text/html', body: '<!doctype html>' })
       await expect(postJson('/s', {})).rejects.toBeInstanceOf(SessionExpiredError)
       expect(sessionExpired()).toBe(true)
+    })
+  })
+
+  describe('postSignIn', () => {
+    it('sends a JSON body and parses the JSON response', async () => {
+      const fetchMock = mockFetch({ body: '{"ok":true,"redirect":"/"}' })
+
+      await expect(postSignIn('/login/passkey', { id: 'a' })).resolves.toEqual({ ok: true, redirect: '/' })
+      expect(fetchMock.mock.calls[0]![1].body).toBe('{"id":"a"}')
+    })
+
+    it('rejects a refused sign-in with an ApiError carrying the body, not a lost session', async () => {
+      mockFetch({ ok: false, status: 401, body: '{"ok":false,"error":"passkey_authentication_failed","retryAfterMinutes":2}' })
+
+      const caught: unknown = await postSignIn('/login/passkey', {}).catch((error: unknown) => error)
+
+      expect(caught).toBeInstanceOf(ApiError)
+      expect(caught).toMatchObject({ status: 401, body: { ok: false, error: 'passkey_authentication_failed', retryAfterMinutes: 2 } })
+      expect(sessionExpired()).toBe(false)
+    })
+
+    it('rejects a refusal without a JSON body with an empty body', async () => {
+      mockFetch({ ok: false, status: 500, contentType: 'text/html', body: '<html>' })
+
+      await expect(postSignIn('/login/passkey', {})).rejects.toMatchObject({ status: 500, body: null })
     })
   })
 

@@ -30,6 +30,17 @@
   "login_submit": "Anmelden",
   "login_submitting": "Anmeldung läuft…",
   "login_error": "Anmeldung fehlgeschlagen — bitte Benutzername und Passwort prüfen.",
+  "login_throttled": [
+    {
+      "declarations": ["input minutes", "local minutesPlural = minutes: plural"],
+      "selectors": ["minutesPlural"],
+      "match": {
+        "minutesPlural=one": "Zu viele fehlgeschlagene Anmeldeversuche, bitte versuchen Sie es in einer Minute noch einmal.",
+        "minutesPlural=other": "Zu viele fehlgeschlagene Anmeldeversuche, bitte versuchen Sie es in {minutes} Minuten noch einmal."
+      }
+    }
+  ],
+  "login_throttled_later": "Zu viele fehlgeschlagene Anmeldeversuche, bitte versuchen Sie es später noch einmal.",
   "login_required": "Bitte Benutzername und Passwort eingeben.",
   "session_expired_title": "Sitzung abgelaufen",
   "session_expired_body": "Sie wurden abgemeldet — melden Sie sich an, um fortzufahren. Ihre Eingaben auf dieser Seite bleiben erhalten.",

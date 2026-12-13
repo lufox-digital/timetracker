@@ -30,6 +30,17 @@
   "login_submit": "Sign in",
   "login_submitting": "Signing in…",
   "login_error": "Login failed — please check your username and password.",
+  "login_throttled": [
+    {
+      "declarations": ["input minutes", "local minutesPlural = minutes: plural"],
+      "selectors": ["minutesPlural"],
+      "match": {
+        "minutesPlural=one": "Too many failed login attempts, please try again in {minutes} minute.",
+        "minutesPlural=other": "Too many failed login attempts, please try again in {minutes} minutes."
+      }
+    }
+  ],
+  "login_throttled_later": "Too many failed login attempts, please try again later.",
   "login_required": "Please enter your username and password.",
   "session_expired_title": "Session expired",
   "session_expired_body": "You've been signed out — sign in to continue. Your work on this page is kept.",

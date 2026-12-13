@@ -472,16 +472,20 @@ describe('LoginForm', () => {
   })
 })
 
-// The JSON body of a throttled login (App\Security\ThrottledLoginMessage): the
-// server's message names the wait, which the client cannot know.
+// The JSON body of a throttled login (App\Security\LoginThrottleWait): the wait
+// is a number, worded by the form in the language it is shown in.
 const THROTTLED = {
   ok: false,
   error: 'Too many failed login attempts, please try again in %minutes% minutes.',
-  message: 'Too many failed login attempts, please try again in 3 minutes.',
+  retryAfterMinutes: 3,
 }
+const THROTTLED_TEXT = 'Too many failed login attempts, please try again in 3 minutes.'
+// What the passkey sign-in rejects with when the throttle refuses it.
+const throttledPasskey = () => new ApiError(401, '/login/passkey: HTTP 401', { ok: false, error: 'passkey_authentication_failed', retryAfterMinutes: 2 })
+const THROTTLED_PASSKEY_TEXT = 'Too many failed login attempts, please try again in 2 minutes.'
 
 describe('LoginForm when the login is throttled', () => {
-  it('shows the wait the server names, not the credentials hint', async () => {
+  it('words the wait the server names, not the credentials hint', async () => {
     mockFetchOnce(401, THROTTLED)
     const { container, getByRole, findByRole, unmount } = render(() => <LoginForm config={config} />)
 
@@ -489,7 +493,7 @@ describe('LoginForm when the login is throttled', () => {
     fireEvent.input(container.querySelector('input[name="_password"]')!, { target: { value: 'secret' } })
     fireEvent.click(getByRole('button', { name: 'Sign in' }))
 
-    expect(await findByRole('alert')).toHaveTextContent(THROTTLED.message)
+    expect(await findByRole('alert')).toHaveTextContent(THROTTLED_TEXT)
 
     unmount()
   })
@@ -508,9 +512,31 @@ describe('LoginForm when the login is throttled', () => {
     fireEvent.input(codeInput, { target: { value: '123456' } })
     fireEvent.click(getByRole('button', { name: 'Verify' }))
 
-    expect(await findByRole('alert')).toHaveTextContent(THROTTLED.message)
+    expect(await findByRole('alert')).toHaveTextContent(THROTTLED_TEXT)
     // The code may be right: the throttle refused it unchecked.
     expect(codeInput).toHaveAttribute('aria-invalid', 'false')
+
+    unmount()
+  })
+
+  it('shows the wait when the throttle refuses a passkey sign-in', async () => {
+    passkeysSupported.mockReturnValue(true)
+    loginWithPasskey.mockRejectedValue(throttledPasskey())
+    const { getByRole, findByRole, unmount } = render(() => <LoginForm config={config} />)
+
+    fireEvent.click(getByRole('button', { name: 'Sign in with a passkey' }))
+
+    expect(await findByRole('alert')).toHaveTextContent(THROTTLED_PASSKEY_TEXT)
+
+    unmount()
+  })
+
+  it('shows the wait when the throttle refuses a passkey picked from autofill', async () => {
+    passkeyAutofillSupported.mockResolvedValue(true)
+    loginWithPasskeyAutofill.mockRejectedValue(throttledPasskey())
+    const { findByRole, unmount } = render(() => <LoginForm config={config} />)
+
+    expect(await findByRole('alert')).toHaveTextContent(THROTTLED_PASSKEY_TEXT)
 
     unmount()
   })

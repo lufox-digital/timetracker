@@ -93,6 +93,7 @@
             <file>tests/Repository/InterpretationUserFilterTest.php</file>
             <!-- Security unit tests (not RememberMeRedirectTest) -->
             <file>tests/Security/LoginFormAuthenticatorTest.php</file>
+            <file>tests/Security/LoginThrottleWaitTest.php</file>
             <file>tests/Security/UserCheckerTest.php</file>
             <file>tests/Security/PasskeyRememberMeTest.php</file>
             <file>tests/Security/RequireScopeCoverageTest.php</file>
@@ -120,7 +121,6 @@
             <file>tests/Entity/UserDatabaseTest.php</file>
             <file>tests/Security/RememberMeRedirectTest.php</file>
             <file>tests/Security/RememberMeFlowTest.php</file>
-            <file>tests/Security/ThrottledLoginMessageTest.php</file>
             <file>tests/Service/Ldap/LdapClientServiceIntegrationTest.php</file>
             <directory>tests/Repository</directory>
             <directory>tests/EventListener</directory>
