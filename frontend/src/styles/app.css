@@ -450,8 +450,11 @@ main:has(.tracking) {
   border-style: dashed;
 }
 
+/* Future days show only their number, in the muted text colour; no opacity,
+   which took that number to 2.27:1 (WCAG 1.4.3). The dotted border tells them
+   apart from worked days. */
 .cell-future {
-  opacity: 0.45;
+  border-style: dotted;
 }
 
 .cell-empty {
@@ -1974,7 +1977,9 @@ kbd {
 .effort-charts {
   display: grid;
   gap: 1.4rem;
-  grid-template-columns: repeat(auto-fit, minmax(22rem, 1fr));
+  /* min(): below 22rem of room one column takes the full width instead of
+     pushing the page sideways (WCAG 1.4.10 Reflow) */
+  grid-template-columns: repeat(auto-fit, minmax(min(22rem, 100%), 1fr));
   margin-bottom: 1.4rem;
 }
 
