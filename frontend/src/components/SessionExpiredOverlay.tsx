@@ -79,7 +79,7 @@ export function SessionExpiredOverlay(props: { onSuccess: () => void }) {
         _password: password(),
         _csrf_token: cfg.csrfToken,
       })
-      const data = (await response.json().catch(() => null)) as { ok?: boolean; twoFactorRequired?: boolean; passkeyRequired?: boolean } | null
+      const data = (await response.json().catch(() => null)) as { ok?: boolean; twoFactorRequired?: boolean; passkeyRequired?: boolean; message?: string } | null
       if (response.ok && data?.ok === true) {
         // A new session without a passkey sign-in carries no legacy notice.
         setLegacyPasskeyNotice(null)
@@ -96,7 +96,8 @@ export function SessionExpiredOverlay(props: { onSuccess: () => void }) {
         return
       }
       // Mandatory 2FA and the account's only second factor is a passkey.
-      setError(data?.passkeyRequired === true ? passkeyRequiredMessage(cfg.passkeyLegacyRpId) : m.login_error())
+      // A throttled login answers with its wait (App\Security\ThrottledLoginMessage).
+      setError(data?.passkeyRequired === true ? passkeyRequiredMessage(cfg.passkeyLegacyRpId) : (data?.message ?? m.login_error()))
       setPassword('')
       passwordEl?.focus()
     } catch {
@@ -120,7 +121,7 @@ export function SessionExpiredOverlay(props: { onSuccess: () => void }) {
     setError(null)
     try {
       const response = await postForm(TWO_FACTOR_PATH, { _auth_code: code().trim() })
-      const data = (await response.json().catch(() => null)) as { ok?: boolean } | null
+      const data = (await response.json().catch(() => null)) as { ok?: boolean; message?: string } | null
       if (response.ok && data?.ok === true) {
         // A new session without a passkey sign-in carries no legacy notice.
         setLegacyPasskeyNotice(null)
@@ -128,7 +129,8 @@ export function SessionExpiredOverlay(props: { onSuccess: () => void }) {
 
         return
       }
-      setError(m.login_2fa_error())
+      // A throttled login answers with its wait (App\Security\ThrottledLoginMessage).
+      setError(data?.message ?? m.login_2fa_error())
     } catch {
       setError(m.login_2fa_error())
     } finally {

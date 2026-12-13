@@ -361,3 +361,41 @@ describe('SessionExpiredOverlay while a request runs', () => {
     pending.release('/')
   })
 })
+
+// The JSON body of a throttled login (App\Security\ThrottledLoginMessage): the
+// server's message names the wait, which the client cannot know.
+const THROTTLED = {
+  ok: false,
+  error: 'Too many failed login attempts, please try again in %minutes% minutes.',
+  message: 'Too many failed login attempts, please try again in 3 minutes.',
+}
+
+describe('SessionExpiredOverlay when the login is throttled', () => {
+  it('shows the wait the server names, not the credentials hint', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 401, json: async () => THROTTLED }))
+    render(() => <SessionExpiredOverlay onSuccess={vi.fn()} />)
+
+    fireEvent.input(screen.getByLabelText('Password'), { target: { value: 'secret' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
+
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(THROTTLED.message))
+  })
+
+  it('shows the wait at the code step', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockImplementation((url: string) =>
+      Promise.resolve(
+        String(url) === '/2fa_check'
+          ? { ok: false, status: 401, json: async () => THROTTLED }
+          : { ok: false, status: 401, json: async () => ({ ok: false, twoFactorRequired: true }) },
+      ),
+    ))
+    render(() => <SessionExpiredOverlay onSuccess={vi.fn()} />)
+
+    fireEvent.input(screen.getByLabelText('Password'), { target: { value: 'secret' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
+    fireEvent.input(await screen.findByLabelText('Verification code'), { target: { value: '123456' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Verify' }))
+
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(THROTTLED.message))
+  })
+})

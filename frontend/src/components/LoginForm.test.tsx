@@ -471,3 +471,47 @@ describe('LoginForm', () => {
     unmount()
   })
 })
+
+// The JSON body of a throttled login (App\Security\ThrottledLoginMessage): the
+// server's message names the wait, which the client cannot know.
+const THROTTLED = {
+  ok: false,
+  error: 'Too many failed login attempts, please try again in %minutes% minutes.',
+  message: 'Too many failed login attempts, please try again in 3 minutes.',
+}
+
+describe('LoginForm when the login is throttled', () => {
+  it('shows the wait the server names, not the credentials hint', async () => {
+    mockFetchOnce(401, THROTTLED)
+    const { container, getByRole, findByRole, unmount } = render(() => <LoginForm config={config} />)
+
+    fireEvent.input(container.querySelector('input[name="_username"]')!, { target: { value: 'developer' } })
+    fireEvent.input(container.querySelector('input[name="_password"]')!, { target: { value: 'secret' } })
+    fireEvent.click(getByRole('button', { name: 'Sign in' }))
+
+    expect(await findByRole('alert')).toHaveTextContent(THROTTLED.message)
+
+    unmount()
+  })
+
+  it('shows the wait at the code step and marks the code as valid', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce({ ok: false, status: 401, json: () => Promise.resolve({ ok: false, twoFactorRequired: true }) })
+      .mockResolvedValueOnce({ ok: false, status: 401, json: () => Promise.resolve(THROTTLED) })
+    vi.stubGlobal('fetch', fetchMock)
+    const { container, getByRole, findByLabelText, findByRole, unmount } = render(() => <LoginForm config={config} />)
+
+    fireEvent.input(container.querySelector('input[name="_username"]')!, { target: { value: 'developer' } })
+    fireEvent.input(container.querySelector('input[name="_password"]')!, { target: { value: 'secret' } })
+    fireEvent.click(getByRole('button', { name: 'Sign in' }))
+    const codeInput = await findByLabelText('Verification code')
+    fireEvent.input(codeInput, { target: { value: '123456' } })
+    fireEvent.click(getByRole('button', { name: 'Verify' }))
+
+    expect(await findByRole('alert')).toHaveTextContent(THROTTLED.message)
+    // The code may be right: the throttle refused it unchecked.
+    expect(codeInput).toHaveAttribute('aria-invalid', 'false')
+
+    unmount()
+  })
+})

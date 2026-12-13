@@ -120,6 +120,7 @@
             <file>tests/Entity/UserDatabaseTest.php</file>
             <file>tests/Security/RememberMeRedirectTest.php</file>
             <file>tests/Security/RememberMeFlowTest.php</file>
+            <file>tests/Security/ThrottledLoginMessageTest.php</file>
             <file>tests/Service/Ldap/LdapClientServiceIntegrationTest.php</file>
             <directory>tests/Repository</directory>
             <directory>tests/EventListener</directory>

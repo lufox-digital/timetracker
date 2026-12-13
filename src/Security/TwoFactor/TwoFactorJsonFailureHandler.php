@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace App\Security\TwoFactor;
 
+use App\Security\ThrottledLoginMessage;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\RedirectResponse;
 use Symfony\Component\HttpFoundation\Request;
@@ -25,14 +26,15 @@ use Symfony\Component\Security\Http\SecurityRequestAttributes;
  */
 final readonly class TwoFactorJsonFailureHandler implements AuthenticationFailureHandlerInterface
 {
-    public function __construct(private RouterInterface $router)
+    public function __construct(private RouterInterface $router, private ThrottledLoginMessage $throttledLoginMessage)
     {
     }
 
     public function onAuthenticationFailure(Request $request, AuthenticationException $exception): Response
     {
         if ($request->isXmlHttpRequest()) {
-            return new JsonResponse(['ok' => false, 'error' => $exception->getMessageKey()], Response::HTTP_UNAUTHORIZED);
+            // The login throttle counts wrong codes too; its message names the wait.
+            return new JsonResponse(['ok' => false, 'error' => $exception->getMessageKey()] + $this->throttledLoginMessage->forJson($exception), Response::HTTP_UNAUTHORIZED);
         }
 
         if ($request->hasSession()) {

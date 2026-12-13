@@ -99,7 +99,7 @@ export function LoginForm(props: { config: LoginConfig }) {
         _csrf_token: props.config.csrfToken,
         ...(remember() ? { _remember_me: 'on' } : {}),
       })
-      const data = (await response.json().catch(() => null)) as { ok?: boolean; redirect?: string; twoFactorRequired?: boolean; passkeyRequired?: boolean } | null
+      const data = (await response.json().catch(() => null)) as { ok?: boolean; redirect?: string; twoFactorRequired?: boolean; passkeyRequired?: boolean; message?: string } | null
       if (response.ok && data?.ok === true) {
         globalThis.location.assign(data.redirect ?? '/')
 
@@ -112,7 +112,8 @@ export function LoginForm(props: { config: LoginConfig }) {
         return
       }
       // Mandatory 2FA and the account's only second factor is a passkey.
-      setError(data?.passkeyRequired === true ? passkeyRequiredMessage(cfg.passkeyLegacyRpId) : m.login_error())
+      // A throttled login answers with its wait (App\Security\ThrottledLoginMessage).
+      setError(data?.passkeyRequired === true ? passkeyRequiredMessage(cfg.passkeyLegacyRpId) : (data?.message ?? m.login_error()))
     } catch {
       setError(m.login_error())
     } finally {
@@ -139,9 +140,15 @@ export function LoginForm(props: { config: LoginConfig }) {
       const response = await postForm(props.config.twoFactorPath ?? '/2fa_check', {
         _auth_code: code().trim(),
       })
-      const data = (await response.json().catch(() => null)) as { ok?: boolean; redirect?: string } | null
+      const data = (await response.json().catch(() => null)) as { ok?: boolean; redirect?: string; message?: string } | null
       if (response.ok && data?.ok === true) {
         globalThis.location.assign(data.redirect ?? '/')
+
+        return
+      }
+      // A throttled login is no wrong code: it shows the wait and marks no field.
+      if (data?.message !== undefined) {
+        setError(data.message)
 
         return
       }

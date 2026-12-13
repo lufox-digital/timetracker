@@ -17,6 +17,7 @@ use App\Repository\TeamRepository;
 use App\Repository\UserRepository;
 use App\Repository\WebauthnCredentialRepository;
 use App\Security\LoginFormAuthenticator;
+use App\Security\ThrottledLoginMessage;
 use App\Service\Ldap\LdapClientService;
 use App\Service\Security\TwoFactorStatusService;
 use Doctrine\ORM\EntityManagerInterface;
@@ -43,6 +44,7 @@ use Symfony\Component\Routing\RouterInterface;
 use Symfony\Component\Security\Core\Exception\CustomUserMessageAuthenticationException;
 use Symfony\Component\Security\Core\Exception\UserNotFoundException;
 use Symfony\Component\Security\Http\Authenticator\Passport\Credentials\PasswordCredentials;
+use Symfony\Contracts\Translation\TranslatorInterface;
 use Tests\Fixtures\TokenStub;
 
 /**
@@ -88,6 +90,7 @@ final class LoginFormAuthenticatorTest extends TestCase
             $this->ldapClient,
             $this->passwordHasherFactory,
             new TwoFactorStatusService(self::createStub(WebauthnCredentialRepository::class)),
+            new ThrottledLoginMessage(self::createStub(TranslatorInterface::class)),
         );
     }
 
