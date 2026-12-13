@@ -181,9 +181,9 @@ public function list(EntityManagerInterface $em): JsonResponse
   shared `var/cache` container XML — warm the cache before trusting it (never
   `cache:clear --no-warmup`). codecov's e2e coverage upload is flaky —
   `gh run rerun` heals it, keeping the head SHA
-- Prod = `tt.netresearch.de`, container `timetracker` (php-fpm) fronted by
-  `timetracker_httpd` (nginx) on `utility3.nr` (SSH `root@utility3.nr`, default
-  ssh-agent) — `tt.netresearch.de` IS PRODUCTION, there is NO separate "review
+- Prod = `tt.lufox.de` (formerly `tt.netresearch.de`), container `timetracker`
+  (php-fpm) fronted by `timetracker_httpd` (nginx) on `utility3.nr` (SSH
+  `root@utility3.nr`, default ssh-agent) — `tt.lufox.de` IS PRODUCTION, there is NO separate "review
   environment" despite the domain name; never offer a "review deploy" there.
   "Hot-deploy the last main merge" = pull the floating
   `ghcr.io/lufox-digital/timetracker:production` tag (verify
