@@ -8,11 +8,9 @@
 {% block error_title %}Access Denied{% endblock %}
 
 {% block error_message %}
+    {# No exception message: it comes from the security layer (CSRF
+       checks, access decisions) and is not written for visitors. #}
     You don't have permission to access this page.
-    {% if exception.message is defined and exception.message != 'Access Denied.' %}
-        <br><br>
-        <small>{{ exception.message }}</small>
-    {% endif %}
 {% endblock %}
 
 {% block error_actions %}
