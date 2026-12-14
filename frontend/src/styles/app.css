@@ -330,7 +330,8 @@ main:has(.tracking) {
   text-decoration: none;
 }
 
-.month-chip:hover {
+/* A future month is a plain span, not a link: no hover cue. */
+.month-chip:not(.is-future):hover {
   border-color: var(--color-accent);
   color: var(--color-accent);
 }
@@ -3214,9 +3215,7 @@ th[aria-sort='descending'] .th-sort-glyph {
 
 .status-list {
   display: grid;
-  /* Same cap as .subsystem-config below: an auto column grew to the longest
-     package name and left the versions 15px wide at 320px (WCAG 1.4.10). */
-  grid-template-columns: fit-content(50%) 1fr;
+  grid-template-columns: minmax(8rem, auto) 1fr;
   gap: 0.3rem 1rem;
   margin: 0;
 }
@@ -3315,9 +3314,7 @@ th[aria-sort='descending'] .th-sort-glyph {
 
 .subsystem-config {
   display: grid;
-  /* The label column may take half the card at most: an auto column grew to its
-     longest label and left the values a few pixels at 320px (WCAG 1.4.10). */
-  grid-template-columns: fit-content(50%) 1fr;
+  grid-template-columns: minmax(6em, auto) 1fr;
   gap: 0.2rem 0.8rem;
   margin: 0;
   padding-top: 0.4rem;
@@ -3332,6 +3329,21 @@ th[aria-sort='descending'] .th-sort-glyph {
   margin: 0;
   font-size: 0.8rem;
   overflow-wrap: anywhere;
+}
+
+/* In a narrow card (a 320 CSS px viewport, WCAG 1.4.10) the label column takes
+   half the card at most: there an auto column grew to the longest package name or
+   label and left the values a few pixels wide. A wider card keeps the auto column,
+   so a package name stays on one line where there is room for it. */
+.status-group,
+.subsystem-card {
+  container-type: inline-size;
+}
+@container (max-width: 18rem) {
+  .status-list,
+  .subsystem-config {
+    grid-template-columns: fit-content(50%) 1fr;
+  }
 }
 
 .subsystem-adr {
@@ -4532,6 +4544,15 @@ main:has(.admin-crud),
   min-height: 44px;
   padding: 2px 12px;
   gap: 8px;
+}
+
+/* The 320 CSS px tightening of header.css, which this rule would otherwise
+   override (WCAG 1.4.10). */
+@media (max-width: 360px) {
+  :root[data-density='ultra-compact'] .app-header {
+    gap: 4px;
+    padding-inline: 8px;
+  }
 }
 
 :root[data-density='ultra-compact'] .main-nav-link {

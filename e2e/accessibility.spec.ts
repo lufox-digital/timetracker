@@ -8,6 +8,7 @@ import { test, expect } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { loginAs, loginIsolated } from './helpers/auth';
 import { goToWorklogPage, goToAuswertungPage, goToAdminPage, hideDebugToolbar } from './helpers/navigation';
+import { installFrozenClock } from './helpers/clock';
 import { cleanupWorklogEntries, clickRowAction, createWorklogEntry, rowByStamp } from './helpers/worklog';
 
 /**
@@ -20,7 +21,9 @@ import { cleanupWorklogEntries, clickRowAction, createWorklogEntry, rowByStamp }
  *
  * Each test navigates with the existing goTo* helpers (which already
  * waitForSelector on the page's settled marker) BEFORE analyzing — no fixed
- * sleeps. Only the delete-dialog scan writes: it creates one entry and removes it.
+ * sleeps. Two tests write: the delete-dialog scan creates one entry and removes
+ * it; the revoked-token test creates a token and leaves it revoked, as the API
+ * has no endpoint that deletes a token (create, list and revoke only).
  */
 
 /**
@@ -137,12 +140,28 @@ for (const colorScheme of ['light', 'dark'] as const) {
     });
 
     test('future months in the month chips keep readable contrast', async ({ page }) => {
-      // Early in the year, so most month chips are in the future.
-      await page.clock.setFixedTime(new Date('2026-01-15T12:00:00'));
+      // The date the server is frozen at (2024-01-15), early in the year, so most
+      // month chips are in the future.
+      await installFrozenClock(page);
       await loginIsolated(page);
       await page.goto('/ui/month');
       await page.waitForSelector('.month-chip.is-future');
       await expectNoSeriousA11y(page, '.month-chips');
+    });
+
+    test('a future month chip gives no hover cue, as it is no link', async ({ page }) => {
+      await installFrozenClock(page);
+      await loginIsolated(page);
+      await page.goto('/ui/month');
+      const chip = page.locator('.month-chip.is-future').first();
+      const look = () => chip.evaluate((el) => {
+        const style = getComputedStyle(el);
+        return [style.color, style.borderColor].join(' ');
+      });
+      await page.mouse.move(0, 0);
+      const resting = await look();
+      await chip.hover();
+      expect(await look()).toBe(resting);
     });
 
     test('input placeholders reach 4.5:1 against their field', async ({ page }) => {
@@ -159,11 +178,25 @@ for (const colorScheme of ['light', 'dark'] as const) {
           probe.fillRect(0, 0, 1, 1);
           return Array.from(probe.getImageData(0, 0, 1, 1).data);
         };
-        let host: Element | null = input;
-        let bg = rgba(getComputedStyle(input).backgroundColor);
-        while (bg[3] === 0 && host?.parentElement) {
-          host = host.parentElement;
-          bg = rgba(getComputedStyle(host).backgroundColor);
+        // The field's background as painted: collect the layers up to the first
+        // opaque one (or the canvas) and blend the translucent ones over it.
+        const layers: number[][] = [];
+        for (let host: Element | null = input; host; host = host.parentElement) {
+          const layer = rgba(getComputedStyle(host).backgroundColor);
+          layers.push(layer);
+          if (layer[3] === 255) break;
+        }
+        if (layers.at(-1)![3] !== 255) {
+          const canvas = document.createElement('div');
+          canvas.style.background = 'Canvas';
+          document.body.append(canvas);
+          layers.push(rgba(getComputedStyle(canvas).backgroundColor));
+          canvas.remove();
+        }
+        let bg = layers.pop()!;
+        for (const layer of layers.reverse()) {
+          const la = layer[3] / 255;
+          bg = [0, 1, 2].map((i) => layer[i] * la + bg[i] * (1 - la)).concat(255);
         }
         const fg = rgba(getComputedStyle(input, '::placeholder').color);
         const a = fg[3] / 255;
@@ -200,17 +233,49 @@ for (const colorScheme of ['light', 'dark'] as const) {
 test.describe('Reflow at 320 CSS px', () => {
   test.use({ viewport: { width: 320, height: 800 } });
 
-  for (const path of ['/ui/tracking', '/ui/settings/tokens', '/ui/admin/status']) {
+  // Each page's own content, not only its heading: the status page renders its
+  // lists once its request has answered, and an empty page always fits. The token
+  // list shows its "no tokens" hint while it loads, so that page also waits until
+  // the network is idle.
+  const ready: Record<string, string[]> = {
+    '/ui/tracking': ['table.tracking-table tbody tr'],
+    '/ui/settings/tokens': ['.apitoken-mode-options'],
+    '/ui/admin/status': ['.status-list dd', '.subsystem-config dd'],
+  };
+  for (const [path, selectors] of Object.entries(ready)) {
     test(`${path} does not scroll sideways`, async ({ page }) => {
       await loginAs(page, 'myself');
       await page.goto(path);
-      await page.waitForSelector('main h1');
+      for (const selector of selectors) {
+        await page.waitForSelector(selector);
+      }
+      await page.waitForLoadState('networkidle');
       await page.evaluate(async () => { await document.fonts?.ready; });
       const { scrollWidth, clientWidth } = await page.evaluate(() => ({
         scrollWidth: document.documentElement.scrollWidth,
         clientWidth: document.documentElement.clientWidth,
       }));
       expect(scrollWidth).toBeLessThanOrEqual(clientWidth);
+    });
+  }
+
+  for (const density of ['comfort', 'ultra-compact']) {
+    test(`the header keeps its menu button on screen in the ${density} density`, async ({ page }) => {
+      await loginAs(page, 'myself');
+      await page.goto('/ui/tracking');
+      await page.waitForSelector('table.tracking-table tbody tr');
+      // The density setting is stored per user; set the attribute it applies, so
+      // the test does not change the shared account.
+      await page.evaluate((value) => { document.documentElement.dataset.density = value; }, density);
+      const { right, clientWidth } = await page.evaluate(() => {
+        const controls = Array.from(document.querySelectorAll<HTMLElement>('.app-header button, .app-header a'))
+          .filter((el) => el.getBoundingClientRect().width > 0);
+        return {
+          right: Math.max(...controls.map((el) => el.getBoundingClientRect().right)),
+          clientWidth: document.documentElement.clientWidth,
+        };
+      });
+      expect(right).toBeLessThanOrEqual(clientWidth);
     });
   }
 
@@ -224,5 +289,26 @@ test.describe('Reflow at 320 CSS px', () => {
       dds.map((dd) => dd.getBoundingClientRect().width));
     expect(widths.length).toBeGreaterThan(0);
     expect(Math.min(...widths)).toBeGreaterThanOrEqual(64);
+  });
+});
+
+// The narrow-card cap of the status lists must not reach a wide card: there a
+// package name has room and stays on one line.
+test.describe('Status page at 1440 CSS px', () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+
+  test('keeps package names on one line', async ({ page }) => {
+    await loginAs(page, 'myself');
+    await page.goto('/ui/admin/status');
+    await page.waitForSelector('.status-list dd');
+    await page.evaluate(async () => { await document.fonts?.ready; });
+    const lines = await page.locator('.status-list dt', { hasText: '/' }).evaluateAll((dts) =>
+      dts.map((dt) => {
+        const range = document.createRange();
+        range.selectNodeContents(dt);
+        return new Set(Array.from(range.getClientRects()).map((rect) => Math.round(rect.top))).size;
+      }));
+    expect(lines.length).toBeGreaterThan(0);
+    expect(Math.max(...lines)).toBe(1);
   });
 });
