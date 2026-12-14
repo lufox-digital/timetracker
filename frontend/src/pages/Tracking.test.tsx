@@ -3251,7 +3251,8 @@ describe('Tracking (Worklog grid)', () => {
     view.unmount()
   })
 
-  it('a keyboard-opened menu closed before its first frame does not hand the focus to a later hover-opened menu', async () => {
+  // Two rows; the first row's kebab is opened from the keyboard (Enter: click with detail 0).
+  const openFirstOfTwoRowMenusFromKeyboard = async () => {
     mockTracking({
       entries: [
         { entry: { ...DEFAULT_ENTRY, id: 1, date: '16/06/2026', ticket: 'ABC-1', customer: 1, project: 4 } },
@@ -3262,11 +3263,18 @@ describe('Tracking (Worklog grid)', () => {
     await waitFor(() => expect(view.container.querySelectorAll('.action-menu')).toHaveLength(2))
     const kebab = view.getAllByRole('button', { name: 'Row actions' })[0]!
     kebab.focus()
-    // Opened from the keyboard and dismissed by a scroll in the same frame.
     fireEvent.click(kebab, { detail: 0 })
+    const owner = kebab.closest('.action-menu')!
+    const other = Array.from(view.container.querySelectorAll('.action-menu')).find((wrapper) => wrapper !== owner)!
+
+    return { view, kebab, owner, other }
+  }
+
+  it('a keyboard-opened menu closed before its first frame does not hand the focus to a later hover-opened menu', async () => {
+    const { view, kebab, other } = await openFirstOfTwoRowMenusFromKeyboard()
+    // Dismissed by a scroll in the frame it was opened in.
     fireEvent.scroll(window)
     await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)))
-    const other = Array.from(view.container.querySelectorAll('.action-menu')).find((wrapper) => wrapper !== kebab.closest('.action-menu'))!
 
     other.dispatchEvent(Object.assign(new Event('pointerenter'), { pointerType: 'mouse' }))
 
@@ -3277,21 +3285,9 @@ describe('Tracking (Worklog grid)', () => {
   })
 
   it("returns the focus to the kebab when the pointer drifts onto another row's menu", async () => {
-    mockTracking({
-      entries: [
-        { entry: { ...DEFAULT_ENTRY, id: 1, date: '16/06/2026', ticket: 'ABC-1', customer: 1, project: 4 } },
-        { entry: { ...DEFAULT_ENTRY, id: 2, date: '16/06/2026', start: '13:00', end: '14:00', ticket: 'ABC-2', customer: 1, project: 4 } },
-      ],
-    })
-    const view = renderTracking()
-    await waitFor(() => expect(view.container.querySelectorAll('.action-menu')).toHaveLength(2))
-    const kebab = view.getAllByRole('button', { name: 'Row actions' })[0]!
-    kebab.focus()
-    fireEvent.click(kebab, { detail: 0 })
+    const { view, kebab, owner, other } = await openFirstOfTwoRowMenusFromKeyboard()
     await waitFor(() => expect(document.activeElement?.textContent?.trim()).toBe('Continue'))
     view.getByRole('menuitem', { name: /Info/ }).focus()
-    const owner = kebab.closest('.action-menu')!
-    const other = Array.from(view.container.querySelectorAll('.action-menu')).find((wrapper) => wrapper !== owner)!
 
     // A resting mouse pointer the moved rows bring under it opens the other menu.
     other.dispatchEvent(Object.assign(new Event('pointerenter'), { pointerType: 'mouse' }))
