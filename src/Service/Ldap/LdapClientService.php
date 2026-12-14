@@ -218,7 +218,7 @@ class LdapClientService
             ]);
         }
 
-        if ('' === $userDn || '0' === $userDn) {
+        if ('0' === $userDn) {
             $this->logger->error('LDAP: Could not extract or construct DN from user entry.', [
                 'entry_keys' => array_keys($ldapEntry),
                 'entry' => array_map(static fn (array $val): string => implode(', ', $val), $ldapEntry),
