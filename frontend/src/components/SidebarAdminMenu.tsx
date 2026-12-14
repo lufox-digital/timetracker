@@ -109,7 +109,7 @@ export function SidebarAdminMenu() {
             match) come from the same list as the Admin sub-nav — no add action. */}
         <For each={[...ADMIN_PAGES]}>
           {([key, page]) => (
-            <li class="sidebar-admin-item" classList={{ 'is-active': activeKey() === key }}>
+            <li class={activeKey() === key ? 'sidebar-admin-item is-active' : 'sidebar-admin-item'}>
               <a
                 class="sidebar-admin-link"
                 href={`/ui/admin/${key}`}

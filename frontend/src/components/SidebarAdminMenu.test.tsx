@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  */
 
-import { cleanup, waitFor } from '@solidjs/testing-library'
+import { cleanup, fireEvent, waitFor } from '@solidjs/testing-library'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { ADMIN_PAGES } from '../admin/pages'
@@ -64,9 +64,14 @@ describe('SidebarAdminMenu', () => {
     }
   })
 
-  it('marks only the current page with aria-current', async () => {
-    await mountAt('/admin/personio-employee-match')
-    expect(pageLink('personio-employee-match')!.getAttribute('aria-current')).toBe('page')
+  it('marks only the current page, and moves the mark on a client-side click', async () => {
+    await mountAt('/admin/status')
+    expect(pageLink('status')!.getAttribute('aria-current')).toBe('page')
+    expect(pageLink('status')!.closest('li')!.classList.contains('is-active')).toBe(true)
+    // fireEvent returns false when the handler called preventDefault: no page load.
+    expect(fireEvent.click(pageLink('personio-employee-match')!)).toBe(false)
+    await waitFor(() => expect(pageLink('personio-employee-match')!.getAttribute('aria-current')).toBe('page'))
     expect(slot.querySelectorAll('[aria-current="page"]')).toHaveLength(1)
+    expect(slot.querySelectorAll('li.is-active')).toHaveLength(1)
   })
 })
