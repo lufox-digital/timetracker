@@ -532,6 +532,9 @@ export default function Tracking() {
     const active = document.activeElement
     const popup = active instanceof HTMLElement ? active.closest<HTMLElement>('.action-menu-pop') : null
     const kebab = popup?.parentElement?.querySelector<HTMLElement>('[aria-haspopup="menu"]') ?? null
+    if (next !== focusMenuRowOnOpen) {
+      focusMenuRowOnOpen = null
+    }
     setActionsMenuRow(next)
     if (popup?.isConnected === false) {
       kebab?.focus()
@@ -539,8 +542,10 @@ export default function Tracking() {
   }
   const closeActionsMenu = (): void => switchActionsMenu(null)
   // A menu opened from the keyboard starts on its first item (menu button pattern);
-  // a pointer-opened one leaves the focus on the kebab.
-  let focusActionsMenuOnOpen = false
+  // a pointer-opened one leaves the focus on the kebab. Holds the row whose menu
+  // asked for it, so a menu closed before its first frame leaves nothing behind
+  // for the next menu to act on.
+  let focusMenuRowOnOpen: number | null = null
   // Arrow keys move between the items and Escape hands the focus back to the kebab,
   // as role="menu" promises; the popup is removed on close, so without that the
   // focus would fall out of the row.
@@ -607,6 +612,7 @@ export default function Tracking() {
       // menuitem buttons inside this very popup.
       const button = popup.parentElement?.querySelector('[aria-haspopup="menu"]')
       if (!button || !popup.isConnected) {
+        focusMenuRowOnOpen = null
         return
       }
       const anchor = button.getBoundingClientRect()
@@ -618,8 +624,8 @@ export default function Tracking() {
       popup.style.left = `${left}px`
       popup.style.top = `${flipUp ? anchor.top - menu.height - gap : below}px`
       popup.style.visibility = 'visible'
-      if (focusActionsMenuOnOpen) {
-        focusActionsMenuOnOpen = false
+      if (focusMenuRowOnOpen !== null && focusMenuRowOnOpen === actionsMenuRow()) {
+        focusMenuRowOnOpen = null
         popup.querySelector<HTMLElement>('[role="menuitem"]')?.focus()
       }
     })
@@ -2327,7 +2333,7 @@ export default function Tracking() {
                               onClick={(event) => {
                                 const opening = actionsMenuRow() !== id
                                 // detail 0: activated by Enter/Space, not by a pointer.
-                                focusActionsMenuOnOpen = opening && event.detail === 0
+                                focusMenuRowOnOpen = opening && event.detail === 0 ? id : null
                                 switchActionsMenu(opening ? id : null)
                               }}
                             >

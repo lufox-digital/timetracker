@@ -3251,6 +3251,31 @@ describe('Tracking (Worklog grid)', () => {
     view.unmount()
   })
 
+  it('a keyboard-opened menu closed before its first frame does not hand the focus to a later hover-opened menu', async () => {
+    mockTracking({
+      entries: [
+        { entry: { ...DEFAULT_ENTRY, id: 1, date: '16/06/2026', ticket: 'ABC-1', customer: 1, project: 4 } },
+        { entry: { ...DEFAULT_ENTRY, id: 2, date: '16/06/2026', start: '13:00', end: '14:00', ticket: 'ABC-2', customer: 1, project: 4 } },
+      ],
+    })
+    const view = renderTracking()
+    await waitFor(() => expect(view.container.querySelectorAll('.action-menu')).toHaveLength(2))
+    const kebab = view.getAllByRole('button', { name: 'Row actions' })[0]!
+    kebab.focus()
+    // Opened from the keyboard and dismissed by a scroll in the same frame.
+    fireEvent.click(kebab, { detail: 0 })
+    fireEvent.scroll(window)
+    await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)))
+    const other = Array.from(view.container.querySelectorAll('.action-menu')).find((wrapper) => wrapper !== kebab.closest('.action-menu'))!
+
+    other.dispatchEvent(Object.assign(new Event('pointerenter'), { pointerType: 'mouse' }))
+
+    await waitFor(() => expect(other.querySelector('.action-menu-pop')).not.toBeNull())
+    await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)))
+    expect(document.activeElement).toBe(kebab)
+    view.unmount()
+  })
+
   it("returns the focus to the kebab when the pointer drifts onto another row's menu", async () => {
     mockTracking({
       entries: [
