@@ -117,6 +117,8 @@ test.describe('Dialog focus return', () => {
     await focusOrigin(page);
     await page.keyboard.press('?');
     await expect(page.locator('.shortcuts-dialog')).toBeVisible();
+    // Ark arms its outside-click dismissal after opening; wait for the trap first.
+    await expect.poll(() => page.evaluate(() => document.activeElement?.closest('.shortcuts-dialog') !== null)).toBe(true);
     await page.mouse.click(4, 4);
     await expect(page.locator('.shortcuts-dialog')).toHaveCount(0);
     await expectFocusOn(page, 'density-toggle');
@@ -128,11 +130,46 @@ test.describe('Dialog focus return', () => {
     await runPaletteCommand(page, 'shortcuts');
     await expect(page.locator('.command-palette')).toHaveCount(0);
     await expect(page.locator('.shortcuts-dialog')).toBeVisible();
-    // While it is open, focus sits inside the shortcuts dialog.
-    await expect.poll(() => page.evaluate(() => document.activeElement?.closest('.shortcuts-dialog') !== null)).toBe(true);
+    // While it is open, focus sits inside the shortcuts dialog, also once the network is idle.
+    const inShortcuts = (): Promise<boolean> =>
+      page.evaluate(() => document.activeElement?.closest('.shortcuts-dialog') !== null);
+    await expect.poll(inShortcuts).toBe(true);
+    await page.waitForLoadState('networkidle');
+    await expect.poll(inShortcuts).toBe(true);
     await page.keyboard.press('Escape');
     await expect(page.locator('.shortcuts-dialog')).toHaveCount(0);
     await expectFocusOn(page, 'density-toggle');
+  });
+
+  test('a page control as origin gets focus back', async ({ page }) => {
+    const add = page.locator('#main-content [data-keyboard-add]');
+    await add.focus();
+    const onAdd = (): Promise<boolean> =>
+      page.evaluate(() => document.activeElement?.matches('#main-content [data-keyboard-add]') === true);
+    await expect.poll(onAdd).toBe(true);
+    await page.keyboard.press('?');
+    await expect(page.locator('.shortcuts-dialog')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.shortcuts-dialog')).toHaveCount(0);
+    await expect.poll(onAdd).toBe(true);
+    await page.waitForLoadState('networkidle');
+    await expect.poll(onAdd).toBe(true);
+  });
+
+  test('an origin removed while the palette is open falls back to #main-content', async ({ page }) => {
+    await page.evaluate(() => {
+      const button = document.createElement('button');
+      button.id = 'e2e-transient-origin';
+      button.textContent = 'transient';
+      document.body.append(button);
+      button.focus();
+    });
+    await expect.poll(() => activeId(page)).toBe('e2e-transient-origin');
+    await openPalette(page);
+    await page.evaluate(() => document.getElementById('e2e-transient-origin')?.remove());
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.command-palette')).toHaveCount(0);
+    await expectFocusOn(page, 'main-content');
   });
 
   test('opened from <body>, closing lands focus on #main-content', async ({ page }) => {
