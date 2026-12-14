@@ -169,17 +169,47 @@ final class SecurityControllerTest extends AbstractWebTestCase
             },
         );
 
-        $kernelBrowser->request(\Symfony\Component\HttpFoundation\Request::METHOD_GET, '/login');
+        // The login page follows the browser language (no user yet).
+        $kernelBrowser->request(\Symfony\Component\HttpFoundation\Request::METHOD_GET, '/login', server: ['HTTP_ACCEPT_LANGUAGE' => 'de-DE,de;q=0.9']);
 
         self::assertResponseIsSuccessful();
         $content = (string) $kernelBrowser->getResponse()->getContent();
         $translator = $kernelBrowser->getContainer()->get('translator');
         assert($translator instanceof TranslatorInterface);
-        $expected = $translator->trans($exception->getMessageKey(), $exception->getMessageData(), 'security');
+        $expected = $translator->trans($exception->getMessageKey(), $exception->getMessageData(), 'security', 'de');
 
         self::assertStringContainsString('3', $expected);
         self::assertStringNotContainsString('%minutes%', $content);
         self::assertStringContainsString('<p class="form-status is-error" role="alert">' . htmlspecialchars($expected) . '</p>', $content);
+    }
+
+    /**
+     * Without a user the login page follows the browser's Accept-Language:
+     * the lang attribute and the locale the SolidJS form reads agree, and an
+     * unsupported language gets the configured default (de in tests).
+     *
+     * @return iterable<string, array{string, string}>
+     */
+    public static function provideBrowserLanguages(): iterable
+    {
+        yield 'German browser' => ['de-DE,de;q=0.9,en;q=0.8', 'de'];
+        yield 'English browser' => ['en-US,en;q=0.9', 'en'];
+        yield 'French browser' => ['fr-FR,fr;q=0.9', 'fr'];
+        yield 'unsupported language' => ['ja-JP,ja;q=0.9', 'de'];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('provideBrowserLanguages')]
+    public function testLoginPageFollowsTheBrowserLanguage(string $acceptLanguage, string $expected): void
+    {
+        self::ensureKernelShutdown();
+        $kernelBrowser = self::createClient();
+        $kernelBrowser->request(\Symfony\Component\HttpFoundation\Request::METHOD_GET, '/login', server: ['HTTP_ACCEPT_LANGUAGE' => $acceptLanguage]);
+
+        self::assertResponseIsSuccessful();
+        $content = (string) $kernelBrowser->getResponse()->getContent();
+        self::assertStringContainsString('<html lang="' . $expected . '">', $content);
+        self::assertStringContainsString('"locale":"' . $expected . '"', $content);
+        self::assertContains('Accept-Language', $kernelBrowser->getResponse()->getVary());
     }
 
     public function testLoginPageShowsConfiguredLoginNoticeAsText(): void

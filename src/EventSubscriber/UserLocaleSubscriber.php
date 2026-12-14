@@ -14,11 +14,14 @@ use App\Service\Util\LocalizationService;
 use Symfony\Bundle\SecurityBundle\Security;
 use Symfony\Component\EventDispatcher\EventSubscriberInterface;
 use Symfony\Component\HttpKernel\Event\RequestEvent;
+use Symfony\Component\HttpKernel\Event\ResponseEvent;
 use Symfony\Component\HttpKernel\KernelEvents;
 use Symfony\Component\Translation\LocaleSwitcher;
 
 /**
  * Sets the request + translator locale from the authenticated user's saved locale.
+ * Requests without a user keep the locale Symfony's LocaleListener took from
+ * Accept-Language (framework.set_locale_from_accept_language).
  *
  * The server-rendered chrome (templates/partials/header.html.twig) translates
  * through the translator locale. Without this subscriber every request kept
@@ -52,7 +55,24 @@ final readonly class UserLocaleSubscriber implements EventSubscriberInterface
     {
         return [
             KernelEvents::REQUEST => ['onKernelRequest', 4],
+            KernelEvents::RESPONSE => 'onKernelResponse',
         ];
+    }
+
+    /**
+     * Without a user the page language comes from Accept-Language, so the
+     * response varies on it. Symfony adds the header itself only when its
+     * LocaleListener ran on the main request; an unknown URL fails in the
+     * router before that, and its error page, rendered in a sub-request, went
+     * out without it.
+     */
+    public function onKernelResponse(ResponseEvent $responseEvent): void
+    {
+        if (!$responseEvent->isMainRequest() || $this->security->getUser() instanceof User) {
+            return;
+        }
+
+        $responseEvent->getResponse()->setVary('Accept-Language', false);
     }
 
     public function onKernelRequest(RequestEvent $requestEvent): void

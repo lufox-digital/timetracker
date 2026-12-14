@@ -26,8 +26,10 @@ use function sprintf;
  * production: with debug on, Symfony shows its exception page instead.
  *
  * The pages are written in the request's locale, which also sets their
- * lang attribute (WCAG 3.1.1). A request without a user carries the
- * configured default locale, de in the test environment.
+ * lang attribute (WCAG 3.1.1). A request without a user takes the browser's
+ * Accept-Language; the requests below send German unless a test says
+ * otherwise. Without the header the configured default applies, de in the
+ * test environment.
  *
  * @internal
  */
@@ -47,10 +49,12 @@ final class ErrorPageTest extends WebTestCase
         'Logout',
     ];
 
+    private const array GERMAN_BROWSER = ['HTTP_ACCEPT' => 'text/html', 'HTTP_ACCEPT_LANGUAGE' => 'de-DE,de;q=0.9,en;q=0.8'];
+
     public function testAnUnknownUrlRendersTheBrandedNotFoundPage(): void
     {
         $client = self::createClient(['debug' => false]);
-        $client->request('GET', '/does-not-exist', server: ['HTTP_ACCEPT' => 'text/html']);
+        $client->request('GET', '/does-not-exist', server: self::GERMAN_BROWSER);
 
         self::assertResponseStatusCodeSame(404);
         $html = (string) $client->getResponse()->getContent();
@@ -83,7 +87,7 @@ final class ErrorPageTest extends WebTestCase
             },
         );
 
-        $client->request('GET', '/login', server: ['HTTP_ACCEPT' => 'text/html']);
+        $client->request('GET', '/login', server: self::GERMAN_BROWSER);
 
         self::assertResponseStatusCodeSame(500);
         $response = $client->getResponse();
@@ -110,7 +114,7 @@ final class ErrorPageTest extends WebTestCase
     public function testTheAccessDeniedPagePrintsNoExceptionMessage(): void
     {
         $client = self::createClient(['debug' => false]);
-        $client->request('GET', '/logout', server: ['HTTP_ACCEPT' => 'text/html']);
+        $client->request('GET', '/logout', server: self::GERMAN_BROWSER);
 
         self::assertResponseStatusCodeSame(403);
         $html = (string) $client->getResponse()->getContent();
@@ -120,6 +124,29 @@ final class ErrorPageTest extends WebTestCase
         self::assertStringContainsString('>Zur Startseite</a>', $html);
         self::assertStringContainsString('>Abmelden</a>', $html);
         self::assertStringNotContainsString('Invalid CSRF token', $html);
+    }
+
+    /**
+     * Without a login, the 404 page follows the browser: an English browser
+     * gets the English page, and a browser without Accept-Language gets the
+     * configured default (de here).
+     */
+    public function testTheNotFoundPageFollowsTheBrowserLanguage(): void
+    {
+        $client = self::createClient(['debug' => false]);
+        $client->request('GET', '/does-not-exist', server: ['HTTP_ACCEPT' => 'text/html', 'HTTP_ACCEPT_LANGUAGE' => 'en-US,en;q=0.9']);
+
+        self::assertResponseStatusCodeSame(404);
+        $html = (string) $client->getResponse()->getContent();
+        self::assertStringContainsString('<html lang="en">', $html);
+        self::assertStringContainsString('<title>Page Not Found - TimeTracker</title>', $html);
+        self::assertContains('Accept-Language', $client->getResponse()->getVary());
+
+        $client->setServerParameter('HTTP_ACCEPT_LANGUAGE', '');
+        $client->request('GET', '/does-not-exist', server: ['HTTP_ACCEPT' => 'text/html']);
+
+        self::assertResponseStatusCodeSame(404);
+        self::assertStringContainsString('<html lang="de">', (string) $client->getResponse()->getContent());
     }
 
     /**
