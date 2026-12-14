@@ -522,18 +522,22 @@ export default function Tracking() {
   // since its menu closed, and a stored element would then be detached.
   const rowKebab = (id: number): HTMLElement | null =>
     tableEl?.querySelector<HTMLElement>(`td.tracking-row-actions[data-row-id="${id}"] [aria-haspopup="menu"]`) ?? null
-  // Closing unmounts the menu items; a focus inside them would fall to <body>, so
-  // it goes back to the menu's kebab (WCAG 2.4.3). Covers every way the menu
-  // closes: an item, Escape, scroll or resize, the hover grace timer.
-  const closeActionsMenu = (): void => {
+  // The one way to open, switch or close a row menu; nothing else sets
+  // actionsMenuRow. Closing or switching unmounts the open menu's items, and a
+  // focus inside them would fall to <body>, so it goes back to that menu's kebab
+  // (WCAG 2.4.3): an item, Escape, scroll or resize, the hover grace timer, the
+  // pointer drifting onto another row's menu.
+  const switchActionsMenu = (next: number | null): void => {
     cancelActionsMenuClose()
     const active = document.activeElement
-    const kebab = active instanceof HTMLElement
-      ? active.closest('.action-menu-pop')?.parentElement?.querySelector<HTMLElement>('[aria-haspopup="menu"]') ?? null
-      : null
-    setActionsMenuRow(null)
-    kebab?.focus()
+    const popup = active instanceof HTMLElement ? active.closest<HTMLElement>('.action-menu-pop') : null
+    const kebab = popup?.parentElement?.querySelector<HTMLElement>('[aria-haspopup="menu"]') ?? null
+    setActionsMenuRow(next)
+    if (popup?.isConnected === false) {
+      kebab?.focus()
+    }
   }
+  const closeActionsMenu = (): void => switchActionsMenu(null)
   // A menu opened from the keyboard starts on its first item (menu button pattern);
   // a pointer-opened one leaves the focus on the kebab.
   let focusActionsMenuOnOpen = false
@@ -2309,7 +2313,7 @@ export default function Tracking() {
                               the menu — mid-entry saving must not cost an extra click. */}
                           <span
                             class="action-menu"
-                            onPointerEnter={(event) => { if (event.pointerType === 'mouse') { cancelActionsMenuClose(); setActionsMenuRow(id) } }}
+                            onPointerEnter={(event) => { if (event.pointerType === 'mouse') { switchActionsMenu(id) } }}
                             onPointerLeave={(event) => { if (event.pointerType === 'mouse' && actionsMenuRow() === id) { scheduleActionsMenuClose(id) } }}
                             onKeyDown={onActionsMenuKeyDown}
                           >
@@ -2324,7 +2328,7 @@ export default function Tracking() {
                                 const opening = actionsMenuRow() !== id
                                 // detail 0: activated by Enter/Space, not by a pointer.
                                 focusActionsMenuOnOpen = opening && event.detail === 0
-                                setActionsMenuRow(opening ? id : null)
+                                switchActionsMenu(opening ? id : null)
                               }}
                             >
                               <KebabIcon />

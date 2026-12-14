@@ -254,7 +254,7 @@ function Layout(props: ParentProps) {
       {/* Lost backend session → dim+lock the page and re-login in place; on success
           refetch (the stale 302'd data) and resume — drafts survive (no unmount). */}
       <Show when={sessionExpired()}>
-        <SessionExpiredOverlay onSuccess={() => { setSessionExpired(false); void queryClient.invalidateQueries(); void refreshLoginStatus(appConfig()) }} />
+        <SessionExpiredOverlay onSuccess={() => { setSessionExpired(false); void refreshLoginStatus(appConfig()); return queryClient.invalidateQueries() }} />
       </Show>
       <CommandPalette />
       <ShortcutsDialog />

@@ -3251,6 +3251,32 @@ describe('Tracking (Worklog grid)', () => {
     view.unmount()
   })
 
+  it("returns the focus to the kebab when the pointer drifts onto another row's menu", async () => {
+    mockTracking({
+      entries: [
+        { entry: { ...DEFAULT_ENTRY, id: 1, date: '16/06/2026', ticket: 'ABC-1', customer: 1, project: 4 } },
+        { entry: { ...DEFAULT_ENTRY, id: 2, date: '16/06/2026', start: '13:00', end: '14:00', ticket: 'ABC-2', customer: 1, project: 4 } },
+      ],
+    })
+    const view = renderTracking()
+    await waitFor(() => expect(view.container.querySelectorAll('.action-menu')).toHaveLength(2))
+    const kebab = view.getAllByRole('button', { name: 'Row actions' })[0]!
+    kebab.focus()
+    fireEvent.click(kebab, { detail: 0 })
+    await waitFor(() => expect(document.activeElement?.textContent?.trim()).toBe('Continue'))
+    view.getByRole('menuitem', { name: /Info/ }).focus()
+    const owner = kebab.closest('.action-menu')!
+    const other = Array.from(view.container.querySelectorAll('.action-menu')).find((wrapper) => wrapper !== owner)!
+
+    // A resting mouse pointer the moved rows bring under it opens the other menu.
+    other.dispatchEvent(Object.assign(new Event('pointerenter'), { pointerType: 'mouse' }))
+
+    expect(owner.querySelector('.action-menu-pop')).toBeNull()
+    expect(other.querySelector('.action-menu-pop')).not.toBeNull()
+    expect(document.activeElement).toBe(kebab)
+    view.unmount()
+  })
+
   it('returns the focus to the kebab when the Info dialog opened from the menu closes', async () => {
     const scope = (name: string) => ({ scope: name, name, entries: 1, total: 60, own: 60, estimation: 0 })
     const view = await renderWithFocusedKebab({

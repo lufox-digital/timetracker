@@ -12,6 +12,7 @@ import { loginThrottleMessage } from '../lib/loginThrottle'
 import { appConfig } from '../config'
 import { PasskeyIcon } from '../lib/icons'
 import { cancelPasskeyCeremony, passkeyRequiredMessage, loginWithLegacyPasskey, loginWithPasskey, loginWithPasskeyAutofill, passkeyAutofillSupported, passkeysSupported } from '../lib/passkeys'
+import { focusLocator } from '../lib/focusLocator'
 import { setLegacyPasskeyNotice } from '../lib/legacyPasskeyNotice'
 import { m } from '../paraglide/messages.js'
 
@@ -34,7 +35,7 @@ const TWO_FACTOR_PATH = '/2fa_check'
  * redirecting. The 'authenticate' CSRF token is stateless, so the page-load token
  * in APP_CONFIG is still valid after expiry.
  */
-export function SessionExpiredOverlay(props: { onSuccess: () => void }) {
+export function SessionExpiredOverlay(props: { onSuccess: () => unknown }) {
   // The overlay opens over whatever the user was doing and is unmounted (not closed
   // through Ark) once the re-login succeeds, so Ark never restores the focus. Hand it
   // back to the element that held it before, or to the main region when that element
@@ -42,11 +43,32 @@ export function SessionExpiredOverlay(props: { onSuccess: () => void }) {
   const focusBefore = document.activeElement instanceof HTMLElement && document.activeElement !== document.body
     ? document.activeElement
     : null
+  const findFocusTarget = focusBefore === null ? () => null : focusLocator(focusBefore)
+  // onSuccess may return the refetch it starts. Its rows render anew and take a
+  // restored grid cell with them, so the focus is placed again once it settles.
+  let succeeded = false
+  let settle: (value: unknown) => void = () => undefined
+  const settled = new Promise((resolve) => { settle = resolve })
+  const succeed = (): void => {
+    succeeded = true
+    settle(props.onSuccess())
+  }
   onCleanup(() => {
-    setTimeout(() => {
-      const target = focusBefore?.isConnected === true ? focusBefore : document.getElementById('main-content')
-      target?.focus()
-    })
+    const restore = (): void => { (findFocusTarget() ?? document.getElementById('main-content'))?.focus() }
+    setTimeout(restore)
+    if (succeeded) {
+      void settled.then(() => {
+        setTimeout(() => {
+          // Only where the focus was lost: on <body>, or on the grid cell the
+          // grid's own recovery parks it in when the row is rendered anew.
+          const active = document.activeElement
+          const target = findFocusTarget()
+          if (active === null || active === document.body || (target !== null && active !== target && active === target.closest('[data-row-id][data-col-key]'))) {
+            restore()
+          }
+        })
+      }, () => undefined)
+    }
   })
   const cfg = appConfig()
   const [username, setUsername] = createSignal(cfg.userName)
@@ -97,7 +119,7 @@ export function SessionExpiredOverlay(props: { onSuccess: () => void }) {
       if (response.ok && data?.ok === true) {
         // A new session without a passkey sign-in carries no legacy notice.
         setLegacyPasskeyNotice(null)
-        props.onSuccess()
+        succeed()
 
         return
       }
@@ -139,7 +161,7 @@ export function SessionExpiredOverlay(props: { onSuccess: () => void }) {
       if (response.ok && data?.ok === true) {
         // A new session without a passkey sign-in carries no legacy notice.
         setLegacyPasskeyNotice(null)
-        props.onSuccess()
+        succeed()
 
         return
       }
@@ -165,7 +187,7 @@ export function SessionExpiredOverlay(props: { onSuccess: () => void }) {
       // shows when no valid REMEMBERME cookie exists (#587), so there is
       // nothing to preserve and nothing to silently grant.
       await (legacy ? loginWithLegacyPasskey : loginWithPasskey)(() => false)
-      props.onSuccess()
+      succeed()
     } catch (caught) {
       // Includes the user dismissing the native prompt — a quiet inline message;
       // a throttled sign-in names its wait.
@@ -202,7 +224,7 @@ export function SessionExpiredOverlay(props: { onSuccess: () => void }) {
           return
         }
         await loginWithPasskeyAutofill(() => false, passkeyAutofill.signal)
-        props.onSuccess()
+        succeed()
       } catch (caught) {
         if (caught instanceof ApiError) {
           setError(loginThrottleMessage(caught.body) ?? m.login_passkey_error())
