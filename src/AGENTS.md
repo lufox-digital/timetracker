@@ -193,7 +193,10 @@ public function list(EntityManagerInterface $em): JsonResponse
   known release pull the semver tag (`:7.0.0`) instead. Since 2026-12-13,
   production runs the major release tag `ghcr.io/lufox-digital/timetracker:7`
   (version 7.0.2, deployed 2026-12-14), not `:production`, so a fix merged to
-  `main` is live only after a release and a deploy. Before reasoning from
+  `main` is live only after a release and a deploy. To roll back, converge with
+  `-e timetracker_image_tag=<previous X.Y.Z>` (server-playbooks!606); that
+  restores the code only, so re-sync the assets and, after a migration, the dump.
+  Before reasoning from
   production behaviour, read the running revision
   (`docker inspect timetracker --format '{{index .Config.Labels "org.opencontainers.image.revision"}}'`)
   and check a fix against it with `git merge-base --is-ancestor <fix> <revision>`.
