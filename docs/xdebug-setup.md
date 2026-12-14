@@ -139,9 +139,11 @@ Enable Xdebug's own log for connection issues (in
 
 ```ini
 xdebug.log_level=7
-xdebug.log=/var/log/xdebug.log
+xdebug.log=/tmp/xdebug.log
 ```
 
+(`app-dev` runs as the host user, which cannot write to `/var/log`.)
+
 ```bash
-docker compose exec app-dev tail -f /var/log/xdebug.log
+docker compose exec app-dev tail -f /tmp/xdebug.log
 ```

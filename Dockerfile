@@ -256,7 +256,7 @@ RUN composer install --ignore-platform-req=php
 
 RUN git config --global --add safe.directory '*'
 
-# Dev runs as root for convenience (volume permissions)
+# The image stays root; compose.yml runs app-dev as the host user (#1166).
 ENV APP_ENV=dev
 ENV APP_DEBUG=1
 

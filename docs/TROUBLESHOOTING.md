@@ -54,18 +54,21 @@ make bake-dev && docker compose up -d    # or: make up
 
 ## Cache permission errors on var/
 
-The dev container runs as root and bind-mounts `./var/cache` and `./var/log`
-([`compose.yml`](../compose.yml)), so files created by the container are
-root-owned on the host. Typical symptoms: `Failed to remove directory/file
-var/cache/...` or `Unable to write to the "cache" directory`.
+`app-dev` runs as the host user given by `UID` and `GID`
+([`compose.yml`](../compose.yml)); the Makefile and `.envrc` export both.
+Typical symptoms of a mismatch: `Failed to remove directory/file
+var/cache/...` or `Unable to write to the "cache" directory`. Two causes:
+
+- `docker compose` was called directly without `UID`/`GID` exported, so the
+  container ran as uid 1000. Run `export UID GID=$(id -g)` first, or use the
+  `make` targets.
+- The checkout still holds root-owned files from before #1166, when `app-dev`
+  ran as root. Re-own them once:
 
 ```bash
-# Clear the cache from inside the container (same user that created it)
-docker compose run --rm app-dev rm -rf var/cache/dev var/cache/test
-make cache-clear                          # bin/console cache:clear in the container
-
-# Or re-own the directories on the host
-sudo chown -R "$USER" var/
+docker compose run --rm --user root app-dev chown -R "$(id -u):$(id -g)" var vendor public frontend/node_modules
+# or on the host
+sudo chown -R "$USER" var/ vendor/ public/ frontend/node_modules/
 ```
 
 ## Database connection failures

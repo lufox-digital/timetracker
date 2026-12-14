@@ -4,6 +4,11 @@
 COMPOSE_PROFILES ?= dev
 export COMPOSE_PROFILES
 
+# app-dev runs as the host user (compose.yml). Bash sets UID without exporting
+# it and does not set GID, so export both for docker compose.
+export UID := $(shell id -u)
+export GID := $(shell id -g)
+
 .PHONY: help up down restart build bake bake-dev bake-tools bake-e2e bake-all logs sh install composer-install composer-update npm-install npm-build npm-dev npm-watch test test-unit test-integration test-controller test-api-functional test-api test-quick e2e e2e-up e2e-down e2e-run e2e-install coverage stan phpat cs-check cs-fix check-all fix-all db-migrate cache-clear swagger twig-lint prepare-test-sql reset-test-db tools-up tools-down validate-stack rector rector-fix audit
 
 help:
