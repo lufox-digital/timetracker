@@ -23,8 +23,10 @@ final class StatusPageAction extends BaseController
 
         $html = <<<HTML
             <!DOCTYPE HTML>
-            <html>
+            <html lang="en">
             <head>
+                <meta charset="utf-8">
+                <meta name="viewport" content="width=device-width, initial-scale=1">
                 <title>Login-Status</title>
                 <style>
                     .status_active { color: green; }

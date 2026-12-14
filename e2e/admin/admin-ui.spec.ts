@@ -165,3 +165,42 @@ test.describe('Administration UI', () => {
     }
   });
 });
+
+test.describe('Administration page titles', () => {
+  // Every admin section is its own page and needs its own document title
+  // (WCAG 2.4.2); they share one /admin/:entity route, like the settings sections.
+  test('each admin section names itself in the document title', async ({ page }) => {
+    await loginAs(page, 'myself');
+    await page.goto('/ui/admin/projects');
+    await expect(page).toHaveTitle(/^Administration – (Projekte|Projects) – /);
+    await page.goto('/ui/admin/status');
+    await expect(page).toHaveTitle(/^Administration – Status – /);
+    await page.goto('/ui/admin/worklog-sync');
+    await expect(page).toHaveTitle(/^Administration – (Worklog-Synchronisation|Worklog sync) – /);
+  });
+
+  // The router matches static segments case-insensitively, so /ui/Admin renders
+  // the admin page; its title and the active nav item must follow.
+  test('a capitalised section segment keeps the title and the active nav item', async ({ page }) => {
+    await loginAs(page, 'myself');
+    await page.goto('/ui/Admin/worklog-sync');
+    await expect(page).toHaveTitle(/^Administration – (Worklog-Synchronisation|Worklog sync) – /);
+    await expect(page.locator('.main-nav-link[data-nav="admin"]')).toHaveAttribute('aria-current', 'page');
+  });
+
+  // The section and page keys come from the URL; a name Object.prototype carries
+  // must not reach its member (which threw and left a blank page).
+  test('a URL segment named like an Object member still renders a page', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    await loginAs(page, 'myself');
+    await page.goto('/ui/admin/hasOwnProperty');
+    await expect(page).toHaveTitle(/^Administration – (Kunden|Customers) – /);
+    await expect(page.locator('.admin-subnav')).toBeVisible();
+    await page.goto('/ui/settings/hasOwnProperty');
+    await expect(page).toHaveTitle(/^(Einstellungen|Settings) – (Konto|Account)\b/);
+    await page.goto('/ui/hasOwnProperty');
+    await expect(page).toHaveURL(/\/ui\/month/);
+    expect(errors).toEqual([]);
+  });
+});

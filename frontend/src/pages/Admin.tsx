@@ -17,12 +17,36 @@ import ProjectImport from './ProjectImport'
 import WorklogSync from './WorklogSync'
 
 // Non-CRUD sub-pages shown alongside the entity tabs: read-only diagnostics, the
-// worklog-sync area, and the project-import review. Their keys are distinct from
-// any entity key.
+// worklog-sync area, the project-import review and the Personio employee match.
+// Their keys are distinct from any entity key.
 const STATUS_KEY = 'status'
 const WORKLOG_SYNC_KEY = 'worklog-sync'
 const PROJECT_IMPORT_KEY = 'project-import'
 const PERSONIO_MATCH_KEY = 'personio-employee-match'
+
+// The one list of those pages: the sub-nav, the active key and the document
+// title all read it. A Map, because the key comes from the URL and a plain
+// object would also answer "constructor" or "hasOwnProperty" from its prototype.
+// The Personio match has no sub-nav button; the sidebar admin menu links to it.
+const ADMIN_PAGES = new Map<string, { title: () => string; inSubNav: boolean }>([
+  [STATUS_KEY, { title: m.admin_status, inSubNav: true }],
+  [WORKLOG_SYNC_KEY, { title: m.worklogsync_admin_title, inSubNav: true }],
+  [PROJECT_IMPORT_KEY, { title: m.projectimport_admin_title, inSubNav: true }],
+  [PERSONIO_MATCH_KEY, { title: m.personiomatch_admin_title, inSubNav: false }],
+])
+const SUB_NAV_PAGES = [...ADMIN_PAGES].filter(([, page]) => page.inSubNav)
+
+/** The label of an Admin section (the :entity segment), as its sub-nav shows it;
+ *  an unknown or missing key falls back to the first entity, like the page does. */
+export function adminSectionTitle(key: string | undefined): string {
+  const page = key === undefined ? undefined : ADMIN_PAGES.get(key)
+  if (page !== undefined) {
+    return page.title()
+  }
+  const entities = adminEntities()
+
+  return (entities.find((entity) => entity.key === key) ?? entities[0]!).title()
+}
 
 // Remembers the entity the Admin URL last selected. When a page-level modal
 // (e.g. /ui/help) opens over Admin, App.tsx re-renders Admin as the modal's
@@ -49,17 +73,8 @@ export default function Admin() {
   })
   const activeKey = () => {
     const key = params.entity ?? (onAdminRoute() ? undefined : lastAdminEntity)
-    if (key === STATUS_KEY) {
-      return STATUS_KEY
-    }
-    if (key === WORKLOG_SYNC_KEY) {
-      return WORKLOG_SYNC_KEY
-    }
-    if (key === PROJECT_IMPORT_KEY) {
-      return PROJECT_IMPORT_KEY
-    }
-    if (key === PERSONIO_MATCH_KEY) {
-      return PERSONIO_MATCH_KEY
+    if (key !== undefined && ADMIN_PAGES.has(key)) {
+      return key
     }
 
     return entities.find((entity) => entity.key === key)?.key ?? entities[0]!.key
@@ -120,33 +135,19 @@ export default function Admin() {
             </button>
           )}
         </For>
-        <button
-          type="button"
-          class="admin-subnav-link"
-          classList={{ 'is-active': activeKey() === STATUS_KEY }}
-          aria-current={activeKey() === STATUS_KEY ? 'page' : undefined}
-          onClick={() => navigate(`/admin/${STATUS_KEY}`)}
-        >
-          {m.admin_status()}
-        </button>
-        <button
-          type="button"
-          class="admin-subnav-link"
-          classList={{ 'is-active': activeKey() === WORKLOG_SYNC_KEY }}
-          aria-current={activeKey() === WORKLOG_SYNC_KEY ? 'page' : undefined}
-          onClick={() => navigate(`/admin/${WORKLOG_SYNC_KEY}`)}
-        >
-          {m.worklogsync_admin_title()}
-        </button>
-        <button
-          type="button"
-          class="admin-subnav-link"
-          classList={{ 'is-active': activeKey() === PROJECT_IMPORT_KEY }}
-          aria-current={activeKey() === PROJECT_IMPORT_KEY ? 'page' : undefined}
-          onClick={() => navigate(`/admin/${PROJECT_IMPORT_KEY}`)}
-        >
-          {m.projectimport_admin_title()}
-        </button>
+        <For each={SUB_NAV_PAGES}>
+          {([key, page]) => (
+            <button
+              type="button"
+              class="admin-subnav-link"
+              classList={{ 'is-active': activeKey() === key }}
+              aria-current={activeKey() === key ? 'page' : undefined}
+              onClick={() => navigate(`/admin/${key}`)}
+            >
+              {page.title()}
+            </button>
+          )}
+        </For>
       </nav>
 
       {/* keyed on the active entity so the shell remounts on switch — its sort,

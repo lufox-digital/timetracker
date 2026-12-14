@@ -58,6 +58,13 @@ describe('syncNav', () => {
     expect(previous?.hasAttribute('aria-current')).toBe(false)
   })
 
+  it('matches the segment case-insensitively, as the router does', () => {
+    syncNav('/ui/Settings')
+
+    expect(activeNavs('.header-icon-link')).toEqual(['settings'])
+    expect(activeNavs('.drawer-link')).toEqual(['settings'])
+  })
+
   it('defaults to month for the SPA root and skips the worktime badge', () => {
     syncNav('/ui/')
 
