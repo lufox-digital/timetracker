@@ -15,7 +15,8 @@ import type { EntityDescriptor, FieldDef } from '../admin/types'
 import { AdminCrudShell } from '../components/AdminCrudShell'
 import { dismissGridLeaveNotices, gridLeaveNotices } from '../lib/gridLeaveNotice'
 import { renderWithProviders } from '../test/renderWithProviders'
-import Admin from './Admin'
+import { m } from '../paraglide/messages.js'
+import Admin, { adminSectionTitle } from './Admin'
 
 const getJson = vi.fn()
 const postJson = vi.fn()
@@ -2294,5 +2295,31 @@ describe('Admin while a bulk action or import runs', () => {
     fireEvent.submit(form)
     expect(postMultipart).toHaveBeenCalledTimes(1)
     unmount()
+  })
+})
+
+describe('adminSectionTitle', () => {
+  const first = () => adminEntities()[0]!.title()
+
+  it('falls back to the first entity for a missing or unknown key', () => {
+    expect(adminSectionTitle(undefined)).toBe(first())
+    expect(adminSectionTitle('no-such-section')).toBe(first())
+  })
+
+  it('names each non-entity page by its sub-nav label', () => {
+    expect(adminSectionTitle('status')).toBe(m.admin_status())
+    expect(adminSectionTitle('worklog-sync')).toBe(m.worklogsync_admin_title())
+    expect(adminSectionTitle('project-import')).toBe(m.projectimport_admin_title())
+    expect(adminSectionTitle('personio-employee-match')).toBe(m.personiomatch_admin_title())
+  })
+
+  it('names an entity by its title', () => {
+    const users = adminEntities().find((entity) => entity.key === 'users')!
+    expect(adminSectionTitle('users')).toBe(users.title())
+  })
+
+  // The key comes straight from the URL (/ui/admin/<key>).
+  it.each(['valueOf', 'hasOwnProperty', '__proto__', 'constructor', 'toString'])('treats the inherited name %s as an unknown key', (key) => {
+    expect(adminSectionTitle(key)).toBe(first())
   })
 })

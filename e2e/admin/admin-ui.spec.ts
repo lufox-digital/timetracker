@@ -178,4 +178,20 @@ test.describe('Administration page titles', () => {
     await page.goto('/ui/admin/worklog-sync');
     await expect(page).toHaveTitle(/^Administration – (Worklog-Synchronisation|Worklog sync) – /);
   });
+
+  // The section and page keys come from the URL; a name Object.prototype carries
+  // must not reach its member (which threw and left a blank page).
+  test('a URL segment named like an Object member still renders a page', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    await loginAs(page, 'myself');
+    await page.goto('/ui/admin/hasOwnProperty');
+    await expect(page).toHaveTitle(/^Administration – (Kunden|Customers) – /);
+    await expect(page.locator('.admin-subnav')).toBeVisible();
+    await page.goto('/ui/settings/hasOwnProperty');
+    await expect(page).toHaveTitle(/^(Einstellungen|Settings) – (Konto|Account)\b/);
+    await page.goto('/ui/hasOwnProperty');
+    await expect(page).toHaveURL(/\/ui\/month/);
+    expect(errors).toEqual([]);
+  });
 });

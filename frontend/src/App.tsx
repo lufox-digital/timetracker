@@ -89,6 +89,11 @@ const segmentOf = (pathname: string): string =>
 // (/ui/ui/…) and fall through to the catch-all → Month. Strip the base once.
 const toRoutePath = (pathname: string): string => pathname.replace(/^\/ui/, '') || '/month'
 
+// A lookup by a URL segment reads own keys only: a plain object would also answer
+// "constructor" or "hasOwnProperty" from its prototype, and calling that member
+// throws (a blank page for /ui/hasOwnProperty).
+const own = <T,>(table: Record<string, T>, key: string): T | undefined => (Object.hasOwn(table, key) ? table[key] : undefined)
+
 /** Wraps a routed modal page in the shared Ark dialog (focus trap, Esc, backdrop). */
 function PageDialog(props: { title: string; onClose: () => void; children: JSX.Element }) {
   return (
@@ -146,11 +151,11 @@ function Layout(props: ParentProps) {
   const isModal = createMemo(() => MODAL_SEGMENTS.has(segmentOf(location.pathname)))
   const routeTitle = createMemo(() => {
     const segment = segmentOf(location.pathname)
-    const base = (PAGE_TITLES[segment] ?? m.month_title)()
+    const base = (own(PAGE_TITLES, segment) ?? m.month_title)()
     // Settings sections share one route: append the active section's label so the
     // document title and the route-change announcement name the section (a11y).
     if (segment === 'settings') {
-      return `${base} – ${(SETTINGS_SECTION_TITLES[settingsSectionOf(location.pathname)] ?? m.settings_nav_account)()}`
+      return `${base} – ${(own(SETTINGS_SECTION_TITLES, settingsSectionOf(location.pathname)) ?? m.settings_nav_account)()}`
     }
     // The Admin sections share /admin/:entity the same way; without the section
     // every admin tab had the title "Administration" (WCAG 2.4.2).
@@ -163,8 +168,8 @@ function Layout(props: ParentProps) {
   // #main-content names the BACKGROUND page when a modal is open (that's what
   // the region shows); the modal dialog carries its own title separately.
   const mainHeading = createMemo(() =>
-    isModal() ? (PAGE_TITLES[segmentOf(lastFullPath())] ?? m.month_title)() : routeTitle())
-  const background = createMemo(() => BG_PAGES[segmentOf(lastFullPath())] ?? Month)
+    isModal() ? (own(PAGE_TITLES, segmentOf(lastFullPath())) ?? m.month_title)() : routeTitle())
+  const background = createMemo(() => own(BG_PAGES, segmentOf(lastFullPath())) ?? Month)
 
   // Surface a silently-expired backend session (issue #408): probe on tab refocus
   // + a gentle interval, so the re-login overlay appears even when the user is idle.
