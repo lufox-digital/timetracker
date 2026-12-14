@@ -873,9 +873,16 @@ main:has(.tracking) {
 }
 
 .field-check input {
+  height: 24px;
+  width: 24px;
+  accent-color: var(--color-accent);
+}
+
+/* Inside its label the label is the target, so the box may shrink with the
+   density; a bare checkbox (div.field-check beside a label[for]) keeps 24px. */
+label.field-check input[type='checkbox'] {
   height: var(--check-size, 24px);
   width: var(--check-size, 24px);
-  accent-color: var(--color-accent);
 }
 
 .field-hint {
@@ -4452,7 +4459,7 @@ main:has(.admin-crud),
    control's own value and both dense steps reach every control from one place,
    whatever its specificity and wherever it renders (Ark portals into <body>
    inherit from <html> too). --check-size shrinks only the box of a checkbox
-   inside a label (.field-check); the label stays the --ctl-h tall target. A
+   inside its label (label.field-check, .ts-toggle, .ts-clear); the label stays the --ctl-h tall target. A
    bare checkbox keeps 24px, the WCAG 2.2 AA 2.5.8 floor. */
 :root[data-density='compact'] {
   --ctl-h: 30px;

@@ -176,6 +176,14 @@ for (const density of ['compact', 'ultra-compact'] as const) {
       await expectSweep(page, density);
     });
 
+    test('settings sync: a bare checkbox keeps the 24px target', async ({ page }) => {
+      await setPrefs(page, density, 'top');
+      await loginAs(page, 'myself');
+      await open(page, '/ui/settings/sync', 'div.field-check > input[type=checkbox]');
+      const bare = await heightOf(page, 'div.field-check > input[type=checkbox]');
+      expect(bare, 'a bare checkbox keeps the 24px target').toBeGreaterThanOrEqual(FLOOR);
+    });
+
     test('admin list toolbar and edit dialog', async ({ page }) => {
       await setPrefs(page, density, 'top');
       await loginAs(page, 'myself');
@@ -200,6 +208,9 @@ for (const density of ['compact', 'ultra-compact'] as const) {
         '[role=dialog] .primary-button',
         '[role=dialog] .action-button',
       ]);
+      // A checkbox beside its label[for] is the target itself: it keeps the floor.
+      const bare = await heightOf(page, '[role=dialog] div.field-check > input[type=checkbox]');
+      expect(bare, 'a bare checkbox keeps the 24px target').toBeGreaterThanOrEqual(FLOOR);
       await expectSweep(page, density);
     });
   });
