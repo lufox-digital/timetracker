@@ -13,6 +13,7 @@ use App\Exception\Ldap\LdapAuthenticationException;
 use App\Service\Ldap\LdapClientService;
 use Exception;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DoesNotPerformAssertions;
 use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LogLevel;
@@ -51,6 +52,7 @@ final class LdapClientServiceIntegrationTest extends TestCase
 
     // ==================== Successful login tests ====================
 
+    #[DoesNotPerformAssertions]
     public function testLoginWithValidCredentials(): void
     {
         $this->service
@@ -60,10 +62,10 @@ final class LdapClientServiceIntegrationTest extends TestCase
         // login() returns literal true on success or throws Exception on failure
         // Since the return type is `true`, any assertion would be redundant.
         // If no exception is thrown, the login succeeded.
-        $this->expectNotToPerformAssertions();
         $this->service->login();
     }
 
+    #[DoesNotPerformAssertions]
     public function testLoginWithDeveloperUser(): void
     {
         $this->service
@@ -73,10 +75,10 @@ final class LdapClientServiceIntegrationTest extends TestCase
         // login() returns literal true on success or throws Exception on failure
         // Since the return type is `true`, any assertion would be redundant.
         // If no exception is thrown, the login succeeded.
-        $this->expectNotToPerformAssertions();
         $this->service->login();
     }
 
+    #[DoesNotPerformAssertions]
     public function testLoginWithAdminUser(): void
     {
         $this->service
@@ -86,10 +88,10 @@ final class LdapClientServiceIntegrationTest extends TestCase
         // login() returns literal true on success or throws Exception on failure
         // Since the return type is `true`, any assertion would be redundant.
         // If no exception is thrown, the login succeeded.
-        $this->expectNotToPerformAssertions();
         $this->service->login();
     }
 
+    #[DoesNotPerformAssertions]
     public function testLoginWithUsernameContainingDot(): void
     {
         // Test user i.myself has a dot in username
@@ -100,7 +102,6 @@ final class LdapClientServiceIntegrationTest extends TestCase
         // login() returns literal true on success or throws Exception on failure
         // Since the return type is `true`, any assertion would be redundant.
         // If no exception is thrown, the login succeeded.
-        $this->expectNotToPerformAssertions();
         $this->service->login();
     }
 
@@ -228,6 +229,7 @@ final class LdapClientServiceIntegrationTest extends TestCase
 
     // ==================== Username normalization with login ====================
 
+    #[DoesNotPerformAssertions]
     public function testLoginWithUppercaseUsernameNormalizesCorrectly(): void
     {
         // Should normalize 'UNITTEST' to 'unittest'
@@ -238,10 +240,10 @@ final class LdapClientServiceIntegrationTest extends TestCase
         // login() returns literal true on success or throws Exception on failure
         // Since the return type is `true`, any assertion would be redundant.
         // If no exception is thrown, the login succeeded.
-        $this->expectNotToPerformAssertions();
         $this->service->login();
     }
 
+    #[DoesNotPerformAssertions]
     public function testLoginWithSpaceInUsernameNormalizesCorrectly(): void
     {
         // 'I Myself' should normalize to 'i.myself'
@@ -252,7 +254,6 @@ final class LdapClientServiceIntegrationTest extends TestCase
         // login() returns literal true on success or throws Exception on failure
         // Since the return type is `true`, any assertion would be redundant.
         // If no exception is thrown, the login succeeded.
-        $this->expectNotToPerformAssertions();
         $this->service->login();
     }
 

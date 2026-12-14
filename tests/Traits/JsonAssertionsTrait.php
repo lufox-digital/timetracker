@@ -15,6 +15,7 @@ use PHPUnit\Framework\Assert;
 use function assert;
 use function is_array;
 use function is_int;
+use function sprintf;
 
 /**
  * JSON assertions helper trait for test cases.
@@ -227,8 +228,8 @@ trait JsonAssertionsTrait
             }
         }
 
-        // If no translation mapping found, compare directly
-        self::assertSame($message, $responseContentString);
+        // No direct match and no translation mapping: the messages differ.
+        self::fail(sprintf('Expected message "%s", got "%s".', $message, $responseContentString));
     }
 
     /**

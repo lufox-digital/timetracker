@@ -36,6 +36,7 @@ use JsonException;
 use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\DoesNotPerformAssertions;
 use PHPUnit\Framework\MockObject\Stub;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\ResponseInterface;
@@ -487,10 +488,9 @@ final class JiraOAuthApiServiceTest extends TestCase
 
     // ==================== Entry worklog methods with early returns ====================
 
+    #[DoesNotPerformAssertions]
     public function testUpdateEntryJiraWorkLogReturnsEarlyForEmptyTicket(): void
     {
-        $this->expectNotToPerformAssertions();
-
         $entry = self::createStub(Entry::class);
         $entry->method('getTicket')->willReturn('');
 
@@ -498,10 +498,9 @@ final class JiraOAuthApiServiceTest extends TestCase
         $service->updateEntryJiraWorkLog($entry);
     }
 
+    #[DoesNotPerformAssertions]
     public function testUpdateEntryJiraWorkLogReturnsEarlyForZeroTicket(): void
     {
-        $this->expectNotToPerformAssertions();
-
         $entry = self::createStub(Entry::class);
         $entry->method('getTicket')->willReturn('0');
 

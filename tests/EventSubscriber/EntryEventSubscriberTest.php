@@ -39,6 +39,7 @@ use JsonException;
 use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\DoesNotPerformAssertions;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\MockObject\Stub;
 use PHPUnit\Framework\TestCase;
@@ -974,6 +975,7 @@ final class EntryEventSubscriberTest extends TestCase
         $this->subscriber->onEntrySyncFailed($event);
     }
 
+    #[DoesNotPerformAssertions]
     public function testConstructorWithoutLogger(): void
     {
         $subscriber = new EntryEventSubscriber(
@@ -992,7 +994,6 @@ final class EntryEventSubscriberTest extends TestCase
         $subscriber->onEntryCreated($event);
 
         // No exception thrown = success
-        $this->expectNotToPerformAssertions();
     }
 
     /**
