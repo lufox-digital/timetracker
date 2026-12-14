@@ -8,8 +8,10 @@
 // Within the SPA, client-side routing changes the active item without a page
 // load, so we sync the `is-active`/`aria-current` state by the route's first
 // path segment against the links' data-nav attribute.
+// The segment is lower-cased like the router's static-segment match (/ui/Admin
+// renders the admin page).
 export function syncNav(pathname: string): void {
-  const segment = pathname.replace(/^\/ui\/?/, '').split('/')[0] || 'month'
+  const segment = pathname.replace(/^\/ui\/?/, '').toLowerCase().split('/')[0] || 'month'
 
   // Main-bar links, the relocated Settings/Help icon actions and the mobile
   // drawer links (but not the worktime badges, which also carry

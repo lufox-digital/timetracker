@@ -179,6 +179,15 @@ test.describe('Administration page titles', () => {
     await expect(page).toHaveTitle(/^Administration – (Worklog-Synchronisation|Worklog sync) – /);
   });
 
+  // The router matches static segments case-insensitively, so /ui/Admin renders
+  // the admin page; its title and the active nav item must follow.
+  test('a capitalised section segment keeps the title and the active nav item', async ({ page }) => {
+    await loginAs(page, 'myself');
+    await page.goto('/ui/Admin/worklog-sync');
+    await expect(page).toHaveTitle(/^Administration – (Worklog-Synchronisation|Worklog sync) – /);
+    await expect(page.locator('.main-nav-link[data-nav="admin"]')).toHaveAttribute('aria-current', 'page');
+  });
+
   // The section and page keys come from the URL; a name Object.prototype carries
   // must not reach its member (which threw and left a blank page).
   test('a URL segment named like an Object member still renders a page', async ({ page }) => {

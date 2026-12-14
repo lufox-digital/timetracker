@@ -81,8 +81,10 @@ const HINT_SEEN_KEY = 'tt-kbd-hint-seen'
 // for a direct visit); closing returns to that page.
 const MODAL_SEGMENTS = new Set(['help', 'billing'])
 
+// Lower-cased like the router, which matches static segments case-insensitively:
+// /ui/Admin renders the admin page and must get its title too.
 const segmentOf = (pathname: string): string =>
-  pathname.replace(/^\/ui\/?/, '').split('/')[0] || 'month'
+  pathname.replace(/^\/ui\/?/, '').toLowerCase().split('/')[0] || 'month'
 
 // useLocation().pathname includes the router base (/ui), but useNavigate()
 // prepends the base itself — so navigating to the raw pathname would double it
