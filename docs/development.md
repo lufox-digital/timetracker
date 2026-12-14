@@ -64,6 +64,15 @@ Symfony console commands run inside the container, e.g.
 commands: `tt:encrypt-jira-tokens` and `tt:sync-subtickets`
 ([src/Command/](../src/Command/)).
 
+`app-dev` runs as the host user (`user: "${UID:-1000}:${GID:-1000}"` in
+[compose.yml](../compose.yml)), so the files it writes into the checkout
+(`var/`, `vendor/`, `frontend/node_modules/`) belong to you. The Makefile and
+[.envrc](../.envrc) export `UID` and `GID`; bash sets `UID` without exporting
+it and does not set `GID`, so before calling `docker compose` directly in a
+shell without direnv, run `export UID GID=$(id -g)`. Without them the container
+runs as uid 1000. A command that needs root inside the container takes
+`--user root` (`docker compose exec --user root app-dev …`).
+
 A [Swagger UI](../public/docs/swagger/) is served at
 http://localhost:8765/docs/swagger/index.html (`make swagger` prints the URL).
 

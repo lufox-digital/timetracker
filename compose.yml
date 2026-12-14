@@ -66,17 +66,25 @@ services:
         COMPOSER_IMAGE: "composer:2.10@sha256:a5f59b9fd2faf31218632be4809dc6491761085e8064c31dc3b84378c48c248b"
         XDEBUG_VERSION: "3.6.0alpha1"
     pull_policy: missing
+    # Run as the host user, so files written into the bind-mounted checkout
+    # belong to whoever started the container (#1166). Bash sets UID without
+    # exporting it and does not set GID: the Makefile and .envrc export both,
+    # a bare `docker compose` without them falls back to 1000 (the image's
+    # `app` user).
+    user: "${UID:-1000}:${GID:-1000}"
     environment:
       - APP_ENV=dev
       - APP_DEBUG=1
       - TRUSTED_PROXY_ALL
       - TRUSTED_PROXY_LIST
+      # The host uid has no passwd entry in the image, so HOME would be /,
+      # where composer, bun and npm cannot write their caches.
+      - HOME=/tmp
     volumes:
-      # Development volumes (bind mounts for live editing)
+      # Development volumes (bind mounts for live editing). Only the checkout
+      # itself: the daemon creates a missing bind source as root, so a separate
+      # ./var/cache mount would turn a missing var/cache into a root-owned one.
       - .:/var/www/html
-      - ./public:/var/www/html/public
-      - ./var/cache:/var/www/html/var/cache
-      - ./var/log:/var/www/html/var/log
       - /usr/local/share/ca-certificates/:/usr/local/share/ca-certificates/host
       # PHP test config with increased memory limit (2G)
       - ./docker/php/test.ini:/usr/local/etc/php/conf.d/99-test.ini:ro
