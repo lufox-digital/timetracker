@@ -120,6 +120,19 @@ Parked kinds:
 
 Inspect parked items via the command output, the [UI](#ui), the [API & MCP surfaces](#api--mcp) below, or the `sync_run` / `sync_run_item` and `worklog_sync_state` tables.
 
+## Merging a shadow user into the real user
+
+A shadow user holds the Jira account id of its author on its ticket-system row. When that person later gets a TimeTracker account and connects Jira, the id is not stored for them, because another row already holds it (#1130); the import keeps booking their worklogs to the shadow user. An administrator merges the two with the console command, which previews by default:
+
+```bash
+docker compose exec app php bin/console tt:merge-shadow-user <shadow username> <username>
+docker compose exec app php bin/console tt:merge-shadow-user <shadow username> <username> --apply
+```
+
+The preview lists the Jira account ids that move and the number of entries. `--apply` then, in one transaction, moves each account id to the user's row on that ticket system (a user without a row there takes over the shadow user's row), assigns the shadow user's entries to the user (also where it is named as `logged by` or responsible, and in `worklog_create_attempts`), and removes the shadow user. The entries are reassigned in the database only: nothing is written to Jira. The owner is content of an entry, so their version moves on as on a save, and the pause and overlap marks of the user's days that received entries are recalculated. From the next run on, the import maps the person's worklogs to the user.
+
+The command refuses, and changes nothing, when the source does not look like a shadow user the import created (it is active, has a password, a Jira token, no account id, a user type other than `USER`, an abbreviation, a TOTP secret, a passkey user handle or a Personio employee id, owns an entry not linked to a Jira worklog or not synced to the ticket system, or has contracts, teams, API tokens, lead roles, sync runs or Personio records), when the user holds another account id on that ticket system, when a third user holds the same account id, or when both users hold entries linked to the same Jira worklog.
+
 ## UI
 
 The same engine is driven from the SolidJS UI:
