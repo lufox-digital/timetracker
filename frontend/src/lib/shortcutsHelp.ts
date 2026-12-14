@@ -5,7 +5,16 @@
 
 import { createSignal } from 'solid-js'
 
+import { trackDialogOpen } from './dialogFocus'
+
 // Module-singleton open state for the ?-triggered keyboard-shortcuts dialog,
 // mirroring commandPalette.ts. header.ts flips it on `?`; ShortcutsDialog reads
 // it; the command palette offers it as an explicit entry too.
-export const [shortcutsHelpOpen, setShortcutsHelpOpen] = createSignal(false)
+const [shortcutsHelpOpen, setShortcutsHelpSignal] = createSignal(false)
+
+export { shortcutsHelpOpen }
+
+export function setShortcutsHelpOpen(open: boolean): void {
+  trackDialogOpen('shortcuts-help', open)
+  setShortcutsHelpSignal(open)
+}

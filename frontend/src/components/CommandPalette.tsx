@@ -10,6 +10,7 @@ import { Portal } from 'solid-js/web'
 
 import { appConfig, canBill, hasRole } from '../config'
 import { paletteOpen, registeredCommands, setPaletteOpen, type Command } from '../lib/commandPalette'
+import { focusReturnTarget } from '../lib/dialogFocus'
 import { setShortcutsHelpOpen } from '../lib/shortcutsHelp'
 import { m } from '../paraglide/messages.js'
 
@@ -94,6 +95,9 @@ export function CommandPalette() {
   const onInputKeyDown = (event: KeyboardEvent): void => {
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
       event.preventDefault()
+      // The document-level shortcut handler would see no open dialog any more
+      // and open the palette again.
+      event.stopImmediatePropagation()
       close()
     } else if (event.key === 'ArrowDown') {
       event.preventDefault()
@@ -110,7 +114,7 @@ export function CommandPalette() {
 
   return (
     <Show when={paletteOpen()}>
-      <Dialog.Root open onOpenChange={(details) => { if (!details.open) close() }} lazyMount unmountOnExit>
+      <Dialog.Root open onOpenChange={(details) => { if (!details.open) close() }} finalFocusEl={focusReturnTarget} lazyMount unmountOnExit>
         <Portal>
           <Dialog.Backdrop class="modal-backdrop" />
           <Dialog.Positioner class="modal-positioner command-positioner">

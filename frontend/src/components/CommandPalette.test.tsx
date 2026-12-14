@@ -64,6 +64,23 @@ describe('CommandPalette', () => {
     themeButton.remove()
   })
 
+  it('Ctrl+K in the palette closes it and does not reach the document shortcut handler', async () => {
+    mount()
+    setPaletteOpen(true)
+    await waitFor(() => expect(screen.getByRole('combobox')).toBeInTheDocument())
+    // Registered after Solid's delegated handler, like header.ts's shortcut handler,
+    // which would otherwise open the palette again.
+    const later = vi.fn()
+    document.addEventListener('keydown', later)
+    try {
+      fireEvent.keyDown(screen.getByRole('combobox'), { key: 'k', ctrlKey: true })
+      await waitFor(() => expect(screen.queryByRole('combobox')).toBeNull())
+      expect(later).not.toHaveBeenCalled()
+    } finally {
+      document.removeEventListener('keydown', later)
+    }
+  })
+
   it('filters to nothing and shows the empty state for an unmatched query', async () => {
     mount()
     setPaletteOpen(true)
