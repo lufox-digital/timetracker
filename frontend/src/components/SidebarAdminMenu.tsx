@@ -27,6 +27,7 @@ const ADMIN_ICON: Record<string, () => JSX.Element> = {
   ticketsystems: () => <><path d="M3.5 10.5 10.5 3.5l10 10-7 7z" /><circle cx="8" cy="8" r="1.3" /></>,
   activities: () => <path d="M3 12h4l2.5 6 4-13 2.5 7H21" />,
   contracts: () => <><path d="M7 3h7l5 5v13H7z" /><path d="M14 3v5h5M10 13h6M10 17h5" /></>,
+  personio: () => <><path d="M9 3v4M15 3v4" /><path d="M6 7h12v3a6 6 0 0 1-12 0z" /><path d="M12 16v5" /></>,
   status: () => <><circle cx="12" cy="12" r="9" /><path d="M12 8v4.5M12 16h.01" /></>,
   'worklog-sync': () => <><path d="M4 12a8 8 0 0 1 14-5.3L21 9" /><path d="M21 4v5h-5" /><path d="M20 12a8 8 0 0 1-14 5.3L3 15" /><path d="M3 20v-5h5" /></>,
   'project-import': () => <><path d="M12 3v12" /><path d="M8 11l4 4 4-4" /><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" /></>,

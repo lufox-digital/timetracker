@@ -6,6 +6,7 @@
 import { cleanup, fireEvent, waitFor } from '@solidjs/testing-library'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
+import { adminEntities } from '../admin/entities'
 import { ADMIN_PAGES } from '../admin/pages'
 import type { AppConfig } from '../config'
 import { renderWithProviders } from '../test/renderWithProviders'
@@ -55,12 +56,17 @@ describe('SidebarAdminMenu', () => {
     expect(hrefs.slice(-pages.length)).toEqual(pages.map(([key]) => `/ui/admin/${key}`))
   })
 
-  it('gives every non-entity Admin page its own icon, not the fallback dot', async () => {
+  it('gives every sidebar entry, entity or page, its own icon, not the fallback dot', async () => {
     await mountAt('/admin/status')
-    for (const [key] of ADMIN_PAGES) {
-      const shapes = pageLink(key)!.querySelectorAll('svg.sidebar-admin-ico > *')
+    const links = Array.from(slot.querySelectorAll<HTMLAnchorElement>('a.sidebar-admin-link'))
+    const keys = links.map((link) => link.getAttribute('href')!.replace('/ui/admin/', ''))
+    // Every entity of the admin area and every page of the list is checked.
+    for (const entity of adminEntities()) expect(keys).toContain(entity.key)
+    for (const [key] of ADMIN_PAGES) expect(keys).toContain(key)
+    for (const [index, link] of links.entries()) {
+      const shapes = link.querySelectorAll('svg.sidebar-admin-ico > *')
       const fallbackOnly = shapes.length === 1 && shapes[0]!.tagName === 'circle' && shapes[0]!.getAttribute('r') === '3'
-      expect(fallbackOnly, `the admin page "${key}" has no icon in ADMIN_ICON`).toBe(false)
+      expect(fallbackOnly, `the sidebar entry "${keys[index]}" has no icon in ADMIN_ICON`).toBe(false)
     }
   })
 
