@@ -3340,8 +3340,11 @@ th[aria-sort='descending'] .th-sort-glyph {
 /* In a narrow card (a 320 CSS px viewport, WCAG 1.4.10) the label column takes
    half the card at most: there an auto column grew to the longest package name or
    label and left the values a few pixels wide. A wider card keeps the auto column,
-   so a package name stays on one line where there is room for it. */
-.status-group,
+   so a package name stays on one line where there is room for it. Scoped to the
+   status page: Worklog Sync, Project Import and Personio Employee Match reuse
+   .status-group and open fixed combobox lists that must overlap the next section,
+   which a query container could cover where an engine applies layout containment. */
+.status-page .status-group,
 .subsystem-card {
   container-type: inline-size;
 }
