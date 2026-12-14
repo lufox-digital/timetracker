@@ -97,7 +97,7 @@
     font-family: Arial,sans-serif;
     font-size: 13px;
     font-weight: 600;
-    min-height: 44px;
+    min-height: var(--ctl-h, 44px);
     padding: 0 14px;
     text-decoration: none;
     white-space: nowrap;
@@ -144,7 +144,7 @@
     font-weight: 600;
     gap: 5px;
     margin: 0;
-    min-height: 44px;
+    min-height: var(--ctl-h, 44px);
     padding: 0 12px;
 }
 
@@ -184,7 +184,7 @@
     box-sizing: border-box;
     display: flex;
     gap: 10px;
-    min-height: 44px;
+    min-height: var(--ctl-h, 44px);
     padding: 0 12px;
     width: 100%;
 }
@@ -226,7 +226,7 @@
     display: flex;
     flex-direction: column;
     justify-content: center;
-    min-height: 44px;
+    min-height: var(--ctl-h, 44px);
     min-width: 68px;
     padding: 4px 12px;
 }
@@ -305,12 +305,12 @@
     color: light-dark(#3a4047,#c4c9cf);
     cursor: pointer;
     display: inline-flex;
-    height: 44px;
+    height: var(--ctl-h, 44px);
     justify-content: center;
     margin: 0;
     padding: 0;
     transition: background-color .15s,color .15s;
-    width: 44px;
+    width: var(--ctl-h, 44px);
 }
 
 .theme-cycle:hover {
@@ -333,11 +333,11 @@
     color: light-dark(#3a4047,#c4c9cf);
     display: inline-flex;
     flex-shrink: 0;
-    height: 44px;
+    height: var(--ctl-h, 44px);
     justify-content: center;
     text-decoration: none;
     transition: background-color .15s,color .15s;
-    width: 44px;
+    width: var(--ctl-h, 44px);
 }
 
 .header-icon-link:hover {
@@ -419,7 +419,7 @@
     color: light-dark(#333,#c4c9cf);
     display: inline-flex;
     font-size: 12px;
-    min-height: 44px;
+    min-height: var(--ctl-h, 44px);
     padding: 0 12px;
     text-decoration: none;
     transition: all .2s;
@@ -449,7 +449,7 @@
 .nav-burger {
     justify-content: center;
     padding: 0;
-    width: 44px;
+    width: var(--ctl-h, 44px);
 }
 
 .nav-burger {
@@ -461,7 +461,7 @@
     cursor: pointer;
     display: none;
     flex-shrink: 0;
-    height: 44px;
+    height: var(--ctl-h, 44px);
     margin: 0;
 }
 
@@ -489,7 +489,7 @@
     font-family: Arial,sans-serif;
     font-size: 15px;
     font-weight: 600;
-    min-height: 48px;
+    min-height: var(--ctl-h, 48px);
     padding: 0 12px;
     text-decoration: none;
 }

@@ -118,6 +118,23 @@ for (const density of ['compact', 'ultra-compact'] as const) {
       await page.waitForSelector('[role=dialog] .modal-close', { timeout: 5000 });
       await expectRepresentatives(page, density, ['[role=dialog] .modal-close']);
       await expectSweep(page, density);
+      await page.keyboard.press('Escape');
+
+      await page.keyboard.press('Control+k');
+      await page.waitForSelector('.command-item', { timeout: 5000 });
+      await expectRepresentatives(page, density, ['.command-input', '.command-item']);
+      await page.keyboard.press('Escape');
+
+      // The header bar follows the density too.
+      await expectRepresentatives(page, density, ['.main-nav-link', '.header-icon-link', '.theme-cycle']);
+
+      // Narrow, the row actions collapse into a kebab menu (opens on hover).
+      await page.setViewportSize({ width: 420, height: 760 });
+      const kebab = page.locator('.action-menu button[aria-haspopup="menu"]').first();
+      await kebab.scrollIntoViewIfNeeded();
+      await kebab.hover();
+      await page.waitForSelector('.action-menu-pop [role=menuitem]', { timeout: 5000 });
+      await expectRepresentatives(page, density, ['.action-menu-pop [role=menuitem]']);
     });
 
     test('worklog tools in the left sidebar', async ({ page }) => {
@@ -129,6 +146,11 @@ for (const density of ['compact', 'ultra-compact'] as const) {
         '#sidebar-tools-slot .worklog-tool',
         '#sidebar-tools-slot .worklog-view-option',
         '#sidebar-tools-slot .days-combo',
+        // The navigation and the footer controls of the same column.
+        '.main-nav-link',
+        '.sidebar-collapse',
+        '.header-controls .theme-cycle',
+        '.badge-logout',
       ]);
       await expectSweep(page, density);
     });
@@ -141,6 +163,8 @@ for (const density of ['compact', 'ultra-compact'] as const) {
         'section.auswertung .date-field-wrap',
         'section.auswertung .date-field-trigger',
         'section.auswertung .searchable-select',
+        // The text field inside the combobox is the target itself (2.5.8 floor).
+        'section.auswertung .combobox-input',
         'section.auswertung .field input[type=text]:not(.date-field):not(.combobox-input)',
         'section.auswertung .primary-button',
       ]);

@@ -4382,9 +4382,10 @@ main:has(.admin-crud),
 
 /* ── Display density ─────────────────────────────────────────────────────────
    Two opt-in steps below Comfort (default), set via the header cycle →
-   data-density on <html>. Compact tightens the data-dense surfaces and uses the
-   full viewport width; Ultra-compact tightens further, compacts the header and
-   strips ambient help text / legends (see the dedicated block lower down).
+   data-density on <html>. Compact tightens the data-dense surfaces, the controls
+   (the header's included, through --ctl-h below) and uses the full viewport
+   width; Ultra-compact tightens further, compacts the header bar and strips
+   ambient help text / legends (see the dedicated block lower down).
    Rules shared by both steps list both attribute values; Ultra-compact-only
    overrides follow. Every interactive target stays ≥24×24px (WCAG 2.2 AA 2.5.8)
    — the denser controls clamp at 30px (Compact) / 26px (Ultra), never below.
@@ -4465,13 +4466,20 @@ main:has(.admin-crud),
 
 /* Controls whose height comes from padding rather than min-height. */
 :root[data-density] .command-input {
-  padding-block: 0.15rem;
+  padding-block: 0;
+  min-height: var(--ctl-h);
   font-size: 1rem;
 }
 
 :root[data-density] .command-item {
-  padding-block: 0.2rem;
+  padding-block: 0;
   min-height: var(--ctl-h);
+}
+
+/* The combobox's text field fills the box inside its border, so the field
+   itself stays a 24px+ target (2.5.8) in both dense steps. */
+:root[data-density] .searchable-select .combobox-input {
+  min-height: calc(var(--ctl-h) - 2px);
 }
 
 :root[data-density] .combobox-item {
@@ -4502,8 +4510,9 @@ main:has(.admin-crud),
   min-height: var(--ctl-h);
 }
 
-:root[data-density] .days-combo-option {
-  padding-block: 0.2rem;
+:root[data-density] .days-combo-option,
+:root[data-density] .action-menu-pop [role='menuitem'] {
+  padding-block: 0;
 }
 
 :root[data-density='compact'] .primary-button {
@@ -4579,7 +4588,6 @@ main:has(.admin-crud),
 }
 
 :root[data-density='ultra-compact'] .main-nav-link {
-  min-height: 34px;
   padding: 0 10px;
 }
 
@@ -5041,8 +5049,8 @@ main:has(.admin-crud),
     align-items: center;
     justify-content: center;
     flex-shrink: 0;
-    width: 30px;
-    height: 30px;
+    width: min(30px, var(--ctl-h, 30px));
+    height: min(30px, var(--ctl-h, 30px));
     border: 1px solid transparent;
     border-radius: 8px;
     background: transparent;
@@ -5067,8 +5075,8 @@ main:has(.admin-crud),
      one consistent strip, not two plain icons + two boxed ones). */
   :root[data-nav-layout='side'] .header-controls .header-icon-link,
   :root[data-nav-layout='side'] .header-controls .theme-cycle {
-    width: 30px;
-    height: 30px;
+    width: min(30px, var(--ctl-h, 30px));
+    height: min(30px, var(--ctl-h, 30px));
     flex: 0 0 auto;
     display: inline-flex;
     align-items: center;
@@ -5141,9 +5149,9 @@ main:has(.admin-crud),
 
   :root[data-nav-layout='side'] .badge-logout {
     flex: 0 0 auto;
-    width: 32px;
-    height: 32px;
-    min-height: 32px;
+    width: min(32px, var(--ctl-h, 32px));
+    height: min(32px, var(--ctl-h, 32px));
+    min-height: min(32px, var(--ctl-h, 32px));
   }
 
   :root[data-nav-layout='side'] .sidebar-collapse:hover,
