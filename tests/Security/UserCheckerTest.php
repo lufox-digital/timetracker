@@ -11,6 +11,7 @@ namespace Tests\Security;
 
 use App\Entity\User;
 use App\Security\UserChecker;
+use PHPUnit\Framework\Attributes\DoesNotPerformAssertions;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Security\Core\Exception\CustomUserMessageAccountStatusException;
 use Symfony\Component\Security\Core\User\InMemoryUser;
@@ -20,10 +21,9 @@ use Symfony\Component\Security\Core\User\InMemoryUser;
  */
 final class UserCheckerTest extends TestCase
 {
+    #[DoesNotPerformAssertions]
     public function testActiveUserPassesPostAuth(): void
     {
-        $this->expectNotToPerformAssertions();
-
         new UserChecker()->checkPostAuth(new User()->setActive(true));
     }
 
@@ -34,20 +34,18 @@ final class UserCheckerTest extends TestCase
         new UserChecker()->checkPostAuth(new User()->setActive(false));
     }
 
+    #[DoesNotPerformAssertions]
     public function testPreAuthNeverRejects(): void
     {
         // The active check moved to checkPostAuth so a wrong password can't be
         // used to probe deactivated usernames; preAuth is now a no-op.
-        $this->expectNotToPerformAssertions();
-
         new UserChecker()->checkPreAuth(new User()->setActive(false));
     }
 
+    #[DoesNotPerformAssertions]
     public function testNonAppUserIsIgnored(): void
     {
         // The check only applies to our User entity; any other UserInterface passes.
-        $this->expectNotToPerformAssertions();
-
         new UserChecker()->checkPostAuth(new InMemoryUser('x', null));
     }
 }

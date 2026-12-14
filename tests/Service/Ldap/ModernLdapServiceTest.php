@@ -17,6 +17,7 @@ use Laminas\Ldap\Ldap;
 use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\DoesNotPerformAssertions;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\MockObject\Stub;
 use PHPUnit\Framework\TestCase;
@@ -230,9 +231,9 @@ final class ModernLdapServiceTest extends TestCase
         $this->invokeVoidMethod($service, 'validateInput', [str_repeat('a', 256), 'password']);
     }
 
+    #[DoesNotPerformAssertions]
     public function testValidateInputAcceptsValidInput(): void
     {
-        $this->expectNotToPerformAssertions();
         $this->configureDefaultParams();
         $service = $this->createService();
 
@@ -240,9 +241,9 @@ final class ModernLdapServiceTest extends TestCase
         $this->invokeVoidMethod($service, 'validateInput', ['validuser', 'validpassword']);
     }
 
+    #[DoesNotPerformAssertions]
     public function testValidateInputAcceptsMaxLengthUsername(): void
     {
-        $this->expectNotToPerformAssertions();
         $this->configureDefaultParams();
         $service = $this->createService();
 
@@ -539,9 +540,9 @@ final class ModernLdapServiceTest extends TestCase
 
     // ==================== disconnect tests ====================
 
+    #[DoesNotPerformAssertions]
     public function testDisconnectWithNoConnection(): void
     {
-        $this->expectNotToPerformAssertions();
         $this->configureDefaultParams();
         $service = $this->createService();
 

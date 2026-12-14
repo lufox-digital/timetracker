@@ -13,6 +13,7 @@ use App\Exception\Integration\Jira\JiraApiException;
 use App\Exception\Integration\Jira\JiraApiInvalidResourceException;
 use App\Exception\Integration\Jira\JiraApiUnauthorizedException;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DoesNotPerformAssertions;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
 
@@ -110,10 +111,10 @@ final class JiraApiExceptionTest extends TestCase
         self::assertSame(404, $exception->getCode());
     }
 
+    #[DoesNotPerformAssertions]
     public function testInvalidResourceExceptionInheritsFromJiraApiException(): void
     {
         // Verify inheritance via type hint - this will fail to compile if inheritance is broken
-        $this->expectNotToPerformAssertions();
         $exception = new JiraApiInvalidResourceException('Test');
         // Type hint verifies inheritance
         $this->acceptJiraApiException($exception);
@@ -140,10 +141,10 @@ final class JiraApiExceptionTest extends TestCase
         self::assertSame(401, $exception->getCode());
     }
 
+    #[DoesNotPerformAssertions]
     public function testUnauthorizedExceptionInheritsFromJiraApiException(): void
     {
         // Verify inheritance via type hint - this will fail to compile if inheritance is broken
-        $this->expectNotToPerformAssertions();
         $exception = new JiraApiUnauthorizedException('Test');
         // Type hint verifies inheritance
         $this->acceptJiraApiException($exception);

@@ -11,6 +11,7 @@ namespace Tests\EventSubscriber;
 
 use App\EventSubscriber\RequireFullAuthForImpersonationSubscriber;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DoesNotPerformAssertions;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\Security\Core\Authentication\AuthenticationTrustResolver;
@@ -60,24 +61,22 @@ final class RequireFullAuthForImpersonationSubscriberTest extends TestCase
         $this->subscriber->onSwitchUser($this->switchEvent($originalToken));
     }
 
+    #[DoesNotPerformAssertions]
     public function testFullyAuthenticatedOriginalTokenIsAllowed(): void
     {
         // No exception: the switch proceeds for a full login.
-        $this->expectNotToPerformAssertions();
-
         $admin = new InMemoryUser('admin', null, ['ROLE_ADMIN', 'ROLE_ALLOWED_TO_SWITCH']);
         $originalToken = new UsernamePasswordToken($admin, 'main', $admin->getRoles());
 
         $this->subscriber->onSwitchUser($this->switchEvent($originalToken));
     }
 
+    #[DoesNotPerformAssertions]
     public function testExitingImpersonationIsNotGated(): void
     {
         // Leaving an impersonation dispatches the event with the ORIGINAL
         // (non-SwitchUser) token — even a remembered one must pass so the
         // admin can always back out.
-        $this->expectNotToPerformAssertions();
-
         $admin = new InMemoryUser('admin', null, ['ROLE_ADMIN']);
         $exitEvent = new SwitchUserEvent(new Request(), $admin, new RememberMeToken($admin, 'main'));
 
