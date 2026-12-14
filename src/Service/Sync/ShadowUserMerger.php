@@ -22,6 +22,7 @@ use App\Entity\TicketSystem;
 use App\Entity\User;
 use App\Entity\UserTicketsystem;
 use App\Entity\WorklogCreateAttempt;
+use App\Enum\UserType;
 use App\Service\Tracking\DayClassService;
 use DateTimeInterface;
 use Doctrine\ORM\EntityManagerInterface;
@@ -39,8 +40,9 @@ use function sprintf;
  *
  * A shadow user is an ordinary inactive user without a password, so nothing but its shape
  * tells it from a deactivated colleague: everything that only a real person has (a token, a
- * contract, a team, an API token, ...) refuses the merge, as does any account id the move
- * would make ambiguous. A refused merge changes nothing.
+ * contract, a team, an API token, a user type other than the default, an abbreviation, a
+ * second factor, a Personio id, an entry the import did not create, ...) refuses the merge,
+ * as does any account id the move would make ambiguous. A refused merge changes nothing.
  */
 class ShadowUserMerger
 {
@@ -62,6 +64,14 @@ class ShadowUserMerger
         if ($shadow->isLocalAccount()) {
             $refusals[] = sprintf('%s has a password; a shadow user the import created has none.', $shadow->getUsername());
         }
+        if (UserType::USER !== $shadow->getType()) {
+            $refusals[] = sprintf('%s is of type %s; a shadow user the import created keeps the type USER.', $shadow->getUsername(), $shadow->getType()->value);
+        }
+        $personal = $this->personalData($shadow);
+        if ([] !== $personal) {
+            $refusals[] = sprintf('%s has data only a real person has (%s).', $shadow->getUsername(), implode(', ', $personal));
+        }
+        $refusals = [...$refusals, ...$this->entryRefusals($shadow)];
 
         $accountIds = [];
         foreach ($this->rows($shadow) as $row) {
@@ -109,8 +119,8 @@ class ShadowUserMerger
             throw new DomainException(implode(' ', $plan->refusals));
         }
 
-        $days = $this->entryDays($shadow);
-        $this->entityManager->wrapInTransaction(function () use ($shadow, $target, $days): void {
+        $this->entityManager->wrapInTransaction(function () use ($shadow, $target): void {
+            $days = $this->entryDays($shadow);
             foreach ($this->rows($shadow) as $row) {
                 $this->moveRow($row, $target);
             }
@@ -186,6 +196,54 @@ class ShadowUserMerger
         $targetAccountId = $targetRow?->getRemoteAccountId();
         if (null !== $targetAccountId && '' !== $targetAccountId && $targetAccountId !== $accountId) {
             $refusals[] = sprintf('%s holds another Jira account id (%s) on %s.', $target->getUsername(), $targetAccountId, $ticketSystem->getName());
+        }
+
+        return $refusals;
+    }
+
+    /**
+     * Fields of the user that only a person sets: createShadow() leaves them empty.
+     * A passkey is tied to the user by the WebAuthn user handle, so a user without one has none.
+     *
+     * @return list<string>
+     */
+    private function personalData(User $user): array
+    {
+        $found = [];
+        if (!in_array($user->getAbbr(), [null, ''], true)) {
+            $found[] = 'an abbreviation';
+        }
+        if (!in_array($user->getTotpSecret(), [null, ''], true)) {
+            $found[] = 'a TOTP secret';
+        }
+        if (!in_array($user->getWebauthnUserHandle(), [null, ''], true)) {
+            $found[] = 'a passkey user handle';
+        }
+        if (null !== $user->getPersonioEmployeeId()) {
+            $found[] = 'a Personio employee id';
+        }
+
+        return $found;
+    }
+
+    /**
+     * Every entry the import creates is linked to its Jira worklog and marked synced
+     * (ImportWorklogsService::createEntry()); an entry booked in TimeTracker is not, at first.
+     *
+     * @return list<string>
+     */
+    private function entryRefusals(User $user): array
+    {
+        $refusals = [];
+        $unlinked = (int) $this->entityManager->createQuery(sprintf('SELECT COUNT(e.id) FROM %s e WHERE e.user = :user AND e.worklogId IS NULL', Entry::class))
+            ->setParameter('user', $user)->getSingleScalarResult();
+        if (0 < $unlinked) {
+            $refusals[] = sprintf('%s owns %d entr%s without a Jira worklog; every entry the import creates is linked to one.', $user->getUsername(), $unlinked, 1 === $unlinked ? 'y' : 'ies');
+        }
+        $unsynced = (int) $this->entityManager->createQuery(sprintf('SELECT COUNT(e.id) FROM %s e WHERE e.user = :user AND (e.syncedToTicketsystem = false OR e.syncedToTicketsystem IS NULL)', Entry::class))
+            ->setParameter('user', $user)->getSingleScalarResult();
+        if (0 < $unsynced) {
+            $refusals[] = sprintf('%s owns %d entr%s not synced to the ticket system; every entry the import creates is.', $user->getUsername(), $unsynced, 1 === $unsynced ? 'y' : 'ies');
         }
 
         return $refusals;
