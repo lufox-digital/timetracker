@@ -14,6 +14,7 @@ use App\Entity\Contract;
 use App\Entity\Entry;
 use App\Entity\User;
 use App\Entity\UserTicketsystem;
+use App\Enum\EntryClass;
 use App\Service\Sync\JiraAuthorMapper;
 use App\Service\Sync\ShadowUserMerger;
 use DateTime;
@@ -75,7 +76,7 @@ final class ShadowUserMergerTest extends AbstractWebTestCase
         self::assertInstanceOf(Entry::class, $merged);
         self::assertSame($target->getId(), $merged->getUser()?->getId());
         self::assertSame($target->getId(), $merged->getLoggedBy()?->getId());
-        self::assertGreaterThan($versionBefore, $merged->getVersion(), 'a client holding the old entry must reload it');
+        self::assertGreaterThan($versionBefore, $merged->getVersion(), 'the owner is content of the entry');
         self::assertNull($this->entityManager->find(User::class, $shadowId));
         self::assertNull($this->row($shadowId));
 
@@ -83,6 +84,24 @@ final class ShadowUserMergerTest extends AbstractWebTestCase
         self::assertNotNull($ticketSystem);
         $found = $this->mapper->find(new JiraWorkLog(id: 1, authorAccountId: self::ACCOUNT_ID), $ticketSystem);
         self::assertSame($target->getId(), $found?->getId(), 'the import now maps the account id to the real user');
+    }
+
+    public function testTheDayClassesOfTheUserAreRecalculatedWithTheMovedEntries(): void
+    {
+        $shadow = $this->createShadow();
+        $moved = $this->createSyncEntry($shadow, '2026-07-01')->setStart('10:30:00')->setEnd('11:00:00');
+        $moved->setDuration(30);
+        $target = $this->createConnectedUser('jdoe', null);
+        $own = $this->createSyncEntry($target, '2026-07-01');
+        $this->entityManager->flush();
+        $movedId = (int) $moved->getId();
+        $ownId = (int) $own->getId();
+
+        $this->merger->merge($shadow, $target);
+
+        $this->entityManager->clear();
+        self::assertSame(EntryClass::DAYBREAK, $this->entityManager->find(Entry::class, $ownId)?->getClass());
+        self::assertSame(EntryClass::PAUSE, $this->entityManager->find(Entry::class, $movedId)?->getClass());
     }
 
     public function testATargetWithoutARowOnTheTicketSystemTakesOverTheShadowRow(): void

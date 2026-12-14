@@ -22,6 +22,8 @@ use App\Entity\TicketSystem;
 use App\Entity\User;
 use App\Entity\UserTicketsystem;
 use App\Entity\WorklogCreateAttempt;
+use App\Service\Tracking\DayClassService;
+use DateTimeInterface;
 use Doctrine\ORM\EntityManagerInterface;
 use DomainException;
 
@@ -42,8 +44,10 @@ use function sprintf;
  */
 class ShadowUserMerger
 {
-    public function __construct(private readonly EntityManagerInterface $entityManager)
-    {
+    public function __construct(
+        private readonly EntityManagerInterface $entityManager,
+        private readonly DayClassService $dayClassService,
+    ) {
     }
 
     public function plan(User $shadow, User $target): ShadowUserMergePlan
@@ -105,14 +109,15 @@ class ShadowUserMerger
             throw new DomainException(implode(' ', $plan->refusals));
         }
 
-        $this->entityManager->wrapInTransaction(function () use ($shadow, $target): void {
+        $days = $this->entryDays($shadow);
+        $this->entityManager->wrapInTransaction(function () use ($shadow, $target, $days): void {
             foreach ($this->rows($shadow) as $row) {
                 $this->moveRow($row, $target);
             }
 
             // Bulk updates, so no entry listener or Jira push runs: the entries stay as they
             // are in Jira, only their owner in TimeTracker changes. The owner is content of
-            // the entry, so its version moves on as a save would move it (#1118).
+            // the entry, so its version moves on as a save moves it (#1118).
             foreach (['user', 'loggedBy', 'responsibleUser'] as $field) {
                 $this->entityManager->createQuery(sprintf('UPDATE %s e SET e.%s = :target, e.version = e.version + 1 WHERE e.%s = :shadow', Entry::class, $field, $field))
                     ->setParameter('target', $target)->setParameter('shadow', $shadow)->execute();
@@ -122,7 +127,18 @@ class ShadowUserMerger
                     ->setParameter('target', $target)->setParameter('shadow', $shadow)->execute();
             }
 
+            // Entities this manager already holds still name the shadow user: they are read
+            // again, so no later flush writes the old owner back or trips over the removal.
+            $this->refreshHolders($shadow);
+
             $this->entityManager->remove($shadow);
+            $this->entityManager->flush();
+
+            // The moved entries now share days with the user's own: pause and overlap marks
+            // are recalculated there, as after an import.
+            foreach ($days as $day) {
+                $this->dayClassService->recalculate((int) $target->getId(), $day);
+            }
         });
 
         return $plan;
@@ -215,6 +231,39 @@ class ShadowUserMerger
              AND t.worklogId = s.worklogId AND tp.ticketSystem = sp.ticketSystem',
             Entry::class,
         ))->setParameter('shadow', $shadow)->setParameter('target', $target)->getSingleScalarResult();
+    }
+
+    private function refreshHolders(User $shadow): void
+    {
+        $identityMap = $this->entityManager->getUnitOfWork()->getIdentityMap();
+        foreach ($identityMap[Entry::class] ?? [] as $entry) {
+            if ($entry instanceof Entry && in_array($shadow, [$entry->getUser(), $entry->getLoggedBy(), $entry->getResponsibleUser()], true)) {
+                $this->entityManager->refresh($entry);
+            }
+        }
+        // An attempt does not expose its users; the few held ones are read again.
+        foreach ($identityMap[WorklogCreateAttempt::class] ?? [] as $attempt) {
+            $this->entityManager->refresh($attempt);
+        }
+    }
+
+    /**
+     * The days the user has entries on, as Y-m-d.
+     *
+     * @return list<string>
+     */
+    private function entryDays(User $user): array
+    {
+        /** @var list<array{day: DateTimeInterface}> $rows */
+        $rows = $this->entityManager->createQuery(sprintf('SELECT DISTINCT e.day FROM %s e WHERE e.user = :user', Entry::class))
+            ->setParameter('user', $user)->getResult();
+
+        $days = [];
+        foreach ($rows as $row) {
+            $days[] = $row['day']->format('Y-m-d');
+        }
+
+        return $days;
     }
 
     /**
