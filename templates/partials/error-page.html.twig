@@ -13,6 +13,7 @@
         <title>{% block error_title %}{% endblock %} - TimeTracker</title>
         <meta name="robots" content="noindex,nofollow" />
         {% include 'partials/theme-init.html.twig' %}
+        {% include 'partials/density-init.html.twig' %}
         {# Self-contained inline styles (no Vite bundle on error pages), using
            the app's light-dark() palette so the page follows the saved theme.
            Nonced like the inline scripts: style-src carries no 'unsafe-inline'
@@ -26,6 +27,16 @@
             }
             :root[data-theme=dark] {
                 color-scheme: dark;
+            }
+            /* The saved display density, as in app.css. */
+            :root[data-density='compact'] {
+                --ctl-h: 30px;
+            }
+            :root[data-density='ultra-compact'] {
+                --ctl-h: 26px;
+            }
+            :root[data-density] .btn {
+                box-sizing: border-box;
             }
             body {
                 /* plain-color fallbacks precede light-dark() for browsers
@@ -93,7 +104,7 @@
                 display: inline-flex;
                 align-items: center;
                 justify-content: center;
-                min-height: 44px;
+                min-height: var(--ctl-h, 44px);
                 padding: 0 20px;
                 margin: 0 5px;
                 background: transparent;

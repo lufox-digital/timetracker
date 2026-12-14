@@ -208,8 +208,8 @@ body {
 .today-button {
   align-items: center;
   display: inline-flex;
-  min-height: 44px;
-  min-width: 44px;
+  min-height: var(--ctl-h, 44px);
+  min-width: var(--ctl-h, 44px);
   padding: 0 0.75rem;
 }
 
@@ -303,8 +303,8 @@ main:has(.tracking) {
   display: inline-flex;
   font-size: 1.1rem;
   justify-content: center;
-  min-height: 44px;
-  min-width: 44px;
+  min-height: var(--ctl-h, 44px);
+  min-width: var(--ctl-h, 44px);
   text-decoration: none;
 }
 
@@ -325,7 +325,7 @@ main:has(.tracking) {
   color: var(--color-text-muted);
   display: inline-flex;
   font-weight: 700;
-  min-height: 44px;
+  min-height: var(--ctl-h, 44px);
   padding: 0 0.9rem;
   text-decoration: none;
 }
@@ -534,7 +534,7 @@ main:has(.tracking) {
   font-family: var(--font-display);
   font-size: 0.75rem;
   font-weight: 600;
-  min-height: 44px;
+  min-height: var(--ctl-h, 44px);
   padding: 4px 6px;
   width: 100%;
 }
@@ -810,7 +810,7 @@ main:has(.tracking) {
   border-radius: 8px;
   color: var(--color-text);
   font: inherit;
-  min-height: 44px;
+  min-height: var(--ctl-h, 44px);
   padding: 0 0.6rem;
 }
 
@@ -873,8 +873,8 @@ main:has(.tracking) {
 }
 
 .field-check input {
-  height: 24px;
-  width: 24px;
+  height: var(--check-size, 24px);
+  width: var(--check-size, 24px);
   accent-color: var(--color-accent);
 }
 
@@ -1105,7 +1105,7 @@ main:has(.tracking) {
   border-radius: 6px;
   color: inherit;
   display: flex;
-  min-height: 44px;
+  min-height: var(--ctl-h, 44px);
   padding: 0 0.75rem;
   text-decoration: none;
 }
@@ -1184,7 +1184,7 @@ main:has(.tracking) {
   font: inherit;
   font-weight: 700;
   justify-content: center;
-  min-height: 44px;
+  min-height: var(--ctl-h, 44px);
   padding: 0 1.2rem;
   text-decoration: none;
 }
@@ -1212,7 +1212,7 @@ main:has(.tracking) {
 /* Icon-only primary action (e.g. the worklog Add "+"): a square target, not a
    text-padded pill, so it matches the other toolbar icon buttons. */
 .primary-button.is-icon {
-  min-width: 44px;
+  min-width: var(--ctl-h, 44px);
   padding: 0;
 }
 
@@ -1297,7 +1297,7 @@ main:has(.tracking) {
 .jira-auth-notice a {
   display: inline-flex;
   align-items: center;
-  min-height: 44px;
+  min-height: var(--ctl-h, 44px);
 }
 
 /* An inline link inside the sentence: underlined so it is identifiable without
@@ -1687,7 +1687,7 @@ main:has(.tracking) {
   gap: 0.45em;
   justify-content: center;
   margin-top: 0.4rem;
-  min-height: 44px;
+  min-height: var(--ctl-h, 44px);
   text-decoration: underline;
 }
 
@@ -1715,7 +1715,7 @@ main:has(.tracking) {
   font: inherit;
   font-weight: 600;
   justify-content: center;
-  min-height: 44px;
+  min-height: var(--ctl-h, 44px);
   padding: 0 1.2rem;
 }
 .ghost-button:hover:not(:disabled):not([aria-disabled='true']) {
@@ -1836,7 +1836,7 @@ main:has(.tracking) {
   cursor: pointer;
   font: inherit;
   font-size: 0.9rem;
-  min-height: 44px;
+  min-height: var(--ctl-h, 44px);
   text-decoration: underline;
 }
 
@@ -1999,7 +1999,7 @@ kbd {
   cursor: pointer;
   font: inherit;
   font-size: 0.85rem;
-  min-height: 44px;
+  min-height: var(--ctl-h, 44px);
   padding: 0 0.8rem;
 }
 
@@ -2323,7 +2323,7 @@ kbd {
   align-items: center;
   gap: 0.5rem;
   width: 100%;
-  min-height: 36px;
+  min-height: min(36px, var(--ctl-h, 36px));
   padding: 6px 12px;
   background: none;
   border: 0;
@@ -2485,7 +2485,7 @@ kbd {
   border-radius: 8px;
   color-scheme: light dark;
   cursor: pointer;
-  min-height: 44px; /* match the 44px touch-target the rest of the toolbar commits to */
+  min-height: var(--ctl-h, 44px); /* match the touch target the rest of the toolbar commits to */
   padding-inline: 0.5rem;
 }
 
@@ -2554,7 +2554,7 @@ kbd {
   cursor: pointer;
   font: inherit;
   padding: 8px 12px;
-  min-height: 36px;
+  min-height: min(36px, var(--ctl-h, 36px));
 }
 
 .days-combo-option:hover,
@@ -2919,7 +2919,7 @@ kbd {
   column-gap: 0.3rem;
   display: flex;
   flex-wrap: wrap;
-  min-height: 44px;
+  min-height: var(--ctl-h, 44px);
   padding: 0.15rem 0.5rem;
   row-gap: 0.2rem;
 }
@@ -3387,7 +3387,7 @@ th[aria-sort='descending'] .th-sort-glyph {
   cursor: pointer;
   font: inherit;
   font-weight: 600;
-  min-height: 40px;
+  min-height: min(40px, var(--ctl-h, 40px));
   padding: 0 0.9rem;
 }
 
@@ -3418,7 +3418,7 @@ th[aria-sort='descending'] .th-sort-glyph {
   color: var(--color-text);
   font: inherit;
   margin-left: auto;
-  min-height: 40px;
+  min-height: min(40px, var(--ctl-h, 40px));
   min-width: 12rem;
   padding: 0 0.7rem;
 }
@@ -3545,7 +3545,7 @@ th[aria-sort='descending'] .th-sort-glyph {
   display: inline-flex;
   font: inherit;
   gap: 0.3rem;
-  min-height: 44px;
+  min-height: var(--ctl-h, 44px);
   padding: 0 0.5rem;
   text-decoration: underline;
 }
@@ -3569,7 +3569,7 @@ th[aria-sort='descending'] .th-sort-glyph {
 .action-button.is-icon {
   gap: 0;
   justify-content: center;
-  min-width: 44px;
+  min-width: var(--ctl-h, 44px);
   padding: 0;
   text-decoration: none;
 }
@@ -3955,7 +3955,7 @@ main:has(.admin-crud),
 
 .ts-form {
   --ts-label: 17em;
-  --ts-ctl-h: 44px;
+  --ts-ctl-h: var(--ctl-h, 44px);
   display: flex;
   flex-direction: column;
   gap: inherit;
@@ -3980,9 +3980,9 @@ main:has(.admin-crud),
 .ts-toggle input,
 .ts-clear input {
   accent-color: var(--color-accent);
-  height: 22px;
+  height: var(--check-size, 22px);
   margin: 0;
-  width: 22px;
+  width: var(--check-size, 22px);
 }
 
 .ts-legend {
@@ -4191,14 +4191,6 @@ main:has(.admin-crud),
   }
 }
 
-:root[data-density='compact'] .ts-form {
-  --ts-ctl-h: 30px;
-}
-
-:root[data-density='ultra-compact'] .ts-form {
-  --ts-ctl-h: 26px;
-}
-
 :root[data-density='compact'] .ts-group {
   padding: 0.4rem 0.7rem 0.6rem;
 }
@@ -4373,8 +4365,8 @@ main:has(.admin-crud),
   display: flex;
   flex-shrink: 0;
   justify-content: center;
-  width: 44px;
-  height: 44px;
+  width: var(--ctl-h, 44px);
+  height: var(--ctl-h, 44px);
   font-size: 1.4rem;
   background: transparent;
   border: 0;
@@ -4454,24 +4446,64 @@ main:has(.admin-crud),
   margin-bottom: 0.6rem;
 }
 
-:root[data-density='compact'] .link-button,
-:root[data-density='compact'] .action-button,
-:root[data-density='compact'] .admin-subnav-link,
-:root[data-density='compact'] .primary-button,
-:root[data-density='compact'] .days-combo,
-/* All interactive controls commit to the same tighter target in dense mode, not
-   just the worklog toolbar: form inputs/selects (Auswertung date range + filters,
-   modals), the range presets, the admin filter, and the Month year/month/today
-   nav. Textarea keeps its multi-line height. */
-:root[data-density='compact'] .field input:not([type='checkbox']):not([type='radio']),
-:root[data-density='compact'] .field select,
-:root[data-density='compact'] .searchable-select-trigger,
-:root[data-density='compact'] .range-preset,
-:root[data-density='compact'] .admin-filter,
-:root[data-density='compact'] .today-button,
-:root[data-density='compact'] .year-arrow,
-:root[data-density='compact'] .month-chip {
-  min-height: 30px;
+/* One control height for both dense steps, defined only here: every control
+   writes its size as var(--ctl-h, <comfort size>), so Comfort keeps each
+   control's own value and both dense steps reach every control from one place,
+   whatever its specificity and wherever it renders (Ark portals into <body>
+   inherit from <html> too). --check-size shrinks only the box of a checkbox
+   inside a label (.field-check); the label stays the --ctl-h tall target. A
+   bare checkbox keeps 24px, the WCAG 2.2 AA 2.5.8 floor. */
+:root[data-density='compact'] {
+  --ctl-h: 30px;
+  --check-size: 18px;
+}
+
+:root[data-density='ultra-compact'] {
+  --ctl-h: 26px;
+  --check-size: 16px;
+}
+
+/* Controls whose height comes from padding rather than min-height. */
+:root[data-density] .command-input {
+  padding-block: 0.15rem;
+  font-size: 1rem;
+}
+
+:root[data-density] .command-item {
+  padding-block: 0.2rem;
+  min-height: var(--ctl-h);
+}
+
+:root[data-density] .combobox-item {
+  padding-block: 0.15rem;
+  min-height: var(--ctl-h);
+}
+
+:root[data-density] :is(.field-check, .ts-clear) {
+  min-height: var(--ctl-h);
+}
+
+:root[data-density] .date-field-wrap > input.date-field,
+:root[data-density] .searchable-select,
+:root[data-density] .cw-badge {
+  padding-block: 0;
+}
+
+/* The pill's calendar button would add the pill's border to its own height
+   (46px beside 44px inputs at Comfort); in the dense steps the pill sets the
+   height and the button stretches to it, so the pill lines up with the controls
+   beside it. */
+:root[data-density] .date-field-wrap > .date-field-trigger {
+  min-height: 0;
+}
+
+:root[data-density] .worklog-view-option {
+  padding-block: 0.1rem;
+  min-height: var(--ctl-h);
+}
+
+:root[data-density] .days-combo-option {
+  padding-block: 0.2rem;
 }
 
 :root[data-density='compact'] .primary-button {
@@ -4481,7 +4513,6 @@ main:has(.admin-crud),
 :root[data-density='compact'] .link-button.is-icon,
 :root[data-density='compact'] .action-button.is-icon,
 :root[data-density='compact'] .primary-button.is-icon {
-  min-width: 30px;
   padding: 0; /* keep the icon-only button square (beats the .primary-button padding above) */
 }
 
@@ -4520,22 +4551,6 @@ main:has(.admin-crud),
   margin-bottom: 0.4rem;
 }
 
-:root[data-density='ultra-compact'] .link-button,
-:root[data-density='ultra-compact'] .action-button,
-:root[data-density='ultra-compact'] .admin-subnav-link,
-:root[data-density='ultra-compact'] .primary-button,
-:root[data-density='ultra-compact'] .days-combo,
-:root[data-density='ultra-compact'] .field input:not([type='checkbox']):not([type='radio']),
-:root[data-density='ultra-compact'] .field select,
-:root[data-density='ultra-compact'] .searchable-select-trigger,
-:root[data-density='ultra-compact'] .range-preset,
-:root[data-density='ultra-compact'] .admin-filter,
-:root[data-density='ultra-compact'] .today-button,
-:root[data-density='ultra-compact'] .year-arrow,
-:root[data-density='ultra-compact'] .month-chip {
-  min-height: 26px;
-}
-
 :root[data-density='ultra-compact'] .primary-button {
   padding: 0 0.6rem;
 }
@@ -4543,7 +4558,6 @@ main:has(.admin-crud),
 :root[data-density='ultra-compact'] .link-button.is-icon,
 :root[data-density='ultra-compact'] .action-button.is-icon,
 :root[data-density='ultra-compact'] .primary-button.is-icon {
-  min-width: 26px;
   padding: 0; /* keep the icon-only button square (beats the .primary-button padding above) */
 }
 
@@ -4616,24 +4630,6 @@ main:has(.admin-crud),
 
 :root[data-density='compact'] .field textarea {
   min-height: 4rem;
-}
-
-/* The combobox and the date pill carry their own 44px box; inside forms they
-   follow the density with the native controls beside them. */
-:root[data-density='compact'] :is(.stack-form, .settings-page) :is(.searchable-select, .date-field-wrap, .date-field-trigger) {
-  min-height: 30px;
-}
-
-:root[data-density='compact'] :is(.stack-form, .settings-page) .date-field-trigger {
-  min-width: 30px;
-}
-
-:root[data-density='ultra-compact'] :is(.stack-form, .settings-page) :is(.searchable-select, .date-field-wrap, .date-field-trigger) {
-  min-height: 26px;
-}
-
-:root[data-density='ultra-compact'] :is(.stack-form, .settings-page) .date-field-trigger {
-  min-width: 26px;
 }
 
 :root[data-density='ultra-compact'] .field textarea {
@@ -5518,8 +5514,8 @@ main:has(.admin-crud),
 
 .shortcuts-dialog-close {
   flex: none;
-  width: 2rem;
-  height: 2rem;
+  width: min(2rem, var(--ctl-h, 2rem));
+  height: min(2rem, var(--ctl-h, 2rem));
   padding: 0;
   border: 1px solid var(--color-border);
   border-radius: 8px;
@@ -5581,8 +5577,8 @@ div.calendar {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 44px;
-  min-height: 44px;
+  min-width: var(--ctl-h, 44px);
+  min-height: var(--ctl-h, 44px);
   padding: 0;
   border: 1px solid var(--color-border);
   border-radius: 8px;
@@ -5620,8 +5616,8 @@ div.calendar {
   align-items: center;
   justify-content: center;
   width: 100%;
-  min-width: 44px;
-  min-height: 44px;
+  min-width: var(--ctl-h, 44px);
+  min-height: var(--ctl-h, 44px);
   padding: 0;
   border: 1px solid transparent;
   border-radius: 8px;
@@ -5661,7 +5657,7 @@ div.calendar {
 
 .calendar-today-link {
   align-self: center;
-  min-height: 44px;
+  min-height: var(--ctl-h, 44px);
   padding: 0 0.75rem;
   border: none;
   border-radius: 8px;
@@ -5692,7 +5688,7 @@ div.calendar {
   align-items: stretch;
   width: max-content;
   max-width: 100%;
-  min-height: 44px;
+  min-height: var(--ctl-h, 44px);
   background-color: var(--color-bg);
   border: 1px solid var(--color-border);
   border-radius: 8px;
@@ -5742,8 +5738,8 @@ div.calendar {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 44px;
-  min-height: 44px;
+  min-width: var(--ctl-h, 44px);
+  min-height: var(--ctl-h, 44px);
   padding: 0 0.4rem;
   border: 0;
   border-left: 1px solid var(--color-border);
@@ -5960,7 +5956,7 @@ div.calendar {
   color: var(--color-text);
   color-scheme: light dark;
   font: inherit;
-  min-height: 44px;
+  min-height: var(--ctl-h, 44px);
   padding: 0 0.5rem;
   width: 100%;
 }
@@ -5981,8 +5977,8 @@ div.calendar {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 44px;
-  min-height: 44px;
+  min-width: var(--ctl-h, 44px);
+  min-height: var(--ctl-h, 44px);
   cursor: pointer;
 }
 .import-confirm input {
@@ -6749,7 +6745,7 @@ tr:focus-within .worklog-ticket.is-empty {
    reserved for what is selected. On the rail the same set becomes one square. */
 [data-nav-layout='side'] #sidebar-tools-slot :is(.worklog-tool, .worklog-view-option, .days-combo, .primary-button) {
   inline-size: 100%;
-  min-block-size: 2.75rem;
+  min-block-size: var(--ctl-h, 2.75rem);
   border-radius: 10px;
 }
 
