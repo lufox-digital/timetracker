@@ -330,8 +330,9 @@ main:has(.tracking) {
   text-decoration: none;
 }
 
-/* A future month is a plain span, not a link: no hover cue. */
-.month-chip:not(.is-future):hover {
+/* A future month is a plain span, not a link: no hover cue. The active month keeps
+   its own colours: the accent text would vanish on its accent fill. */
+.month-chip:not(.is-future, .is-active):hover {
   border-color: var(--color-accent);
   color: var(--color-accent);
 }
@@ -1418,13 +1419,18 @@ main:has(.tracking) {
   color: var(--color-text-muted);
   outline: 1px solid var(--color-border);
 }
+/* Wraps, and a name without spaces breaks anywhere: a long token name next to
+   its badge scrolled the page sideways at 320 CSS px (WCAG 1.4.10). */
 .apitoken-item-main {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem;
 }
 .apitoken-name {
   font-weight: 600;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .apitoken-badge {
   font-size: 0.75rem;

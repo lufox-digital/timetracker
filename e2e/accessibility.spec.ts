@@ -5,7 +5,7 @@
 
 import AxeBuilder from '@axe-core/playwright';
 import { test, expect } from '@playwright/test';
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { loginAs, loginIsolated } from './helpers/auth';
 import { goToWorklogPage, goToAuswertungPage, goToAdminPage, hideDebugToolbar } from './helpers/navigation';
 import { installFrozenClock } from './helpers/clock';
@@ -21,9 +21,10 @@ import { cleanupWorklogEntries, clickRowAction, createWorklogEntry, rowByStamp }
  *
  * Each test navigates with the existing goTo* helpers (which already
  * waitForSelector on the page's settled marker) BEFORE analyzing — no fixed
- * sleeps. Two tests write: the delete-dialog scan creates one entry and removes
- * it; the revoked-token test creates a token and leaves it revoked, as the API
- * has no endpoint that deletes a token (create, list and revoke only).
+ * sleeps. Three tests write: the delete-dialog scan creates one entry and removes
+ * it; the revoked-token test and the long-token-name reflow test each create a
+ * token and leave it revoked, as the API has no endpoint that deletes a token
+ * (create, list and revoke only).
  */
 
 /**
@@ -78,6 +79,55 @@ async function expectNoSeriousA11y(page: Page, scopeSelector?: string): Promise<
   const serious = violations.filter((v) => v.impact === 'serious' || v.impact === 'critical');
   const summary = serious.map((v) => ({ id: v.id, impact: v.impact, nodes: v.nodes.length }));
   expect(serious, JSON.stringify(summary, null, 2)).toEqual([]);
+}
+
+/**
+ * The WCAG 1.4.3 contrast ratio of an element's text (or of a pseudo-element such
+ * as ::placeholder, which axe does not check) against the background as painted:
+ * translucent layers are blended over the first opaque one below them, or over
+ * the canvas, and a translucent text colour over the result.
+ */
+async function textContrast(locator: Locator, pseudo?: string): Promise<number> {
+  return locator.evaluate((el, pseudo) => {
+    const rgba = (c: string): number[] => {
+      const probe = document.createElement('canvas').getContext('2d')!;
+      probe.fillStyle = c;
+      probe.fillRect(0, 0, 1, 1);
+      return Array.from(probe.getImageData(0, 0, 1, 1).data);
+    };
+    // The background as painted: collect the layers up to the first
+    // opaque one (or the canvas) and blend the translucent ones over it.
+    const layers: number[][] = [];
+    for (let host: Element | null = el; host; host = host.parentElement) {
+      const layer = rgba(getComputedStyle(host).backgroundColor);
+      layers.push(layer);
+      if (layer[3] === 255) break;
+    }
+    if (layers.at(-1)![3] !== 255) {
+      const canvas = document.createElement('div');
+      canvas.style.background = 'Canvas';
+      document.body.append(canvas);
+      layers.push(rgba(getComputedStyle(canvas).backgroundColor));
+      canvas.remove();
+    }
+    let bg = layers.pop()!;
+    for (const layer of layers.reverse()) {
+      const la = layer[3] / 255;
+      bg = [0, 1, 2].map((i) => layer[i] * la + bg[i] * (1 - la)).concat(255);
+    }
+    const fg = rgba(getComputedStyle(el, pseudo).color);
+    const a = fg[3] / 255;
+    const mixed = [0, 1, 2].map((i) => fg[i] * a + bg[i] * (1 - a));
+    const lum = (c: number[]): number => {
+      const [r, g, b] = c.map((v) => {
+        const s = v / 255;
+        return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    const [hi, lo] = [lum(mixed), lum(bg)].sort((x, y) => y - x);
+    return (hi + 0.05) / (lo + 0.05);
+  }, pseudo);
 }
 
 for (const colorScheme of ['light', 'dark'] as const) {
@@ -149,18 +199,26 @@ for (const colorScheme of ['light', 'dark'] as const) {
       await expectNoSeriousA11y(page, '.month-chips');
     });
 
-    test('a future month chip gives no hover cue, as it is no link', async ({ page }) => {
+    test('month chips keep a readable label on hover; a future one gives no hover cue', async ({ page }) => {
       await installFrozenClock(page);
       await loginIsolated(page);
+      // Frozen today is 2024-01-15: in 2023 every month is past, June is selected.
+      await page.goto('/ui/month?year=2023&month=6');
+      const active = page.locator('.month-chip.is-active');
+      await expect(active).toHaveCount(1);
+      for (const chip of [active, page.locator('a.month-chip:not(.is-active)').first()]) {
+        await chip.hover();
+        expect(await textContrast(chip)).toBeGreaterThanOrEqual(4.5);
+      }
       await page.goto('/ui/month');
-      const chip = page.locator('.month-chip.is-future').first();
-      const look = () => chip.evaluate((el) => {
+      const future = page.locator('.month-chip.is-future').first();
+      const look = () => future.evaluate((el) => {
         const style = getComputedStyle(el);
         return [style.color, style.borderColor].join(' ');
       });
       await page.mouse.move(0, 0);
       const resting = await look();
-      await chip.hover();
+      await future.hover();
       expect(await look()).toBe(resting);
     });
 
@@ -169,49 +227,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
       await page.goto('/ui/settings/tokens');
       const field = page.getByLabel(/^(Token name|Token-Name)$/);
       await expect(field).toHaveAttribute('placeholder', /.+/);
-      // axe does not check ::placeholder; compute the ratio the way 1.4.3 does,
-      // compositing a translucent placeholder colour over the field background.
-      const ratio = await field.evaluate((input) => {
-        const rgba = (c: string): number[] => {
-          const probe = document.createElement('canvas').getContext('2d')!;
-          probe.fillStyle = c;
-          probe.fillRect(0, 0, 1, 1);
-          return Array.from(probe.getImageData(0, 0, 1, 1).data);
-        };
-        // The field's background as painted: collect the layers up to the first
-        // opaque one (or the canvas) and blend the translucent ones over it.
-        const layers: number[][] = [];
-        for (let host: Element | null = input; host; host = host.parentElement) {
-          const layer = rgba(getComputedStyle(host).backgroundColor);
-          layers.push(layer);
-          if (layer[3] === 255) break;
-        }
-        if (layers.at(-1)![3] !== 255) {
-          const canvas = document.createElement('div');
-          canvas.style.background = 'Canvas';
-          document.body.append(canvas);
-          layers.push(rgba(getComputedStyle(canvas).backgroundColor));
-          canvas.remove();
-        }
-        let bg = layers.pop()!;
-        for (const layer of layers.reverse()) {
-          const la = layer[3] / 255;
-          bg = [0, 1, 2].map((i) => layer[i] * la + bg[i] * (1 - la)).concat(255);
-        }
-        const fg = rgba(getComputedStyle(input, '::placeholder').color);
-        const a = fg[3] / 255;
-        const mixed = [0, 1, 2].map((i) => fg[i] * a + bg[i] * (1 - a));
-        const lum = (c: number[]): number => {
-          const [r, g, b] = c.map((v) => {
-            const s = v / 255;
-            return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
-          });
-          return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-        };
-        const [hi, lo] = [lum(mixed), lum(bg)].sort((x, y) => y - x);
-        return (hi + 0.05) / (lo + 0.05);
-      });
-      expect(ratio).toBeGreaterThanOrEqual(4.5);
+      expect(await textContrast(field, '::placeholder')).toBeGreaterThanOrEqual(4.5);
     });
 
     test('/ui/admin has no serious/critical a11y violations', async ({ page }) => {
@@ -278,6 +294,24 @@ test.describe('Reflow at 320 CSS px', () => {
       expect(right).toBeLessThanOrEqual(clientWidth);
     });
   }
+
+  // A user may name a token with one long word; with its badge it must still fit.
+  test('/ui/settings/tokens fits a long token name without spaces', async ({ page }) => {
+    await loginIsolated(page);
+    await page.goto('/ui/settings/tokens');
+    const name = `reflow${Date.now()}${'x'.repeat(60)}`;
+    await page.getByLabel(/^(Token name|Token-Name)$/).fill(name);
+    await page.locator('input[name="apitoken-mode"]').last().check();
+    await page.getByRole('button', { name: /^(Create token|Token erstellen)$/ }).click();
+    const item = page.locator('.apitoken-item', { hasText: name });
+    await item.getByRole('button', { name: /^(Revoke|Widerrufen)$/ }).click();
+    await expect(item.locator('.apitoken-badge')).toBeVisible();
+    const { scrollWidth, clientWidth } = await page.evaluate(() => ({
+      scrollWidth: document.documentElement.scrollWidth,
+      clientWidth: document.documentElement.clientWidth,
+    }));
+    expect(scrollWidth).toBeLessThanOrEqual(clientWidth);
+  });
 
   // Fitting the page is not enough when a value column shrinks to a few pixels:
   // "localhost" then stands one letter per line. Each value keeps room for a word.
