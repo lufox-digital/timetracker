@@ -8,6 +8,7 @@ import { createEffect, For, Match, Show, Switch } from 'solid-js'
 
 import { adminEntities } from '../admin/entities'
 import { useOptionSources } from '../admin/options'
+import { ADMIN_PAGES, PERSONIO_MATCH_KEY, PROJECT_IMPORT_KEY, STATUS_KEY, WORKLOG_SYNC_KEY } from '../admin/pages'
 import { AdminCrudShell } from '../components/AdminCrudShell'
 import { activeNavLink } from '../header'
 import { m } from '../paraglide/messages.js'
@@ -16,24 +17,6 @@ import PersonioEmployeeMatch from './PersonioEmployeeMatch'
 import ProjectImport from './ProjectImport'
 import WorklogSync from './WorklogSync'
 
-// Non-CRUD sub-pages shown alongside the entity tabs: read-only diagnostics, the
-// worklog-sync area, the project-import review and the Personio employee match.
-// Their keys are distinct from any entity key.
-const STATUS_KEY = 'status'
-const WORKLOG_SYNC_KEY = 'worklog-sync'
-const PROJECT_IMPORT_KEY = 'project-import'
-const PERSONIO_MATCH_KEY = 'personio-employee-match'
-
-// The one list of those pages: the sub-nav, the active key and the document
-// title all read it. A Map, because the key comes from the URL and a plain
-// object would also answer "constructor" or "hasOwnProperty" from its prototype.
-// The Personio match has no sub-nav button; the sidebar admin menu links to it.
-const ADMIN_PAGES = new Map<string, { title: () => string; inSubNav: boolean }>([
-  [STATUS_KEY, { title: m.admin_status, inSubNav: true }],
-  [WORKLOG_SYNC_KEY, { title: m.worklogsync_admin_title, inSubNav: true }],
-  [PROJECT_IMPORT_KEY, { title: m.projectimport_admin_title, inSubNav: true }],
-  [PERSONIO_MATCH_KEY, { title: m.personiomatch_admin_title, inSubNav: false }],
-])
 const SUB_NAV_PAGES = [...ADMIN_PAGES].filter(([, page]) => page.inSubNav)
 
 /** The label of an Admin section (the :entity segment), as its sub-nav shows it;

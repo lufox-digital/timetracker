@@ -1,0 +1,72 @@
+/*
+ * Copyright (c) 2026 Lufox Digital GmbH
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+
+import { cleanup, waitFor } from '@solidjs/testing-library'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+
+import { ADMIN_PAGES } from '../admin/pages'
+import type { AppConfig } from '../config'
+import { renderWithProviders } from '../test/renderWithProviders'
+import { SidebarAdminMenu } from './SidebarAdminMenu'
+
+const appConfigStub: AppConfig = {
+  locale: 'de', userId: 1, userName: 'x', appTitle: 'TT', roles: ['ROLE_ADMIN'],
+  showEmptyLine: false, suggestTime: false, showFuture: false, minEntryDuration: 5, personioSyncEnabled: false, personioConfigured: false, logoutUrl: '/logout',
+  csrfToken: '', loginPath: '/login', totpEnabled: false, localAccount: true,
+  twoFactorRequired: false, hasTwoFactor: false,
+}
+
+let slot: HTMLElement
+
+beforeEach(() => {
+  window.APP_CONFIG = { ...appConfigStub }
+  // The shared Twig header renders this slot; the menu portals into it.
+  slot = document.createElement('div')
+  slot.id = 'sidebar-admin-slot'
+  document.body.append(slot)
+})
+afterEach(() => {
+  cleanup()
+  slot.remove()
+})
+
+async function mountAt(path: string): Promise<void> {
+  renderWithProviders(undefined, { route: { initialPath: path, path: '/admin/:entity?', component: SidebarAdminMenu } })
+  await waitFor(() => expect(slot.querySelector('.sidebar-admin-menu')).not.toBeNull())
+}
+
+const pageLink = (key: string): HTMLAnchorElement | null =>
+  slot.querySelector<HTMLAnchorElement>(`a.sidebar-admin-link[href="/ui/admin/${key}"]`)
+
+describe('SidebarAdminMenu', () => {
+  it('links every non-entity Admin page, with its title, after the entities', async () => {
+    await mountAt('/admin/status')
+    const pages = [...ADMIN_PAGES]
+    expect(pages.length).toBeGreaterThan(0)
+    for (const [key, page] of pages) {
+      const link = pageLink(key)
+      expect(link, `no sidebar entry for the admin page "${key}"`).not.toBeNull()
+      expect(link!.textContent).toBe(page.title())
+    }
+    // The pages close the list, in the list's order.
+    const hrefs = Array.from(slot.querySelectorAll('a.sidebar-admin-link'), (a) => a.getAttribute('href'))
+    expect(hrefs.slice(-pages.length)).toEqual(pages.map(([key]) => `/ui/admin/${key}`))
+  })
+
+  it('gives every non-entity Admin page its own icon, not the fallback dot', async () => {
+    await mountAt('/admin/status')
+    for (const [key] of ADMIN_PAGES) {
+      const shapes = pageLink(key)!.querySelectorAll('svg.sidebar-admin-ico > *')
+      const fallbackOnly = shapes.length === 1 && shapes[0]!.tagName === 'circle' && shapes[0]!.getAttribute('r') === '3'
+      expect(fallbackOnly, `the admin page "${key}" has no icon in ADMIN_ICON`).toBe(false)
+    }
+  })
+
+  it('marks only the current page with aria-current', async () => {
+    await mountAt('/admin/personio-employee-match')
+    expect(pageLink('personio-employee-match')!.getAttribute('aria-current')).toBe('page')
+    expect(slot.querySelectorAll('[aria-current="page"]')).toHaveLength(1)
+  })
+})

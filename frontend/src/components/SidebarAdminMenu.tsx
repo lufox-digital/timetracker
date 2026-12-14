@@ -8,6 +8,7 @@ import { createSignal, For, type JSX, onMount, Show } from 'solid-js'
 import { Portal } from 'solid-js/web'
 
 import { adminEntities } from '../admin/entities'
+import { ADMIN_PAGES } from '../admin/pages'
 import { requestAdd } from '../admin/pendingAdd'
 import { hasRole } from '../config'
 import { PlusIcon } from '../lib/icons'
@@ -104,50 +105,22 @@ export function SidebarAdminMenu() {
             </li>
           )}
         </For>
-        {/* Read-only diagnostics sub-page — no add action. */}
-        <li class="sidebar-admin-item" classList={{ 'is-active': activeKey() === 'status' }}>
-          <a
-            class="sidebar-admin-link"
-            href="/ui/admin/status"
-            aria-current={activeKey() === 'status' ? 'page' : undefined}
-            onClick={(event) => { event.preventDefault(); navigate('/admin/status') }}
-          >
-            {adminIco('status')}<span class="sidebar-admin-label">{m.admin_status()}</span>
-          </a>
-        </li>
-        {/* Worklog-sync area (run history, triggers, conflicts) — no add action. */}
-        <li class="sidebar-admin-item" classList={{ 'is-active': activeKey() === 'worklog-sync' }}>
-          <a
-            class="sidebar-admin-link"
-            href="/ui/admin/worklog-sync"
-            aria-current={activeKey() === 'worklog-sync' ? 'page' : undefined}
-            onClick={(event) => { event.preventDefault(); navigate('/admin/worklog-sync') }}
-          >
-            {adminIco('worklog-sync')}<span class="sidebar-admin-label">{m.worklogsync_admin_title()}</span>
-          </a>
-        </li>
-        {/* Project-import review (ADR-026 P1): confirm derived customers — no add action. */}
-        <li class="sidebar-admin-item" classList={{ 'is-active': activeKey() === 'project-import' }}>
-          <a
-            class="sidebar-admin-link"
-            href="/ui/admin/project-import"
-            aria-current={activeKey() === 'project-import' ? 'page' : undefined}
-            onClick={(event) => { event.preventDefault(); navigate('/admin/project-import') }}
-          >
-            {adminIco('project-import')}<span class="sidebar-admin-label">{m.projectimport_admin_title()}</span>
-          </a>
-        </li>
-        {/* Personio employee-match review (ADR-024 P3): confirm user→employee-id — no add action. */}
-        <li class="sidebar-admin-item" classList={{ 'is-active': activeKey() === 'personio-employee-match' }}>
-          <a
-            class="sidebar-admin-link"
-            href="/ui/admin/personio-employee-match"
-            aria-current={activeKey() === 'personio-employee-match' ? 'page' : undefined}
-            onClick={(event) => { event.preventDefault(); navigate('/admin/personio-employee-match') }}
-          >
-            {adminIco('personio-employee-match')}<span class="sidebar-admin-label">{m.personiomatch_admin_title()}</span>
-          </a>
-        </li>
+        {/* The non-entity pages (status, worklog sync, project import, Personio
+            match) come from the same list as the Admin sub-nav — no add action. */}
+        <For each={[...ADMIN_PAGES]}>
+          {([key, page]) => (
+            <li class="sidebar-admin-item" classList={{ 'is-active': activeKey() === key }}>
+              <a
+                class="sidebar-admin-link"
+                href={`/ui/admin/${key}`}
+                aria-current={activeKey() === key ? 'page' : undefined}
+                onClick={(event) => { event.preventDefault(); navigate(`/admin/${key}`) }}
+              >
+                {adminIco(key)}<span class="sidebar-admin-label">{page.title()}</span>
+              </a>
+            </li>
+          )}
+        </For>
       </ul>
       </Portal>
     </Show>
