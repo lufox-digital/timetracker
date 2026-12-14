@@ -2,6 +2,12 @@
 framework:
     secret: '%env(APP_SECRET)%'
     default_locale: '%locale%'
+    # Without a logged-in user (login page, error pages) the request takes the
+    # best match of the browser's Accept-Language among these locales, else
+    # the default; the response then varies on Accept-Language. A logged-in
+    # user's saved locale overrides it (App\EventSubscriber\UserLocaleSubscriber).
+    set_locale_from_accept_language: true
+    enabled_locales: ['de', 'en', 'es', 'fr', 'ru']
     csrf_protection:
         enabled: true
         stateless_token_ids: ['authenticate', 'logout']
