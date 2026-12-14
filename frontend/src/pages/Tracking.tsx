@@ -518,10 +518,77 @@ export default function Tracking() {
   // Re-entering (or opening another row's menu) cancels the pending close.
   let actionsMenuCloseTimer: ReturnType<typeof setTimeout> | undefined
   const cancelActionsMenuClose = (): void => { clearTimeout(actionsMenuCloseTimer) }
-  const closeActionsMenu = (): void => { cancelActionsMenuClose(); setActionsMenuRow(null) }
+  // A row's kebab, looked up by row id: a refetch may have rendered the row anew
+  // since its menu closed, and a stored element would then be detached.
+  const rowKebab = (id: number): HTMLElement | null =>
+    tableEl?.querySelector<HTMLElement>(`td.tracking-row-actions[data-row-id="${id}"] [aria-haspopup="menu"]`) ?? null
+  // The one way to open, switch or close a row menu; nothing else sets
+  // actionsMenuRow. Closing or switching unmounts the open menu's items, and a
+  // focus inside them would fall to <body>, so it goes back to that menu's kebab
+  // (WCAG 2.4.3): an item, Escape, scroll or resize, the hover grace timer, the
+  // pointer drifting onto another row's menu.
+  const switchActionsMenu = (next: number | null): void => {
+    cancelActionsMenuClose()
+    const active = document.activeElement
+    const popup = active instanceof HTMLElement ? active.closest<HTMLElement>('.action-menu-pop') : null
+    const kebab = popup?.parentElement?.querySelector<HTMLElement>('[aria-haspopup="menu"]') ?? null
+    if (next !== focusMenuRowOnOpen) {
+      focusMenuRowOnOpen = null
+    }
+    setActionsMenuRow(next)
+    if (popup?.isConnected === false) {
+      kebab?.focus()
+    }
+  }
+  const closeActionsMenu = (): void => switchActionsMenu(null)
+  // A menu opened from the keyboard starts on its first item (menu button pattern);
+  // a pointer-opened one leaves the focus on the kebab. Holds the row whose menu
+  // asked for it, so a menu closed before its first frame leaves nothing behind
+  // for the next menu to act on.
+  let focusMenuRowOnOpen: number | null = null
+  // Arrow keys move between the items and Escape hands the focus back to the kebab,
+  // as role="menu" promises; the popup is removed on close, so without that the
+  // focus would fall out of the row.
+  const onActionsMenuKeyDown = (event: KeyboardEvent & { currentTarget: HTMLElement }): void => {
+    const kebab = event.currentTarget.querySelector<HTMLElement>('[aria-haspopup="menu"]')
+    if (event.key === 'Escape') {
+      const fromMenu = event.target instanceof HTMLElement && event.target.getAttribute('role') === 'menuitem'
+      closeActionsMenu()
+      if (fromMenu) {
+        kebab?.focus()
+      }
+      return
+    }
+    const items = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]'))
+    const current = items.indexOf(event.target as HTMLElement)
+    if (current < 0 || !['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
+      return
+    }
+    event.preventDefault()
+    const next = event.key === 'Home' ? 0
+      : event.key === 'End' ? items.length - 1
+        : (current + (event.key === 'ArrowUp' ? -1 : 1) + items.length) % items.length
+    items[next]?.focus()
+  }
+  // The Delete and Info items live in the kebab menu, which is gone by the time
+  // their dialog closes, so the dialog has nothing to return the focus to and it
+  // falls to <body>. A cancelled delete or a closed Info hands it to the row's
+  // kebab instead (WCAG 2.4.3).
+  let menuReturnRow: number | null = null
+  const returnFocusToMenuRow = (): void => {
+    const id = menuReturnRow
+    menuReturnRow = null
+    if (id !== null) {
+      queueMicrotask(() => rowKebab(id)?.focus())
+    }
+  }
+  const cancelDelete = (): void => {
+    setPendingDelete(null)
+    returnFocusToMenuRow()
+  }
   const scheduleActionsMenuClose = (id: number): void => {
     cancelActionsMenuClose()
-    actionsMenuCloseTimer = setTimeout(() => { if (actionsMenuRow() === id) { setActionsMenuRow(null) } }, 150)
+    actionsMenuCloseTimer = setTimeout(() => { if (actionsMenuRow() === id) { closeActionsMenu() } }, 150)
   }
   onCleanup(cancelActionsMenuClose)
   // The popup is position:fixed (to escape the table's overflow clipping), so its
@@ -545,6 +612,7 @@ export default function Tracking() {
       // menuitem buttons inside this very popup.
       const button = popup.parentElement?.querySelector('[aria-haspopup="menu"]')
       if (!button || !popup.isConnected) {
+        focusMenuRowOnOpen = null
         return
       }
       const anchor = button.getBoundingClientRect()
@@ -556,6 +624,10 @@ export default function Tracking() {
       popup.style.left = `${left}px`
       popup.style.top = `${flipUp ? anchor.top - menu.height - gap : below}px`
       popup.style.visibility = 'visible'
+      if (focusMenuRowOnOpen !== null && focusMenuRowOnOpen === actionsMenuRow()) {
+        focusMenuRowOnOpen = null
+        popup.querySelector<HTMLElement>('[role="menuitem"]')?.focus()
+      }
     })
   }
   // The fixed popup would strand from its button on scroll/resize; attach a dismiss
@@ -1343,6 +1415,7 @@ export default function Tracking() {
   async function confirmDelete(): Promise<void> {
     const entry = pendingDelete()
     setPendingDelete(null)
+    menuReturnRow = null // the row goes away; no kebab to return to
     if (entry === undefined || entry === null) {
       return
     }
@@ -2239,16 +2312,16 @@ export default function Tracking() {
                                 <RowAction label={m.tracking_prolong()} keyshortcut={rowShortcut('Alt+P')} onClick={() => void prolongLast(entry)}><ProlongIcon /></RowAction>
                               </Show>
                             </Show>
-                            <RowAction label={m.admin_delete()} danger onClick={() => setPendingDelete(entry)}><TrashIcon /></RowAction>
+                            <RowAction label={m.admin_delete()} danger onClick={() => { menuReturnRow = null; setPendingDelete(entry) }}><TrashIcon /></RowAction>
                           </span>
                           {/* Collapsed variant: one always-visible kebab, opening on hover
                               (pointer) or click/tap (touch, keyboard). Save/Reset stay OUTSIDE
                               the menu — mid-entry saving must not cost an extra click. */}
                           <span
                             class="action-menu"
-                            onPointerEnter={(event) => { if (event.pointerType === 'mouse') { cancelActionsMenuClose(); setActionsMenuRow(id) } }}
+                            onPointerEnter={(event) => { if (event.pointerType === 'mouse') { switchActionsMenu(id) } }}
                             onPointerLeave={(event) => { if (event.pointerType === 'mouse' && actionsMenuRow() === id) { scheduleActionsMenuClose(id) } }}
-                            onKeyDown={(event) => { if (event.key === 'Escape') { closeActionsMenu() } }}
+                            onKeyDown={onActionsMenuKeyDown}
                           >
                             <button
                               type="button"
@@ -2257,7 +2330,12 @@ export default function Tracking() {
                               aria-expanded={actionsMenuRow() === id}
                               aria-label={m.tracking_row_actions()}
                               title={m.tracking_row_actions()}
-                              onClick={() => setActionsMenuRow((current) => (current === id ? null : id))}
+                              onClick={(event) => {
+                                const opening = actionsMenuRow() !== id
+                                // detail 0: activated by Enter/Space, not by a pointer.
+                                focusMenuRowOnOpen = opening && event.detail === 0 ? id : null
+                                switchActionsMenu(opening ? id : null)
+                              }}
                             >
                               <KebabIcon />
                             </button>
@@ -2265,12 +2343,28 @@ export default function Tracking() {
                               <div class="action-menu-pop" role="menu" ref={positionActionsMenu}>
                                 <Show when={id > 0}>
                                   <button type="button" role="menuitem" onClick={() => { closeActionsMenu(); continueEntry(entry) }}><ContinueIcon /> {m.tracking_continue()}</button>
-                                  <button type="button" role="menuitem" onClick={() => { closeActionsMenu(); void showInfo(entry) }}><InfoIcon /> {m.tracking_info()}</button>
+                                  <button type="button" role="menuitem" onClick={() => {
+                                    menuReturnRow = id
+                                    closeActionsMenu()
+                                    // No dialog when the summary failed to load: nothing to return from.
+                                    void showInfo(entry).finally(() => { if (summary() === null) { menuReturnRow = null } })
+                                  }}><InfoIcon /> {m.tracking_info()}</button>
                                   <Show when={isLatestEntry(entry)}>
-                                    <button type="button" role="menuitem" onClick={() => { closeActionsMenu(); void prolongLast(entry) }}><ProlongIcon /> {m.tracking_prolong()}</button>
+                                    <button type="button" role="menuitem" onClick={(event) => {
+                                      const hadFocus = event.currentTarget === document.activeElement
+                                      closeActionsMenu()
+                                      // The save renders the row anew, and its kebab with it: the focus
+                                      // falls to <body> or the grid parks it on the row's actions cell.
+                                      void prolongLast(entry).then(() => {
+                                        const active = document.activeElement
+                                        if (hadFocus && (active === document.body || active?.matches('td.tracking-row-actions') === true)) {
+                                          rowKebab(id)?.focus()
+                                        }
+                                      })
+                                    }}><ProlongIcon /> {m.tracking_prolong()}</button>
                                   </Show>
                                 </Show>
-                                <button type="button" role="menuitem" class="is-danger" onClick={() => { closeActionsMenu(); setPendingDelete(entry) }}><TrashIcon /> {m.admin_delete()}</button>
+                                <button type="button" role="menuitem" class="is-danger" onClick={() => { menuReturnRow = id; closeActionsMenu(); setPendingDelete(entry) }}><TrashIcon /> {m.admin_delete()}</button>
                               </div>
                             </Show>
                           </span>
@@ -2601,7 +2695,7 @@ export default function Tracking() {
 
       </Show>
 
-      <PageDialog open={summary() !== null} onClose={() => setSummary(null)} title={m.tracking_info()}>
+      <PageDialog open={summary() !== null} onClose={() => { setSummary(null); returnFocusToMenuRow() }} title={m.tracking_info()}>
         <div class="table-scroll">
           <table class="data-table tracking-summary">
             <thead>
@@ -2635,11 +2729,11 @@ export default function Tracking() {
       </PageDialog>
 
       {/* Accessible delete confirmation (replaces native window.confirm). */}
-      <PageDialog open={pendingDelete() !== null} onClose={() => setPendingDelete(null)} title={m.tracking_delete_title()}>
+      <PageDialog open={pendingDelete() !== null} onClose={cancelDelete} title={m.tracking_delete_title()}>
         <p class="dialog-body">{(pendingDelete()?.pairedEntry ?? null) !== null ? m.tracking_delete_body_paired() : m.tracking_delete_body()}</p>
         <div class="form-actions">
           <button type="button" class="primary-button is-danger" onClick={() => void confirmDelete()}>{m.tracking_delete_confirm()}</button>
-          <button type="button" class="action-button" onClick={() => setPendingDelete(null)}>{m.admin_cancel()}</button>
+          <button type="button" class="action-button" onClick={cancelDelete}>{m.admin_cancel()}</button>
         </div>
       </PageDialog>
     </section>

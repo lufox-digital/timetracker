@@ -232,6 +232,14 @@ export function TwoFactorControls(props: Readonly<{ initiallyEnabled: boolean; o
   // Disabling requires re-auth (ADR-018 D4): a small inline code step, not a one-click.
   const [disabling, setDisabling] = createSignal(false)
   const [disableCode, setDisableCode] = createSignal('')
+  // Each step below replaces the block that holds the focused control, so every
+  // transition hands the focus to the control the new step starts with; without
+  // it the focus falls to <body> (WCAG 2.4.3).
+  let enableButton: HTMLButtonElement | undefined
+  let disableButton: HTMLButtonElement | undefined
+  let codeInput: HTMLInputElement | undefined
+  let disableCodeInput: HTMLInputElement | undefined
+  let backupBlock: HTMLDivElement | undefined
 
   async function start(): Promise<void> {
     if (busy()) {
@@ -241,6 +249,7 @@ export function TwoFactorControls(props: Readonly<{ initiallyEnabled: boolean; o
     setError('')
     try {
       setEnrollment(await postJson<EnrollmentStart>('/settings/2fa/totp/start', {}))
+      codeInput?.focus()
     } catch (caught) {
       setError(apiErrorMessage(caught, m.settings_2fa_error()))
     } finally {
@@ -261,6 +270,7 @@ export function TwoFactorControls(props: Readonly<{ initiallyEnabled: boolean; o
       setEnrollment(null)
       setCode('')
       setEnabled(true)
+      backupBlock?.focus()
     } catch (caught) {
       setError(apiErrorMessage(caught, m.settings_2fa_error()))
     } finally {
@@ -282,6 +292,7 @@ export function TwoFactorControls(props: Readonly<{ initiallyEnabled: boolean; o
       setBackupCodes(null)
       setDisabling(false)
       setDisableCode('')
+      enableButton?.focus()
     } catch (caught) {
       // A rejected code answers 422 (server sends no prose); show the localized
       // "wrong code" message rather than a raw fallback.
@@ -297,6 +308,7 @@ export function TwoFactorControls(props: Readonly<{ initiallyEnabled: boolean; o
     setDisabling(false)
     setDisableCode('')
     setError('')
+    disableButton?.focus()
   }
 
   /** Abandon an in-progress enrolment, clearing the typed code and any error so a
@@ -305,6 +317,7 @@ export function TwoFactorControls(props: Readonly<{ initiallyEnabled: boolean; o
     setEnrollment(null)
     setCode('')
     setError('')
+    enableButton?.focus()
   }
 
   return (
@@ -319,13 +332,13 @@ export function TwoFactorControls(props: Readonly<{ initiallyEnabled: boolean; o
       {/* Backup codes are shown exactly once, right after a successful enrolment. */}
       <Show when={backupCodes()}>
         {(codes) => (
-          <div class="security-backup" role="status">
+          <div class="security-backup" role="status" tabindex="-1" ref={backupBlock}>
             <p class="security-backup-heading">{m.settings_2fa_backup_heading()}</p>
             <p class="field-hint">{m.settings_2fa_backup_hint()}</p>
             <ul class="security-backup-list">
               <For each={codes()}>{(entry) => <li>{entry}</li>}</For>
             </ul>
-            <button type="button" class="primary-button" onClick={() => { setBackupCodes(null); props.onEnrolled?.() }}>
+            <button type="button" class="primary-button" onClick={() => { setBackupCodes(null); disableButton?.focus(); props.onEnrolled?.() }}>
               {m.settings_2fa_backup_done()}
             </button>
           </div>
@@ -341,7 +354,7 @@ export function TwoFactorControls(props: Readonly<{ initiallyEnabled: boolean; o
               fallback={
                 <div class="security-row">
                   <p class="field-hint">{m.settings_2fa_off_hint()}</p>
-                  <button type="button" class="primary-button" aria-disabled={busy() ? 'true' : undefined} onClick={() => void start()}>
+                  <button type="button" class="primary-button" ref={enableButton} aria-disabled={busy() ? 'true' : undefined} onClick={() => void start()}>
                     {m.settings_2fa_enable()}
                   </button>
                 </div>
@@ -359,7 +372,7 @@ export function TwoFactorControls(props: Readonly<{ initiallyEnabled: boolean; o
                   </p>
                   <label class="field">
                     <span>{m.settings_2fa_code()}</span>
-                    <input type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]*" required value={code()} onInput={(e) => setCode(e.currentTarget.value)} />
+                    <input ref={codeInput} type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]*" required value={code()} onInput={(e) => setCode(e.currentTarget.value)} />
                   </label>
                   <div class="form-actions">
                     <button type="submit" class="primary-button" aria-disabled={busy() ? 'true' : undefined}>
@@ -379,7 +392,7 @@ export function TwoFactorControls(props: Readonly<{ initiallyEnabled: boolean; o
             fallback={
               <div class="security-row">
                 <p role="status" class="security-on">{m.settings_2fa_on()}</p>
-                <button type="button" class="ghost-button" disabled={busy()} onClick={() => { setDisabling(true); setError('') }}>
+                <button type="button" class="ghost-button" ref={disableButton} disabled={busy()} onClick={() => { setDisabling(true); setError(''); disableCodeInput?.focus() }}>
                   {m.settings_2fa_disable()}
                 </button>
               </div>
@@ -390,7 +403,7 @@ export function TwoFactorControls(props: Readonly<{ initiallyEnabled: boolean; o
               <label class="field">
                 <span>{m.settings_2fa_code()}</span>
                 {/* No inputmode=numeric: a backup code is hex, so leave the full keyboard. */}
-                <input type="text" autocomplete="one-time-code" autocapitalize="off" spellcheck={false} required value={disableCode()} onInput={(e) => setDisableCode(e.currentTarget.value)} />
+                <input ref={disableCodeInput} type="text" autocomplete="one-time-code" autocapitalize="off" spellcheck={false} required value={disableCode()} onInput={(e) => setDisableCode(e.currentTarget.value)} />
               </label>
               <div class="form-actions">
                 <button type="submit" class="primary-button is-danger" aria-disabled={busy() ? 'true' : undefined}>

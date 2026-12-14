@@ -153,6 +153,52 @@ describe('SecuritySection', () => {
     await waitFor(() => expect((screen.getByLabelText('Verification code') as HTMLInputElement).value).toBe(''))
   })
 
+  // Each step replaces the block that held the focused button; the focus has to
+  // move to the control the next step starts with, never fall to <body>.
+  it('moves the focus through the TOTP enrolment steps', async () => {
+    postJson
+      .mockResolvedValueOnce({ provisioningUri: 'otpauth://totp/x', secret: 'JBSWY3DPEHPK3PXP' })
+      .mockResolvedValueOnce({ enabled: true, backupCodes: ['aaaa-1111'] })
+    render(() => <SecuritySection />)
+
+    const enable = screen.getByRole('button', { name: 'Enable two-factor' })
+    enable.focus()
+    fireEvent.click(enable)
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('Verification code')))
+
+    fireEvent.input(screen.getByLabelText('Verification code'), { target: { value: '123456' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }))
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByText('aaaa-1111').closest('.security-backup')))
+
+    fireEvent.click(screen.getByRole('button', { name: "I've saved them" }))
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Disable two-factor' })))
+  })
+
+  it('returns the focus to the enable button when the enrolment is cancelled', async () => {
+    postJson.mockResolvedValueOnce({ provisioningUri: 'otpauth://totp/x', secret: 'SECRET1' })
+    render(() => <SecuritySection />)
+    fireEvent.click(screen.getByRole('button', { name: 'Enable two-factor' }))
+    await waitFor(() => screen.getByLabelText('Verification code'))
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Enable two-factor' }))
+  })
+
+  it('moves the focus through the disable steps', async () => {
+    configure({ totpEnabled: true })
+    postJson.mockResolvedValueOnce({ success: true })
+    render(() => <SecuritySection />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Disable two-factor' }))
+    expect(document.activeElement).toBe(screen.getByLabelText('Verification code'))
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Disable two-factor' }))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Disable two-factor' }))
+    fireEvent.input(screen.getByLabelText('Verification code'), { target: { value: '123456' } })
+    fireEvent.submit(screen.getByLabelText('Verification code').closest('form')!)
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Enable two-factor' })))
+  })
+
   it('hides the passkey section when the browser has no WebAuthn support', () => {
     passkeysAvailable = false
     render(() => <SecuritySection />)

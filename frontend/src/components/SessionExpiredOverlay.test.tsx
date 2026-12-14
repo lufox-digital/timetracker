@@ -4,6 +4,8 @@
  */
 
 import { cleanup, fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
+import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/solid-query'
+import { createSignal, For, Show } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ApiError } from '../api/client'
@@ -241,6 +243,81 @@ describe('SessionExpiredOverlay', () => {
     await waitFor(() => expect(loginWithPasskeyAutofill).toHaveBeenCalled())
     unmount()
     expect(cancelPasskeyCeremony).toHaveBeenCalled()
+  })
+
+  it('hands the focus back to the element that held it once the overlay is gone', async () => {
+    const before = document.createElement('button')
+    before.textContent = 'Was focused'
+    document.body.append(before)
+    before.focus()
+    const [shown, setShown] = createSignal(true)
+    render(() => <Show when={shown()}><SessionExpiredOverlay onSuccess={vi.fn()} /></Show>)
+    await waitFor(() => expect(document.activeElement).not.toBe(before))
+
+    setShown(false)
+    await waitFor(() => expect(document.activeElement).toBe(before))
+    before.remove()
+  })
+
+  it('falls back to the main region when the element that held the focus is gone', async () => {
+    const main = document.createElement('main')
+    main.id = 'main-content'
+    main.tabIndex = -1
+    const before = document.createElement('button')
+    main.append(before)
+    document.body.append(main)
+    before.focus()
+    const [shown, setShown] = createSignal(true)
+    render(() => <Show when={shown()}><SessionExpiredOverlay onSuccess={vi.fn()} /></Show>)
+    await waitFor(() => expect(document.activeElement).not.toBe(before))
+
+    // The resumed page re-renders and replaces the control the user was on.
+    before.remove()
+    setShown(false)
+    await waitFor(() => expect(document.activeElement).toBe(main))
+    main.remove()
+  })
+
+  it('finds a grid cell control again after the refetch onSuccess starts has rendered its row anew', async () => {
+    mockLoginFetch(true)
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    let loads = 0
+    // Like the worklog: every load returns new row objects, so <For> renders the
+    // rows anew and the control that held the focus is detached. The refetch lands
+    // after the overlay is gone.
+    const loadRows = async (): Promise<{ id: number }[]> => {
+      loads += 1
+      if (loads > 1) {
+        await new Promise((resolve) => setTimeout(resolve, 30))
+      }
+
+      return [{ id: 7 }]
+    }
+    const Rows = () => {
+      const rows = useQuery(() => ({ queryKey: ['rows'], queryFn: loadRows }))
+      return (
+        <table><tbody><For each={rows.data ?? []}>{(row) => (
+          <tr><td data-row-id={String(row.id)} data-col-key="actions"><button type="button">Other</button><button type="button">Row actions</button></td></tr>
+        )}</For></tbody></table>
+      )
+    }
+    const [shown, setShown] = createSignal(false)
+    render(() => (
+      <QueryClientProvider client={queryClient}>
+        <Rows />
+        <Show when={shown()}><SessionExpiredOverlay onSuccess={() => { setShown(false); return queryClient.invalidateQueries() }} /></Show>
+      </QueryClientProvider>
+    ))
+    const before = await screen.findByRole('button', { name: 'Row actions' })
+    before.focus()
+    setShown(true)
+    fireEvent.input(await screen.findByLabelText('Password'), { target: { value: 'secret' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
+
+    await waitFor(() => expect(loads).toBe(2))
+    await waitFor(() => expect(before.isConnected).toBe(false))
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Row actions' })))
+    queryClient.clear()
   })
 
   it('passes an AbortSignal to the autofill ceremony so it can be aborted', async () => {
