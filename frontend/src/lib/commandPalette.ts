@@ -5,6 +5,8 @@
 
 import { createSignal } from 'solid-js'
 
+import { trackDialogOpen } from './dialogFocus'
+
 /**
  * A runnable command surfaced in the Ctrl/⌘+K command palette. Global commands
  * (navigation, logout, theme/density) are built by the palette itself; pages
@@ -39,6 +41,11 @@ export function registerCommands(commands: Command[]): () => void {
   return () => setRegistered((prev) => prev.filter((command) => !commands.includes(command)))
 }
 
-const [paletteOpen, setPaletteOpen] = createSignal(false)
+const [paletteOpen, setPaletteSignal] = createSignal(false)
 
-export { paletteOpen, setPaletteOpen }
+export { paletteOpen }
+
+export function setPaletteOpen(open: boolean): void {
+  trackDialogOpen('command-palette', open)
+  setPaletteSignal(open)
+}

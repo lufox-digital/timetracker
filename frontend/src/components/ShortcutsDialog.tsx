@@ -8,6 +8,7 @@ import { A } from '@solidjs/router'
 import { Portal } from 'solid-js/web'
 
 import { GLOBAL_SHORTCUTS, GRID_SHORTCUTS, TRACKING_SHORTCUTS } from '../lib/shortcuts'
+import { focusReturnTarget } from '../lib/dialogFocus'
 import { setShortcutsHelpOpen, shortcutsHelpOpen } from '../lib/shortcutsHelp'
 import { m } from '../paraglide/messages.js'
 import { ShortcutTable } from './ShortcutTable'
@@ -23,7 +24,7 @@ export function ShortcutsDialog() {
   }
 
   return (
-    <Dialog.Root open={shortcutsHelpOpen()} onOpenChange={(details) => { if (!details.open) close() }} lazyMount unmountOnExit>
+    <Dialog.Root open={shortcutsHelpOpen()} onOpenChange={(details) => { if (!details.open) close() }} finalFocusEl={focusReturnTarget} lazyMount unmountOnExit>
       <Portal>
         <Dialog.Backdrop class="modal-backdrop" />
         <Dialog.Positioner class="modal-positioner shortcuts-positioner">
