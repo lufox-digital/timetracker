@@ -72,6 +72,20 @@ test.describe('Worklog sync — admin area', () => {
     await expect(page.getByRole('heading', { name: RUN_HISTORY })).toBeVisible();
   });
 
+  // The status page's narrow-card container query must stay on that page. A
+  // query container on these sections could make each one the containing
+  // block of the fixed combobox lists inside it, so the next section might
+  // cover an open list (in engines that apply layout containment for it).
+  test('leaves the sync sections out of the status page query containers', async ({ page }) => {
+    await page.goto('/ui/admin/worklog-sync');
+    const sections = page.locator('.worklog-sync > section.status-group');
+    await expect(sections).toHaveCount(3);
+    const containerTypes = await sections.evaluateAll((elements) =>
+      elements.map((element) => getComputedStyle(element).containerType),
+    );
+    expect(containerTypes).toEqual(['normal', 'normal', 'normal']);
+  });
+
   test('gates the trigger until a ticket system is chosen', async ({ page }) => {
     await worklogSyncNavLink(page).click();
     await page.waitForURL(/\/ui\/admin\/worklog-sync/, { timeout: 10000 });

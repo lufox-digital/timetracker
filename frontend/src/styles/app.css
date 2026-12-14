@@ -158,6 +158,14 @@ body {
   outline-offset: 2px;
 }
 
+/* Placeholders carry instructions ("z. B. CI-Pipeline", the date format), so they
+   use the muted text token like .combobox-input and .inline-editor; the browser
+   default grey measured 3.2:1 (WCAG 1.4.3). */
+::placeholder {
+  color: var(--color-text-muted);
+  opacity: 1;
+}
+
 /* iOS Safari auto-zooms the viewport whenever a focused form control renders
    below 16px (the body is 15px, inherited by inputs). Bump controls to 16px on
    touch devices so focusing a grid cell / field doesn't zoom the page. */
@@ -322,7 +330,9 @@ main:has(.tracking) {
   text-decoration: none;
 }
 
-.month-chip:hover {
+/* A future month is a plain span, not a link: no hover cue. The active month keeps
+   its own colours: the accent text would vanish on its accent fill. */
+.month-chip:not(.is-future, .is-active):hover {
   border-color: var(--color-accent);
   color: var(--color-accent);
 }
@@ -333,8 +343,11 @@ main:has(.tracking) {
   color: light-dark(#ffffff, #10171a);
 }
 
+/* A month that has not started yet: no surface fill and a dashed border mark it as
+   not selectable. Not opacity, which took the label to 2.3:1 (WCAG 1.4.3). */
 .month-chip.is-future {
-  opacity: 0.45;
+  background: transparent;
+  border-style: dashed;
 }
 
 /* ---- Layout ---- */
@@ -1395,16 +1408,29 @@ main:has(.tracking) {
   border: 1px solid var(--color-border);
   border-radius: 8px;
 }
+/* Revoked or expired: muted text on the page background instead of opacity,
+   which took the name, badge and chips below 4.5:1 (WCAG 1.4.3). */
 .apitoken-item.is-inactive {
-  opacity: 0.6;
+  background: var(--color-bg);
+  color: var(--color-text-muted);
 }
+.apitoken-item.is-inactive .apitoken-chip {
+  background: transparent;
+  color: var(--color-text-muted);
+  outline: 1px solid var(--color-border);
+}
+/* Wraps, and a name without spaces breaks anywhere: a long token name next to
+   its badge scrolled the page sideways at 320 CSS px (WCAG 1.4.10). */
 .apitoken-item-main {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem;
 }
 .apitoken-name {
   font-weight: 600;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .apitoken-badge {
   font-size: 0.75rem;
@@ -1486,7 +1512,9 @@ main:has(.tracking) {
 }
 .apitoken-mode-options {
   display: inline-flex;
+  flex-wrap: wrap;
   inline-size: fit-content;
+  max-inline-size: 100%;
   gap: 0.2rem;
   padding: 0.2rem;
   border: 1px solid var(--color-border);
@@ -3165,7 +3193,9 @@ th[aria-sort='descending'] .th-sort-glyph {
 .status-page {
   display: grid;
   gap: 1.5rem;
-  grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr));
+  /* min(): one column never asks for more than the page offers (320 CSS px,
+     WCAG 1.4.10 Reflow). */
+  grid-template-columns: repeat(auto-fit, minmax(min(20rem, 100%), 1fr));
 }
 
 /* Stack the sync sections with the same card rhythm the settings page uses
@@ -3216,7 +3246,7 @@ th[aria-sort='descending'] .th-sort-glyph {
 
 .subsystem-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(16em, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(16em, 100%), 1fr));
   gap: 0.8rem;
 }
 
@@ -3305,6 +3335,24 @@ th[aria-sort='descending'] .th-sort-glyph {
   margin: 0;
   font-size: 0.8rem;
   overflow-wrap: anywhere;
+}
+
+/* In a narrow card (a 320 CSS px viewport, WCAG 1.4.10) the label column takes
+   half the card at most: there an auto column grew to the longest package name or
+   label and left the values a few pixels wide. A wider card keeps the auto column,
+   so a package name stays on one line where there is room for it. Scoped to the
+   status page: Worklog Sync, Project Import and Personio Employee Match reuse
+   .status-group and open fixed combobox lists that must overlap the next section,
+   which a query container could cover where an engine applies layout containment. */
+.status-page .status-group,
+.subsystem-card {
+  container-type: inline-size;
+}
+@container (max-width: 18rem) {
+  .status-list,
+  .subsystem-config {
+    grid-template-columns: fit-content(50%) 1fr;
+  }
 }
 
 .subsystem-adr {
@@ -4505,6 +4553,15 @@ main:has(.admin-crud),
   min-height: 44px;
   padding: 2px 12px;
   gap: 8px;
+}
+
+/* The 320 CSS px tightening of header.css, which this rule would otherwise
+   override (WCAG 1.4.10). */
+@media (max-width: 360px) {
+  :root[data-density='ultra-compact'] .app-header {
+    gap: 4px;
+    padding-inline: 8px;
+  }
 }
 
 :root[data-density='ultra-compact'] .main-nav-link {

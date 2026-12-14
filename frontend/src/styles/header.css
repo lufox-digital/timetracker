@@ -562,6 +562,16 @@
     }
 }
 
+/* At 320 CSS px (WCAG 1.4.10 Reflow) the logo, the four controls and the menu
+   button need 350px with the default gap and padding; tighten both so the menu
+   button stays on screen without shrinking the 44px targets. */
+@media (max-width:360px) {
+    .app-header {
+        gap: 4px;
+        padding-inline: 8px;
+    }
+}
+
 @media (prefers-reduced-motion:reduce) {
     .badge-logout,
     .main-nav-link,
