@@ -37,6 +37,13 @@
       "allowedVersions": "<12.4"
     },
     {
+      "description": "No unattended minor or major update of the compose.yml images (nginx, mariadb, osixia/openldap); patch and digest updates still automerge. The org preset automerges minors, and dependency pull requests auto-merge in this repository: when Dependabot still carried these images without such a limit, #724 auto-merged MariaDB 12.3 -> 13.0 and nginx 1.28 -> 1.31 four minutes after #723 landed, and left every serverVersion declaration in .env, doctrine.yaml, the Makefile and the docs pointing at a version the image no longer was. A major database version is a decision, not a bump. Such an update carries the deps-no-automerge label, which the auto-merge workflow skips. The MariaDB rule above still holds the 12.3 line.",
+      "matchManagers": ["docker-compose"],
+      "matchUpdateTypes": ["major", "minor"],
+      "automerge": false,
+      "addLabels": ["deps-no-automerge"]
+    },
+    {
       "description": "Hold Solid at 1.x until its ecosystem supports Solid 2 (measured on npm 2026-11-30). solid-js 2 no longer exports the solid-js/web and solid-js/store subpaths; @ark-ui/solid has no Solid 2 release (latest 5.40.1, and 6.0.0-next.0 still imports solid-js/web); @tanstack/solid-query for Solid 2 exists only as 6.0.0-rc.6; @solidjs/testing-library only as 1.0.0-rc.2. Lift once a stable Ark UI release for Solid 2, a stable TanStack Query 6 and a stable @solidjs/testing-library 1.0 are out, and migrate all of them together (#950, #951).",
       "matchPackageNames": ["solid-js", "@solidjs/router"],
       "allowedVersions": "<2"

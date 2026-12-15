@@ -47,7 +47,7 @@ This project implements several security measures:
 - `X-Frame-Options`, `X-Content-Type-Options` and `Referrer-Policy` on every response ([`SecurityHeadersSubscriber`](src/EventSubscriber/SecurityHeadersSubscriber.php))
 - An enforced, nonce-based Content Security Policy on main-request HTML responses that do not already carry one ([`ContentSecurityPolicySubscriber`](src/EventSubscriber/ContentSecurityPolicySubscriber.php), [#739](https://github.com/lufox-digital/timetracker/issues/739))
 - AES-256-GCM encryption for sensitive tokens
-- Automated dependency updates via GitHub Dependabot ([.github/dependabot.yml](.github/dependabot.yml))
+- Automated dependency version updates via Renovate ([renovate.json](renovate.json)), and Dependabot security updates for advisories
 - CodeQL code scanning ([codeql.yml](.github/workflows/codeql.yml)) and npm dependency audits ([security.yml](.github/workflows/security.yml)) in CI; `composer audit` via `make audit`
 - OpenSSF Scorecard and Best Practices compliance
 
