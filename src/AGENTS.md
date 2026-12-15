@@ -192,7 +192,9 @@ public function list(EntityManagerInterface $em): JsonResponse
   mounted env file" check returns nothing; find newly required variables by
   diffing the `%env(...)%` references under `config/` between the running and
   the new revision. A migrating deploy backs up the database first and
-  pre-flights each pending migration's columns. For local testing use the dev
+  pre-flights each pending migration's columns. A new image does not refresh
+  the `app-pub` and `app-cache` volumes; recreate them as
+  `docs/DEPLOYMENT_GUIDE.md` describes (stale assets). For local testing use the dev
   compose stack (`COMPOSE_PROFILES=dev`, port 8765, `APP_ENV=dev`)
 
 ## Index direction vs. MIN/MAX loose scan

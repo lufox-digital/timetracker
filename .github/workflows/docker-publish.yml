@@ -118,7 +118,7 @@ jobs:
           echo "BUILD_DATE=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
         } >> "$GITHUB_ENV"
 
-  # Same pairing for the profiling image: it is deployed to production on
+  # Same pairing for the profiling image: an installation can deploy it on
   # demand, so it gets the same attestation as the default one.
   attest-sbom-profiling:
     needs: build-profiling
