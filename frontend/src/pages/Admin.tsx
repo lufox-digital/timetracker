@@ -8,10 +8,11 @@ import { createEffect, For, Match, Show, Switch } from 'solid-js'
 
 import { adminEntities } from '../admin/entities'
 import { useOptionSources } from '../admin/options'
-import { ADMIN_PAGES, PERSONIO_MATCH_KEY, PROJECT_IMPORT_KEY, STATUS_KEY, WORKLOG_SYNC_KEY } from '../admin/pages'
+import { ADMIN_PAGES, PERSONIO_MATCH_KEY, PROJECT_IMPORT_KEY, RELATIONS_KEY, STATUS_KEY, WORKLOG_SYNC_KEY } from '../admin/pages'
 import { AdminCrudShell } from '../components/AdminCrudShell'
 import { activeNavLink } from '../header'
 import { m } from '../paraglide/messages.js'
+import AdminRelations from './AdminRelations'
 import AdminStatus from './AdminStatus'
 import PersonioEmployeeMatch from './PersonioEmployeeMatch'
 import ProjectImport from './ProjectImport'
@@ -144,6 +145,9 @@ export default function Admin() {
           {(key) => <AdminCrudShell descriptor={descriptorFor(key)} options={lookup} />}
         </Show>
       }>
+        <Match when={activeKey() === RELATIONS_KEY}>
+          <AdminRelations />
+        </Match>
         <Match when={activeKey() === STATUS_KEY}>
           <AdminStatus />
         </Match>

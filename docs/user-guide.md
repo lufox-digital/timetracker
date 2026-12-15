@@ -328,7 +328,14 @@ In the sidebar layout each panel also gets a quick-add "+" button.
 | **Ticket systems** | Ticket-system connections (Jira), see [Jira integration](#jira-integration): URLs, *time booking* flag, OAuth credentials (write-only — leave blank to keep the stored value) |
 | **Activities** | Activity types with a *needs ticket* flag and a factor that weights durations in evaluations |
 | **Contracts** | Per-user work contracts: validity period and target hours for each weekday (drive the Overview targets and contract-based bulk entry) |
+| **Relationships** | Read-only overview: what each record needs, what a change affects, what a delete blocks or removes, and the order to set up a new installation. The *Relationships* button on each panel shows the part for that panel |
 | **Status** | Read-only diagnostics: app/PHP/Symfony versions, build info, database platform, package versions, and an update check against GitHub |
+
+How these records depend on each other, what decides which customers a user
+sees, and what blocks a delete is described in the
+[Domain Ontology](ontology.md#administration-pages).
+
+![Administration → Relationships with the map of the master-data records](images/admin-relations.png)
 
 Number fields (an activity's factor, a contract's hours) read the number
 notation of your browser's language: under German `1.000` is a thousand and
