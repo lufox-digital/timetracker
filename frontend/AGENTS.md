@@ -17,7 +17,8 @@ See [`README.md`](README.md) for the full stack description.
 
 ## Build & tests (prefer file-scoped)
 
-- Lint: `bun run lint` (eslint)
+- Lint: `bun run lint` (oxlint, `.oxlintrc.json`; the Solid rules come from
+  `eslint-plugin-solid`, loaded as an oxlint JS plugin)
 - Typecheck: `bun run typecheck` (paraglide compile + `tsc --noEmit`)
 - Tests: `bun run test` (Vitest, jsdom) / `bun run test:watch`
 - Single test file: `bun run test src/components/LoginForm.test.tsx`

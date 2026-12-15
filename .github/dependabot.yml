@@ -17,14 +17,6 @@ updates:
         patterns:
           - "*"
     ignore:
-      # typescript-eslint declares `typescript: ">=4.8.4 <6.1.0"` and hard-fails
-      # at load ("typescript-eslint does not support TS 7.0"), so anything from
-      # 6.1 up breaks `eslint .`. 8.65.0 is latest and no release supports it.
-      # Drop this entry once typescript-eslint widens the peer range; the pin in
-      # frontend/package.json goes with it.
-      - dependency-name: typescript
-        versions:
-          - ">= 6.1"
       # Solid 2: held until @ark-ui/solid, @tanstack/solid-query and
       # @solidjs/testing-library have stable Solid 2 releases. Same hold and
       # lift condition as the Solid rule in renovate.json, which carries the
