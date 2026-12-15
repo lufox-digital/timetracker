@@ -829,7 +829,7 @@ final class LdapClientServiceTest extends TestCase
         self::assertSame('readuser', $readPassProp->getValue($service));
 
         $baseDnProp = $reflection->getProperty('baseDn');
-        self::assertSame('dc=netresearch,dc=nr', $baseDnProp->getValue($service));
+        self::assertSame('dc=example,dc=com', $baseDnProp->getValue($service));
 
         $userNameFieldProp = $reflection->getProperty('userNameField');
         self::assertSame('sAMAccountName', $userNameFieldProp->getValue($service));
