@@ -192,7 +192,7 @@ public function list(EntityManagerInterface $em): JsonResponse
   `docker-publish.yml` run retags it to `main` HEAD every day, so to deploy a
   known release pull the semver tag (`:7.0.0`) instead. Since 2026-12-13,
   production runs the major release tag `ghcr.io/lufox-digital/timetracker:7`
-  (version 7.0.3, deployed 2026-12-14), not `:production`, so a fix merged to
+  (version 7.0.4, deployed 2026-12-15), not `:production`, so a fix merged to
   `main` is live only after a release and a deploy. To roll back, converge with
   `-e timetracker_image_tag=<previous X.Y.Z>` (server-playbooks!606); that
   restores the code only, so re-sync the assets and, after a migration, the dump.
