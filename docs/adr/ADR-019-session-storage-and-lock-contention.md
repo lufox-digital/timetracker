@@ -19,7 +19,7 @@ flows that *write* the session).
 The SolidJS tracking page ([ADR-016](ADR-016-solidjs-frontend-rewrite.md)) hydrates by
 firing its grid queries **in parallel** — customers, projects, activities, ticket
 systems, users, teams, time summaries — as ~9 concurrent `GET`s that all carry the same
-session cookie. In production these requests formed a **staircase**: each one fast in
+session cookie. On a deployed instance these requests formed a **staircase**: each one fast in
 isolation but progressively slower when fired together, e.g. the *same* `/getTicketSystems`
 endpoint measured ~121 ms and ~529 ms in one page load depending only on its position in
 the queue. Measured locally the effect is smaller but identical in shape: ~15 ms alone
@@ -74,9 +74,9 @@ Memcached client** (`extension_loaded('redis') === false`, `extension_loaded('me
 | Login-throttling counters (`max_attempts: 5`) | app cache pool = APCu | one container |
 | Doctrine metadata/compile cache | `cache.system` | one container |
 
-APCu is shared across all PHP-FPM workers **within** a container, so at the current
-**single-container** deployment (the `:profiling-<sha>` hot-deploy runs one live app
-container) every one of these is coherent and optimal. They only become a problem — all at
+APCu is shared across all PHP-FPM workers **within** a container, so in a
+**single-container** deployment (one live app container) every one of these is coherent
+and optimal. They only become a problem — all at
 once — the day a second app instance exists.
 
 ## Decision

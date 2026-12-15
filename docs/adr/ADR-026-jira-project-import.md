@@ -1,15 +1,15 @@
 # ADR-026: Jira/Tempo Project Import with Derived Customers
 
-**Status:** Accepted — 2026-07-12 (live-verified against NR-JIRA)
+**Status:** Accepted — 2026-07-12 (live-verified against a production Jira Server instance)
 **Relates to:** [ADR-023](ADR-023-jira-worklog-bidirectional-sync.md) (the worklog import that parks `unresolved_project`), [ADR-020](ADR-020-subticket-ticket-resolution.md) (the `jira_id` prefix → project resolution precedence), [ADR-011](ADR-011-security-architecture.md) (encrypted OAuth credentials).
 
 ## Context
 
-The ADR-023 worklog import resolves a Jira issue key to a TT `Project` by matching the key's prefix against `project.jira_id` (or an exact subticket). When no TT project claims a prefix it parks the worklog as `unresolved_project` (`TicketProjectResolver:66`, `ImportWorklogsService:290-304`) and the work is never imported. A real run surfaced this at scale — prefixes like `SRVMO`, `SRVACME`, `JOT` have no TT project, and `NRFE` is **ambiguous** (three projects claim it).
+The ADR-023 worklog import resolves a Jira issue key to a TT `Project` by matching the key's prefix against `project.jira_id` (or an exact subticket). When no TT project claims a prefix it parks the worklog as `unresolved_project` (`TicketProjectResolver:66`, `ImportWorklogsService:290-304`) and the work is never imported. A real run surfaced this at scale — prefixes like `OPSMON`, `OPSCERT`, `JOBS` have no TT project, and `WEBFE` is **ambiguous** (three projects claim it).
 
 Creating those TT projects by hand is the blocker, and the friction is the **Customer**: every TT `Project` needs a `Customer` FK (`Project.php:46`), but a Jira project carries no customer concept, so an admin must invent the mapping each time. That manual mapping is exactly what makes bulk onboarding painful and error-prone.
 
-**Feasibility confirmed (2026-07-12):** NR-JIRA is Jira **Server 9.12.3**; **Tempo Timesheets is installed** (`/rest/tempo-accounts/1/account` returns 401, i.e. present, not 404). Tempo on Server/DC accepts the **same Jira OAuth1 token** TT already holds, so no new credential is needed. Each Tempo **Account** carries a `customer` object (`{key, id, name}`) plus a `category` and `lead`; a project's usable accounts are readable via `/rest/tempo-accounts/1/account/project/{projectId}`. Jira's own `/rest/api/2/project/{key}` returns `projectCategory` as a fallback.
+**Feasibility confirmed (2026-07-12):** the instance runs Jira **Server 9**; **Tempo Timesheets is installed** (`/rest/tempo-accounts/1/account` returns 401, i.e. present, not 404). Tempo on Server/DC accepts the **same Jira OAuth1 token** TT already holds, so no new credential is needed. Each Tempo **Account** carries a `customer` object (`{key, id, name}`) plus a `category` and `lead`; a project's usable accounts are readable via `/rest/tempo-accounts/1/account/project/{projectId}`. Jira's own `/rest/api/2/project/{key}` returns `projectCategory` as a fallback.
 
 ## Decision
 
@@ -25,9 +25,9 @@ The imported `Project` gets `jira_id` = the Jira project key (prefix), `ticketSy
 
 ### 2. Ambiguity is parked, never guessed — but a default account disambiguates
 
-A prefix already claimed by several TT projects (the `NRFE` case), or a Jira project linked to several Tempo accounts resolving to **several distinct customers**, is **surfaced for a human decision** — mirroring `TicketProjectResolver::decide()` (one candidate → resolve, several → park). The import never auto-picks among genuinely competing candidates.
+A prefix already claimed by several TT projects (the `WEBFE` case), or a Jira project linked to several Tempo accounts resolving to **several distinct customers**, is **surfaced for a human decision** — mirroring `TicketProjectResolver::decide()` (one candidate → resolve, several → park). The import never auto-picks among genuinely competing candidates.
 
-One narrowing: a project's Tempo links carry a `defaultAccount: true` flag (`/rest/tempo-accounts/1/link/project/{id}`). When several accounts link but exactly one is the default, the default account's customer is the confident pick; only when the customers still differ with no single default does it park. (Live data: `NRFE` links 4 accounts spanning 2 customers → park unless a default resolves it; `SRVMO`/`SRVACME` link 1 → clean.)
+One narrowing: a project's Tempo links carry a `defaultAccount: true` flag (`/rest/tempo-accounts/1/link/project/{id}`). When several accounts link but exactly one is the default, the default account's customer is the confident pick; only when the customers still differ with no single default does it park. (Live data: `WEBFE` links 4 accounts spanning 2 customers → park unless a default resolves it; `OPSMON`/`OPSCERT` link 1 → clean.)
 
 ### 3. Tempo access reuses the Jira OAuth1 token
 
@@ -53,14 +53,14 @@ A `TempoClient` (sibling of the Jira services under `src/Service/Integration/Jir
 - The import path (P3) gains the ability to self-heal `unresolved_project` prefixes, shrinking the parked-worklog backlog over time.
 - A second consumer of the Jira OAuth token (after worklog sync) begins to shape a Tempo integration surface; kept minimal (read-only accounts/links) until a third need appears (YAGNI).
 
-## Verification — resolved against live NR-JIRA (2026-07-12)
+## Verification — resolved against a live Jira Server instance (2026-07-12)
 
-All five points were checked with a real read-only Jira PAT; the design holds:
+All five points were checked with a real read-only Jira PAT; the design holds. Project keys, ids and customer names below are placeholders for the instance's real ones:
 
-1. **Token permission — 200 (readable).** `GET /rest/tempo-accounts/1/account` returned 200 with a read-only token (155 accounts) — **not** admin-gated here. Approach for the app: try under the PO token, fall back to category/keyword on a 403.
-2. **Account JSON shape — confirmed.** `customer` = `{id, key, name}` (e.g. `{"id":10,"key":"DP","name":"Deutsche Post AG"}`); `category` = `{id, key, name, categorytype{…}}`. The stable **`customer.key`** is the P2 idempotent upsert key; `customer.name` seeds the TT Customer name.
-3. **Data quality — fallback is mandatory, not optional.** 138/155 accounts carry a customer, but **per project it varies**: `SRVMO`/`SRVACME` link one account (customer *Netresearch* [NR]); **`JOT` links zero accounts** → derivation MUST fall back to its `projectCategory` (*NR: IT*). So the category/keyword fallback is a first-class path, not an edge case.
-4. **Cardinality — ambiguity is real.** `NRFE` links **4 accounts across 2 customers** (Netresearch [NR] + Netresearch Solutions [NRSO]) → park (or resolve via `defaultAccount`, §2). Single-account projects resolve cleanly.
-5. **Key→id + category.** `GET /rest/api/2/project/{key}` yields the numeric `id` (JOT 23050, NRFE 10212, SRVMO 20350, SRVACME 17250) **and** a non-null `projectCategory` on all four — feeding both the link lookup (`/account/project/{id}` or `/link/project/{id}`) and the fallback.
+1. **Token permission — 200 (readable).** `GET /rest/tempo-accounts/1/account` returned 200 with a read-only token — **not** admin-gated here. Approach for the app: try under the PO token, fall back to category/keyword on a 403.
+2. **Account JSON shape — confirmed.** `customer` = `{id, key, name}` (e.g. `{"id":10,"key":"GX","name":"Globex AG"}`); `category` = `{id, key, name, categorytype{…}}`. The stable **`customer.key`** is the P2 idempotent upsert key; `customer.name` seeds the TT Customer name.
+3. **Data quality — fallback is mandatory, not optional.** Most accounts carry a customer, but **per project it varies**: `OPSMON`/`OPSCERT` link one account (customer *Example Corp* [EX]); **`JOBS` links zero accounts** → derivation MUST fall back to its `projectCategory` (*EX: IT*). So the category/keyword fallback is a first-class path, not an edge case.
+4. **Cardinality — ambiguity is real.** `WEBFE` links **4 accounts across 2 customers** (Example Corp [EX] + Example Solutions [EXSO]) → park (or resolve via `defaultAccount`, §2). Single-account projects resolve cleanly.
+5. **Key→id + category.** `GET /rest/api/2/project/{key}` yields the numeric `id` (JOBS 30300, WEBFE 30400, OPSMON 30100, OPSCERT 30200) **and** a non-null `projectCategory` on all four — feeding both the link lookup (`/account/project/{id}` or `/link/project/{id}`) and the fallback.
 
 The `TempoClient` unit tests fixture these confirmed shapes; a thin integration test can re-run the live probe when a token is configured.

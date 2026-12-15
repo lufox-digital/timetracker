@@ -92,13 +92,13 @@ final class JiraOAuthApiServiceProjectImportTest extends TestCase
             static function (string $method, string $url) use (&$captured): Response {
                 $captured = [$method, $url];
 
-                return new Response(200, [], '[{"id":100,"key":"NRIT","name":"NR IT"}]');
+                return new Response(200, [], '[{"id":100,"key":"EXIT","name":"EX IT"}]');
             },
         );
 
-        $decoded = $this->service([], $client)->getFromTenant('/rest/tempo-accounts/1/account/project/20350');
+        $decoded = $this->service([], $client)->getFromTenant('/rest/tempo-accounts/1/account/project/30100');
 
-        self::assertSame(['GET', '/rest/tempo-accounts/1/account/project/20350'], $captured);
+        self::assertSame(['GET', '/rest/tempo-accounts/1/account/project/30100'], $captured);
         self::assertIsArray($decoded);
         self::assertCount(1, $decoded);
         $first = $decoded[0];
@@ -109,29 +109,29 @@ final class JiraOAuthApiServiceProjectImportTest extends TestCase
     public function testGetProjectInfoReturnsIdNameAndCategory(): void
     {
         $service = $this->service([
-            'project/SRVMO' => (object) [
-                'id' => 20350,
-                'key' => 'SRVMO',
-                'name' => 'Service Monitoring',
-                'projectCategory' => (object) ['id' => 1, 'name' => 'NR: IT Services'],
+            'project/OPSMON' => (object) [
+                'id' => 30100,
+                'key' => 'OPSMON',
+                'name' => 'Uptime Service',
+                'projectCategory' => (object) ['id' => 1, 'name' => 'EX: IT Services'],
             ],
         ]);
 
-        $info = $service->getProjectInfo('SRVMO');
+        $info = $service->getProjectInfo('OPSMON');
 
-        self::assertSame(['id' => 20350, 'name' => 'Service Monitoring', 'categoryName' => 'NR: IT Services'], $info);
+        self::assertSame(['id' => 30100, 'name' => 'Uptime Service', 'categoryName' => 'EX: IT Services'], $info);
     }
 
     public function testGetProjectInfoCategoryNullWhenAbsent(): void
     {
         $service = $this->service([
-            'project/NRFE' => (object) ['id' => 10212, 'key' => 'NRFE', 'name' => 'Frontend'],
+            'project/WEBFE' => (object) ['id' => 30400, 'key' => 'WEBFE', 'name' => 'Frontend'],
         ]);
 
-        $info = $service->getProjectInfo('NRFE');
+        $info = $service->getProjectInfo('WEBFE');
 
         self::assertNotNull($info);
-        self::assertSame(10212, $info['id']);
+        self::assertSame(30400, $info['id']);
         self::assertNull($info['categoryName']);
     }
 

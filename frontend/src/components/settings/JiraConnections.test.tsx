@@ -24,7 +24,7 @@ const { JiraConnections } = await import('./JiraConnections')
 function connection(overrides: Partial<JiraConnection> = {}): JiraConnection {
   return {
     ticket_system_id: 3,
-    ticket_system_name: 'Lufox Jira',
+    ticket_system_name: 'Acme Jira',
     connected: false,
     connect_url: '/jira/connect/3',
     ...overrides,

@@ -9,7 +9,7 @@ Accepted
 
 ## Context and Problem Statement
 The timetracker application needed to handle significant data volumes and user loads with performance requirements:
-- Support 10x user growth (current: ~100 users, target: ~1000 users)
+- Support 10x user growth
 - Large time entry datasets (millions of records)
 - Complex reporting and export operations
 - Real-time dashboard updates

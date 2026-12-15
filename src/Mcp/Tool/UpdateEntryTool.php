@@ -68,7 +68,7 @@ final readonly class UpdateEntryTool
         ?string $project = null,
         #[Schema(description: 'New activity name or numeric id.')]
         ?string $activity = null,
-        #[Schema(description: 'New ticket key, e.g. "NRS-4188". Pass "" to clear.')]
+        #[Schema(description: 'New ticket key, e.g. "PROJ-123". Pass "" to clear.')]
         ?string $ticket = null,
         #[Schema(description: 'New description. Pass "" to clear.')]
         ?string $description = null,

@@ -17,15 +17,15 @@ use Doctrine\Migrations\AbstractMigration;
  * MariaDB 10.11 can loose-index-scan the aggregate.
  *
  * The admin "last activity" aggregate `SELECT col, MAX(day) FROM entries GROUP BY col`
- * (col ∈ user_id / customer_id / project_id) full-INDEX-scanned all ~240k rows
+ * (col ∈ user_id / customer_id / project_id) full-INDEX-scanned every row
  * (~150 ms) because these indexes were created `day DESC`
  * (Version20250901_AddPerformanceIndexes, Version20260625_AddEntriesActivityIndexes)
  * and **MariaDB 10.11 cannot apply a loose index scan ("Using index for group-by")
  * to MIN/MAX over a DESC key part** (fixed only in 11.4+/12.0 — MDEV-27576/32732).
  *
  * With a plain ASC (col, day) index the SAME 10.11 does the loose scan — reads a
- * few hundred index entries instead of ~233k, ~150 ms → ~1 ms — verified on
- * production data (only the index direction was changed). The ASC index still
+ * few hundred index entries instead of all of them, ~150 ms → ~1 ms — verified
+ * on a large installation's data (only the index direction was changed). The ASC index still
  * serves the `ORDER BY day DESC` recent-first listings via a backward index scan
  * (no filesort — also verified), so those queries do not regress. The DESC was
  * a near-miss: it turned a full-table scan into a full-index scan, but ASC turns

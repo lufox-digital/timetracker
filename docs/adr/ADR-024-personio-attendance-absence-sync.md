@@ -6,7 +6,7 @@
 
 ## Context
 
-TimeTracker is the company's central worklog hub (ADR-023). Personio is the HR system; German working-time law requires attendance records (start/end/breaks) there, and Personio owns the authoritative absence calendar (vacation, sick leave). Today both are disconnected from TT: attendances would have to be typed twice, and absences are invisible to TT's calendar and reporting.
+TimeTracker is the central worklog hub (ADR-023). Personio is the HR system; German working-time law requires attendance records (start/end/breaks) there, and Personio owns the authoritative absence calendar (vacation, sick leave). Today both are disconnected from TT: attendances would have to be typed twice, and absences are invisible to TT's calendar and reporting.
 
 Two flows close this:
 
@@ -20,7 +20,7 @@ Two flows close this:
 ### 1. Accountability: TT-side opt-in per user; execution under the company credential
 
 - `users.personio_sync_enabled` (bool, default false) — one opt-in switch (Settings UI toggle) covering **both** directions ("TT and Personio exchange my time data"). Users who did not opt in are never exported and never receive imported absences.
-- `users.personio_employee_id` (bigint, nullable) — the identity mapping to Personio's numeric employee id. Auto-matchable via the Personio Employees API (Personio e-mail localpart == TT username, the company's `firstname.lastname` scheme) through an admin action; manually correctable.
+- `users.personio_employee_id` (bigint, nullable) — the identity mapping to Personio's numeric employee id. Auto-matchable via the Personio Employees API (Personio e-mail localpart == TT username, e.g. a `firstname.lastname` scheme) through an admin action; manually correctable.
 - Every run is a `SyncRun` (new `SyncRunType` values `personio_export` / `personio_import`) with per-user/day items — the existing audit surface (run history UI, list API) applies unchanged.
 
 ### 2. Configuration: admin-managed, encrypted at rest

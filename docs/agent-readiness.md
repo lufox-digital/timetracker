@@ -49,5 +49,5 @@ The originally-planned `/.well-known/agent-skills.json` was **dropped** — 2026
 no client-consumed standard for a callable-skill manifest; MCP is the convergent
 one. See ADR-021 Phase 5.
 
-The security contact in `security.txt` is `mailto:security@lufox.de`, the Lufox
-security mailbox (checked to exist on 2026-12-03).
+The security contact in `security.txt` is `mailto:security@lufox.de`, the
+maintainer's security mailbox.

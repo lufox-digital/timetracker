@@ -1,6 +1,6 @@
 # ADR-027: Worklog Grouped Presentation with Composite Cells
 
-**Status:** Accepted — 2026-09-17 (shipped in #707/#708/#709, live)
+**Status:** Accepted — 2026-09-17 (shipped in #707/#708/#709)
 **Relates to:** [ADR-025](ADR-025-agent-vs-human-time.md) (a human entry and its agent walltime render as one row, their figures never summed), [ADR-022](ADR-022-v2-api-layer-and-response-dtos.md) (the rows both views render come from the same payload)
 
 ## Context

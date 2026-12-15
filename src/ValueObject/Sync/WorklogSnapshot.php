@@ -38,7 +38,7 @@ final readonly class WorklogSnapshot
     /**
      * The worklog start as a UTC DateTime. The imported day/start MUST NOT depend
      * on the runtime's date.timezone: the timestamp is an absolute instant (the
-     * normalizer built it from Jira's ISO `started`, which the NR-JIRA Server
+     * normalizer built it from Jira's ISO `started`, which a Jira Server
      * labels `+0000`), so rendering it in UTC recovers the same wall-clock the
      * worklog carries — on any server config. A fresh mutable DateTime each call,
      * so callers may clone/modify it.

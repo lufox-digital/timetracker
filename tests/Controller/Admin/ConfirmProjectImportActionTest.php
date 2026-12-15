@@ -170,8 +170,8 @@ final class ConfirmProjectImportActionTest extends AbstractWebTestCase
             'jira_key' => 'TKA',
             'project_name' => 'Tempo Alpha',
             'ticket_system_id' => 1,
-            'customer_name' => 'Deutsche Post AG',
-            'customer_key' => 'DP',
+            'customer_name' => 'Globex AG',
+            'customer_key' => 'GX',
         ]]]);
         $this->assertStatusCode(200);
         $firstCustomerId = $this->responseData()['projects'][0]['customer_id'];
@@ -182,17 +182,17 @@ final class ConfirmProjectImportActionTest extends AbstractWebTestCase
             'jira_key' => 'TKB',
             'project_name' => 'Tempo Beta',
             'ticket_system_id' => 1,
-            'customer_name' => 'Deutsche Post',
-            'customer_key' => 'DP',
+            'customer_name' => 'Globex',
+            'customer_key' => 'GX',
         ]]]);
         $this->assertStatusCode(200);
         self::assertSame($firstCustomerId, $this->responseData()['projects'][0]['customer_id']);
 
         $this->entityManager->clear();
-        $byKey = $this->entityManager->getRepository(Customer::class)->findBy(['tempoCustomerKey' => 'DP']);
+        $byKey = $this->entityManager->getRepository(Customer::class)->findBy(['tempoCustomerKey' => 'GX']);
         self::assertCount(1, $byKey);
         // The first name stands; the drifted name did not rename or duplicate it.
-        self::assertSame('Deutsche Post AG', $byKey[0]->getName());
+        self::assertSame('Globex AG', $byKey[0]->getName());
     }
 
     public function testSameTempoKeyTwiceInOneBatchDoesNotDuplicate(): void

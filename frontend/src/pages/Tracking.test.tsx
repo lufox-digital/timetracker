@@ -1237,7 +1237,7 @@ describe('Tracking (Worklog grid)', () => {
         id: 1, date: '2026-06-16', start: '09:00', end: '10:30', user: 1,
         customer: 1, project: 4, activity: 5, duration: '1:30', durationMinutes: 90, class: 0, ticket: 'XYZ-9',
       },
-      jiraAuthorization: [{ ticketSystemId: 3, ticketSystemName: 'Lufox Jira', url: '/jira/connect/3' }],
+      jiraAuthorization: [{ ticketSystemId: 3, ticketSystemName: 'Acme Jira', url: '/jira/connect/3' }],
     })
     const { getByRole, findByRole, container, unmount } = renderTracking()
     await waitFor(() => expect(getByRole('gridcell', { name: 'ABC-1' })).toBeInTheDocument())
@@ -1246,7 +1246,7 @@ describe('Tracking (Worklog grid)', () => {
     fireEvent.input(editor, { target: { value: 'xyz-9' } })
     fireEvent.keyDown(editor, { key: 'Enter' })
 
-    const link = await findByRole('link', { name: 'Authorize TimeTracker in Lufox Jira' })
+    const link = await findByRole('link', { name: 'Authorize TimeTracker in Acme Jira' })
     expect(link.getAttribute('href')).toBe('/jira/connect/3')
 
     // One message through the page's single polite live region, which stays
@@ -1254,7 +1254,7 @@ describe('Tracking (Worklog grid)', () => {
     // region competing with "Entry saved" may be dropped.
     const liveRegions = container.querySelectorAll('[role="status"], [aria-live]')
     expect(liveRegions).toHaveLength(1)
-    await waitFor(() => expect(liveRegions[0]?.textContent).toContain('did not reach Lufox Jira'))
+    await waitFor(() => expect(liveRegions[0]?.textContent).toContain('did not reach Acme Jira'))
 
     // Dismissing hands focus to the grid, not to <body>.
     const dismiss = getByRole('button', { name: 'Dismiss' })
@@ -1271,7 +1271,7 @@ describe('Tracking (Worklog grid)', () => {
     mockApi()
     postJson.mockResolvedValue({
       result: { ...DEFAULT_ENTRY, date: '2026-06-16', end: '12:00' },
-      jiraAuthorization: [{ ticketSystemId: 3, ticketSystemName: 'Lufox Jira', url: '/jira/connect/3' }],
+      jiraAuthorization: [{ ticketSystemId: 3, ticketSystemName: 'Acme Jira', url: '/jira/connect/3' }],
     })
     const { getByRole, container, unmount } = renderTracking()
     await waitFor(() => expect(getByRole('gridcell', { name: 'ABC-1' })).toBeInTheDocument())
@@ -1280,7 +1280,7 @@ describe('Tracking (Worklog grid)', () => {
 
     const liveRegion = container.querySelector('[role="status"]')
     await waitFor(() => expect(liveRegion?.textContent).toBe(
-      'End time set to now. Entry saved, but its worklog did not reach Lufox Jira: TimeTracker is not authorized in Jira for your account.',
+      'End time set to now. Entry saved, but its worklog did not reach Acme Jira: TimeTracker is not authorized in Jira for your account.',
     ))
 
     unmount()
@@ -1291,7 +1291,7 @@ describe('Tracking (Worklog grid)', () => {
     mockApiWith([{ entry: DEFAULT_ENTRY }, { entry: second }])
     // Row 1's save is refused by Jira, row 2's is not.
     postJson.mockImplementation((path: string, payload: Record<string, unknown>) => Promise.resolve(payload.id === 1
-      ? { result: { ...DEFAULT_ENTRY, date: '2026-06-16', ticket: 'XYZ-9' }, jiraAuthorization: [{ ticketSystemId: 3, ticketSystemName: 'Lufox Jira', url: '/jira/connect/3' }] }
+      ? { result: { ...DEFAULT_ENTRY, date: '2026-06-16', ticket: 'XYZ-9' }, jiraAuthorization: [{ ticketSystemId: 3, ticketSystemName: 'Acme Jira', url: '/jira/connect/3' }] }
       : { result: { ...second, date: '2026-06-16', ticket: 'XYZ-8' } }))
     const { getByRole, container, unmount } = renderTracking()
     await waitFor(() => expect(getByRole('gridcell', { name: 'DEF-2' })).toBeInTheDocument())
@@ -1352,7 +1352,7 @@ describe('Tracking (Worklog grid)', () => {
 
     expect(announced().sort()).toEqual([
       'Entry saved',
-      'Entry saved, but its worklog did not reach Lufox Jira: TimeTracker is not authorized in Jira for your account.',
+      'Entry saved, but its worklog did not reach Acme Jira: TimeTracker is not authorized in Jira for your account.',
     ])
 
     unmount()
@@ -1534,13 +1534,13 @@ describe('Tracking (Worklog grid)', () => {
   })
 
   it('derives the project from a ticket whose prefix is one of several in jiraId (#453)', async () => {
-    // jiraId is a comma-separated prefix list; an external ticket like DHLSUP-…
+    // jiraId is a comma-separated prefix list; an external ticket like ACMESUP-…
     // must still resolve the project (an exact jiraId === prefix match missed it,
     // so the wrong/no project was sent and the save was rejected as invalid).
     mockTracking({
       entries: [{ entry: { ...DEFAULT_ENTRY, customer: 0, project: 0, ticket: '', class: 0 } }],
-      customers: [{ customer: { id: 7, name: 'DHL' } }],
-      projects: [{ project: { id: 9, name: 'DHL Support', customer: 7, jiraId: 'SA, DHLSUP' } }],
+      customers: [{ customer: { id: 7, name: 'Acme' } }],
+      projects: [{ project: { id: 9, name: 'Acme Support', customer: 7, jiraId: 'SA, ACMESUP' } }],
       activities: [{ activity: { id: 5, name: 'Dev' } }],
     })
     postJson.mockResolvedValue({})
@@ -1548,12 +1548,12 @@ describe('Tracking (Worklog grid)', () => {
     await waitFor(() => expect(getByRole('gridcell', { name: 'Work' })).toBeInTheDocument())
 
     const editor = editCell(container, 'ticket')
-    fireEvent.input(editor, { target: { value: 'dhlsup-1067002' } })
+    fireEvent.input(editor, { target: { value: 'acmesup-1067002' } })
     fireEvent.keyDown(editor, { key: 'Enter' })
     ;(getByRole('combobox') as HTMLElement).focus()
 
     await waitFor(() =>
-      expect(postJson).toHaveBeenCalledWith('/tracking/save', expect.objectContaining({ ticket: 'DHLSUP-1067002', project: 9, customer: 7 })),
+      expect(postJson).toHaveBeenCalledWith('/tracking/save', expect.objectContaining({ ticket: 'ACMESUP-1067002', project: 9, customer: 7 })),
     )
 
     unmount()
@@ -1590,11 +1590,11 @@ describe('Tracking (Worklog grid)', () => {
 
   it('shows the external ticket the backend mirrored, in its own column (#453)', async () => {
     mockTracking({
-      entries: [{ entry: { ...DEFAULT_ENTRY, id: 1, ticket: 'OPSDHL-2881', extTicket: 'DHLSUP-1067002', customer: 1, project: 4 } }],
+      entries: [{ entry: { ...DEFAULT_ENTRY, id: 1, ticket: 'OPSACME-2881', extTicket: 'ACMESUP-1067002', customer: 1, project: 4 } }],
     })
     const { getByRole, unmount } = renderTracking()
 
-    await waitFor(() => expect(getByRole('gridcell', { name: 'DHLSUP-1067002' })).toBeInTheDocument())
+    await waitFor(() => expect(getByRole('gridcell', { name: 'ACMESUP-1067002' })).toBeInTheDocument())
 
     unmount()
   })
@@ -1620,10 +1620,10 @@ describe('Tracking (Worklog grid)', () => {
   it('keeps the Ext. Ticket column when any loaded row has a value (#10)', async () => {
     mockApiWith([
       { entry: DEFAULT_ENTRY }, // extTicket: null — one empty row must not hide the column
-      { entry: { ...DEFAULT_ENTRY, id: 2, start: '11:00', end: '12:00', extTicket: 'DHLSUP-1' } },
+      { entry: { ...DEFAULT_ENTRY, id: 2, start: '11:00', end: '12:00', extTicket: 'ACMESUP-1' } },
     ])
     const { container, getByRole, unmount } = renderTracking()
-    await waitFor(() => expect(getByRole('gridcell', { name: 'DHLSUP-1' })).toBeInTheDocument())
+    await waitFor(() => expect(getByRole('gridcell', { name: 'ACMESUP-1' })).toBeInTheDocument())
 
     expect(getByRole('columnheader', { name: 'Ext. Ticket' })).toBeInTheDocument()
     // Every row renders the cell (blank where empty) so column indices stay
@@ -2171,7 +2171,7 @@ describe('Tracking (Worklog grid)', () => {
     await waitFor(() => expect(container.querySelector('.ticket-text')).toHaveTextContent('APO-42'))
 
     expect(queryByRole('link', { name: 'APO-42' })).toBeNull()
-    expect(container.querySelector('a[href*="bugs.nr"]')).toBeNull()
+    expect(container.querySelector('a[href*="APO-42"]')).toBeNull()
 
     unmount()
   })

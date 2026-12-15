@@ -220,18 +220,18 @@ final class SyncSurfaceQueriesTest extends AbstractWebTestCase
     public function testFindUnresolvedProjectPrefixesReturnsDistinctSortedPrefixes(): void
     {
         $run = $this->createRun($this->ticketSystem, new DateTimeImmutable('2026-07-05 10:00:00'));
-        // Two keys share the SRVMO prefix (deduped); JOT is distinct; the
+        // Two keys share the OPSMON prefix (deduped); JOBS is distinct; the
         // REMOTE_ONLY item is a different kind and must be ignored.
-        $this->addItem($run, SyncItemKind::UNRESOLVED_PROJECT, 'SRVMO-1');
-        $this->addItem($run, SyncItemKind::UNRESOLVED_PROJECT, 'SRVMO-2');
-        $this->addItem($run, SyncItemKind::UNRESOLVED_PROJECT, 'JOT-99');
-        $this->addItem($run, SyncItemKind::REMOTE_ONLY, 'NRFE-7');
+        $this->addItem($run, SyncItemKind::UNRESOLVED_PROJECT, 'OPSMON-1');
+        $this->addItem($run, SyncItemKind::UNRESOLVED_PROJECT, 'OPSMON-2');
+        $this->addItem($run, SyncItemKind::UNRESOLVED_PROJECT, 'JOBS-99');
+        $this->addItem($run, SyncItemKind::REMOTE_ONLY, 'WEBFE-7');
         $this->entityManager->flush();
 
         $syncRunRepository = self::getContainer()->get(SyncRunRepository::class);
         assert($syncRunRepository instanceof SyncRunRepository);
 
-        self::assertSame(['JOT', 'SRVMO'], $syncRunRepository->findUnresolvedProjectPrefixes($this->ticketSystem));
+        self::assertSame(['JOBS', 'OPSMON'], $syncRunRepository->findUnresolvedProjectPrefixes($this->ticketSystem));
     }
 
     public function testFindUnresolvedProjectPrefixesScopesToTicketSystem(): void

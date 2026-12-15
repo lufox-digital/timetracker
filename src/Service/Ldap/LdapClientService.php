@@ -47,7 +47,7 @@ class LdapClientService
     protected $readPass = 'readuser';
 
     /** @var string LDAP base DN. */
-    protected $baseDn = 'dc=netresearch,dc=nr';
+    protected $baseDn = 'dc=example,dc=com';
 
     /** @var string Accountname-Field in LDAP. */
     protected $userNameField = 'sAMAccountName';

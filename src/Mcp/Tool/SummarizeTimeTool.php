@@ -84,7 +84,7 @@ final readonly class SummarizeTimeTool
         ?int $user = null,
         #[Schema(description: 'Include every user the filters select instead of only yourself, e.g. a whole project or team. DEV accounts still see only their own entries.')]
         bool $allUsers = false,
-        #[Schema(description: 'Only this ticket, exact match ignoring case, e.g. "NRS-4188".')]
+        #[Schema(description: 'Only this ticket, exact match ignoring case, e.g. "PROJ-123".')]
         ?string $ticket = null,
         #[Schema(description: 'Only entries whose description contains this text.')]
         ?string $description = null,
@@ -132,7 +132,7 @@ final readonly class SummarizeTimeTool
         ]);
 
         // The repository matches the ticket as a substring (the UI's search);
-        // a summary for "NRS-12" must not add NRS-120 … NRS-129.
+        // a summary for "PROJ-12" must not add PROJ-120 … PROJ-129.
         if (null !== $ticket) {
             $entries = array_values(array_filter(
                 $entries,

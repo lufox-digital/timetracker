@@ -81,9 +81,9 @@ final class SaveEntryTicketPrefixTest extends AbstractWebTestCase
     public function testTicketMatchingLaterPrefixInCommaListIsAccepted(): void
     {
         $this->logInSession('unittest');
-        $this->configureProjectOne('SA, DHLSUP');
+        $this->configureProjectOne('SA, ACMESUP');
 
-        $this->client->request(Request::METHOD_POST, '/tracking/save', $this->saveParameters(['ticket' => 'DHLSUP-123456']), [], ['HTTP_ACCEPT' => 'application/json']);
+        $this->client->request(Request::METHOD_POST, '/tracking/save', $this->saveParameters(['ticket' => 'ACMESUP-123456']), [], ['HTTP_ACCEPT' => 'application/json']);
 
         $this->assertStatusCode(200);
     }
@@ -91,9 +91,9 @@ final class SaveEntryTicketPrefixTest extends AbstractWebTestCase
     public function testTicketMatchingInternalJiraProjectKeyIsAccepted(): void
     {
         $this->logInSession('unittest');
-        $this->configureProjectOne('SA', 'OPSDHL', '1');
+        $this->configureProjectOne('SA', 'OPSACME', '1');
 
-        $this->client->request(Request::METHOD_POST, '/tracking/save', $this->saveParameters(['ticket' => 'OPSDHL-77']), [], ['HTTP_ACCEPT' => 'application/json']);
+        $this->client->request(Request::METHOD_POST, '/tracking/save', $this->saveParameters(['ticket' => 'OPSACME-77']), [], ['HTTP_ACCEPT' => 'application/json']);
 
         $this->assertStatusCode(200);
     }

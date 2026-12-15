@@ -17,10 +17,10 @@ TimeTracker exports each opted-in user's worklogs to Personio as daily **work at
 
    ```bash
    # preview the proposed matches
-   docker exec timetracker php bin/console tt:match-personio-employees
+   docker compose exec app php bin/console tt:match-personio-employees
 
    # write them
-   docker exec timetracker php bin/console tt:match-personio-employees --apply
+   docker compose exec app php bin/console tt:match-personio-employees --apply
    ```
 
    Matching is by e-mail localpart or `firstname.lastname`; a username that matches zero or several Personio persons is skipped (never guessed) and stays for manual mapping. Re-runnable — it only ever looks at users without an id yet.
@@ -30,13 +30,13 @@ TimeTracker exports each opted-in user's worklogs to Personio as daily **work at
 
 ```bash
 # preview (no writes to Personio)
-docker exec timetracker php bin/console tt:export-personio-attendances --dry-run
+docker compose exec app php bin/console tt:export-personio-attendances --dry-run
 
 # a single user
-docker exec timetracker php bin/console tt:export-personio-attendances --user=<username>
+docker compose exec app php bin/console tt:export-personio-attendances --user=<username>
 
 # a specific window (default: rolling last 14 days)
-docker exec timetracker php bin/console tt:export-personio-attendances --from=2026-07-01 --to=2026-07-14
+docker compose exec app php bin/console tt:export-personio-attendances --from=2026-07-01 --to=2026-07-14
 ```
 
 Schedule the default form on a cron (like `tt:sync-subtickets`); the 14-day rolling window plus the TT-owned-record bookkeeping makes re-runs idempotent — a day whose worklogs are unchanged is skipped, a changed day is patched, an emptied day's TT periods are removed.
@@ -47,10 +47,10 @@ Each run is recorded as a `SyncRun` (type `personio_export`, one per user) with 
 
 ```bash
 # a single user
-docker exec timetracker php bin/console tt:import-personio-absences --user=<username>
+docker compose exec app php bin/console tt:import-personio-absences --user=<username>
 
 # a specific window (default: 30 days back, 90 days ahead)
-docker exec timetracker php bin/console tt:import-personio-absences --from=2026-07-01 --to=2026-09-30
+docker compose exec app php bin/console tt:import-personio-absences --from=2026-07-01 --to=2026-09-30
 ```
 
 Per opted-in, mapped user the import reads Personio's absence periods in the window and creates **one TimeTracker entry per working day**: start 08:00, duration = the user's contract hours for that weekday (a half-day boundary halves it; a non-working weekday gets no entry), on the configured **absence project**. The activity comes from the Personio absence type name — `urlaub` → Urlaub, `krank` → Krank; a type that matches neither, or an hourly (non-day) type, is **parked** as an `unresolved_absence_type` item rather than guessed. No Jira echo is dispatched for imported absences.

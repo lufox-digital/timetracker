@@ -133,7 +133,7 @@ class SyncRunRepository extends ServiceEntityRepository
                 continue;
             }
 
-            // "SRVMO-123" -> "SRVMO"; a key with no '-' is its own prefix.
+            // "OPSMON-123" -> "OPSMON"; a key with no '-' is its own prefix.
             $prefix = strstr($issueKey, '-', true);
             $prefix = false === $prefix ? $issueKey : $prefix;
             if ('' !== $prefix) {

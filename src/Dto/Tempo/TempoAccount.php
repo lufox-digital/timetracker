@@ -16,7 +16,7 @@ use function is_string;
 /**
  * A Tempo Account usable in a project (ADR-026), from
  * GET /rest/tempo-accounts/1/account/project/{id}. The `customer` and
- * `category` objects are both optional on the live NR-JIRA data, so both are
+ * `category` objects are both optional in live Jira Server data, so both are
  * nullable here.
  */
 final readonly class TempoAccount

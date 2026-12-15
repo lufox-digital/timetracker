@@ -61,16 +61,16 @@ final class GetProjectImportProposalsActionTest extends AbstractWebTestCase
 
     public function testReturnsProposalsForUnresolvedPrefixesWithPerKeyTolerance(): void
     {
-        $this->seedUnresolved(['SRVMO-1', 'SRVMO-2', 'JOT-9']);
+        $this->seedUnresolved(['OPSMON-1', 'OPSMON-2', 'JOBS-9']);
 
-        // JOT -> category; SRVMO throws inside Jira -> error row (the batch must
-        // not abort). Prefixes reach the service distinct and sorted: JOT, SRVMO.
+        // JOBS -> category; OPSMON throws inside Jira -> error row (the batch must
+        // not abort). Prefixes reach the service distinct and sorted: JOBS, OPSMON.
         $this->stubApiFactory(
             projectInfo: [
-                'JOT' => ['id' => 23050, 'name' => 'Job Tool', 'categoryName' => 'NR: IT'],
+                'JOBS' => ['id' => 30300, 'name' => 'Batch Jobs', 'categoryName' => 'EX: IT'],
             ],
-            throwKeys: ['SRVMO'],
-            tenant: ['/rest/tempo-accounts/1/account/project/23050' => []],
+            throwKeys: ['OPSMON'],
+            tenant: ['/rest/tempo-accounts/1/account/project/30300' => []],
         );
 
         $this->get(self::URI . '?ticketSystem=1');
@@ -82,37 +82,37 @@ final class GetProjectImportProposalsActionTest extends AbstractWebTestCase
 
         $category = $data['proposals'][0];
         self::assertIsArray($category);
-        self::assertSame('JOT', $category['jira_key']);
-        self::assertSame('JOT', $category['jira_id_prefix']);
-        self::assertSame(23050, $category['project_id']);
-        self::assertSame('Job Tool', $category['project_name']);
-        self::assertSame('NR: IT', $category['derived_customer_name']);
+        self::assertSame('JOBS', $category['jira_key']);
+        self::assertSame('JOBS', $category['jira_id_prefix']);
+        self::assertSame(30300, $category['project_id']);
+        self::assertSame('Batch Jobs', $category['project_name']);
+        self::assertSame('EX: IT', $category['derived_customer_name']);
         self::assertNull($category['derived_customer_key']);
         self::assertSame('category', $category['derivation_source']);
         self::assertSame([], $category['candidate_customers']);
 
         $error = $data['proposals'][1];
         self::assertIsArray($error);
-        self::assertSame('SRVMO', $error['jira_key']);
+        self::assertSame('OPSMON', $error['jira_key']);
         self::assertSame('error', $error['derivation_source']);
         self::assertNull($error['derived_customer_name']);
     }
 
     public function testExcludesPrefixesAlreadyOwnedByAProject(): void
     {
-        // SRVMO and JOT are both parked, but SRVMO was already imported (a
+        // OPSMON and JOBS are both parked, but OPSMON was already imported (a
         // project now owns it on this ticket system). The review must stop
-        // re-proposing SRVMO — and never call Jira/Tempo for it.
-        $this->seedUnresolved(['SRVMO-1', 'JOT-9']);
-        $this->seedProjectOwning('SRVMO');
+        // re-proposing OPSMON — and never call Jira/Tempo for it.
+        $this->seedUnresolved(['OPSMON-1', 'JOBS-9']);
+        $this->seedProjectOwning('OPSMON');
 
         $this->stubApiFactory(
             projectInfo: [
-                'JOT' => ['id' => 23050, 'name' => 'Job Tool', 'categoryName' => 'NR: IT'],
+                'JOBS' => ['id' => 30300, 'name' => 'Batch Jobs', 'categoryName' => 'EX: IT'],
             ],
-            // SRVMO would throw if it reached the service — it must not.
-            throwKeys: ['SRVMO'],
-            tenant: ['/rest/tempo-accounts/1/account/project/23050' => []],
+            // OPSMON would throw if it reached the service — it must not.
+            throwKeys: ['OPSMON'],
+            tenant: ['/rest/tempo-accounts/1/account/project/30300' => []],
         );
 
         $this->get(self::URI . '?ticketSystem=1');
@@ -123,7 +123,7 @@ final class GetProjectImportProposalsActionTest extends AbstractWebTestCase
 
         $only = $data['proposals'][0];
         self::assertIsArray($only);
-        self::assertSame('JOT', $only['jira_key']);
+        self::assertSame('JOBS', $only['jira_key']);
         self::assertSame('category', $only['derivation_source']);
     }
 
