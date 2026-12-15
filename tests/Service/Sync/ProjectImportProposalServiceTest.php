@@ -29,8 +29,8 @@ use const JSON_THROW_ON_ERROR;
 
 /**
  * Unit tests for the ADR-026 P1a derivation service, driven by the four
- * live-verified NR-JIRA cases (SRVMO/SRVACME=tempo, JOT=category,
- * NRFE=ambiguous) plus a tempo-default and a not-a-project case.
+ * live-verified Jira Server cases (OPSMON/OPSCERT=tempo, JOBS=category,
+ * WEBFE=ambiguous) plus a tempo-default and a not-a-project case.
  *
  * @internal
  */
@@ -110,109 +110,109 @@ final class ProjectImportProposalServiceTest extends TestCase
 
     public function testSingleTempoCustomerResolvesToTempo(): void
     {
-        // SRVMO(id 20350): 1 account -> customer Lufox[NR]
+        // OPSMON(id 30100): 1 account -> customer Example Corp[EX]
         $service = $this->service(
-            ['SRVMO' => ['id' => 20350, 'name' => 'Service Monitoring', 'categoryName' => 'NR: IT Services']],
+            ['OPSMON' => ['id' => 30100, 'name' => 'Uptime Service', 'categoryName' => 'EX: IT Services']],
             [
-                '/rest/tempo-accounts/1/account/project/20350' => self::decode(
-                    '[{"id":100,"key":"NRIT","name":"NR IT","status":"OPEN",'
-                    . '"customer":{"id":9,"key":"NR","name":"Lufox"}}]',
+                '/rest/tempo-accounts/1/account/project/30100' => self::decode(
+                    '[{"id":100,"key":"EXIT","name":"EX IT","status":"OPEN",'
+                    . '"customer":{"id":9,"key":"EX","name":"Example Corp"}}]',
                 ),
             ],
         );
 
-        $proposal = $this->propose($service, 'SRVMO')[0];
+        $proposal = $this->propose($service, 'OPSMON')[0];
 
         self::assertSame(ProjectImportProposal::SOURCE_TEMPO, $proposal->derivationSource);
-        self::assertSame('Lufox', $proposal->derivedCustomerName);
-        self::assertSame('NR', $proposal->derivedCustomerKey);
-        self::assertSame(20350, $proposal->projectId);
-        self::assertSame('Service Monitoring', $proposal->projectName);
-        self::assertSame('SRVMO', $proposal->jiraIdPrefix);
+        self::assertSame('Example Corp', $proposal->derivedCustomerName);
+        self::assertSame('EX', $proposal->derivedCustomerKey);
+        self::assertSame(30100, $proposal->projectId);
+        self::assertSame('Uptime Service', $proposal->projectName);
+        self::assertSame('OPSMON', $proposal->jiraIdPrefix);
         self::assertSame([], $proposal->candidateCustomers);
     }
 
     public function testSecondSingleCustomerProjectAlsoResolvesToTempo(): void
     {
-        // SRVACME(id 17250): 1 account -> Lufox[NR]
+        // OPSCERT(id 30200): 1 account -> Example Corp[EX]
         $service = $this->service(
-            ['SRVACME' => ['id' => 17250, 'name' => 'ACME Service', 'categoryName' => 'NR: IT Services']],
+            ['OPSCERT' => ['id' => 30200, 'name' => 'Certificate Service', 'categoryName' => 'EX: IT Services']],
             [
-                '/rest/tempo-accounts/1/account/project/17250' => self::decode(
-                    '[{"id":100,"key":"NRIT","name":"NR IT","customer":{"id":9,"key":"NR","name":"Lufox"}}]',
+                '/rest/tempo-accounts/1/account/project/30200' => self::decode(
+                    '[{"id":100,"key":"EXIT","name":"EX IT","customer":{"id":9,"key":"EX","name":"Example Corp"}}]',
                 ),
             ],
         );
 
-        $proposal = $this->propose($service, 'SRVACME')[0];
+        $proposal = $this->propose($service, 'OPSCERT')[0];
 
         self::assertSame(ProjectImportProposal::SOURCE_TEMPO, $proposal->derivationSource);
-        self::assertSame('NR', $proposal->derivedCustomerKey);
+        self::assertSame('EX', $proposal->derivedCustomerKey);
     }
 
     public function testNoAccountsFallsBackToCategory(): void
     {
-        // JOT(id 23050): 0 accounts, projectCategory "NR: IT"
+        // JOBS(id 30300): 0 accounts, projectCategory "EX: IT"
         $service = $this->service(
-            ['JOT' => ['id' => 23050, 'name' => 'Job Tool', 'categoryName' => 'NR: IT']],
-            ['/rest/tempo-accounts/1/account/project/23050' => self::decode('[]')],
+            ['JOBS' => ['id' => 30300, 'name' => 'Batch Jobs', 'categoryName' => 'EX: IT']],
+            ['/rest/tempo-accounts/1/account/project/30300' => self::decode('[]')],
         );
 
-        $proposal = $this->propose($service, 'JOT')[0];
+        $proposal = $this->propose($service, 'JOBS')[0];
 
         self::assertSame(ProjectImportProposal::SOURCE_CATEGORY, $proposal->derivationSource);
-        self::assertSame('NR: IT', $proposal->derivedCustomerName);
+        self::assertSame('EX: IT', $proposal->derivedCustomerName);
         self::assertNull($proposal->derivedCustomerKey);
     }
 
     public function testSeveralCustomersWithNoDefaultParksAsAmbiguous(): void
     {
-        // NRFE(id 10212): 4 accounts across 2 customers, no default link
+        // WEBFE(id 30400): 4 accounts across 2 customers, no default link
         $service = $this->service(
-            ['NRFE' => ['id' => 10212, 'name' => 'Frontend', 'categoryName' => 'NR: IT']],
+            ['WEBFE' => ['id' => 30400, 'name' => 'Frontend', 'categoryName' => 'EX: IT']],
             [
-                '/rest/tempo-accounts/1/account/project/10212' => self::decode(
-                    '[{"id":100,"key":"A","name":"A","customer":{"id":9,"key":"NR","name":"Lufox"}},'
-                    . '{"id":101,"key":"B","name":"B","customer":{"id":9,"key":"NR","name":"Lufox"}},'
-                    . '{"id":102,"key":"C","name":"C","customer":{"id":12,"key":"NRSO","name":"Lufox Solutions"}},'
-                    . '{"id":103,"key":"D","name":"D","customer":{"id":12,"key":"NRSO","name":"Lufox Solutions"}}]',
+                '/rest/tempo-accounts/1/account/project/30400' => self::decode(
+                    '[{"id":100,"key":"A","name":"A","customer":{"id":9,"key":"EX","name":"Example Corp"}},'
+                    . '{"id":101,"key":"B","name":"B","customer":{"id":9,"key":"EX","name":"Example Corp"}},'
+                    . '{"id":102,"key":"C","name":"C","customer":{"id":12,"key":"EXSO","name":"Example Solutions"}},'
+                    . '{"id":103,"key":"D","name":"D","customer":{"id":12,"key":"EXSO","name":"Example Solutions"}}]',
                 ),
-                '/rest/tempo-accounts/1/link/project/10212' => self::decode(
+                '/rest/tempo-accounts/1/link/project/30400' => self::decode(
                     '[{"id":1,"accountId":100,"defaultAccount":false},'
                     . '{"id":2,"accountId":102,"defaultAccount":false}]',
                 ),
             ],
         );
 
-        $proposal = $this->propose($service, 'NRFE')[0];
+        $proposal = $this->propose($service, 'WEBFE')[0];
 
         self::assertSame(ProjectImportProposal::SOURCE_AMBIGUOUS, $proposal->derivationSource);
         self::assertNull($proposal->derivedCustomerName);
         self::assertNull($proposal->derivedCustomerKey);
-        self::assertSame(['Lufox [NR]', 'Lufox Solutions [NRSO]'], $proposal->candidateCustomers);
+        self::assertSame(['Example Corp [EX]', 'Example Solutions [EXSO]'], $proposal->candidateCustomers);
     }
 
     public function testSeveralCustomersWithSingleDefaultResolvesToTempoDefault(): void
     {
         $service = $this->service(
-            ['NRFE' => ['id' => 10212, 'name' => 'Frontend', 'categoryName' => 'NR: IT']],
+            ['WEBFE' => ['id' => 30400, 'name' => 'Frontend', 'categoryName' => 'EX: IT']],
             [
-                '/rest/tempo-accounts/1/account/project/10212' => self::decode(
-                    '[{"id":100,"key":"A","name":"A","customer":{"id":9,"key":"NR","name":"Lufox"}},'
-                    . '{"id":102,"key":"C","name":"C","customer":{"id":12,"key":"NRSO","name":"Lufox Solutions"}}]',
+                '/rest/tempo-accounts/1/account/project/30400' => self::decode(
+                    '[{"id":100,"key":"A","name":"A","customer":{"id":9,"key":"EX","name":"Example Corp"}},'
+                    . '{"id":102,"key":"C","name":"C","customer":{"id":12,"key":"EXSO","name":"Example Solutions"}}]',
                 ),
-                '/rest/tempo-accounts/1/link/project/10212' => self::decode(
+                '/rest/tempo-accounts/1/link/project/30400' => self::decode(
                     '[{"id":1,"accountId":100,"defaultAccount":false},'
                     . '{"id":2,"accountId":102,"defaultAccount":true}]',
                 ),
             ],
         );
 
-        $proposal = $this->propose($service, 'NRFE')[0];
+        $proposal = $this->propose($service, 'WEBFE')[0];
 
         self::assertSame(ProjectImportProposal::SOURCE_TEMPO_DEFAULT, $proposal->derivationSource);
-        self::assertSame('Lufox Solutions', $proposal->derivedCustomerName);
-        self::assertSame('NRSO', $proposal->derivedCustomerKey);
+        self::assertSame('Example Solutions', $proposal->derivedCustomerName);
+        self::assertSame('EXSO', $proposal->derivedCustomerKey);
     }
 
     public function testUnknownKeyIsNotAProject(): void
@@ -250,7 +250,7 @@ final class ProjectImportProposalServiceTest extends TestCase
             goodInfo: ['id' => 42, 'name' => 'Good', 'categoryName' => null],
             tenant: [
                 '/rest/tempo-accounts/1/account/project/42' => self::decode(
-                    '[{"id":100,"key":"NRIT","name":"NR IT","customer":{"id":9,"key":"NR","name":"Lufox"}}]',
+                    '[{"id":100,"key":"EXIT","name":"EX IT","customer":{"id":9,"key":"EX","name":"Example Corp"}}]',
                 ),
             ],
         );
@@ -274,8 +274,8 @@ final class ProjectImportProposalServiceTest extends TestCase
         // A Tempo 403 (token lacks Tempo visibility) must fall back to the Jira
         // category, not surface as an error (ADR-026 §3, verification §1).
         $api = $this->forbiddenTempoApi(
-            key: 'DP',
-            info: ['id' => 700, 'name' => 'Deutsche Post', 'categoryName' => 'NR: IT'],
+            key: 'GX',
+            info: ['id' => 700, 'name' => 'Globex', 'categoryName' => 'EX: IT'],
             forbiddenPath: '/rest/tempo-accounts/1/account/project/700',
         );
 
@@ -283,10 +283,10 @@ final class ProjectImportProposalServiceTest extends TestCase
         $factory->method('create')->willReturn($api);
         $service = new ProjectImportProposalService($factory);
 
-        $proposal = $this->propose($service, 'DP')[0];
+        $proposal = $this->propose($service, 'GX')[0];
 
         self::assertSame(ProjectImportProposal::SOURCE_CATEGORY, $proposal->derivationSource);
-        self::assertSame('NR: IT', $proposal->derivedCustomerName);
+        self::assertSame('EX: IT', $proposal->derivedCustomerName);
     }
 
     /**

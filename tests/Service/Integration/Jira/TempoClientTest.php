@@ -26,7 +26,7 @@ use const JSON_THROW_ON_ERROR;
 
 /**
  * Unit tests for the ADR-026 read-only Tempo client, fixtured on the exact
- * live NR-JIRA response shapes verified 2026-07-12.
+ * live Jira Server response shapes verified 2026-07-12.
  *
  * @internal
  */
@@ -81,33 +81,33 @@ final class TempoClientTest extends TestCase
     public function testAccountsForProjectParsesCustomerAndCategory(): void
     {
         $client = $this->tempoClient([
-            '/rest/tempo-accounts/1/account/project/20350' => self::decode(
-                '[{"id":100,"key":"NRIT","name":"NR IT","status":"OPEN",'
-                . '"customer":{"id":9,"key":"NR","name":"Lufox"},'
+            '/rest/tempo-accounts/1/account/project/30100' => self::decode(
+                '[{"id":100,"key":"EXIT","name":"EX IT","status":"OPEN",'
+                . '"customer":{"id":9,"key":"EX","name":"Example Corp"},'
                 . '"category":{"id":9,"key":"OPS","name":"Operations"}}]',
             ),
         ]);
 
-        $accounts = $client->accountsForProject(20350);
+        $accounts = $client->accountsForProject(30100);
 
         self::assertCount(1, $accounts);
         self::assertSame(100, $accounts[0]->id);
-        self::assertSame('NRIT', $accounts[0]->key);
+        self::assertSame('EXIT', $accounts[0]->key);
         self::assertSame('Operations', $accounts[0]->categoryName);
         self::assertNotNull($accounts[0]->customer);
-        self::assertSame('NR', $accounts[0]->customer->key);
-        self::assertSame('Lufox', $accounts[0]->customer->name);
+        self::assertSame('EX', $accounts[0]->customer->key);
+        self::assertSame('Example Corp', $accounts[0]->customer->name);
     }
 
     public function testAccountsForProjectToleratesAbsentCustomerAndCategory(): void
     {
         $client = $this->tempoClient([
-            '/rest/tempo-accounts/1/account/project/17250' => self::decode(
+            '/rest/tempo-accounts/1/account/project/30200' => self::decode(
                 '[{"id":200,"key":"BARE","name":"Bare Account","status":"OPEN"}]',
             ),
         ]);
 
-        $accounts = $client->accountsForProject(17250);
+        $accounts = $client->accountsForProject(30200);
 
         self::assertCount(1, $accounts);
         self::assertNull($accounts[0]->customer);
@@ -117,10 +117,10 @@ final class TempoClientTest extends TestCase
     public function testAccountsForProjectReturnsEmptyWhenNoAccounts(): void
     {
         $client = $this->tempoClient([
-            '/rest/tempo-accounts/1/account/project/23050' => self::decode('[]'),
+            '/rest/tempo-accounts/1/account/project/30300' => self::decode('[]'),
         ]);
 
-        self::assertSame([], $client->accountsForProject(23050));
+        self::assertSame([], $client->accountsForProject(30300));
     }
 
     public function testAccountsForProjectReturnsEmptyOnNonArray(): void
@@ -135,15 +135,15 @@ final class TempoClientTest extends TestCase
     public function testLinksForProjectParsesDefaultAccountFlag(): void
     {
         $client = $this->tempoClient([
-            '/rest/tempo-accounts/1/link/project/20350' => self::decode(
-                '[{"id":1017,"scopeType":"PROJECT","scope":20350,"accountId":100,'
-                . '"key":"SRVMO","name":"Service Monitoring","linkType":"MANUAL","defaultAccount":true},'
-                . '{"id":1018,"scopeType":"PROJECT","scope":20350,"accountId":101,'
-                . '"key":"SRVMO","name":"Service Monitoring","linkType":"MANUAL","defaultAccount":false}]',
+            '/rest/tempo-accounts/1/link/project/30100' => self::decode(
+                '[{"id":1017,"scopeType":"PROJECT","scope":30100,"accountId":100,'
+                . '"key":"OPSMON","name":"Uptime Service","linkType":"MANUAL","defaultAccount":true},'
+                . '{"id":1018,"scopeType":"PROJECT","scope":30100,"accountId":101,'
+                . '"key":"OPSMON","name":"Uptime Service","linkType":"MANUAL","defaultAccount":false}]',
             ),
         ]);
 
-        $links = $client->linksForProject(20350);
+        $links = $client->linksForProject(30100);
 
         self::assertCount(2, $links);
         self::assertSame(100, $links[0]->accountId);

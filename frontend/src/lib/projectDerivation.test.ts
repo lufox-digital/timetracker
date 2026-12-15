@@ -15,87 +15,87 @@ const project = (id: number, active: boolean, jiraId: string, extra: Partial<Der
   ...extra,
 })
 
-// The rows behind #687, copied from production: seven projects share the DHLSUP
-// prefix and only 849/982 are still active. Ordered by id, as /getAllProjects
-// returns them.
-const dhl = (): DerivableProject[] => [
-  project(49, false, 'DHLSUP'), // DHL IntraShip Support — the one the report shows
-  project(457, false, 'DHLSUP'),
-  project(848, false, 'DHLSUP'),
-  project(849, true, 'DHLSUP'), // DHL Shipping M1 Support
-  project(850, false, 'DHLSUP'),
-  project(870, false, 'DHLSUP'),
-  project(982, true, 'DHLSUP'), // DHL (New) Shipping M2 Support
+// The shape behind #687, with fictional ids and names: seven projects share
+// the ACMESUP prefix and only 44/77 are still active. Ordered by id, as
+// /getAllProjects returns them.
+const acme = (): DerivableProject[] => [
+  project(11, false, 'ACMESUP'), // Acme Legacy Support — the one the report shows
+  project(22, false, 'ACMESUP'),
+  project(33, false, 'ACMESUP'),
+  project(44, true, 'ACMESUP'), // Acme Shipping M1 Support
+  project(55, false, 'ACMESUP'),
+  project(66, false, 'ACMESUP'),
+  project(77, true, 'ACMESUP'), // Acme (New) Shipping M2 Support
 ]
 
 describe('deriveProjectForTicket', () => {
   it('never derives an inactive project, and picks the live successor (#687)', () => {
-    const derived = deriveProjectForTicket('DHLSUP-123', dhl())
+    const derived = deriveProjectForTicket('ACMESUP-123', acme())
 
-    expect(derived?.id).toBe(982)
+    expect(derived?.id).toBe(77)
     expect(derived?.active).toBe(true)
   })
 
   it('fills nothing when every project matching the prefix is retired', () => {
-    const retired = dhl().map((candidate) => ({ ...candidate, active: false }))
+    const retired = acme().map((candidate) => ({ ...candidate, active: false }))
 
-    expect(deriveProjectForTicket('DHLSUP-123', retired)).toBeUndefined()
+    expect(deriveProjectForTicket('ACMESUP-123', retired)).toBeUndefined()
   })
 
   it('breaks a tie on the id, not on the order the rows arrive in', () => {
-    const reversed = [...dhl()].reverse()
+    const reversed = [...acme()].reverse()
 
-    expect(deriveProjectForTicket('DHLSUP-123', reversed)?.id).toBe(982)
+    expect(deriveProjectForTicket('ACMESUP-123', reversed)?.id).toBe(77)
   })
 
   it('prefers the project this user booked on last when several are active', () => {
-    const projects = dhl().map((candidate) => (candidate.id === 982 ? { ...candidate, lastBookedByUser: '2026-09-09' } : candidate))
+    const projects = acme().map((candidate) => (candidate.id === 77 ? { ...candidate, lastBookedByUser: '2026-09-09' } : candidate))
 
-    expect(deriveProjectForTicket('DHLSUP-123', projects)?.id).toBe(982)
+    expect(deriveProjectForTicket('ACMESUP-123', projects)?.id).toBe(77)
   })
 
   it('takes the youngest active match when the user has no history on any of them', () => {
-    // 849 and 982 are both active; 982 is the successor the report calls correct.
-    expect(deriveProjectForTicket('DHLSUP-123', dhl())?.id).toBe(982)
+    // 44 and 77 are both active; 77 is the successor the report calls correct.
+    expect(deriveProjectForTicket('ACMESUP-123', acme())?.id).toBe(77)
   })
 
   it('ignores a booking history on an inactive project', () => {
-    const projects = dhl().map((candidate) => (candidate.id === 49 ? { ...candidate, lastBookedByUser: '2026-09-16' } : candidate))
+    const projects = acme().map((candidate) => (candidate.id === 11 ? { ...candidate, lastBookedByUser: '2026-09-16' } : candidate))
 
-    expect(deriveProjectForTicket('DHLSUP-123', projects)?.id).toBe(982)
+    expect(deriveProjectForTicket('ACMESUP-123', projects)?.id).toBe(77)
   })
 
   it('lets a booking history beat the younger project', () => {
-    const projects = dhl().map((candidate) => (candidate.id === 849 ? { ...candidate, lastBookedByUser: '2026-08-01' } : candidate))
+    const projects = acme().map((candidate) => (candidate.id === 44 ? { ...candidate, lastBookedByUser: '2026-08-01' } : candidate))
 
-    expect(deriveProjectForTicket('DHLSUP-123', projects)?.id).toBe(849)
+    expect(deriveProjectForTicket('ACMESUP-123', projects)?.id).toBe(44)
   })
 
   it('lets an exact subticket hit win over a prefix match', () => {
-    const projects = [...dhl(), project(1000, true, 'OTHER', { subtickets: 'DHLSUP-123, DHLSUP-124' })]
+    const projects = [...acme(), project(1000, true, 'OTHER', { subtickets: 'ACMESUP-123, ACMESUP-124' })]
 
-    expect(deriveProjectForTicket('DHLSUP-123', projects)?.id).toBe(1000)
+    expect(deriveProjectForTicket('ACMESUP-123', projects)?.id).toBe(1000)
   })
 
   it('does not let an INACTIVE subticket hit shadow an active prefix match', () => {
-    const projects = [...dhl(), project(1000, false, 'OTHER', { subtickets: 'DHLSUP-123' })]
+    const projects = [...acme(), project(1000, false, 'OTHER', { subtickets: 'ACMESUP-123' })]
 
-    expect(deriveProjectForTicket('DHLSUP-123', projects)?.id).toBe(982)
+    expect(deriveProjectForTicket('ACMESUP-123', projects)?.id).toBe(77)
   })
 
   it('matches a prefix listed among several (#453)', () => {
-    const projects = [project(896, true, 'OPSDHL, DHLX')]
+    const projects = [project(88, true, 'OPSACME, ACMEX')]
 
-    expect(deriveProjectForTicket('DHLX-7', projects)?.id).toBe(896)
+    expect(deriveProjectForTicket('ACMEX-7', projects)?.id).toBe(88)
   })
 
   it('accepts a colon separator and normalises case', () => {
-    expect(deriveProjectForTicket('dhlsup:9', dhl())?.id).toBe(982)
+    expect(deriveProjectForTicket('acmesup:9', acme())?.id).toBe(77)
   })
 
   it('returns undefined for an empty ticket or no match', () => {
-    expect(deriveProjectForTicket('   ', dhl())).toBeUndefined()
-    expect(deriveProjectForTicket('NOPE-1', dhl())).toBeUndefined()
+    expect(deriveProjectForTicket('   ', acme())).toBeUndefined()
+    expect(deriveProjectForTicket('NOPE-1', acme())).toBeUndefined()
   })
 })
 

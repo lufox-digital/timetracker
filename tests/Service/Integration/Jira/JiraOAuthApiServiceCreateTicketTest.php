@@ -36,17 +36,17 @@ final class JiraOAuthApiServiceCreateTicketTest extends TestCase
         $service = $this->recordingService();
 
         $project = new Project();
-        $project->setInternalJiraProjectKey('opsdhl, OPSX');
+        $project->setInternalJiraProjectKey('opsacme, OPSX');
         $entry = new Entry();
         $entry->setProject($project);
-        $entry->setTicket('DHLSUP-7');
+        $entry->setTicket('ACMESUP-7');
 
         $service->createTicket($entry);
 
         $fields = $service->lastPostData['fields'] ?? null;
         self::assertIsArray($fields);
-        self::assertSame(['key' => 'OPSDHL'], $fields['project']);
-        self::assertSame('DHLSUP-7', $fields['summary']);
+        self::assertSame(['key' => 'OPSACME'], $fields['project']);
+        self::assertSame('ACMESUP-7', $fields['summary']);
     }
 
     /**

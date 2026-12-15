@@ -411,11 +411,11 @@ final class ImportWorklogsServiceTest extends TestCase
         // The default $this->ticketSystem stub returns false for the P3 flag —
         // the derivation boundary must not be touched at all.
         $this->api->expects(self::never())->method('getProjectInfo');
-        $this->stubRemote(['SRVMO-1'], ['SRVMO-1' => [$this->worklog()]]);
+        $this->stubRemote(['OPSMON-1'], ['OPSMON-1' => [$this->worklog()]]);
         $this->entryRepository->method('findOneByWorklogIdAndTicketSystem')->willReturn(null);
         $this->authorMapper->method('remoteKey')->willReturn('acc-jdoe');
         $this->authorMapper->method('find')->willReturn($this->author);
-        $this->projectResolver->method('resolve')->willReturn(new ProjectResolution(null, 'no project for prefix SRVMO on this ticket system'));
+        $this->projectResolver->method('resolve')->willReturn(new ProjectResolution(null, 'no project for prefix OPSMON on this ticket system'));
 
         $syncRun = $this->import();
 
@@ -428,12 +428,12 @@ final class ImportWorklogsServiceTest extends TestCase
     public function testAutoImportFlagOnConfidentCreatesProjectAndCustomer(): void
     {
         $ticketSystem = $this->ticketSystemWithAutoImport();
-        $this->stubRemote(['SRVMO-1'], ['SRVMO-1' => [$this->worklog()]]);
-        $this->api->method('getProjectInfo')->willReturn(['id' => 20350, 'name' => 'Server Monitoring', 'categoryName' => 'NR: IT']);
-        $this->stubConfidentTempo(20350, 'Lufox', 'NR');
+        $this->stubRemote(['OPSMON-1'], ['OPSMON-1' => [$this->worklog()]]);
+        $this->api->method('getProjectInfo')->willReturn(['id' => 30100, 'name' => 'Uptime Checks', 'categoryName' => 'EX: IT']);
+        $this->stubConfidentTempo(30100, 'Example Corp', 'EX');
         $this->customerRepository->method('findOneByTempoCustomerKey')->willReturn(null);
         $this->customerRepository->method('findOneByName')->willReturn(null);
-        $this->projectResolver->method('resolve')->willReturn(new ProjectResolution(null, 'no project for prefix SRVMO on this ticket system'));
+        $this->projectResolver->method('resolve')->willReturn(new ProjectResolution(null, 'no project for prefix OPSMON on this ticket system'));
         $this->authorMapper->method('remoteKey')->willReturn('acc-jdoe');
         $this->authorMapper->method('find')->willReturn($this->author);
         $this->entryRepository->method('findOneByWorklogIdAndTicketSystem')->willReturn(null);
@@ -448,19 +448,19 @@ final class ImportWorklogsServiceTest extends TestCase
 
         $projects = array_values(array_filter($this->persisted, static fn (object $o): bool => $o instanceof Project));
         self::assertCount(1, $projects);
-        self::assertSame('SRVMO', $projects[0]->getJiraId());
-        self::assertSame('Server Monitoring', $projects[0]->getName());
+        self::assertSame('OPSMON', $projects[0]->getJiraId());
+        self::assertSame('Uptime Checks', $projects[0]->getName());
 
         $customers = array_values(array_filter($this->persisted, static fn (object $o): bool => $o instanceof Customer));
         self::assertCount(1, $customers);
-        self::assertSame('Lufox', $customers[0]->getName());
-        self::assertSame('NR', $customers[0]->getTempoCustomerKey());
+        self::assertSame('Example Corp', $customers[0]->getName());
+        self::assertSame('EX', $customers[0]->getTempoCustomerKey());
         self::assertSame($customers[0], $projects[0]->getCustomer());
 
         // The worklog imported onto the auto-created project.
         $entries = array_values(array_filter($this->persisted, static fn (object $o): bool => $o instanceof Entry));
         self::assertCount(1, $entries);
-        self::assertSame('SRVMO-1', $entries[0]->getTicket());
+        self::assertSame('OPSMON-1', $entries[0]->getTicket());
         self::assertSame($projects[0], $entries[0]->getProject());
 
         $kinds = array_map(static fn ($item) => $item->getKind(), $syncRun->getItems()->toArray());
@@ -470,17 +470,17 @@ final class ImportWorklogsServiceTest extends TestCase
     public function testAutoImportFlagOnAmbiguousParks(): void
     {
         $ticketSystem = $this->ticketSystemWithAutoImport();
-        $this->stubRemote(['NRFE-1'], ['NRFE-1' => [$this->worklog()]]);
-        $this->api->method('getProjectInfo')->willReturn(['id' => 10212, 'name' => 'NR Frontend', 'categoryName' => 'NR: IT']);
+        $this->stubRemote(['WEBFE-1'], ['WEBFE-1' => [$this->worklog()]]);
+        $this->api->method('getProjectInfo')->willReturn(['id' => 30400, 'name' => 'Web Frontend', 'categoryName' => 'EX: IT']);
         // Two distinct customers, no single default link -> ambiguous -> park.
         $accounts = [
-            (object) ['id' => 1, 'key' => 'A1', 'name' => 'Acc 1', 'customer' => (object) ['id' => 10, 'key' => 'NR', 'name' => 'Lufox']],
-            (object) ['id' => 2, 'key' => 'A2', 'name' => 'Acc 2', 'customer' => (object) ['id' => 20, 'key' => 'NRSO', 'name' => 'Lufox Solutions']],
+            (object) ['id' => 1, 'key' => 'A1', 'name' => 'Acc 1', 'customer' => (object) ['id' => 10, 'key' => 'EX', 'name' => 'Example Corp']],
+            (object) ['id' => 2, 'key' => 'A2', 'name' => 'Acc 2', 'customer' => (object) ['id' => 20, 'key' => 'EXSO', 'name' => 'Example Solutions']],
         ];
         $this->api->method('getFromTenant')->willReturnCallback(
-            static fn (string $path): array => str_contains($path, '/account/project/10212') ? $accounts : [],
+            static fn (string $path): array => str_contains($path, '/account/project/30400') ? $accounts : [],
         );
-        $this->projectResolver->method('resolve')->willReturn(new ProjectResolution(null, 'no project for prefix NRFE on this ticket system'));
+        $this->projectResolver->method('resolve')->willReturn(new ProjectResolution(null, 'no project for prefix WEBFE on this ticket system'));
         $this->authorMapper->method('remoteKey')->willReturn('acc-jdoe');
         $this->authorMapper->method('find')->willReturn($this->author);
         $this->entryRepository->method('findOneByWorklogIdAndTicketSystem')->willReturn(null);
@@ -497,11 +497,11 @@ final class ImportWorklogsServiceTest extends TestCase
     public function testAutoImportFlagOnNoneParks(): void
     {
         $ticketSystem = $this->ticketSystemWithAutoImport();
-        $this->stubRemote(['SRVMO-1'], ['SRVMO-1' => [$this->worklog()]]);
+        $this->stubRemote(['OPSMON-1'], ['OPSMON-1' => [$this->worklog()]]);
         // A real project, but no Tempo customer and no category -> SOURCE_NONE -> park.
-        $this->api->method('getProjectInfo')->willReturn(['id' => 20350, 'name' => 'Server Monitoring', 'categoryName' => null]);
+        $this->api->method('getProjectInfo')->willReturn(['id' => 30100, 'name' => 'Uptime Checks', 'categoryName' => null]);
         $this->api->method('getFromTenant')->willReturn([]);
-        $this->projectResolver->method('resolve')->willReturn(new ProjectResolution(null, 'no project for prefix SRVMO on this ticket system'));
+        $this->projectResolver->method('resolve')->willReturn(new ProjectResolution(null, 'no project for prefix OPSMON on this ticket system'));
         $this->authorMapper->method('remoteKey')->willReturn('acc-jdoe');
         $this->authorMapper->method('find')->willReturn($this->author);
         $this->entryRepository->method('findOneByWorklogIdAndTicketSystem')->willReturn(null);
@@ -517,16 +517,16 @@ final class ImportWorklogsServiceTest extends TestCase
     public function testAutoImportDerivesPrefixOncePerRun(): void
     {
         $ticketSystem = $this->ticketSystemWithAutoImport();
-        // Two issues sharing the SRVMO prefix — the prefix must be derived once.
+        // Two issues sharing the OPSMON prefix — the prefix must be derived once.
         $this->stubRemote(
-            ['SRVMO-1', 'SRVMO-2'],
-            ['SRVMO-1' => [$this->worklog(5001)], 'SRVMO-2' => [$this->worklog(5002)]],
+            ['OPSMON-1', 'OPSMON-2'],
+            ['OPSMON-1' => [$this->worklog(5001)], 'OPSMON-2' => [$this->worklog(5002)]],
         );
-        $this->api->expects(self::once())->method('getProjectInfo')->willReturn(['id' => 20350, 'name' => 'Server Monitoring', 'categoryName' => null]);
-        $this->stubConfidentTempo(20350, 'Lufox', 'NR');
+        $this->api->expects(self::once())->method('getProjectInfo')->willReturn(['id' => 30100, 'name' => 'Uptime Checks', 'categoryName' => null]);
+        $this->stubConfidentTempo(30100, 'Example Corp', 'EX');
         $this->customerRepository->method('findOneByTempoCustomerKey')->willReturn(null);
         $this->customerRepository->method('findOneByName')->willReturn(null);
-        $this->projectResolver->method('resolve')->willReturn(new ProjectResolution(null, 'no project for prefix SRVMO on this ticket system'));
+        $this->projectResolver->method('resolve')->willReturn(new ProjectResolution(null, 'no project for prefix OPSMON on this ticket system'));
         $this->authorMapper->method('remoteKey')->willReturn('acc-jdoe');
         $this->authorMapper->method('find')->willReturn($this->author);
         $this->entryRepository->method('findOneByWorklogIdAndTicketSystem')->willReturn(null);

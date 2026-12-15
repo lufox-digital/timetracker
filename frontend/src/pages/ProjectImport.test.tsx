@@ -19,24 +19,24 @@ const getJson = vi.fn()
 // one red 'ambiguous' row (no confident customer — the admin must pick).
 const PROPOSALS: Proposal[] = [
   {
-    jira_key: 'SRVMO',
-    project_id: 20350,
-    project_name: 'Server Monitoring',
-    jira_id_prefix: 'SRVMO',
-    derived_customer_name: 'Lufox',
-    derived_customer_key: 'NR',
+    jira_key: 'OPSMON',
+    project_id: 30100,
+    project_name: 'Uptime Checks',
+    jira_id_prefix: 'OPSMON',
+    derived_customer_name: 'Example Corp',
+    derived_customer_key: 'EX',
     derivation_source: 'tempo',
     candidate_customers: [],
   },
   {
-    jira_key: 'NRFE',
-    project_id: 10212,
-    project_name: 'NR Frontend',
-    jira_id_prefix: 'NRFE',
+    jira_key: 'WEBFE',
+    project_id: 30400,
+    project_name: 'Web Frontend',
+    jira_id_prefix: 'WEBFE',
     derived_customer_name: null,
     derived_customer_key: null,
     derivation_source: 'ambiguous',
-    candidate_customers: ['Lufox [NR]', 'Lufox Solutions [NRSO]'],
+    candidate_customers: ['Example Corp [EX]', 'Example Solutions [EXSO]'],
   },
 ]
 
@@ -69,8 +69,8 @@ function mockRefs(): void {
     }
     if (path === '/getAllCustomers') {
       return Promise.resolve([
-        { customer: { id: 5, name: 'Lufox', active: true } },
-        { customer: { id: 6, name: 'Lufox Solutions', active: true } },
+        { customer: { id: 5, name: 'Example Corp', active: true } },
+        { customer: { id: 6, name: 'Example Solutions', active: true } },
       ])
     }
 
@@ -101,12 +101,12 @@ describe('ProjectImport', () => {
     const { container } = renderWithProviders(() => <ProjectImport />)
     await selectTicketSystem()
 
-    expect(screen.getByText('SRVMO')).toBeInTheDocument()
-    expect(screen.getByText('NRFE')).toBeInTheDocument()
+    expect(screen.getByText('OPSMON')).toBeInTheDocument()
+    expect(screen.getByText('WEBFE')).toBeInTheDocument()
     expect(screen.getByText('Tempo account')).toBeInTheDocument()
     expect(screen.getByText('Ambiguous')).toBeInTheDocument()
     // The ambiguous row surfaces its competing candidates as a hint.
-    expect(screen.getByText(/Lufox Solutions \[NRSO\]/)).toBeInTheDocument()
+    expect(screen.getByText(/Example Solutions \[EXSO\]/)).toBeInTheDocument()
 
     expect(await axe(container)).toHaveNoViolations()
   })
@@ -116,11 +116,11 @@ describe('ProjectImport', () => {
     renderWithProviders(() => <ProjectImport />)
     await selectTicketSystem()
 
-    const confirm = screen.getByLabelText('Confirm — NRFE') as HTMLInputElement
+    const confirm = screen.getByLabelText('Confirm — WEBFE') as HTMLInputElement
     expect(confirm).toBeDisabled()
 
     // Pick an existing customer for the ambiguous row → confirm becomes enabled.
-    fireEvent.change(screen.getByLabelText('Customer — NRFE'), { target: { value: '6' } })
+    fireEvent.change(screen.getByLabelText('Customer — WEBFE'), { target: { value: '6' } })
     await waitFor(() => expect(confirm).not.toBeDisabled())
   })
 
@@ -129,7 +129,7 @@ describe('ProjectImport', () => {
     renderWithProviders(() => <ProjectImport />)
     await selectTicketSystem()
 
-    const confirm = screen.getByLabelText('Confirm — SRVMO') as HTMLInputElement
+    const confirm = screen.getByLabelText('Confirm — OPSMON') as HTMLInputElement
     await waitFor(() => expect(confirm).not.toBeDisabled())
   })
 
@@ -138,11 +138,11 @@ describe('ProjectImport', () => {
     confirmProjectImport.mockResolvedValue({
       projects: [
         {
-          jira_key: 'SRVMO',
+          jira_key: 'OPSMON',
           project_id: 100,
-          project_name: 'Server Monitoring',
+          project_name: 'Uptime Checks',
           customer_id: 5,
-          customer_name: 'Lufox',
+          customer_name: 'Example Corp',
           ticket_system_id: 1,
           status: 'created',
         },
@@ -153,14 +153,14 @@ describe('ProjectImport', () => {
     await selectTicketSystem()
 
     // Check the confident row, then confirm.
-    const confirm = screen.getByLabelText('Confirm — SRVMO') as HTMLInputElement
+    const confirm = screen.getByLabelText('Confirm — OPSMON') as HTMLInputElement
     await waitFor(() => expect(confirm).not.toBeDisabled())
     fireEvent.input(confirm, { target: { checked: true } })
     fireEvent.click(screen.getByRole('button', { name: 'Confirm selected' }))
 
     await waitFor(() => expect(confirmProjectImport).toHaveBeenCalledTimes(1))
     expect(confirmProjectImport).toHaveBeenLastCalledWith([
-      { jira_key: 'SRVMO', project_name: 'Server Monitoring', ticket_system_id: 1, customer_id: 5 },
+      { jira_key: 'OPSMON', project_name: 'Uptime Checks', ticket_system_id: 1, customer_id: 5 },
     ])
     // The confirmed prefixes are refreshed away, and the row's result badge shows.
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['project-import', 'proposals'] })
@@ -168,15 +168,15 @@ describe('ProjectImport', () => {
   })
 
   it('sends the stable Tempo key when the confirmed new customer is still the derived one', async () => {
-    // Customer list WITHOUT 'Lufox' → the derived 'Lufox' has no
+    // Customer list WITHOUT 'Example Corp' → the derived 'Example Corp' has no
     // existing match, so the row defaults to a NEW customer keeping the derived
-    // name, and its stable Tempo key (NR) rides along (ADR-026 P2).
+    // name, and its stable Tempo key (EX) rides along (ADR-026 P2).
     getJson.mockImplementation((path: string) => {
       if (path === '/getTicketSystems') {
         return Promise.resolve([{ ticketSystem: { id: 1, name: 'Jira Cloud', active: true } }])
       }
       if (path === '/getAllCustomers') {
-        return Promise.resolve([{ customer: { id: 6, name: 'Lufox Solutions', active: true } }])
+        return Promise.resolve([{ customer: { id: 6, name: 'Example Solutions', active: true } }])
       }
 
       return Promise.resolve([])
@@ -185,7 +185,7 @@ describe('ProjectImport', () => {
     renderWithProviders(() => <ProjectImport />)
     await selectTicketSystem()
 
-    const confirm = screen.getByLabelText('Confirm — SRVMO') as HTMLInputElement
+    const confirm = screen.getByLabelText('Confirm — OPSMON') as HTMLInputElement
     await waitFor(() => expect(confirm).not.toBeDisabled())
     fireEvent.input(confirm, { target: { checked: true } })
     fireEvent.click(screen.getByRole('button', { name: 'Confirm selected' }))
@@ -193,11 +193,11 @@ describe('ProjectImport', () => {
     await waitFor(() => expect(confirmProjectImport).toHaveBeenCalledTimes(1))
     expect(confirmProjectImport).toHaveBeenLastCalledWith([
       {
-        jira_key: 'SRVMO',
-        project_name: 'Server Monitoring',
+        jira_key: 'OPSMON',
+        project_name: 'Uptime Checks',
         ticket_system_id: 1,
-        customer_name: 'Lufox',
-        customer_key: 'NR',
+        customer_name: 'Example Corp',
+        customer_key: 'EX',
       },
     ])
   })
@@ -209,18 +209,18 @@ describe('ProjectImport', () => {
     await selectTicketSystem()
 
     // Override the confident row to a hand-typed different new name — no key.
-    fireEvent.change(screen.getByLabelText('Customer — SRVMO'), { target: { value: 'new' } })
-    fireEvent.input(screen.getByLabelText('New customer name — SRVMO'), {
+    fireEvent.change(screen.getByLabelText('Customer — OPSMON'), { target: { value: 'new' } })
+    fireEvent.input(screen.getByLabelText('New customer name — OPSMON'), {
       target: { value: 'Totally Different Ltd' },
     })
-    const confirm = screen.getByLabelText('Confirm — SRVMO') as HTMLInputElement
+    const confirm = screen.getByLabelText('Confirm — OPSMON') as HTMLInputElement
     await waitFor(() => expect(confirm).not.toBeDisabled())
     fireEvent.input(confirm, { target: { checked: true } })
     fireEvent.click(screen.getByRole('button', { name: 'Confirm selected' }))
 
     await waitFor(() => expect(confirmProjectImport).toHaveBeenCalledTimes(1))
     expect(confirmProjectImport).toHaveBeenLastCalledWith([
-      { jira_key: 'SRVMO', project_name: 'Server Monitoring', ticket_system_id: 1, customer_name: 'Totally Different Ltd' },
+      { jira_key: 'OPSMON', project_name: 'Uptime Checks', ticket_system_id: 1, customer_name: 'Totally Different Ltd' },
     ])
   })
 
@@ -240,7 +240,7 @@ describe('ProjectImport while confirming', () => {
     confirmProjectImport.mockReturnValue(never())
     renderWithProviders(() => <ProjectImport />)
     await selectTicketSystem()
-    const row = screen.getByLabelText('Confirm — SRVMO') as HTMLInputElement
+    const row = screen.getByLabelText('Confirm — OPSMON') as HTMLInputElement
     await waitFor(() => expect(row).not.toBeDisabled())
     fireEvent.input(row, { target: { checked: true } })
     const confirm = screen.getByRole('button', { name: 'Confirm selected' })

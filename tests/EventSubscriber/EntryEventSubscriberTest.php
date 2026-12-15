@@ -998,11 +998,11 @@ final class EntryEventSubscriberTest extends TestCase
 
     /**
      * Builds a REAL entry on a project with an internal Jira ticket system
-     * (the "internal ticket system" feature, see GH discussion in NRS-4188).
+     * (the "internal ticket system" feature, see the feature discussion).
      *
      * @return array{Entry, User&Stub, TicketSystem&Stub}
      */
-    private function createInternalProjectEntry(string $ticket, ?string $originalKey = null, string $internalKey = 'OPSDHL'): array
+    private function createInternalProjectEntry(string $ticket, ?string $originalKey = null, string $internalKey = 'OPSACME'): array
     {
         $internalTicketSystem = self::createStub(TicketSystem::class);
         $internalTicketSystem->method('getBookTime')->willReturn(true);
@@ -1084,7 +1084,7 @@ final class EntryEventSubscriberTest extends TestCase
     #[DataProvider('ownSystemBookingProvider')]
     public function testOwnTicketSystemBooksOnlyTicketsThatAreNotInternal(string $internalSystemId, bool $ownBooks): void
     {
-        [$entry] = $this->createInternalProjectEntry('OPSDHL-5');
+        [$entry] = $this->createInternalProjectEntry('OPSACME-5');
         [$ownTicketSystem, $calls] = $this->withBookingOwnTicketSystem($entry, $internalSystemId);
 
         $this->subscriber->onEntryCreated(new EntryEvent($entry));
@@ -1110,7 +1110,7 @@ final class EntryEventSubscriberTest extends TestCase
     #[DataProvider('ownSystemCleanupProvider')]
     public function testOwnTicketSystemRemovesThePreviousExternalWorklog(string $previousTicket, bool $internalDeleteClearsId, bool $ownDeletes): void
     {
-        [$entry] = $this->createInternalProjectEntry('OPSDHL-5');
+        [$entry] = $this->createInternalProjectEntry('OPSACME-5');
         $entry->setWorklogId(77);
         [$ownTicketSystem, $calls] = $this->withBookingOwnTicketSystem($entry, '9', $internalDeleteClearsId);
 
@@ -1132,12 +1132,12 @@ final class EntryEventSubscriberTest extends TestCase
     {
         yield 'external to internal ticket' => ['ABC-5', false, true];
         yield 'internal delete already removed it' => ['ABC-5', true, false];
-        yield 'internal to internal ticket' => ['OPSDHL-4', false, false];
+        yield 'internal to internal ticket' => ['OPSACME-4', false, false];
     }
 
     public function testInternalTicketSystemRemapsToExistingInternalIssue(): void
     {
-        [$entry, $user, $internalTicketSystem] = $this->createInternalProjectEntry('DHLSUP-123456');
+        [$entry, $user, $internalTicketSystem] = $this->createInternalProjectEntry('ACMESUP-123456');
 
         $this->jiraOAuthApiFactory->expects(self::atLeastOnce())
             ->method('create')
@@ -1146,8 +1146,8 @@ final class EntryEventSubscriberTest extends TestCase
 
         $this->jiraOAuthApiService->expects(self::once())
             ->method('searchTicket')
-            ->with('project in ("OPSDHL") AND summary ~ "\\"DHLSUP-123456\\"" ORDER BY created ASC', ['key', 'summary'], 1)
-            ->willReturn((object) ['issues' => [(object) ['key' => 'OPSDHL-75']]]);
+            ->with('project in ("OPSACME") AND summary ~ "\\"ACMESUP-123456\\"" ORDER BY created ASC', ['key', 'summary'], 1)
+            ->willReturn((object) ['issues' => [(object) ['key' => 'OPSACME-75']]]);
 
         $this->jiraOAuthApiService->expects(self::never())
             ->method('createTicket');
@@ -1160,12 +1160,12 @@ final class EntryEventSubscriberTest extends TestCase
         $event = new EntryEvent($entry);
         $this->subscriber->onEntryCreated($event);
 
-        self::assertSame('OPSDHL-75', $entry->getTicket());
-        self::assertSame('DHLSUP-123456', $entry->getInternalJiraTicketOriginalKey());
+        self::assertSame('OPSACME-75', $entry->getTicket());
+        self::assertSame('ACMESUP-123456', $entry->getInternalJiraTicketOriginalKey());
     }
 
     /**
-     * #935: the internal key setting may list several projects ("OPSDHL, opsx");
+     * #935: the internal key setting may list several projects ("OPSACME, opsx");
      * the lookup must search all of them as valid JQL. The ticket is user input
      * inside a quoted JQL string, so a double quote or backslash in it must not
      * end the string.
@@ -1196,13 +1196,13 @@ final class EntryEventSubscriberTest extends TestCase
      */
     public static function internalLookupProvider(): iterable
     {
-        yield 'every listed project' => ['DHLSUP-1', null, 'OPSDHL, opsx', 'project in ("OPSDHL", "OPSX") AND summary ~ "\\"DHLSUP-1\\"" ORDER BY created ASC', 'OPSX-3'];
-        yield 'escaped ticket' => ['DHLSUP-1', 'EXT "1" \\ x', 'OPSDHL', 'project in ("OPSDHL") AND summary ~ "\\"EXT \\"1\\" \\\\ x\\"" ORDER BY created ASC', 'OPSDHL-8'];
+        yield 'every listed project' => ['ACMESUP-1', null, 'OPSACME, opsx', 'project in ("OPSACME", "OPSX") AND summary ~ "\\"ACMESUP-1\\"" ORDER BY created ASC', 'OPSX-3'];
+        yield 'escaped ticket' => ['ACMESUP-1', 'EXT "1" \\ x', 'OPSACME', 'project in ("OPSACME") AND summary ~ "\\"EXT \\"1\\" \\\\ x\\"" ORDER BY created ASC', 'OPSACME-8'];
     }
 
     public function testInternalTicketSystemCreatesMissingInternalIssue(): void
     {
-        [$entry] = $this->createInternalProjectEntry('DHLSUP-7');
+        [$entry] = $this->createInternalProjectEntry('ACMESUP-7');
 
         $this->jiraOAuthApiFactory->method('create')
             ->willReturn($this->jiraOAuthApiService);
@@ -1213,7 +1213,7 @@ final class EntryEventSubscriberTest extends TestCase
         $this->jiraOAuthApiService->expects(self::once())
             ->method('createTicket')
             ->with($entry)
-            ->willReturn((object) ['key' => 'OPSDHL-99']);
+            ->willReturn((object) ['key' => 'OPSACME-99']);
 
         $this->worklogWriteService->expects(self::once())
             ->method('push')
@@ -1223,23 +1223,23 @@ final class EntryEventSubscriberTest extends TestCase
         $event = new EntryEvent($entry);
         $this->subscriber->onEntryCreated($event);
 
-        self::assertSame('OPSDHL-99', $entry->getTicket());
-        self::assertSame('DHLSUP-7', $entry->getInternalJiraTicketOriginalKey());
+        self::assertSame('OPSACME-99', $entry->getTicket());
+        self::assertSame('ACMESUP-7', $entry->getInternalJiraTicketOriginalKey());
     }
 
     public function testInternalTicketSystemUsesOriginalKeyForMirroredEntries(): void
     {
         // an already-mirrored entry carries the internal key as its ticket
         // and the external key in internalJiraTicketOriginalKey
-        [$entry] = $this->createInternalProjectEntry('OPSDHL-75', 'DHLSUP-123456');
+        [$entry] = $this->createInternalProjectEntry('OPSACME-75', 'ACMESUP-123456');
 
         $this->jiraOAuthApiFactory->method('create')
             ->willReturn($this->jiraOAuthApiService);
 
         $this->jiraOAuthApiService->expects(self::once())
             ->method('searchTicket')
-            ->with('project in ("OPSDHL") AND summary ~ "\\"DHLSUP-123456\\"" ORDER BY created ASC', ['key', 'summary'], 1)
-            ->willReturn((object) ['issues' => [(object) ['key' => 'OPSDHL-75']]]);
+            ->with('project in ("OPSACME") AND summary ~ "\\"ACMESUP-123456\\"" ORDER BY created ASC', ['key', 'summary'], 1)
+            ->willReturn((object) ['issues' => [(object) ['key' => 'OPSACME-75']]]);
 
         $this->worklogWriteService->method('push')
             ->willReturn(WriteOutcome::WRITTEN);
@@ -1247,8 +1247,8 @@ final class EntryEventSubscriberTest extends TestCase
         $event = new EntryEvent($entry);
         $this->subscriber->onEntryUpdated($event);
 
-        self::assertSame('OPSDHL-75', $entry->getTicket());
-        self::assertSame('DHLSUP-123456', $entry->getInternalJiraTicketOriginalKey());
+        self::assertSame('OPSACME-75', $entry->getTicket());
+        self::assertSame('ACMESUP-123456', $entry->getInternalJiraTicketOriginalKey());
     }
 
     /**
@@ -1292,7 +1292,7 @@ final class EntryEventSubscriberTest extends TestCase
     public function testInternalTicketSystemBooksTicketOfInternalProjectWithoutRemap(): void
     {
         // comma-separated keys: the ticket's project is the second one
-        [$entry, $user, $internalTicketSystem] = $this->createEntryOnRealInternalProject('INT-10', 'OPSDHL,INT');
+        [$entry, $user, $internalTicketSystem] = $this->createEntryOnRealInternalProject('INT-10', 'OPSACME,INT');
 
         $this->jiraOAuthApiFactory->expects(self::atLeastOnce())
             ->method('create')
@@ -1469,7 +1469,7 @@ final class EntryEventSubscriberTest extends TestCase
 
     public function testInternalTicketSystemMalformedJiraResponseIsCaughtAndLogged(): void
     {
-        [$entry] = $this->createInternalProjectEntry('DHLSUP-8');
+        [$entry] = $this->createInternalProjectEntry('ACMESUP-8');
 
         $this->jiraOAuthApiFactory->method('create')
             ->willReturn($this->jiraOAuthApiService);
@@ -1489,7 +1489,7 @@ final class EntryEventSubscriberTest extends TestCase
         $this->subscriber->onEntryCreated($event);
 
         // entry stays unmapped
-        self::assertSame('DHLSUP-8', $entry->getTicket());
+        self::assertSame('ACMESUP-8', $entry->getTicket());
         self::assertNull($entry->getInternalJiraTicketOriginalKey());
     }
 
@@ -1499,7 +1499,7 @@ final class EntryEventSubscriberTest extends TestCase
      */
     public function testInternalTicketSystemCreatesNoIssueWhenTheSearchAnswerHasNoIssueList(): void
     {
-        [$entry] = $this->createInternalProjectEntry('DHLSUP-9');
+        [$entry] = $this->createInternalProjectEntry('ACMESUP-9');
 
         $this->jiraOAuthApiFactory->method('create')
             ->willReturn($this->jiraOAuthApiService);
@@ -1519,7 +1519,7 @@ final class EntryEventSubscriberTest extends TestCase
 
         $this->subscriber->onEntryCreated(new EntryEvent($entry));
 
-        self::assertSame('DHLSUP-9', $entry->getTicket());
+        self::assertSame('ACMESUP-9', $entry->getTicket());
         self::assertNull($entry->getInternalJiraTicketOriginalKey());
     }
 
@@ -1543,7 +1543,7 @@ final class EntryEventSubscriberTest extends TestCase
         $entry = new Entry();
         $entry->setUser($user);
         $entry->setProject($project);
-        $entry->setTicket('DHLSUP-1');
+        $entry->setTicket('ACMESUP-1');
 
         $this->jiraOAuthApiFactory->expects(self::never())
             ->method('create');
@@ -1551,7 +1551,7 @@ final class EntryEventSubscriberTest extends TestCase
         $event = new EntryEvent($entry);
         $this->subscriber->onEntryCreated($event);
 
-        self::assertSame('DHLSUP-1', $entry->getTicket());
+        self::assertSame('ACMESUP-1', $entry->getTicket());
     }
 
     /**
