@@ -366,7 +366,7 @@ CREATE TABLE `users_ticket_systems` (
 --
 CREATE TABLE `sync_runs` (
   `id` int(11) NOT NULL AUTO_INCREMENT,
-  `ticket_system_id` int(11) NOT NULL,
+  `ticket_system_id` int(11) DEFAULT NULL,
   `triggered_by_id` int(11) NOT NULL,
   `type` varchar(16) NOT NULL,
   `status` varchar(32) NOT NULL,
@@ -591,7 +591,8 @@ INSERT INTO `doctrine_migration_versions` (`version`, `executed_at`, `execution_
 ('DoctrineMigrations\\Version20261211_EntryVersion',             '2026-12-11 00:00:00', 0),
 ('DoctrineMigrations\\Version20261211_HolidaySurrogateKey',     '2026-12-11 00:00:00', 0),
 ('DoctrineMigrations\\Version20261211_WorklogCreateAttempts',    '2026-12-11 00:00:00', 0),
-('DoctrineMigrations\\Version20261212_AdminVersion',            '2026-12-12 00:00:00', 0);
+('DoctrineMigrations\\Version20261212_AdminVersion',            '2026-12-12 00:00:00', 0),
+('DoctrineMigrations\\Version20261215_SyncRunWithoutTicketSystem', '2026-12-15 00:00:00', 0);
 
 
 -- EXPORT-VIEWS ---------------------------------------------------------------------------

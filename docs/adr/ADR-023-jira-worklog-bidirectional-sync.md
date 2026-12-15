@@ -85,7 +85,7 @@ Amendment (#1132): when the person behind a shadow user later gets a TimeTracker
 
 ### 4. Run model: `sync_run` + `sync_run_item`, chunked and resumable
 
-- `sync_run`: type (`import` | `sync` | `verify`), triggering user, ticket system, scope (users, date range, `dry_run`, default activity), timestamps, status, counters (created / updated-local / updated-remote / deleted / conflicts / parked).
+- `sync_run`: type (`import` | `sync` | `verify`), triggering user, ticket system (none for the Personio types of ADR-024), scope (users, date range, `dry_run`, default activity), timestamps, status, counters (created / updated-local / updated-remote / deleted / conflicts / parked).
 - `sync_run_item`: only noteworthy outcomes — parked (unresolved project, probable duplicate, conflict, orphan), errors, deletions — with issue key, worklog id, author, reason, payload. Routine successes are counters only.
 
 There is no queue in the stack, so runs execute inline in the request but are **chunked and resumable**: a run processes up to N items, persists its continuation position on the `sync_run` row, and returns `status: partial`; the caller (UI, agent, cron) re-invokes to continue. A future queue can replace the loop without changing the API. Items are independent: an item error is recorded and the run continues. Base state updates only after a successful write, and identity matching by `worklog_id` makes re-runs idempotent.

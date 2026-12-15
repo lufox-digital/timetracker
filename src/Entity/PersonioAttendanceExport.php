@@ -12,7 +12,6 @@ namespace App\Entity;
 use App\Model\Base;
 use App\Repository\PersonioAttendanceExportRepository;
 use DateTimeImmutable;
-use DateTimeInterface;
 use Doctrine\ORM\Mapping as ORM;
 
 /**
@@ -35,8 +34,8 @@ class PersonioAttendanceExport extends Base
     #[ORM\JoinColumn(name: 'user_id', referencedColumnName: 'id', nullable: false, onDelete: 'CASCADE')]
     protected ?User $user = null;
 
-    #[ORM\Column(type: 'date')]
-    protected ?DateTimeInterface $day = null;
+    #[ORM\Column(type: 'date_immutable')]
+    protected ?DateTimeImmutable $day = null;
 
     /** @var list<string> */
     #[ORM\Column(name: 'period_ids', type: 'json')]
@@ -70,12 +69,12 @@ class PersonioAttendanceExport extends Base
         return $this;
     }
 
-    public function getDay(): ?DateTimeInterface
+    public function getDay(): ?DateTimeImmutable
     {
         return $this->day;
     }
 
-    public function setDay(DateTimeInterface $day): static
+    public function setDay(DateTimeImmutable $day): static
     {
         $this->day = $day;
 

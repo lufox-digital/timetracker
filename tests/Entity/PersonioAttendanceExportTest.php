@@ -11,7 +11,6 @@ namespace Tests\Entity;
 
 use App\Entity\PersonioAttendanceExport;
 use App\Entity\User;
-use DateTime;
 use DateTimeImmutable;
 use PHPUnit\Framework\TestCase;
 
@@ -22,7 +21,7 @@ final class PersonioAttendanceExportTest extends TestCase
         $user = new User();
         $export = new PersonioAttendanceExport();
         $export->setUser($user)
-            ->setDay(new DateTime('2026-07-01'))
+            ->setDay(new DateTimeImmutable('2026-07-01'))
             ->setPeriodIds(['1001', '1002'])
             ->setBasePayload([['start' => 100, 'end' => 200]])
             ->setLastExportedAt(new DateTimeImmutable('2026-07-01 12:00:00'));

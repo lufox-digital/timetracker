@@ -228,7 +228,7 @@ final class ShadowUserMergerTest extends AbstractWebTestCase
             'technical-lead' => $this->project->setTechnicalLead($shadow),
             'sync-run' => $this->entityManager->persist(new SyncRun()->setType(SyncRunType::VERIFY)->setStatus(SyncRunStatus::COMPLETED)
                 ->setTicketSystem($this->ticketSystem)->setTriggeredBy($shadow)->setScope([])->setCounters([])->setStartedAt(new DateTimeImmutable('2026-07-01 08:00:00'))),
-            'personio-export' => $this->entityManager->persist(new PersonioAttendanceExport()->setUser($shadow)->setDay(new DateTime('2026-07-01'))
+            'personio-export' => $this->entityManager->persist(new PersonioAttendanceExport()->setUser($shadow)->setDay(new DateTimeImmutable('2026-07-01'))
                 ->setPeriodIds(['1001'])->setBasePayload([])->setLastExportedAt(new DateTimeImmutable('2026-07-01 08:00:00'))),
             'personio-import' => $this->entityManager->persist(new PersonioAbsenceImport()->setUser($shadow)->setAbsenceId('abs-1')
                 ->setEntryIds([])->setSignature([])->setLastImportedAt(new DateTimeImmutable('2026-07-01 08:00:00'))),

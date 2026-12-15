@@ -33,8 +33,9 @@ class SyncRun extends Base
     #[ORM\Column(type: 'string', length: 32, enumType: SyncRunStatus::class)]
     protected SyncRunStatus $status = SyncRunStatus::RUNNING;
 
+    /** Null for a Personio run, which has no ticket system. */
     #[ORM\ManyToOne(targetEntity: TicketSystem::class)]
-    #[ORM\JoinColumn(name: 'ticket_system_id', referencedColumnName: 'id', nullable: false, onDelete: 'CASCADE')]
+    #[ORM\JoinColumn(name: 'ticket_system_id', referencedColumnName: 'id', nullable: true, onDelete: 'CASCADE')]
     protected ?TicketSystem $ticketSystem = null;
 
     #[ORM\ManyToOne(targetEntity: User::class)]

@@ -92,6 +92,14 @@ final class SyncResponseDtosTest extends TestCase
         self::assertNull($serialized['finished_at']);
     }
 
+    public function testRunDtoWithoutTicketSystemSerializesNull(): void
+    {
+        // A Personio run has no ticket system.
+        $serialized = SyncRunDto::fromEntity(new SyncRun()->setType(SyncRunType::PERSONIO_EXPORT), withItems: false)->jsonSerialize();
+
+        self::assertNull($serialized['ticket_system_id']);
+    }
+
     public function testRunItemDtoSerializesNullableFieldsAsNull(): void
     {
         $item = new SyncRunItem();
