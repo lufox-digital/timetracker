@@ -41,7 +41,7 @@
 ## About
 
 TimeTracker is a self-hosted web application for project- and customer-based
-time tracking, built and used in production by
+time tracking, built by
 [Lufox](https://www.lufox.de/). Employees log their work in a
 fast, keyboard-friendly grid; project leads export monthly statements for
 controlling and invoicing; worklogs are mirrored to Jira automatically.

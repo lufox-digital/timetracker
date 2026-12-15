@@ -97,7 +97,7 @@ final readonly class LogTimeTool
         string $project,
         #[Schema(description: 'Activity name or numeric id (required). See list_activities.')]
         string $activity,
-        #[Schema(description: 'Ticket key, e.g. "NRS-4188". Empty if none.')]
+        #[Schema(description: 'Ticket key, e.g. "PROJ-123". Empty if none.')]
         string $ticket = '',
         #[Schema(description: 'Duration in minutes. Provide this or start+end.', minimum: 1)]
         ?int $durationMinutes = null,

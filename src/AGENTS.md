@@ -162,9 +162,8 @@ public function list(EntityManagerInterface $em): JsonResponse
   gate**: the `Copilot review for default branch` ruleset carries a
   `copilot_code_review` rule, which only auto-REQUESTS a review once the PR
   leaves draft (`review_draft_pull_requests: false`), and no
-  `required_approving_review_count` rule exists at all. The account's Copilot
-  review quota runs out regularly, so treat a delivered Copilot review as a
-  bonus: wait for it when it comes, never block on it. What the machine
+  `required_approving_review_count` rule exists at all. Treat a delivered
+  Copilot review as a bonus: wait for it when it comes, never block on it. What the machine
   enforces is narrower than the team rule: `required_conversation_resolution`
   only closes open threads, it cannot tell whether anybody reviewed. The team
   rule is that a PR gets reviewed until a round turns up no findings — an agent
@@ -181,41 +180,24 @@ public function list(EntityManagerInterface $em): JsonResponse
   shared `var/cache` container XML — warm the cache before trusting it (never
   `cache:clear --no-warmup`). codecov's e2e coverage upload is flaky —
   `gh run rerun` heals it, keeping the head SHA
-- Prod = `tt.lufox.de` (formerly `tt.netresearch.de`), container `timetracker`
-  (php-fpm) fronted by `timetracker_httpd` (nginx) on `utility3.nr` (SSH
-  `root@utility3.nr`, default ssh-agent) — `tt.lufox.de` IS PRODUCTION, there is NO separate "review
-  environment" despite the domain name; never offer a "review deploy" there.
-  "Hot-deploy the last main merge" = pull the floating
-  `ghcr.io/lufox-digital/timetracker:production` tag (verify
-  `org.opencontainers.image.revision` == the merge commit and its
-  `docker-publish.yml` run is success). `:production` floats: the scheduled
-  `docker-publish.yml` run retags it to `main` HEAD every day, so to deploy a
-  known release pull the semver tag (`:7.0.0`) instead. Since 2026-12-13,
-  production runs the major release tag `ghcr.io/lufox-digital/timetracker:7`
-  (version 7.0.4, deployed 2026-12-15), not `:production`, so a fix merged to
-  `main` is live only after a release and a deploy. To roll back, converge with
-  `-e timetracker_image_tag=<previous X.Y.Z>` (server-playbooks!606); that
-  restores the code only, so re-sync the assets and, after a migration, the dump.
-  Before reasoning from
-  production behaviour, read the running revision
-  (`docker inspect timetracker --format '{{index .Config.Labels "org.opencontainers.image.revision"}}'`)
+- Image tags: `ghcr.io/lufox-digital/timetracker:production` floats — the
+  scheduled `docker-publish.yml` run retags it to `main` HEAD every day — so
+  deploy a known release by its semver tag (`:7.0.0`) or its major tag
+  (`:7`). An installation on a release tag gets a fix merged to `main` only
+  after a release and a redeploy. Before reasoning from an installation's
+  behaviour, read its running revision
+  (`docker inspect <app container> --format '{{index .Config.Labels "org.opencontainers.image.revision"}}'`)
   and check a fix against it with `git merge-base --is-ancestor <fix> <revision>`.
-  The image ships an empty `.env`, so a "diff the image `.env` against the mounted env file" check
-  returns nothing; find newly required variables by diffing the `%env(...)%`
-  references under `config/` between the running and the new revision, and add
-  them to the managed env file source too, since a hand edit on the host is
-  overwritten by the next configuration-management run. Frontend assets live
-  in the persisted volume `timetracker_pub_v5`, so `docker cp build-ui` out of the new image
-  into the volume AFTER the container is healthy (rollback-safe). Attach BOTH
-  `timetracker` + `mariadb` nets before start (`docker create → network
-  connect → start`). Park the old container as `timetracker-pre-<new sha>`.
-  Migrating deploys: back up first (`mariadb-dump` via the URL user — root has
-  no pw) and pre-flight each pending migration's columns. For local testing use
-  the dev compose stack (`COMPOSE_PROFILES=dev`, port 8765, `APP_ENV=dev`)
+  The image ships an empty `.env`, so a "diff the image `.env` against the
+  mounted env file" check returns nothing; find newly required variables by
+  diffing the `%env(...)%` references under `config/` between the running and
+  the new revision. A migrating deploy backs up the database first and
+  pre-flights each pending migration's columns. For local testing use the dev
+  compose stack (`COMPOSE_PROFILES=dev`, port 8765, `APP_ENV=dev`)
 
 ## Index direction vs. MIN/MAX loose scan
 
-MariaDB 10.11 cannot use a loose scan (`Using index for group-by`) for `MIN()`/`MAX()` over a `DESC` key part — a `(col, day DESC)` index turns `SELECT col, MAX(day) … GROUP BY col` into a full index scan (~240k rows, ~150 ms), while plain ASC `(col, day)` loose-scans in ~1 ms AND still serves `WHERE col=X ORDER BY day DESC` without filesort (backward scan). That is why `Version20260704_LastActivityIndexesAscLooseScan` recreated the three `idx_entries_*_day` indexes ASC. Before adding a `DESC` key part, check whether an aggregate reads the index; verify with a real `EXPLAIN`, not from docs or tickets.
+MariaDB 10.11 cannot use a loose scan (`Using index for group-by`) for `MIN()`/`MAX()` over a `DESC` key part — a `(col, day DESC)` index turns `SELECT col, MAX(day) … GROUP BY col` into a full index scan (~150 ms on a large table), while plain ASC `(col, day)` loose-scans in ~1 ms AND still serves `WHERE col=X ORDER BY day DESC` without filesort (backward scan). That is why `Version20260704_LastActivityIndexesAscLooseScan` recreated the three `idx_entries_*_day` indexes ASC. Before adding a `DESC` key part, check whether an aggregate reads the index; verify with a real `EXPLAIN`, not from docs or tickets.
 
 ## Settings/2FA endpoint conventions
 

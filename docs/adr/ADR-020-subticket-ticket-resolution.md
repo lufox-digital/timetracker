@@ -14,7 +14,7 @@ OAuth flow whose per-user token the sync uses), [ADR-005](ADR-005-caching-strate
 A TimeTracker project binds to Jira through two independent axes:
 
 - **`jira_id`** — a comma/space-separated list of Jira **project prefixes** (e.g.
-  `SA, DHLSUP`). When a user types a ticket, its prefix is matched against this list to
+  `SA, ACMESUP`). When a user types a ticket, its prefix is matched against this list to
   auto-assign the project ([#453](https://github.com/netresearch/timetracker/pull/453)),
   and the same rule validates the ticket on save
   ([`SaveEntryAction::validateTicketPrefix`](../../src/Controller/Tracking/SaveEntryAction.php)).

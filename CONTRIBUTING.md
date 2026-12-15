@@ -966,7 +966,6 @@ Two things are *not* enforced by the machine, and both are project convention:
 |---------|---------|---------------|
 | **GitHub Issues** | Bug reports, feature requests | 2-3 business days |
 | **GitHub Discussions** | Questions, ideas, general discussion | 1-2 business days |
-| **Slack #timetracker-dev** | Real-time development chat | During business hours |
 | **Email** | Security issues, private matters | 24 hours |
 
 ### Getting Help

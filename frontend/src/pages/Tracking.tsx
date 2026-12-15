@@ -996,7 +996,7 @@ export default function Tracking() {
         return activities.data ?? []
       case 'projects': {
         // Cascade: while editing, show only the projects for the row's customer
-        // (prod has ~1000 projects, so an unfiltered list is unusable), plus the
+        // (large installations have ~1000 projects, so an unfiltered list is unusable), plus the
         // global ones, which the backend offers under every customer (#1084).
         const customerId = currentOf('customer')
         const list = projects.data ?? []

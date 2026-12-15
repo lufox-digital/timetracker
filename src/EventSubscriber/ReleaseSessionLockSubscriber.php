@@ -22,8 +22,8 @@ use function in_array;
  * response is written. The tracking page fires its grid queries in PARALLEL
  * (entries, customers, projects, activities, ticket systems, time summary), and
  * the lock serialises them server-side into a staircase — measured locally:
- * 15 ms alone, but 16/23/34/42 ms when fired together; in production the same
- * staircase showed as ~250-290 ms per request.
+ * 15 ms alone, but 16/23/34/42 ms when fired together; on a deployed instance
+ * the same staircase showed as ~250-290 ms per request.
  *
  * These routes only READ the session (the firewall has already authenticated by
  * kernel.controller time), so the lock can be released as soon as the controller

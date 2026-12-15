@@ -20,8 +20,8 @@ const keys = (list: string): string[] => list.toUpperCase().split(/[\s,]+/).filt
  *  every date, and equal dates — in practice: no history on either — go to the
  *  HIGHEST id, the youngest project. Where one prefix is carried by several
  *  active projects they are usually a succession, and the survivor created last
- *  is the live one: for DHLSUP that is 982 "DHL (New) Shipping M2 Support",
- *  which is the project #687 names as the right answer, over 849. The id is
+ *  is the live one: in #687 that is the "(New)" successor, which the report
+ *  names as the right answer over its predecessor. The id is
  *  compared rather than left to array order, because /getAllProjects runs
  *  `findAll()` with no ORDER BY and the row order is the database's to choose. */
 function preferred<T extends DerivableProject>(candidates: T[]): T | undefined {
