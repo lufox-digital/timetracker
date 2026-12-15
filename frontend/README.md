@@ -22,7 +22,7 @@ The TimeTracker UI. Served by Symfony under `/ui/` via
 bun install            # install dependencies
 bun run dev            # vite dev server with HMR (run next to the Symfony app)
 bun run build          # production build into ../public/build-ui
-bun run lint           # eslint
+bun run lint           # oxlint
 bun run typecheck      # paraglide compile + tsc --noEmit
 bun run test           # vitest
 ```

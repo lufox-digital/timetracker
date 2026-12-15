@@ -1990,7 +1990,7 @@ describe('Tracking (Worklog grid)', () => {
       const call = postJson.mock.calls.find((args) => args[0] === '/tracking/save')
       expect(call).toBeTruthy()
       expect(call?.[1]).toMatchObject({ id: 1, start: '09:00' })
-      expect(String((call?.[1] as Record<string, unknown>).end)).toMatch(/^\d{2}:\d{2}$/)
+      expect(String((call?.[1] as Record<string, unknown> | undefined)?.end)).toMatch(/^\d{2}:\d{2}$/)
     })
 
     unmount()

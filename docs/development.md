@@ -86,7 +86,7 @@ cd frontend
 bun install
 bun run dev        # Vite dev server with HMR (next to the running Symfony app)
 bun run build      # production build into ../public/build-ui
-bun run lint       # ESLint
+bun run lint       # oxlint
 bun run typecheck  # paraglide compile + tsc --noEmit
 bun run test       # Vitest (jsdom)
 ```

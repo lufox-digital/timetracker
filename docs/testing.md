@@ -182,7 +182,7 @@ CI is authoritative for test results. Workflows in
 
 - **[ci.yml](../.github/workflows/ci.yml)** — the main pipeline on pushes and PRs:
   - `setup`: install composer/npm deps, build the Vite UI, share as artifact
-  - `frontend`: bun — ESLint, tsc, Vitest, Vite build
+  - `frontend`: bun — oxlint, tsc, Vitest, Vite build
   - `lint`: composer validate + audit, PHPStan, PHPat, PHP-CS-Fixer, Rector
     (dry-run), Twig lint
   - `test-unit`: PHPUnit `unit` suite with coverage → Codecov (flag `unit`)

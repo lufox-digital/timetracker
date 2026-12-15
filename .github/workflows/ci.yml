@@ -56,7 +56,7 @@ jobs:
       - name: Audit dependencies (bun)
         run: bun audit --audit-level=high --ignore=GHSA-vfj7-8cjw-p6xm
 
-      - name: Lint (ESLint)
+      - name: Lint (oxlint)
         run: bun run lint
 
       - name: Typecheck (tsc)
