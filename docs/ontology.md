@@ -230,7 +230,7 @@ These links exist only by value. The database does not protect them, so a rename
 | `TicketSystem` | `ticket_systems` | Default import activity |
 | `UserTicketsystem` | `users_ticket_systems` | User, ticket system. The personal Jira connection with its encrypted tokens |
 | `Ticket` | `tickets` | Ticket system, by foreign key only; the entity declares no relation. Unused: no service, controller or repository reads or writes it |
-| `SyncRun` | `sync_runs` | Ticket system, user who started it |
+| `SyncRun` | `sync_runs` | Ticket system (none for Personio runs), user who started it |
 | `SyncRunItem` | `sync_run_items` | Sync run; optionally entry |
 | `WorklogSyncState` | `worklog_sync_state` | Entry (1:1), ticket system, last sync run |
 | `WorklogCreateAttempt` | `worklog_create_attempts` | Ticket system, sender, author; the entry by ID only |
