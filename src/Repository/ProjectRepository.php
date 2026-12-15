@@ -126,6 +126,10 @@ class ProjectRepository extends ServiceEntityRepository
      * One or more Jira project keys (a letter, then letters or digits), separated
      * by commas with optional spaces around them: the format SaveEntryAction and
      * TicketProjectResolver split again with explode(',') and trim().
+     *
+     * @param string $jiraId the prefix as stored on the project, already upper-cased
+     *
+     * @return int 1 if the prefix is valid, 0 otherwise
      */
     public function isValidJiraPrefix(string $jiraId): int
     {

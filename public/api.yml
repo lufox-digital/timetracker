@@ -737,7 +737,7 @@ paths:
                   example: 1
                 jira_id:
                   type: string
-                  description: Ticket prefix (capital letters)
+                  description: One or more Jira project keys (a letter, then letters or digits), separated by commas
                   example: ABC
                 global:
                   type: boolean
@@ -2350,7 +2350,7 @@ paths:
                 customer:
                   value: "Please choose a customer"
                 valid:
-                  value: "Please provide a valid ticket prefix with only capital letters."
+                  value: "The Jira prefix must be one or more Jira project keys (a letter, then letters or digits), separated by commas."
         '200':
           description: OK
           content:
@@ -3037,7 +3037,7 @@ components:
         jiraId:
           type: string
           example: "TIM"
-          description: Ticket prefix with only capital letters
+          description: One or more Jira project keys (a letter, then letters or digits), separated by commas
         jiraTicket:
           type: string
           example: "TIM-12"

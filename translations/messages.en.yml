@@ -18,7 +18,6 @@
 "Every customer must belong to at least one team if it is not global.": "Every customer must belong to at least one team if it is not global."
 "The customer name provided already exists.": "The customer name provided already exists."
 "Please provide a valid customer name with at least 3 letters.": "Please provide a valid customer name with at least 3 letters."
-"Please provide a valid ticket prefix with only capital letters.": "Please provide a valid ticket prefix with only capital letters."
 "Please provide a valid project name with at least 3 letters.": "Please provide a valid project name with at least 3 letters."
 "Please choose a customer.": "Please choose a customer."
 "The ticket system name provided already exists.": "The ticket system name provided already exists."

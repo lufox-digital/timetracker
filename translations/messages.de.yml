@@ -14,7 +14,6 @@
 "Every customer must belong to at least one team if it is not global.": "Jeder Kunde muss mindestens einem Team zugeordnet sein (wenn er nicht global ist)!"
 "The customer name provided already exists.": "Der gewählte Kundenname existiert bereits!"
 "Please provide a valid customer name with at least 3 letters.": "Bitte gib einen Kundennamen (mindestens 3 Zeichen) ein."
-"Please provide a valid ticket prefix with only capital letters.": "Das eingegebene Jira-Präfix ist unzulässig (nur Großbuchstaben)."
 "Please provide a valid project name with at least 3 letters.": "Bitte gib einen Projektnamen (mindestens 3 Zeichen) ein."
 "Please choose a customer.": "Bitte wähle einen Kunden aus."
 "The ticket system name provided already exists.": "Der gewählte Name für ein Ticket-System existiert bereits!"

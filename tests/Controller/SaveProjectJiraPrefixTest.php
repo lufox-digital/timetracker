@@ -29,6 +29,7 @@ final class SaveProjectJiraPrefixTest extends AbstractWebTestCase
         yield 'list of keys' => ['Prefix list', 'ABC,ABCDEV', 'ABC,ABCDEV'];
         yield 'list with spaces' => ['Prefix spaced list', 'CST, IT, MO', 'CST, IT, MO'];
         yield 'lower case is stored upper-cased' => ['Prefix lower', 'abc2', 'ABC2'];
+        yield 'surrounding spaces are trimmed' => ['Prefix trimmed', ' ABC ', 'ABC'];
     }
 
     #[DataProvider('validPrefixes')]

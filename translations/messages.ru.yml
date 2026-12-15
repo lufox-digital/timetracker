@@ -14,7 +14,6 @@
 "Every customer must belong to at least one team if it is not global.": "Каждый клиент должен принадлежать хотя бы одной команде, если он не глобальный."
 "The customer name provided already exists.": "Указанное имя клиента уже существует."
 "Please provide a valid customer name with at least 3 letters.": "Укажите корректное имя клиента длиной не менее 3 букв."
-"Please provide a valid ticket prefix with only capital letters.": "Укажите корректный префикс тикета, состоящий только из заглавных букв."
 "Please provide a valid project name with at least 3 letters.": "Укажите корректное название проекта длиной не менее 3 букв."
 "Please choose a customer.": "Выберите клиента."
 "The ticket system name provided already exists.": "Указанное название тикет-системы уже существует."
