@@ -17,7 +17,6 @@ use App\ValueObject\Sync\ProjectResolution;
 use function array_map;
 use function count;
 use function explode;
-use function in_array;
 use function sprintf;
 use function strcasecmp;
 use function strstr;
@@ -106,16 +105,7 @@ class TicketProjectResolver
     {
         $owners = [];
         foreach ($projects as $project) {
-            $jiraId = $project->getJiraId();
-            if (null === $jiraId) {
-                continue;
-            }
-            if ('' === $jiraId) {
-                continue;
-            }
-
-            $allowedPrefixes = array_map(trim(...), explode(',', $jiraId));
-            if (in_array($prefix, $allowedPrefixes, true)) {
+            if ($project->claimsJiraPrefix($prefix)) {
                 $owners[] = $project;
             }
         }

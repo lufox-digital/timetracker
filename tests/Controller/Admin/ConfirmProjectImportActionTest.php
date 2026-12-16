@@ -162,6 +162,43 @@ final class ConfirmProjectImportActionTest extends AbstractWebTestCase
         self::assertCount(0, $this->entityManager->getRepository(Customer::class)->findBy(['name' => 'Ignored Customer']));
     }
 
+    public function testProjectListingThePrefixIsLinkedNotDuplicated(): void
+    {
+        $existingId = $this->persistProjectWithJiraId('ABC, LISTED2');
+
+        $this->post(['rows' => [[
+            'jira_key' => 'LISTED2',
+            'project_name' => 'Ignored New Name',
+            'ticket_system_id' => 1,
+            'customer_name' => 'Ignored Customer',
+        ]]]);
+        $this->assertStatusCode(200);
+
+        $project = $this->responseData()['projects'][0];
+        self::assertSame('existing', $project['status']);
+        self::assertSame($existingId, $project['project_id']);
+
+        $this->entityManager->clear();
+        self::assertCount(0, $this->entityManager->getRepository(Project::class)->findBy(['jiraId' => 'LISTED2', 'ticketSystem' => 1]));
+        self::assertCount(0, $this->entityManager->getRepository(Customer::class)->findBy(['name' => 'Ignored Customer']));
+    }
+
+    public function testListEntryDoesNotClaimItsOwnPrefix(): void
+    {
+        // LISTED is a substring of the listed LISTED2, but not a key of the list.
+        $this->persistProjectWithJiraId('ABC, LISTED2');
+
+        $this->post(['rows' => [[
+            'jira_key' => 'LISTED',
+            'project_name' => 'Listed Prefix',
+            'ticket_system_id' => 1,
+            'customer_id' => 1,
+        ]]]);
+        $this->assertStatusCode(200);
+
+        self::assertSame('created', $this->responseData()['projects'][0]['status']);
+    }
+
     public function testSameTempoKeyCreatesCustomerOnceAcrossConfirms(): void
     {
         // ADR-026 P2: two SEPARATE confirms of the same Tempo customer (same
@@ -305,6 +342,27 @@ final class ConfirmProjectImportActionTest extends AbstractWebTestCase
             'customer_name' => 'Cust',
         ]]]);
         $this->assertStatusCode(422);
+    }
+
+    private function persistProjectWithJiraId(string $jiraId): ?int
+    {
+        $ticketSystem = $this->entityManager->find(TicketSystem::class, 1);
+        assert($ticketSystem instanceof TicketSystem);
+        $customer = $this->entityManager->find(Customer::class, 1);
+        assert($customer instanceof Customer);
+
+        $project = new Project();
+        $project->setName('Already Listed')
+            ->setCustomer($customer)
+            ->setJiraId($jiraId)
+            ->setTicketSystem($ticketSystem)
+            ->setActive(true)
+            ->setGlobal(false)
+            ->setEstimation(0);
+        $this->entityManager->persist($project);
+        $this->entityManager->flush();
+
+        return $project->getId();
     }
 
     /**

@@ -409,6 +409,34 @@ class Project extends Base implements AdminVersioned
     }
 
     /**
+     * The Jira project keys the jira_id lists: split at commas and trimmed,
+     * without empty entries. Booking, the sync resolver and the project import
+     * all match a ticket prefix against this list.
+     *
+     * @return list<string>
+     */
+    public function getJiraPrefixes(): array
+    {
+        $jiraId = $this->getJiraId();
+        if (null === $jiraId) {
+            return [];
+        }
+
+        return array_values(array_filter(
+            array_map(trim(...), explode(',', $jiraId)),
+            static fn (string $prefix): bool => '' !== $prefix,
+        ));
+    }
+
+    /**
+     * Whether $prefix is one of the project's Jira prefixes (exact match).
+     */
+    public function claimsJiraPrefix(string $prefix): bool
+    {
+        return in_array($prefix, $this->getJiraPrefixes(), true);
+    }
+
+    /**
      * Returns the project's jira ticket.
      *
      * @return string|null the jira ticket

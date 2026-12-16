@@ -798,8 +798,7 @@ final class SaveEntryAction extends BaseTrackingController
         }
 
         $ticketPrefix = (string) $this->ticketService->getPrefix($ticket);
-        $allowedPrefixes = array_map(trim(...), explode(',', $jiraId));
-        $prefixMatches = in_array($ticketPrefix, $allowedPrefixes, true)
+        $prefixMatches = $project->claimsJiraPrefix($ticketPrefix)
             || $project->matchesInternalJiraProject($ticketPrefix);
 
         return $prefixMatches
