@@ -30,6 +30,8 @@ final class SaveProjectJiraPrefixTest extends AbstractWebTestCase
         yield 'list with spaces' => ['Prefix spaced list', 'CST, IT, MO', 'CST, IT, MO'];
         yield 'lower case is stored upper-cased' => ['Prefix lower', 'abc2', 'ABC2'];
         yield 'surrounding spaces are trimmed' => ['Prefix trimmed', ' ABC ', 'ABC'];
+        // jira_id is varchar(63); the spaces around it are trimmed before the length check
+        yield 'list filling the column' => ['Prefix full', ' ABCDEFGHI1,ABCDEFGHI2,ABCDEFGHI3,ABCDEFGHI4,ABCDEFGHI5,ABCDEFGH ', 'ABCDEFGHI1,ABCDEFGHI2,ABCDEFGHI3,ABCDEFGHI4,ABCDEFGHI5,ABCDEFGH'];
     }
 
     #[DataProvider('validPrefixes')]
@@ -83,5 +85,24 @@ final class SaveProjectJiraPrefixTest extends AbstractWebTestCase
             ],
             $this->getJsonResponse($this->client->getResponse()),
         );
+    }
+
+    public function testNewProjectRejectsListLongerThanTheColumn(): void
+    {
+        $this->logInSession('unittest');
+        $this->client->jsonRequest('POST', '/project/save', [
+            'id' => 0,
+            'customer' => 1,
+            'name' => 'Prefix too long',
+            'active' => true,
+            'global' => false,
+            'jiraId' => 'ABCDEFGHI1,ABCDEFGHI2,ABCDEFGHI3,ABCDEFGHI4,ABCDEFGHI5,ABCDEFGHI6',
+        ]);
+
+        // A validation error instead of a 500 from the database
+        $this->assertStatusCode(422);
+        $response = $this->getJsonResponse($this->client->getResponse());
+        self::assertIsString($response['message'] ?? null);
+        self::assertStringStartsWith('jiraId: ', $response['message']);
     }
 }

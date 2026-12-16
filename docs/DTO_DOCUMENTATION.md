@@ -247,7 +247,7 @@ public ?string $externalReference = null                // External reference
 
 **Validation Constraints**:
 - `name`: NotBlank, Length min 3
-- `jiraId`: ValidProjectJiraPrefix, one or more Jira project keys (a letter, then letters or digits) separated by commas, checked by `ProjectRepository::isValidJiraPrefix()` after trimming and upper-casing; an unchanged prefix of an existing project is grandfathered
+- `jiraId`: ValidProjectJiraPrefix, one or more Jira project keys (a letter, then letters or digits) separated by commas, checked by `ProjectRepository::isValidJiraPrefix()` after trimming and upper-casing; an unchanged prefix of an existing project is grandfathered. Length max 63 (the column), after trimming
 - Class-level: UniqueProjectNameForCustomer (custom constraint)
 
 **Usage Context**:

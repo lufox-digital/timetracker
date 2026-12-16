@@ -17,6 +17,7 @@ use InvalidArgumentException;
 use Symfony\Component\HttpFoundation\Exception\BadRequestException;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\ObjectMapper\Attribute\Map;
+use Symfony\Component\Validator\Constraints as Assert;
 use UnexpectedValueException;
 
 #[Map(target: Project::class)]
@@ -34,6 +35,7 @@ final readonly class ProjectSaveDto
         public ?int $customer = null,
         // Grandfathered the same way — the fixture's 'TIM-1' predates the rule.
         #[ValidProjectJiraPrefix]
+        #[Assert\Length(max: 63, normalizer: 'trim')]
         public ?string $jiraId = null,
         public ?string $jiraTicket = null,
         public bool $active = false,
