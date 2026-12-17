@@ -1962,7 +1962,7 @@ paths:
                   type: integer
                   example: 1
                 skipholidays:
-                  description: Only skips regular holidays
+                  description: Skips the days stored in the holidays table
                   type: integer
                   example: 1
                 preset:
