@@ -45,12 +45,16 @@ use function is_array;
 use function is_string;
 use function json_decode;
 use function max;
+use function min;
 use function range;
 use function sprintf;
 
 final class BulkEntryAction extends BaseTrackingController
 {
     private const array WEEKEND_DAYS = ['0', '6', '7'];
+
+    /** Days of the range one run looks at, skipped ones included. */
+    private const int MAX_DAYS = 100;
 
     private ?EventDispatcherInterface $eventDispatcher = null;
 
@@ -154,7 +158,7 @@ final class BulkEntryAction extends BaseTrackingController
         $numAdded = 0;
         do {
             ++$c;
-            if ($c > 100) {
+            if ($c > self::MAX_DAYS) {
                 break;
             }
 
@@ -234,15 +238,16 @@ final class BulkEntryAction extends BaseTrackingController
     }
 
     /**
-     * The maintained holidays (Administration → Holidays, #1207) of every year the range
-     * touches: the same days the time balance counts as free.
+     * The maintained holidays (Administration → Holidays, #1207) of every year the run
+     * reaches: the same days the time balance counts as free.
      *
      * @return array<int, list<string>> the days (`Y-m-d`) per year, an empty list for a year without any
      */
     private function loadHolidays(DateTime $from, DateTime $to): array
     {
+        $lastDay = min($to, (clone $from)->add(new DateInterval('P' . (self::MAX_DAYS - 1) . 'D')));
         $firstYear = (int) $from->format('Y');
-        $lastYear = max($firstYear, (int) $to->format('Y'));
+        $lastYear = max($firstYear, (int) $lastDay->format('Y'));
         $days = array_fill_keys(range($firstYear, $lastYear), []);
         foreach ($this->holidayRepository->findByYears($firstYear, $lastYear) as $holiday) {
             $days[(int) $holiday->getDay()->format('Y')][] = $holiday->getDay()->format('Y-m-d');

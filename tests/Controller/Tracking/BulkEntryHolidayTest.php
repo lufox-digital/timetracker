@@ -11,6 +11,7 @@ namespace Tests\Controller\Tracking;
 
 use App\Entity\Entry;
 use App\Entity\Holiday;
+use PHPUnit\Framework\Attributes\TestWith;
 use Symfony\Component\HttpFoundation\Request;
 use Tests\AbstractWebTestCase;
 use Tests\Traits\ProjectCustomerPairingTestTrait;
@@ -68,6 +69,18 @@ final class BulkEntryHolidayTest extends AbstractWebTestCase
 
         self::assertSame(['2024-12-31', '2025-01-01'], $this->bookedDays('2024-12-31', '2025-01-01'));
         self::assertSame('2 Einträge wurden angelegt. Für 2025 sind keine Feiertage gepflegt; es wurde keiner ausgelassen.', $message);
+    }
+
+    /** One run covers 100 days, however long the range is. */
+    #[TestWith(['2025-09-23', ''], 'day 100 is 2025-12-31')]
+    #[TestWith(['2025-09-24', ' Für 2026 sind keine Feiertage gepflegt; es wurde keiner ausgelassen.'], 'day 100 is 2026-01-01')]
+    public function testOnlyAYearTheRunReachesIsNamed(string $from, string $note): void
+    {
+        $this->maintain('2025-01-01', 'Neujahr');
+
+        $message = $this->bulkEntry($from, '2027-12-31');
+
+        self::assertSame('100 Einträge wurden angelegt.' . $note, $message);
     }
 
     private function maintain(string $day, string $name): void
