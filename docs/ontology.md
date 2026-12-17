@@ -251,7 +251,7 @@ These fields can be edited, but the code does not do what their label suggests. 
 | Field | What the label suggests | What the code does |
 |---|---|---|
 | Activity: *factor* | Weights the duration | Stored and listed only, as its help text says. No evaluation reads it. |
-| Activity: *needs ticket* | A ticket number is required | Checked for users of type `DEV` only. Bulk entries, imported absences and existing entries without a ticket are exempt. |
+| Activity: *needs ticket* | A ticket number is required | Checked for users of type `DEV` only. Exempt are bulk entries, imported absences, and existing entries without a ticket that keep their activity. |
 | Project: *billing* | Covers every billing type | `BillingType` has a fourth value, `MIXED`, that the form does not offer. |
 | Project: *technical lead*; team: *team lead* | Gives the person a responsibility in the application | No permission or notification depends on it. The team lead is also read by the SQL view `v_Projektsummen`. Being a lead blocks deleting the user. |
 
