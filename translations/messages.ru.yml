@@ -82,6 +82,7 @@
 "Validation failed": "Проверка не пройдена"
 "Entry is already owned by a different user.": "Запись уже принадлежит другому пользователю."
 "Project is no longer active.": "Проект больше не активен."
+"For the activity \"%activity%\" you must specify a ticket.": "Для вида работ \"%activity%\" необходимо указать тикет."
 "Project \"%project%\" does not belong to customer \"%customer%\".": "Проект \"%project%\" не относится к клиенту \"%customer%\"."
 "This entry was changed since you loaded it. Reset the row to load the saved version.": "Эта запись изменилась после загрузки. Сбросьте строку, чтобы загрузить сохранённую версию."
 "This record was changed since you opened it. Reset the row or reload the list to see the saved version.": "Эта запись изменилась после того, как её открыли. Сбросьте строку или перезагрузите список, чтобы увидеть сохранённую версию."

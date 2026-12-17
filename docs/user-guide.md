@@ -328,7 +328,7 @@ In the sidebar layout each panel also gets a quick-add "+" button.
 | **Holidays** | Public holidays (date + name) counted as non-working days; add, delete, or bulk-import from an iCal feed URL or `.ics` file (existing dates updated, new ones added) |
 | **Presets** | Templates for bulk entry: name + customer + project + activity + description. Picking a project sets its customer; changing the customer clears a project that belongs to another one. A global project keeps the chosen customer and stays when the customer is changed or cleared |
 | **Ticket systems** | Ticket-system connections (Jira), see [Jira integration](#jira-integration): URLs, *time booking* flag, OAuth credentials (write-only — leave blank to keep the stored value) |
-| **Activities** | Activity types with a *needs ticket* flag and a factor that weights durations in evaluations |
+| **Activities** | Activity types with a *needs ticket* flag (users of type Developer can book the activity only with a ticket; bulk entries and imported absences are exempt) and a factor, which is stored but has no effect on evaluations |
 | **Contracts** | Per-user work contracts: validity period and target hours for each weekday (drive the Overview targets and contract-based bulk entry) |
 | **Relationships** | Read-only overview: what each record needs, what a change affects, what a delete blocks or removes, and the order to set up a new installation. The *Relationships* button on each panel shows the part for that panel |
 | **Status** | Read-only diagnostics: app/PHP/Symfony versions, build info, database platform, package versions, and an update check against GitHub |
