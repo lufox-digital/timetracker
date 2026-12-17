@@ -40,7 +40,6 @@ use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Clock\MockClock;
 
-use function array_combine;
 use function array_filter;
 use function array_keys;
 use function array_map;
@@ -48,7 +47,6 @@ use function array_shift;
 use function array_values;
 use function count;
 use function intdiv;
-use function ksort;
 use function sprintf;
 use function strval;
 use function substr;
@@ -336,12 +334,7 @@ final class AttendanceExportServiceTest extends TestCase
     public function testAPeriodDoesNotGrowOverOneThatCouldNotBeDeleted(): void
     {
         $user = $this->mappedUser();
-        $this->configRepository->method('findActive')->willReturn(new PersonioConfig());
-        $state = $this->storedDay($user, [
-            '1001' => $this->entry($user, '2026-07-01', '09:00:00', '10:00:00'),
-            '1002' => $this->entry($user, '2026-07-01', '11:00:00', '12:00:00'),
-        ]);
-        $this->entriesByDay['2026-07-01'] = [$this->entry($user, '2026-07-01', '09:00:00', '12:00:00')];
+        $state = $this->changedDay($user, ['1001' => '09:00-10:00', '1002' => '11:00-12:00'], ['09:00-12:00']);
         $this->client->method('deleteAttendancePeriod')->willThrowException(new PersonioApiException('approved', 403));
         $this->client->expects(self::once())->method('updateAttendancePeriod')->with('1001', '2026-07-01T09:00:00', '2026-07-01T11:00:00');
         $this->client->expects(self::never())->method('createAttendancePeriod');
@@ -359,12 +352,7 @@ final class AttendanceExportServiceTest extends TestCase
     public function testARefusedPeriodDoesNotKeepOtherHoursOut(): void
     {
         $user = $this->mappedUser();
-        $this->configRepository->method('findActive')->willReturn(new PersonioConfig());
-        $state = $this->storedDay($user, ['1001' => $this->entry($user, '2026-07-01', '13:00:00', '17:00:00')]);
-        $this->entriesByDay['2026-07-01'] = [
-            $this->entry($user, '2026-07-01', '09:00:00', '12:00:00'),
-            $this->entry($user, '2026-07-01', '13:00:00', '18:00:00'),
-        ];
+        $state = $this->changedDay($user, ['1001' => '13:00-17:00'], ['09:00-12:00', '13:00-18:00']);
         $this->client->expects(self::once())->method('updateAttendancePeriod')
             ->with('1001', '2026-07-01T13:00:00', '2026-07-01T18:00:00')
             ->willThrowException(new PersonioApiException('approved', 403));
@@ -383,26 +371,12 @@ final class AttendanceExportServiceTest extends TestCase
     public function testChangedIntervalsKeepTheirOwnPeriods(): void
     {
         $user = $this->mappedUser();
-        $this->configRepository->method('findActive')->willReturn(new PersonioConfig());
-        $this->storedDay($user, [
-            '1001' => $this->entry($user, '2026-07-01', '10:00:00', '12:00:00'),
-            '1002' => $this->entry($user, '2026-07-01', '08:00:00', '09:00:00'),
-        ]);
-        $this->entriesByDay['2026-07-01'] = [
-            $this->entry($user, '2026-07-01', '08:00:00', '09:30:00'),
-            $this->entry($user, '2026-07-01', '10:00:00', '12:30:00'),
-        ];
-        $written = [];
-        $this->client->method('updateAttendancePeriod')->willReturnCallback(
-            static function (string $id, string $start, string $end) use (&$written): void {
-                $written[$id] = $start . '/' . $end;
-            },
-        );
+        $this->changedDay($user, ['1001' => '10:00-12:00', '1002' => '08:00-09:00'], ['08:00-09:30', '10:00-12:30']);
+        $written = $this->recordChangedPeriods();
 
         $this->service->exportUser($user, $this->day('2026-07-01'), $this->day('2026-07-01'));
 
-        ksort($written);
-        self::assertSame(['1001' => '2026-07-01T10:00:00/2026-07-01T12:30:00', '1002' => '2026-07-01T08:00:00/2026-07-01T09:30:00'], array_combine(array_map(strval(...), array_keys($written)), $written));
+        self::assertEqualsCanonicalizing(['1001 10:00:00-12:30:00', '1002 08:00:00-09:30:00'], $written->getArrayCopy());
     }
 
     /**
@@ -412,29 +386,13 @@ final class AttendanceExportServiceTest extends TestCase
     public function testAPeriodGrowsOnlyIntoHoursAnotherOneHasGivenUp(): void
     {
         $user = $this->mappedUser();
-        $this->configRepository->method('findActive')->willReturn(new PersonioConfig());
-        $state = $this->storedDay($user, [
-            '1001' => $this->entry($user, '2026-07-01', '08:00:00', '12:00:00'),
-            '1002' => $this->entry($user, '2026-07-01', '13:00:00', '17:00:00'),
-        ]);
-        $this->entriesByDay['2026-07-01'] = [
-            $this->entry($user, '2026-07-01', '08:00:00', '13:30:00'),
-            $this->entry($user, '2026-07-01', '14:30:00', '17:00:00'),
-        ];
-        $written = [];
-        $this->client->method('updateAttendancePeriod')->willReturnCallback(
-            static function (string $id, string $start, string $end) use (&$written): void {
-                $written[] = $id . ' ' . substr($start, 11) . '-' . substr($end, 11);
-                if ('1002' === $id) {
-                    throw new PersonioApiException('approved', 403);
-                }
-            },
-        );
+        $state = $this->changedDay($user, ['1001' => '08:00-12:00', '1002' => '13:00-17:00'], ['08:00-13:30', '14:30-17:00']);
+        $written = $this->recordChangedPeriods(approvedId: '1002');
         $this->client->expects(self::never())->method('createAttendancePeriod');
 
         $this->service->exportUser($user, $this->day('2026-07-01'), $this->day('2026-07-01'));
 
-        self::assertSame(['1002 14:30:00-17:00:00', '1001 08:00:00-13:00:00'], $written);
+        self::assertSame(['1002 14:30:00-17:00:00', '1001 08:00:00-13:00:00'], $written->getArrayCopy());
         self::assertEqualsCanonicalizing(['1001', '1002'], $state->getPeriodIds());
     }
 
@@ -445,27 +403,14 @@ final class AttendanceExportServiceTest extends TestCase
     public function testPeriodsThatSwapHoursDoNotBlockEachOther(): void
     {
         $user = $this->mappedUser();
-        $this->configRepository->method('findActive')->willReturn(new PersonioConfig());
-        $state = $this->storedDay($user, [
-            '1001' => $this->entry($user, '2026-07-01', '13:30:00', '16:30:00'),
-            '1002' => $this->entry($user, '2026-07-01', '17:00:00', '19:00:00'),
-        ]);
-        $this->entriesByDay['2026-07-01'] = [
-            $this->entry($user, '2026-07-01', '12:00:00', '14:30:00'),
-            $this->entry($user, '2026-07-01', '15:00:00', '18:00:00'),
-        ];
-        $written = [];
-        $this->client->method('updateAttendancePeriod')->willReturnCallback(
-            static function (string $id, string $start, string $end) use (&$written): void {
-                $written[] = $id . ' ' . substr($start, 11) . '-' . substr($end, 11);
-            },
-        );
+        $state = $this->changedDay($user, ['1001' => '13:30-16:30', '1002' => '17:00-19:00'], ['12:00-14:30', '15:00-18:00']);
+        $written = $this->recordChangedPeriods();
         $this->client->expects(self::never())->method('deleteAttendancePeriod');
         $this->client->expects(self::never())->method('createAttendancePeriod');
 
         $this->service->exportUser($user, $this->day('2026-07-01'), $this->day('2026-07-01'));
 
-        self::assertSame(['1001 12:00:00-14:30:00', '1002 15:00:00-18:00:00'], $written);
+        self::assertSame(['1001 12:00:00-14:30:00', '1002 15:00:00-18:00:00'], $written->getArrayCopy());
         self::assertEqualsCanonicalizing(['1001', '1002'], $state->getPeriodIds());
     }
 
@@ -475,15 +420,7 @@ final class AttendanceExportServiceTest extends TestCase
     public function testADryRunCountsHoursThatAreCreatedAfterTheOtherChanges(): void
     {
         $user = $this->mappedUser();
-        $this->configRepository->method('findActive')->willReturn(new PersonioConfig());
-        $this->storedDay($user, [
-            '1001' => $this->entry($user, '2026-07-01', '09:00:00', '17:00:00'),
-            '1002' => $this->entry($user, '2026-07-01', '18:00:00', '19:00:00'),
-        ]);
-        $this->entriesByDay['2026-07-01'] = [
-            $this->entry($user, '2026-07-01', '09:00:00', '12:00:00'),
-            $this->entry($user, '2026-07-01', '13:00:00', '17:00:00'),
-        ];
+        $this->changedDay($user, ['1001' => '09:00-17:00', '1002' => '18:00-19:00'], ['09:00-12:00', '13:00-17:00']);
 
         $run = $this->service->exportUser($user, $this->day('2026-07-01'), $this->day('2026-07-01'), true);
 
@@ -497,12 +434,7 @@ final class AttendanceExportServiceTest extends TestCase
     public function testARefusalDoesNotRemoveHoursThatAreStillBooked(): void
     {
         $user = $this->mappedUser();
-        $this->configRepository->method('findActive')->willReturn(new PersonioConfig());
-        $state = $this->storedDay($user, [
-            '1001' => $this->entry($user, '2026-07-01', '08:00:00', '12:00:00'),
-            '1002' => $this->entry($user, '2026-07-01', '13:00:00', '17:00:00'),
-        ]);
-        $this->entriesByDay['2026-07-01'] = [$this->entry($user, '2026-07-01', '08:00:00', '17:00:00')];
+        $state = $this->changedDay($user, ['1001' => '08:00-12:00', '1002' => '13:00-17:00'], ['08:00-17:00']);
         $this->client->expects(self::once())->method('updateAttendancePeriod')->willThrowException(new PersonioApiException('approved', 403));
         $this->client->expects(self::once())->method('deleteAttendancePeriod')->with('1002');
         $created = $this->recordCreatedPeriods();
@@ -539,9 +471,7 @@ final class AttendanceExportServiceTest extends TestCase
     public function testAFailedChangeAddsNoHours(): void
     {
         $user = $this->mappedUser();
-        $this->configRepository->method('findActive')->willReturn(new PersonioConfig());
-        $this->storedDay($user, ['1001' => $this->entry($user, '2026-07-01', '13:00:00', '17:00:00')]);
-        $this->entriesByDay['2026-07-01'] = [$this->entry($user, '2026-07-01', '13:00:00', '18:00:00')];
+        $this->changedDay($user, ['1001' => '13:00-17:00'], ['13:00-18:00']);
         $this->client->method('updateAttendancePeriod')->willThrowException(new PersonioApiException('gateway timeout', 500));
         $this->client->expects(self::never())->method('createAttendancePeriod');
 
@@ -557,19 +487,9 @@ final class AttendanceExportServiceTest extends TestCase
     public function testTheNextRunReadsTheHoursAfterALostAnswer(): void
     {
         $user = $this->mappedUser();
-        $this->configRepository->method('findActive')->willReturn(new PersonioConfig());
-        $state = $this->storedDay($user, [
-            '1001' => $this->entry($user, '2026-07-01', '08:00:00', '12:00:00'),
-            '1002' => $this->entry($user, '2026-07-01', '13:00:00', '17:00:00'),
-        ]);
-        $this->entriesByDay['2026-07-01'] = [$this->entry($user, '2026-07-01', '08:00:00', '17:00:00')];
+        $state = $this->changedDay($user, ['1001' => '08:00-12:00', '1002' => '13:00-17:00'], ['08:00-17:00']);
         $this->client->method('deleteAttendancePeriod')->willThrowException(new PersonioApiException('gateway timeout', 504));
-        $written = [];
-        $this->client->method('updateAttendancePeriod')->willReturnCallback(
-            static function (string $id, string $start, string $end) use (&$written): void {
-                $written[] = $id . ' ' . substr($start, 11) . '-' . substr($end, 11);
-            },
-        );
+        $written = $this->recordChangedPeriods();
         $answers = [
             [self::period('2026-07-01T08:00:00', '2026-07-01T12:00:00', id: '1001'), self::period('2026-07-01T13:00:00', '2026-07-01T17:00:00', id: '1002')],
             [self::period('2026-07-01T08:00:00', '2026-07-01T13:00:00', id: '1001')],
@@ -583,7 +503,7 @@ final class AttendanceExportServiceTest extends TestCase
 
         self::assertEquals(['updated' => 1, 'errors' => 1], $first->getCounters());
         self::assertSame(['updated' => 1], $second->getCounters());
-        self::assertSame(['1001 08:00:00-13:00:00', '1001 08:00:00-17:00:00'], $written);
+        self::assertSame(['1001 08:00:00-13:00:00', '1001 08:00:00-17:00:00'], $written->getArrayCopy());
         self::assertSame(['1001'], $state->getPeriodIds());
     }
 
@@ -609,9 +529,7 @@ final class AttendanceExportServiceTest extends TestCase
     public function testAPeriodGoneFromPersonioIsForgotten(): void
     {
         $user = $this->mappedUser();
-        $this->configRepository->method('findActive')->willReturn(new PersonioConfig());
-        $state = $this->storedDay($user, ['1001' => $this->entry($user, '2026-07-01', '13:00:00', '17:00:00')]);
-        $this->entriesByDay['2026-07-01'] = [$this->entry($user, '2026-07-01', '13:00:00', '18:00:00')];
+        $state = $this->changedDay($user, ['1001' => '13:00-17:00'], ['13:00-18:00']);
         $this->client->method('updateAttendancePeriod')->willThrowException(new PersonioApiException('not found', 404));
 
         $run = $this->service->exportUser($user, $this->day('2026-07-01'), $this->day('2026-07-01'));
@@ -866,16 +784,7 @@ final class AttendanceExportServiceTest extends TestCase
     public function testAFailedUpdateLeavesTheHoursUnknownForTheNextRun(): void
     {
         $user = $this->mappedUser();
-        $this->configRepository->method('findActive')->willReturn(new PersonioConfig());
-        $this->entriesByDay['2026-07-01'] = [$this->entry($user, '2026-07-01', '09:00:00', '11:00:00')];
-
-        $state = new PersonioAttendanceExport()
-            ->setUser($user)
-            ->setDay($this->day('2026-07-01'))
-            ->setPeriodIds(['1001'])
-            ->setBasePayload([['start' => 1, 'end' => 2]])
-            ->setLastExportedAt(new DateTimeImmutable('2026-06-30 10:00:00'));
-        $this->stateByDay['2026-07-01'] = $state;
+        $state = $this->changedDay($user, ['1001' => '09:00-10:00'], ['09:00-11:00']);
 
         // A transient (non-approval) failure: the PATCH may have landed.
         $this->client->method('updateAttendancePeriod')
@@ -954,6 +863,21 @@ final class AttendanceExportServiceTest extends TestCase
         }
     }
 
+    /**
+     * A day whose entries changed since its export.
+     *
+     * @param array<int|string, string> $exported the stored hours as "09:00-12:00" per period id
+     * @param list<string>              $booked   the hours of the entries now
+     */
+    private function changedDay(User $user, array $exported, array $booked): PersonioAttendanceExport
+    {
+        $this->configRepository->method('findActive')->willReturn(new PersonioConfig());
+        $entry = fn (string $hours): Entry => $this->entry($user, '2026-07-01', substr($hours, 0, 5) . ':00', substr($hours, 6) . ':00');
+        $this->entriesByDay['2026-07-01'] = array_map($entry, $booked);
+
+        return $this->storedDay($user, array_map($entry, $exported));
+    }
+
     private function dayWithTwoIntervals(): User
     {
         $user = $this->mappedUser();
@@ -982,6 +906,26 @@ final class AttendanceExportServiceTest extends TestCase
         );
 
         return $created;
+    }
+
+    /**
+     * @return ArrayObject<int, string> the changed periods as "id start-end", filled by the export;
+     *                                  Personio refuses a change of the approved one
+     */
+    private function recordChangedPeriods(?string $approvedId = null): ArrayObject
+    {
+        /** @var ArrayObject<int, string> $changed */
+        $changed = new ArrayObject();
+        $this->client->method('updateAttendancePeriod')->willReturnCallback(
+            static function (string $id, string $start, string $end) use ($changed, $approvedId): void {
+                $changed->append($id . ' ' . substr($start, 11) . '-' . substr($end, 11));
+                if ($id === $approvedId) {
+                    throw new PersonioApiException('approved', 403);
+                }
+            },
+        );
+
+        return $changed;
     }
 
     /**
