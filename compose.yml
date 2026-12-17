@@ -59,7 +59,7 @@ services:
       dockerfile: Dockerfile
       target: dev
       args:
-        PHP_BASE_IMAGE: "php:8.6-fpm@sha256:cf1219d285d49cc07f37b94babecd02db21947dbd14c1d60d13860e051209790"
+        PHP_BASE_IMAGE: "php:8.6-fpm@sha256:a38260cd07f22cf7e1b1bc52c467913fc7b1a54c5d9c6f83334e773b5d1c1713"
         NODE_BASE_IMAGE: "node:26-trixie-slim@sha256:65f816afd401c1c4de3293acc46dce115398152af4bdcd73c103b096988922d7"
         SYMFONY_CLI_IMAGE: "ghcr.io/symfony-cli/symfony-cli:5.20.0@sha256:7b3e16d91ded7702769104f82c42643dbd82ebfa48cba824893ac2a71da9ae4f"
         BUN_IMAGE: "oven/bun:1.4.5@sha256:3aa040e5445efa09d75bb428a64ba50db13e2b3ac9b6b0c7f145615f62b2ee18"
@@ -98,7 +98,7 @@ services:
       dockerfile: Dockerfile
       target: tools
       args:
-        PHP_BASE_IMAGE: "php:8.6-fpm@sha256:cf1219d285d49cc07f37b94babecd02db21947dbd14c1d60d13860e051209790"
+        PHP_BASE_IMAGE: "php:8.6-fpm@sha256:a38260cd07f22cf7e1b1bc52c467913fc7b1a54c5d9c6f83334e773b5d1c1713"
         NODE_BASE_IMAGE: "node:26-trixie-slim@sha256:65f816afd401c1c4de3293acc46dce115398152af4bdcd73c103b096988922d7"
         SYMFONY_CLI_IMAGE: "ghcr.io/symfony-cli/symfony-cli:5.20.0@sha256:7b3e16d91ded7702769104f82c42643dbd82ebfa48cba824893ac2a71da9ae4f"
         BUN_IMAGE: "oven/bun:1.4.5@sha256:3aa040e5445efa09d75bb428a64ba50db13e2b3ac9b6b0c7f145615f62b2ee18"
