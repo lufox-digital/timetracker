@@ -260,10 +260,10 @@ class AttendanceExportService extends AbstractSyncRunService
     /**
      * Pairs the stored periods with the projected intervals and writes the difference. An interval
      * that overlaps a period Personio refused to change or delete is not written, as its hours
-     * would count twice. Returns the id set the day now owns (created + kept, minus deleted) AND the
-     * base value each retained period actually holds in Personio — the base is NOT the aspirational
-     * projection: a failed write keeps the OLD base so the next run retries it instead of falsely
-     * treating it as in sync.
+     * would count twice; only the part no period holds is created. Returns the id set the day now
+     * owns (created + kept, minus deleted) AND the base value each retained period actually holds in
+     * Personio — the base is NOT the aspirational projection: a failed write keeps the OLD base so
+     * the next run retries it instead of falsely treating it as in sync.
      *
      * @param list<WorkInterval>                $intervals
      * @param list<string>                      $storedIds
@@ -275,6 +275,9 @@ class AttendanceExportService extends AbstractSyncRunService
     {
         $resultIds = [];
         $resultBases = [];
+        $refused = [];
+        $gone = false;
+        $errors = $syncRun->getCounters()['errors'] ?? 0;
 
         $pairs = $this->pair($intervals, $storedIds, $storedPayload);
         while ([] !== $pairs) {
@@ -296,17 +299,32 @@ class AttendanceExportService extends AbstractSyncRunService
                 $interval = null;
             }
 
-            $blocked = array_any($resultBases, fn (array $kept): bool => $this->sharedSeconds($interval, $kept) > 0);
-            if ($blocked) {
-                // The refusal was reported with its day; the next run tries both again.
-                $slot = null !== $storedId ? ['id' => $storedId, 'base' => $base ?? ['start' => 0, 'end' => 0]] : null;
-            } else {
-                $slot = $this->reconcileSlot($syncRun, $client, $personId, $interval, $storedId, $base, $dryRun);
+            if ($interval instanceof WorkInterval) {
+                // Only what no period holds already: one that could not be changed keeps its old hours.
+                $interval = $this->missing([$interval], $resultBases)[0] ?? null;
             }
+
+            $slot = $this->reconcileSlot($syncRun, $client, $personId, $interval, $storedId, $base, $dryRun);
 
             if (null !== $slot) {
                 $resultIds[] = $slot['id'];
                 $resultBases[] = $slot['base'];
+            } elseif ($interval instanceof WorkInterval && null !== $storedId) {
+                $gone = true;
+            } elseif ($interval instanceof WorkInterval) {
+                $refused[] = $interval->toArray();
+            }
+        }
+
+        // A refused change may have cost hours that are still booked: create exactly those. Not after
+        // an error or a vanished period, where it is unknown what Personio holds; the next run sees to it.
+        if (!$dryRun && !$gone && $errors === ($syncRun->getCounters()['errors'] ?? 0)) {
+            foreach ($this->missing($intervals, [...$resultBases, ...$refused]) as $interval) {
+                $slot = $this->createPeriod($syncRun, $client, $personId, $interval, $dryRun);
+                if (null !== $slot) {
+                    $resultIds[] = $slot['id'];
+                    $resultBases[] = $slot['base'];
+                }
             }
         }
 
@@ -314,8 +332,71 @@ class AttendanceExportService extends AbstractSyncRunService
     }
 
     /**
+     * Whether the periods hold every booked hour, and each of them once.
+     *
+     * @param list<WorkInterval>                $intervals
+     * @param list<array{start: int, end: int}> $bases
+     */
+    private function holdAll(array $intervals, array $bases): bool
+    {
+        $booked = 0;
+        $held = 0;
+        foreach ($intervals as $interval) {
+            $booked += $interval->endTimestamp - $interval->startTimestamp;
+            foreach ($bases as $base) {
+                $held += $this->sharedSeconds($interval, $base);
+            }
+        }
+
+        return $booked === $held && [] === $this->missing($intervals, $bases);
+    }
+
+    /**
+     * @param array{start: int, end: int} $base
+     */
+    private function overlap(WorkInterval $interval, array $base): WorkInterval
+    {
+        return new WorkInterval(max($interval->startTimestamp, $base['start']), min($interval->endTimestamp, $base['end']));
+    }
+
+    /**
+     * The parts of the intervals that no period holds.
+     *
+     * @param list<WorkInterval>                $intervals
+     * @param list<array{start: int, end: int}> $bases
+     *
+     * @return list<WorkInterval>
+     */
+    private function missing(array $intervals, array $bases): array
+    {
+        foreach ($bases as $base) {
+            $rest = [];
+            foreach ($intervals as $interval) {
+                if (0 === $this->sharedSeconds($interval, $base)) {
+                    $rest[] = $interval;
+
+                    continue;
+                }
+
+                if ($interval->startTimestamp < $base['start']) {
+                    $rest[] = new WorkInterval($interval->startTimestamp, $base['start']);
+                }
+
+                if ($base['end'] < $interval->endTimestamp) {
+                    $rest[] = new WorkInterval($base['end'], $interval->endTimestamp);
+                }
+            }
+
+            $intervals = $rest;
+        }
+
+        return $intervals;
+    }
+
+    /**
      * Gives every stored period the interval it shares the most time with. The others are paired
-     * in their order (an entry was moved), and what is then left is deleted or created.
+     * in their order (an entry was moved), and what is then left is deleted or created. Periods that
+     * together hold all booked hours already, as after a refusal, only lose the hours that are not booked.
      *
      * @param list<WorkInterval>                $intervals
      * @param list<string>                      $storedIds
@@ -325,6 +406,7 @@ class AttendanceExportService extends AbstractSyncRunService
      */
     private function pair(array $intervals, array $storedIds, array $storedPayload): array
     {
+        $trimOnly = $this->holdAll($intervals, $storedPayload);
         $pairs = [];
         $unpaired = [];
         foreach ($storedIds as $slot => $storedId) {
@@ -339,6 +421,12 @@ class AttendanceExportService extends AbstractSyncRunService
                 }
             }
 
+            if ($trimOnly) {
+                $pairs[] = [null !== $best && null !== $base ? $this->overlap($intervals[$best], $base) : null, $storedId, $base];
+
+                continue;
+            }
+
             if (null === $best) {
                 $unpaired[] = [$storedId, $base];
 
@@ -347,6 +435,10 @@ class AttendanceExportService extends AbstractSyncRunService
 
             $pairs[] = [$intervals[$best], $storedId, $base];
             unset($intervals[$best]);
+        }
+
+        if ($trimOnly) {
+            return $pairs;
         }
 
         foreach ($unpaired as [$storedId, $base]) {
