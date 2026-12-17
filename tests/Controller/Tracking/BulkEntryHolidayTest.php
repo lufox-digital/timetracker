@@ -67,7 +67,7 @@ final class BulkEntryHolidayTest extends AbstractWebTestCase
         $message = $this->bulkEntry('2024-12-31', '2025-01-01');
 
         self::assertSame(['2024-12-31', '2025-01-01'], $this->bookedDays('2024-12-31', '2025-01-01'));
-        self::assertSame('2 Einträge wurden angelegt.<br/>Für 2025 sind keine Feiertage gepflegt; es wurde keiner ausgelassen.', $message);
+        self::assertSame('2 Einträge wurden angelegt. Für 2025 sind keine Feiertage gepflegt; es wurde keiner ausgelassen.', $message);
     }
 
     private function maintain(string $day, string $name): void

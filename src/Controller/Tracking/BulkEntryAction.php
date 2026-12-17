@@ -259,7 +259,7 @@ final class BulkEntryAction extends BaseTrackingController
     private function missingHolidaysNote(array $holidaysByYear): string
     {
         return implode('', array_map(
-            fn (int $year): string => '<br/>' . $this->translator->trans('No holidays are maintained for %year%; none was skipped.', ['%year%' => $year]),
+            fn (int $year): string => ' ' . $this->translator->trans('No holidays are maintained for %year%; none was skipped.', ['%year%' => $year]),
             array_keys($holidaysByYear, [], true),
         ));
     }
@@ -370,12 +370,12 @@ final class BulkEntryAction extends BaseTrackingController
         }
 
         if ($this->createDateOrNow($bulkEntryDto->startdate) < $contractHoursArray[0]['start']) {
-            $responseContent .= '<br/>' . $this->translator->trans('Contract is valid from %date%.', ['%date%' => $contractHoursArray[0]['start']->format('d.m.Y')]);
+            $responseContent .= ' ' . $this->translator->trans('Contract is valid from %date%.', ['%date%' => $contractHoursArray[0]['start']->format('d.m.Y')]);
         }
 
         $lastContract = end($contractHoursArray);
         if ($endDate > $lastContract['stop']) {
-            $responseContent .= '<br/>' . $this->translator->trans('Contract expired at %date%.', ['%date%' => $lastContract['stop']->format('d.m.Y')]);
+            $responseContent .= ' ' . $this->translator->trans('Contract expired at %date%.', ['%date%' => $lastContract['stop']->format('d.m.Y')]);
         }
 
         return $responseContent;

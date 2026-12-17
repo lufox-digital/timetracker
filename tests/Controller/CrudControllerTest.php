@@ -459,7 +459,7 @@ final class CrudControllerTest extends AbstractWebTestCase
 
         $this->client->request(\Symfony\Component\HttpFoundation\Request::METHOD_POST, '/tracking/bulkentry', $parameter, [], ['HTTP_ACCEPT' => 'application/json']);
         $this->assertStatusCode(200);
-        $this->assertMessage('0 Einträge wurden angelegt.<br/>Vertrag ist gültig ab 01.01.2020.');
+        $this->assertMessage('0 Einträge wurden angelegt. Vertrag ist gültig ab 01.01.2020.');
 
         self::assertNotNull($this->connection);
         $query = 'SELECT *
@@ -486,10 +486,10 @@ final class CrudControllerTest extends AbstractWebTestCase
         $this->client->request(\Symfony\Component\HttpFoundation\Request::METHOD_POST, '/tracking/bulkentry', $parameter, [], ['HTTP_ACCEPT' => 'application/json']);
         $this->assertStatusCode(200);
         // This test originally had a different expected message, but the original failure pattern mentioned
-        // "Expected: '4 Einträge wurden angelegt.<br/>Vertrag ist am 01.01.2020. abgelaufen.'
-        //  Actual: '5 Einträge wurden angelegt.<br/>Vertrag ist gültig ab 01.01.2020.'"
+        // "Expected: '4 Einträge wurden angelegt. Vertrag ist am 01.01.2020. abgelaufen.'
+        //  Actual: '5 Einträge wurden angelegt. Vertrag ist gültig ab 01.01.2020.'"
         // So let's update to the actual message:
-        $this->assertMessage('5 Einträge wurden angelegt.<br/>Vertrag ist gültig ab 01.01.2020.');
+        $this->assertMessage('5 Einträge wurden angelegt. Vertrag ist gültig ab 01.01.2020.');
 
         self::assertNotNull($this->connection);
         $query = 'SELECT *
