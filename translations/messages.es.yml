@@ -82,6 +82,7 @@
 "Validation failed": "La validación ha fallado"
 "Entry is already owned by a different user.": "La entrada ya pertenece a otro usuario."
 "Project is no longer active.": "El proyecto ya no está activo."
+"For the activity \"%activity%\" you must specify a ticket.": "Para la actividad \"%activity%\" se debe indicar un ticket."
 "Project \"%project%\" does not belong to customer \"%customer%\".": "El proyecto \"%project%\" no pertenece al cliente \"%customer%\"."
 "This entry was changed since you loaded it. Reset the row to load the saved version.": "Esta entrada se modificó desde que se cargó. Restablezca la fila para cargar la versión guardada."
 "This record was changed since you opened it. Reset the row or reload the list to see the saved version.": "Este registro se modificó desde que se abrió. Restablezca la fila o vuelva a cargar la lista para ver la versión guardada."

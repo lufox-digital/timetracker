@@ -444,7 +444,7 @@
   "admin_help_billing": "Abrechnungsart: T&M (nach Aufwand), Festpreis oder keine.",
   "admin_help_user_type": "Rolle: USER/DEV (Zeiterfassung), PL (Projektleitung — derzeit inkl. Admin-Rechten), ADMIN (volle Administration).",
   "admin_help_factor": "Gewichtet die Dauer in Auswertungen (1,0 = normal).",
-  "admin_help_needs_ticket": "Wenn aktiv, ist bei dieser Tätigkeit eine Ticket-Nummer Pflicht.",
+  "admin_help_needs_ticket": "Wenn aktiv, können Benutzer vom Typ Entwickler diese Tätigkeit nur mit Ticket-Nummer buchen. Sammeleinträge und importierte Abwesenheiten sind ausgenommen.",
   "admin_help_book_time": "Wenn aktiv, werden Buchungen in dieses Ticket-System zurückgeschrieben.",
   "admin_f_name": "Name",
   "admin_f_day": "Tag",

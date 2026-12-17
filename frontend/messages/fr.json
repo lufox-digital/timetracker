@@ -444,7 +444,7 @@
   "admin_help_billing": "Mode de facturation : régie (au temps passé), forfait ou aucun.",
   "admin_help_user_type": "Rôle : USER/DEV (suivi du temps), PL (chef de projet — inclut actuellement les droits d'administrateur), ADMIN (administration complète).",
   "admin_help_factor": "Pondère la durée dans les analyses (1,0 = normal).",
-  "admin_help_needs_ticket": "Si activé, un numéro de ticket est obligatoire pour cette activité.",
+  "admin_help_needs_ticket": "Si activé, les utilisateurs de type Développeur ne peuvent saisir cette activité qu’avec un numéro de ticket. Les saisies groupées et les absences importées en sont exemptées.",
   "admin_help_book_time": "Si activé, les saisies sont réécrites dans ce système de tickets.",
   "admin_f_name": "Nom",
   "admin_f_day": "Jour",

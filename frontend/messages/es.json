@@ -444,7 +444,7 @@
   "admin_help_billing": "Método de facturación: T&M (por esfuerzo), precio fijo o ninguno.",
   "admin_help_user_type": "Rol: USER/DEV (registro de tiempo), PL (jefe de proyecto — actualmente incluye derechos de administrador), ADMIN (administración completa).",
   "admin_help_factor": "Pondera la duración en las evaluaciones (1,0 = normal).",
-  "admin_help_needs_ticket": "Si está activado, esta actividad exige un número de ticket.",
+  "admin_help_needs_ticket": "Si está activado, los usuarios de tipo Desarrollador solo pueden registrar esta actividad con un número de ticket. Los registros masivos y las ausencias importadas quedan exentos.",
   "admin_help_book_time": "Si está activado, los registros se escriben de vuelta en este sistema de tickets.",
   "admin_f_name": "Nombre",
   "admin_f_day": "Día",

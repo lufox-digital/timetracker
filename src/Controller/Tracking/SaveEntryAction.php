@@ -182,6 +182,11 @@ final class SaveEntryAction extends BaseTrackingController
             return $inactiveProjectError;
         }
 
+        $missingTicketError = $this->validateTicketNeed($previousEntry, $user, $activity, $ticket);
+        if ($missingTicketError instanceof Error) {
+            return $missingTicketError;
+        }
+
         $durationError = $this->calculateDuration($entry);
         if ($durationError instanceof Error) {
             return $durationError;
@@ -230,6 +235,35 @@ final class SaveEntryAction extends BaseTrackingController
         }
 
         return null;
+    }
+
+    /**
+     * A developer books an activity that needs a ticket with one (#1206); the other
+     * user types may leave it out. An existing entry that has none and keeps its
+     * activity still saves, like the inactive-project rule.
+     */
+    private function validateTicketNeed(?Entry $previousEntry, User $user, Activity $activity, string $ticket): ?Error
+    {
+        if (!$user->getType()->isDev() || !$activity->getNeedsTicket() || !$this->isNoTicket($ticket)) {
+            return null;
+        }
+
+        if ($previousEntry instanceof Entry
+            && $previousEntry->getActivityId() === $activity->getId()
+            && $this->isNoTicket($previousEntry->getTicket())
+        ) {
+            return null;
+        }
+
+        return new Error(
+            $this->translate('For the activity "%activity%" you must specify a ticket.', ['%activity%' => $activity->getName()]),
+            Response::HTTP_UNPROCESSABLE_ENTITY,
+        );
+    }
+
+    private function isNoTicket(string $ticket): bool
+    {
+        return '' === $ticket || '0' === $ticket;
     }
 
     private function resolveCustomer(?int $customerId): Customer|JsonResponse|Error
@@ -288,7 +322,7 @@ final class SaveEntryAction extends BaseTrackingController
 
     private function validateTicket(Project $project, string $ticket): ?Error
     {
-        if ('' === $ticket || '0' === $ticket) {
+        if ($this->isNoTicket($ticket)) {
             return null;
         }
 

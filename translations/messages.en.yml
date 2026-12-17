@@ -86,6 +86,7 @@
 "Validation failed": "Validation failed"
 "Entry is already owned by a different user.": "Entry is already owned by a different user."
 "Project is no longer active.": "Project is no longer active."
+"For the activity \"%activity%\" you must specify a ticket.": "For the activity \"%activity%\" you must specify a ticket."
 "Project \"%project%\" does not belong to customer \"%customer%\".": "Project \"%project%\" does not belong to customer \"%customer%\"."
 "This entry was changed since you loaded it. Reset the row to load the saved version.": "This entry was changed since you loaded it. Reset the row to load the saved version."
 "This record was changed since you opened it. Reset the row or reload the list to see the saved version.": "This record was changed since you opened it. Reset the row or reload the list to see the saved version."
