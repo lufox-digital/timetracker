@@ -284,8 +284,11 @@ test('a truncated cell shows its full value on hover and keyboard focus; Escape 
   await page.mouse.move(0, 0);
   // Dismissed stays dismissed while the pointer is still in that cell (1.4.13):
   // hover it again, Escape, then move inside the cell.
+  // Leave and come back without crossing the next row: its own tip would open
+  // and, near the bottom of the window, cover this cell.
   const cellBox = (await cell.boundingBox())!;
-  await page.mouse.move(cellBox.x + 20, cellBox.y + cellBox.height / 2, { steps: 3 });
+  await page.mouse.move(0, 0);
+  await page.mouse.move(cellBox.x + 20, cellBox.y + cellBox.height / 2);
   await expect(tip).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(tip).toHaveCount(0);

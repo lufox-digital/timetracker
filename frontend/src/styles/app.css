@@ -3189,6 +3189,159 @@ th[aria-sort='descending'] .th-sort-glyph {
   opacity: 1;
 }
 
+/* ---- Relationships (Admin page and the popover on the master-data pages) ---- */
+
+.relations-page {
+  max-width: 80rem;
+}
+
+/* A picture or table wider than the page scrolls in its own focusable region. */
+.relations-scroll {
+  overflow-x: auto;
+}
+
+.relations-scroll:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+.relations-map {
+  display: block;
+  inline-size: 100%;
+  margin-inline: auto;
+  max-inline-size: 60rem;
+  min-inline-size: 52rem;
+}
+
+.relations-map line {
+  stroke: var(--color-text-muted);
+  stroke-width: 1.5;
+}
+
+.relations-map marker path {
+  fill: var(--color-text-muted);
+}
+
+.relations-node rect {
+  fill: var(--color-bg);
+  stroke: var(--color-text-muted);
+}
+
+.relations-node text {
+  dominant-baseline: central;
+  fill: var(--color-text);
+  font-size: 15px;
+  font-weight: 600;
+  text-anchor: middle;
+}
+
+.relations-node.is-core rect {
+  fill: var(--color-accent-soft);
+  stroke: var(--color-accent-strong);
+  stroke-width: 2;
+}
+
+.relations-order {
+  columns: 2;
+  list-style: decimal;
+  margin: 0;
+  padding-inline-start: 1.8rem;
+}
+
+/* A link that is a line of its own gets a full-height target. */
+.relations-order a,
+.relations-all {
+  align-items: center;
+  color: var(--color-link);
+  display: inline-flex;
+  min-block-size: min(44px, var(--ctl-h, 44px));
+}
+
+/* Related records read as running text, "A, B, C", so a row stays low. */
+.help-section .relations-concepts {
+  margin: 0;
+  padding: 0;
+}
+
+.help-section .relations-concepts li {
+  display: inline;
+  margin: 0;
+}
+
+.relations-concepts li:not(:last-child)::after {
+  content: ', ';
+}
+
+.relations-page > p a,
+.relations-concepts a,
+.relations-table th[scope='row'] a {
+  color: var(--color-link);
+  text-decoration: underline;
+}
+
+.relations-table {
+  border-collapse: collapse;
+  inline-size: 100%;
+  min-inline-size: 48rem;
+}
+
+.relations-table th,
+.relations-table td {
+  border-block-end: 1px solid var(--color-border);
+  padding: 0.5rem 0.8rem 0.5rem 0;
+  text-align: start;
+  vertical-align: top;
+}
+
+/* A page link fills the height of its cell; its text stays level with the row. */
+.relations-table th[scope='row']:has(a) {
+  padding-block: 0;
+}
+
+.relations-table th[scope='row'] a {
+  box-sizing: border-box;
+  display: inline-block;
+  min-block-size: min(44px, var(--ctl-h, 44px));
+  padding-block: 0.5rem;
+}
+
+.relations-nothing {
+  color: var(--color-text-muted);
+}
+
+.help-popover.relations-popover {
+  max-block-size: min(36rem, calc(100dvh - 2rem));
+  max-inline-size: min(52ch, calc(100vw - 1rem));
+  overflow-y: auto;
+  /* Above the sticky header row and actions column of the grid. */
+  z-index: 30;
+}
+
+.relations-popover > p {
+  margin-block: 0.6rem 0;
+}
+
+.relations-popover > .relations-subheading {
+  border-block-start: 1px solid var(--color-border);
+  margin-block: 0.8rem 0.4rem;
+  padding-block-start: 0.6rem;
+}
+
+.relations-list {
+  display: grid;
+  gap: 0.4rem;
+  margin: 0;
+}
+
+.relations-row dt,
+.relations-subheading {
+  font-weight: 600;
+}
+
+.relations-row dd {
+  margin: 0;
+}
+
 /* ---- Admin ---- */
 
 .admin-page {
@@ -3415,6 +3568,13 @@ th[aria-sort='descending'] .th-sort-glyph {
   flex-wrap: wrap;
   gap: 1rem;
   margin-bottom: 0.9rem;
+}
+
+/* The help text wraps before the toolbar does: a second toolbar row would move
+   the grid down by a row. */
+.admin-crud-toolbar > .admin-intro {
+  flex: 1 1 36ch;
+  min-inline-size: 0;
 }
 
 /* Free-text filter input; pushed to the right of the toolbar. */

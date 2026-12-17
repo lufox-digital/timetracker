@@ -22,6 +22,7 @@ import { AdminFitControl } from './AdminFitControl'
 import { CellOverflowTip } from './CellOverflowTip'
 import { DateField } from './DateField'
 import { PageDialog } from './PageDialog'
+import { RelationsPopover } from './RelationsPopover'
 import { m } from '../paraglide/messages.js'
 import { clearPendingAdd, pendingAdd } from '../admin/pendingAdd'
 import type { ColumnDef, EntityDescriptor, FieldDef, FormValues, OptionLookup } from '../admin/types'
@@ -810,6 +811,9 @@ export function AdminCrudShell(props: {
             line that shoves the table down. */}
         <Show when={selectedCount() === 0 && props.descriptor.description !== undefined}>
           <p class="admin-intro">{props.descriptor.description?.()}</p>
+        </Show>
+        <Show when={selectedCount() === 0}>
+          <RelationsPopover entity={props.descriptor.key} />
         </Show>
         <Show when={notice()}>
           <span role="status" class="form-status is-ok">{notice()}</span>

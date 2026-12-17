@@ -196,6 +196,7 @@ Decisions: [docs/adr/](docs/adr/README.md)
 | Guide | Description |
 |-------|-------------|
 | [User Guide](docs/user-guide.md) | Using the app, with screenshots |
+| [Domain Ontology](docs/ontology.md) | Concepts, their relationships, visibility and delete rules |
 | [FAQ](docs/FAQ.md) | Common questions, quick answers |
 | [Features](docs/features.md) | Feature overview at a glance |
 | [Development](docs/development.md) | Local setup and development workflow |

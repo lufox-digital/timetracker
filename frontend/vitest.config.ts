@@ -20,6 +20,8 @@ export default defineConfig({
     // Required for solid-js to resolve its dev (browser) build in tests.
     conditions: ['development', 'browser'],
   },
+  // relations.test.ts compares the admin relations with the schema and the docs.
+  server: { fs: { allow: ['.', '../docs', '../sql'] } },
   test: {
     // jsdom, not happy-dom: vitest-axe is incompatible with happy-dom.
     environment: 'jsdom',
