@@ -798,6 +798,7 @@
   "worklogsync_reason_never_synced": "У записи нет связанного worklog в Jira.",
   "worklogsync_reason_personio_refused": "Personio отклонил изменение: присутствие утверждено, у доступа к API нет нужного права или достигнут дневной лимит изменений. Не изменено: {detail}",
   "worklogsync_reason_personio_held": "В Personio уже есть присутствие, о котором TimeTracker не знает. День не экспортирован: {detail}",
+  "worklogsync_reason_personio_gone": "Экспортированного присутствия больше нет в Personio. Следующий запуск, охватывающий этот день, экспортирует его снова: {detail}",
   "worklogsync_reason_absence_modified": "Записи об отсутствии изменены здесь; не пересозданы.",
   "worklogsync_reason_absence_cancelled": "У отменённого отсутствия есть изменённые здесь записи; не удалены.",
   "worklogsync_reason_derivation_failed": "Не удалось определить проект для импорта: {detail}",

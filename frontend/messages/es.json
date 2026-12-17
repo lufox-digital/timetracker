@@ -796,6 +796,7 @@
   "worklogsync_reason_never_synced": "La entrada no tiene un registro de Jira vinculado.",
   "worklogsync_reason_personio_refused": "Personio rechazó el cambio: la asistencia está aprobada, a la credencial de la API le falta el permiso o se alcanzó el límite de cambios del día. Sin modificar: {detail}",
   "worklogsync_reason_personio_held": "Personio ya contiene asistencias que TimeTracker no conoce. Día no exportado: {detail}",
+  "worklogsync_reason_personio_gone": "Una asistencia exportada ya no existe en Personio. La próxima ejecución que incluya el día la exportará de nuevo: {detail}",
   "worklogsync_reason_absence_modified": "Las entradas de ausencia se modificaron aquí; no se reconstruyeron.",
   "worklogsync_reason_absence_cancelled": "La ausencia cancelada tiene entradas modificadas aquí; no se eliminaron.",
   "worklogsync_reason_derivation_failed": "No se pudo determinar el proyecto para la importación: {detail}",

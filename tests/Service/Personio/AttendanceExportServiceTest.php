@@ -40,10 +40,12 @@ use PHPUnit\Framework\TestCase;
 use Symfony\Component\Clock\MockClock;
 
 use function array_filter;
+use function array_keys;
 use function array_map;
 use function array_values;
 use function intdiv;
 use function sprintf;
+use function strval;
 
 #[CoversClass(AttendanceExportService::class)]
 #[AllowMockObjectsWithoutExpectations]
@@ -258,6 +260,75 @@ final class AttendanceExportServiceTest extends TestCase
 
         self::assertSame(['conflicts' => 1], $run->getCounters());
         self::assertSame(['1001'], $state->getPeriodIds());
+    }
+
+    /**
+     * 13-17 was exported and approved; the morning is booked later. The approved period
+     * keeps its hours and only the morning is added.
+     */
+    public function testALaterEarlierIntervalLeavesTheStoredPeriodAlone(): void
+    {
+        $user = $this->mappedUser();
+        $this->configRepository->method('findActive')->willReturn(new PersonioConfig());
+        $afternoon = $this->entry($user, '2026-07-01', '13:00:00', '17:00:00');
+        $state = $this->storedDay($user, ['1001' => $afternoon]);
+        $this->entriesByDay['2026-07-01'] = [$this->entry($user, '2026-07-01', '09:00:00', '12:00:00'), $afternoon];
+        $this->client->expects(self::never())->method('updateAttendancePeriod');
+        $this->client->expects(self::once())->method('createAttendancePeriod')
+            ->with('42', 'WORK', '2026-07-01T09:00:00', '2026-07-01T12:00:00')
+            ->willReturn('1002');
+
+        $run = $this->service->exportUser($user, $this->day('2026-07-01'), $this->day('2026-07-01'));
+
+        self::assertSame(['in_sync' => 1, 'created' => 1], $run->getCounters());
+        self::assertEqualsCanonicalizing(['1001', '1002'], $state->getPeriodIds());
+    }
+
+    public function testARemovedFirstIntervalDeletesItsOwnPeriod(): void
+    {
+        $user = $this->mappedUser();
+        $this->configRepository->method('findActive')->willReturn(new PersonioConfig());
+        $second = $this->entry($user, '2026-07-01', '11:00:00', '12:00:00');
+        $state = $this->storedDay($user, ['1001' => $this->entry($user, '2026-07-01', '09:00:00', '10:00:00'), '1002' => $second]);
+        $this->entriesByDay['2026-07-01'] = [$second];
+        $this->client->expects(self::never())->method('updateAttendancePeriod');
+        $this->client->expects(self::once())->method('deleteAttendancePeriod')->with('1001');
+
+        $this->service->exportUser($user, $this->day('2026-07-01'), $this->day('2026-07-01'));
+
+        self::assertSame(['1002'], $state->getPeriodIds());
+    }
+
+    /**
+     * Someone deleted the period in Personio: its id is forgotten, so that the next run
+     * looks at the day afresh instead of failing on every run.
+     */
+    public function testAPeriodGoneFromPersonioIsForgotten(): void
+    {
+        $user = $this->mappedUser();
+        $this->configRepository->method('findActive')->willReturn(new PersonioConfig());
+        $state = $this->storedDay($user, ['1001' => $this->entry($user, '2026-07-01', '13:00:00', '17:00:00')]);
+        $this->entriesByDay['2026-07-01'] = [$this->entry($user, '2026-07-01', '13:00:00', '18:00:00')];
+        $this->client->method('updateAttendancePeriod')->willThrowException(new PersonioApiException('not found', 404));
+
+        $run = $this->service->exportUser($user, $this->day('2026-07-01'), $this->day('2026-07-01'));
+
+        self::assertSame(['conflicts' => 1], $run->getCounters());
+        self::assertTrue($this->runHasItem($run, SyncItemKind::CONFLICT, 'period no longer exists in Personio; exported again by the next run: 2026-07-01'));
+        self::assertContains($state, $this->removed);
+    }
+
+    public function testDeletingAPeriodGoneFromPersonioSucceeds(): void
+    {
+        $user = $this->mappedUser();
+        $this->configRepository->method('findActive')->willReturn(new PersonioConfig());
+        $state = $this->storedDay($user, ['1001' => $this->entry($user, '2026-07-01', '13:00:00', '17:00:00')]);
+        $this->client->method('deleteAttendancePeriod')->willThrowException(new PersonioApiException('not found', 404));
+
+        $run = $this->service->exportUser($user, $this->day('2026-07-01'), $this->day('2026-07-01'));
+
+        self::assertSame(['deleted' => 1], $run->getCounters());
+        self::assertContains($state, $this->removed);
     }
 
     /**
@@ -589,6 +660,25 @@ final class AttendanceExportServiceTest extends TestCase
         ];
 
         return $user;
+    }
+
+    /**
+     * @param array<int|string, Entry> $periods the exported entry per Personio period id
+     */
+    private function storedDay(User $user, array $periods): PersonioAttendanceExport
+    {
+        $state = new PersonioAttendanceExport()
+            ->setUser($user)
+            ->setDay($this->day('2026-07-01'))
+            ->setPeriodIds(array_map(strval(...), array_keys($periods)))
+            ->setBasePayload(array_map(
+                static fn (Entry $entry): array => new AttendanceProjector()->project([$entry])[0]->toArray(),
+                array_values($periods),
+            ))
+            ->setLastExportedAt(new DateTimeImmutable('2026-06-30 10:00:00'));
+        $this->stateByDay['2026-07-01'] = $state;
+
+        return $state;
     }
 
     private static function period(string $start, ?string $end, string $type = 'WORK', ?string $day = '2026-07-01', string $id = 'foreign-1'): AttendancePeriod

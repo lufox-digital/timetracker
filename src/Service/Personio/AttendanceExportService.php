@@ -36,10 +36,11 @@ use Psr\Log\LoggerInterface;
 use function array_all;
 use function array_any;
 use function array_filter;
+use function array_find_key;
+use function array_shift;
 use function count;
 use function date_default_timezone_get;
 use function in_array;
-use function max;
 use function mb_substr;
 use function sprintf;
 use function substr;
@@ -52,7 +53,7 @@ use const PHP_INT_MAX;
  * A day's entries are projected into overlap-free work intervals ({@see AttendanceProjector});
  * each interval maps to one Personio WORK period. TimeTracker owns only the periods it created,
  * tracked per (user, day) in {@see PersonioAttendanceExport}: on every run the stored id set is
- * reconciled positionally against the current projection — create the new, patch the changed,
+ * reconciled against the current projection — create the new, patch the changed,
  * delete the vanished — so the export is idempotent over a rolling window. Approved periods that
  * Personio refuses to modify (HTTP 403/409) are parked as conflicts and left untouched, and so is
  * a day that would gain hours Personio already holds in a period TimeTracker did not create. Read-only
@@ -254,7 +255,9 @@ class AttendanceExportService extends AbstractSyncRunService
     }
 
     /**
-     * Positional zip of the stored id set with the projected intervals; returns the id set the day
+     * Pairs the stored periods with the projected intervals and writes the difference. An interval
+     * Personio already holds keeps its period, so a new first interval does not shift the others
+     * onto foreign ids; the rest is paired by position. Returns the id set the day
      * now owns (created + kept, minus deleted) AND the base value each retained period actually holds
      * in Personio — the base is NOT the aspirational projection: a failed write keeps the OLD base so
      * the next run retries it instead of falsely treating it as in sync.
@@ -269,18 +272,9 @@ class AttendanceExportService extends AbstractSyncRunService
     {
         $resultIds = [];
         $resultBases = [];
-        $slots = max(count($intervals), count($storedIds));
 
-        for ($i = 0; $i < $slots; ++$i) {
-            $slot = $this->reconcileSlot(
-                $syncRun,
-                $client,
-                $personId,
-                $intervals[$i] ?? null,
-                $storedIds[$i] ?? null,
-                $storedPayload[$i] ?? null,
-                $dryRun,
-            );
+        foreach ($this->pair($intervals, $storedIds, $storedPayload) as [$interval, $storedId, $base]) {
+            $slot = $this->reconcileSlot($syncRun, $client, $personId, $interval, $storedId, $base, $dryRun);
             if (null !== $slot) {
                 $resultIds[] = $slot['id'];
                 $resultBases[] = $slot['base'];
@@ -288,6 +282,38 @@ class AttendanceExportService extends AbstractSyncRunService
         }
 
         return [$resultIds, $resultBases];
+    }
+
+    /**
+     * @param list<WorkInterval>                $intervals
+     * @param list<string>                      $storedIds
+     * @param list<array{start: int, end: int}> $storedPayload
+     *
+     * @return list<array{WorkInterval|null, string|null, array{start: int, end: int}|null}>
+     */
+    private function pair(array $intervals, array $storedIds, array $storedPayload): array
+    {
+        $pairs = [];
+        foreach ($storedIds as $slot => $storedId) {
+            $base = $storedPayload[$slot] ?? null;
+            $held = array_find_key($intervals, static fn (WorkInterval $interval): bool => $interval->toArray() === $base);
+            if (null === $held) {
+                continue;
+            }
+
+            $pairs[] = [$intervals[$held], $storedId, $base];
+            unset($intervals[$held], $storedIds[$slot], $storedPayload[$slot]);
+        }
+
+        foreach ($storedIds as $slot => $storedId) {
+            $pairs[] = [array_shift($intervals), $storedId, $storedPayload[$slot] ?? null];
+        }
+
+        foreach ($intervals as $interval) {
+            $pairs[] = [$interval, null, null];
+        }
+
+        return $pairs;
     }
 
     /**
@@ -340,9 +366,9 @@ class AttendanceExportService extends AbstractSyncRunService
     /**
      * @param array{start: int, end: int}|null $base
      *
-     * @return array{id: string, base: array{start: int, end: int}}
+     * @return array{id: string, base: array{start: int, end: int}}|null null when the period is gone
      */
-    private function updatePeriod(SyncRun $syncRun, PersonioClient $client, string $storedId, WorkInterval $interval, ?array $base, bool $dryRun): array
+    private function updatePeriod(SyncRun $syncRun, PersonioClient $client, string $storedId, WorkInterval $interval, ?array $base, bool $dryRun): ?array
     {
         if (null !== $base && $interval->toArray() === $base) {
             $syncRun->incrementCounter('in_sync');
@@ -363,6 +389,15 @@ class AttendanceExportService extends AbstractSyncRunService
             // Patched: the interval is what Personio now holds.
             return ['id' => $storedId, 'base' => $interval->toArray()];
         } catch (PersonioApiException $personioApiException) {
+            if (404 === $personioApiException->getStatusCode()) {
+                // Deleted in Personio: without the id, the next run checks the day and creates it again.
+                $day = $this->dayOf($interval->startTimestamp);
+                $syncRun->incrementCounter('conflicts');
+                $this->addItem($syncRun, SyncItemKind::CONFLICT, reason: 'period no longer exists in Personio; exported again by the next run: ' . $day, payload: ['period_id' => $storedId, 'day' => $day]);
+
+                return null;
+            }
+
             $this->handleWriteError($syncRun, $personioApiException, $storedId, $interval->startTimestamp);
 
             // Not written: Personio still holds the OLD base, so keep it — the next run then
@@ -391,6 +426,13 @@ class AttendanceExportService extends AbstractSyncRunService
 
             return null;
         } catch (PersonioApiException $personioApiException) {
+            if (404 === $personioApiException->getStatusCode()) {
+                // Already deleted in Personio: nothing left to remove.
+                $syncRun->incrementCounter('deleted');
+
+                return null;
+            }
+
             $this->handleWriteError($syncRun, $personioApiException, $storedId, $base['start'] ?? null);
 
             // Not deleted: retain the id AND its base so a later run retries the removal.
@@ -405,7 +447,7 @@ class AttendanceExportService extends AbstractSyncRunService
      */
     private function handleWriteError(SyncRun $syncRun, PersonioApiException $personioApiException, ?string $periodId, ?int $periodStart): void
     {
-        $day = null !== $periodStart ? substr($this->localTime($periodStart), 0, 10) : '';
+        $day = null !== $periodStart ? $this->dayOf($periodStart) : '';
         $payload = array_filter(['period_id' => $periodId, 'day' => $day], static fn (?string $value): bool => null !== $value && '' !== $value);
         $status = $personioApiException->getStatusCode();
 
@@ -460,6 +502,11 @@ class AttendanceExportService extends AbstractSyncRunService
             ->setBasePayload($bases)
             ->setLastExportedAt($this->now())
             ->setLastSyncRun($syncRun);
+    }
+
+    private function dayOf(int $timestamp): string
+    {
+        return substr($this->localTime($timestamp), 0, 10);
     }
 
     /**

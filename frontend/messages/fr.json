@@ -796,6 +796,7 @@
   "worklogsync_reason_never_synced": "L'entrée n'a pas de worklog Jira lié.",
   "worklogsync_reason_personio_refused": "Personio a refusé la modification : la présence est approuvée, l’accès API n’a pas l’autorisation requise ou la limite de modifications du jour est atteinte. Non modifié : {detail}",
   "worklogsync_reason_personio_held": "Personio contient déjà des présences que TimeTracker ne connaît pas. Jour non exporté : {detail}",
+  "worklogsync_reason_personio_gone": "Une présence exportée n’existe plus dans Personio. La prochaine exécution couvrant ce jour l’exportera à nouveau : {detail}",
   "worklogsync_reason_absence_modified": "Les entrées d'absence ont été modifiées ici ; non reconstruites.",
   "worklogsync_reason_absence_cancelled": "L'absence annulée a des entrées modifiées ici ; non supprimées.",
   "worklogsync_reason_derivation_failed": "Impossible de déterminer le projet pour l'import : {detail}",

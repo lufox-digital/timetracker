@@ -93,6 +93,7 @@ const prefixReasons: [string, (detail: string) => string][] = [
   ['auto-import proposal derivation failed: ', (detail) => m.worklogsync_reason_derivation_failed({ detail })],
   ['change refused by Personio; not modified: ', (detail) => m.worklogsync_reason_personio_refused({ detail })],
   ['Personio already holds attendance; day not exported: ', (detail) => m.worklogsync_reason_personio_held({ detail })],
+  ['period no longer exists in Personio; exported again by the next run: ', (detail) => m.worklogsync_reason_personio_gone({ detail })],
   ['no TT activity for Personio absence type: ', (detail) => m.worklogsync_reason_no_absence_activity({ detail })],
 ]
 

@@ -374,6 +374,10 @@ describe('SyncRunSummary', () => {
       'Personio already holds attendance that TimeTracker has no record of. Day not exported: 2026-07-01',
     ],
     [
+      'period no longer exists in Personio; exported again by the next run: 2026-07-01',
+      'An exported period no longer exists in Personio. The next run that covers the day exports it again: 2026-07-01',
+    ],
+    [
       'entry linked to another worklog during the push; compared again on the next run',
       'The entry was linked to another worklog during the transfer; the next sync compares it with Jira again.',
     ],
