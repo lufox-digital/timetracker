@@ -14,7 +14,6 @@
 "Every customer must belong to at least one team if it is not global.": "Todo cliente debe pertenecer al menos a un equipo si no es global."
 "The customer name provided already exists.": "El nombre de cliente indicado ya existe."
 "Please provide a valid customer name with at least 3 letters.": "Indique un nombre de cliente válido de al menos 3 letras."
-"Please provide a valid ticket prefix with only capital letters.": "Indique un prefijo de ticket válido solo con letras mayúsculas."
 "Please provide a valid project name with at least 3 letters.": "Indique un nombre de proyecto válido de al menos 3 letras."
 "Please choose a customer.": "Elija un cliente."
 "The ticket system name provided already exists.": "El nombre de sistema de tickets indicado ya existe."

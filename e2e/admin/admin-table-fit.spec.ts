@@ -67,7 +67,7 @@ test.beforeAll(async ({ browser }) => {
           id: 0,
           name: `${PREFIX}_${stamp}_${String(index).padStart(2, '0')} Relaunch des Kundenportals mit Schnittstelle zum Warenwirtschaftssystem`,
           customer: customerId,
-          // A new prefix must be ^[A-Z]+$ (ValidProjectJiraPrefixValidator); long, to need truncation.
+          // A new prefix must be one or more Jira keys (ValidProjectJiraPrefixValidator); long, to need truncation.
           jiraId: 'ALPHABRAVOCHARLIEDELTAECHOFOXTROTGOLFHOTEL',
           active: true,
           // Not global: a global project would show up in other workers' worklogs.

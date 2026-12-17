@@ -104,7 +104,8 @@ final class SaveProjectAction extends BaseController
         $prefixUnchanged = $projectSaveDto->id > 0
             && strtoupper(trim((string) $project->getJiraId())) === strtoupper(trim($jiraId));
         if (!$prefixUnchanged && '' !== $jiraId && 0 === $objectRepository->isValidJiraPrefix($jiraId)) {
-            $response = new Response($this->translate('Please provide a valid ticket prefix with only capital letters.'));
+            // ValidProjectJiraPrefix's message; controllers may not depend on App\Validator.
+            $response = new Response($this->translate('The Jira prefix must be one or more Jira project keys (a letter, then letters or digits), separated by commas.', [], 'validators'));
             $response->setStatusCode(\Symfony\Component\HttpFoundation\Response::HTTP_NOT_ACCEPTABLE);
 
             return $response;
@@ -161,7 +162,7 @@ final class SaveProjectAction extends BaseController
 
     private function normalizeJiraKey(?string $value): string
     {
-        return null !== $value && '' !== $value ? strtoupper($value) : '';
+        return strtoupper(trim((string) $value));
     }
 
     private function loadOrCreateProject(ProjectSaveDto $projectSaveDto, ProjectRepository $projectRepository): Project|Response|Error

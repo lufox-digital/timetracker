@@ -25,6 +25,7 @@ use App\Service\Security\TokenEncryptionService;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\Persistence\ManagerRegistry;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\Routing\RouterInterface;
 use Tests\AbstractWebTestCase;
@@ -98,13 +99,22 @@ final class GetProjectImportProposalsActionTest extends AbstractWebTestCase
         self::assertNull($error['derived_customer_name']);
     }
 
-    public function testExcludesPrefixesAlreadyOwnedByAProject(): void
+    /** @return iterable<string, array{string}> */
+    public static function jiraIdsOwningOpsmon(): iterable
+    {
+        yield 'single key' => ['OPSMON'];
+        // Booking and the resolver split jira_id at commas, so a list entry owns the key too.
+        yield 'list entry' => ['ABC, OPSMON'];
+    }
+
+    #[DataProvider('jiraIdsOwningOpsmon')]
+    public function testExcludesPrefixesAlreadyOwnedByAProject(string $jiraId): void
     {
         // OPSMON and JOBS are both parked, but OPSMON was already imported (a
         // project now owns it on this ticket system). The review must stop
         // re-proposing OPSMON — and never call Jira/Tempo for it.
         $this->seedUnresolved(['OPSMON-1', 'JOBS-9']);
-        $this->seedProjectOwning('OPSMON');
+        $this->seedProjectOwning($jiraId);
 
         $this->stubApiFactory(
             projectInfo: [

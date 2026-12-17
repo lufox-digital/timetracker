@@ -47,7 +47,7 @@ final readonly class OnboardProjectTool
         string $name,
         #[Schema(description: 'Customer name or numeric id the project belongs to.')]
         string $customer,
-        #[Schema(description: 'Ticket prefix (capital letters, e.g. "ABC"). Empty if none.')]
+        #[Schema(description: 'Ticket prefix: one or more Jira project keys (a letter, then letters or digits), separated by commas, e.g. "ABC" or "ABC,DEF2". Empty if none.')]
         string $ticketPrefix = '',
         #[Schema(description: 'Whether the project is bookable by every team.')]
         bool $global = false,

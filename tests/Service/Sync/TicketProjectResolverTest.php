@@ -23,12 +23,8 @@ final class TicketProjectResolverTest extends TestCase
 {
     private function project(int $id, ?string $jiraId, string $subtickets = ''): Project
     {
-        $project = self::createStub(Project::class);
-        $project->method('getId')->willReturn($id);
-        $project->method('getJiraId')->willReturn($jiraId);
-        $project->method('getSubtickets')->willReturn($subtickets);
-
-        return $project;
+        // A real entity, so the resolver reads jira_id through Project::claimsJiraPrefix()
+        return new Project()->setId($id)->setJiraId($jiraId)->setSubtickets($subtickets);
     }
 
     /**

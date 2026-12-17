@@ -122,27 +122,57 @@ class ProjectRepository extends ServiceEntityRepository
         return $data;
     }
 
+    /**
+     * One or more Jira project keys (a letter, then letters or digits), separated
+     * by commas with optional spaces around them: the format SaveEntryAction and
+     * TicketProjectResolver split again with explode(',') and trim().
+     *
+     * @param string $jiraId the prefix as stored on the project, already upper-cased
+     *
+     * @return int 1 if the prefix is valid, 0 otherwise
+     */
     public function isValidJiraPrefix(string $jiraId): int
     {
-        return (int) preg_match('/^([A-Z]+[A-Z0-9]*[, ]*)*$/', $jiraId);
+        return (int) preg_match('/^[A-Z][A-Z0-9]*(?: *, *[A-Z][A-Z0-9]*)*$/D', $jiraId);
     }
 
     /**
-     * The project claiming exactly $jiraId on $ticketSystem, if any — the
-     * idempotency key for the ADR-026 project import: a confirmed prefix that a
-     * project already owns is linked, not duplicated.
+     * The project claiming $jiraId on $ticketSystem, if any, alone or as one
+     * entry of a comma-separated list — the idempotency key for the ADR-026
+     * project import: a confirmed prefix that a project already owns is linked,
+     * not duplicated. A list entry counts as TicketProjectResolver counts it.
      */
     public function findOneByJiraIdAndTicketSystem(string $jiraId, TicketSystem $ticketSystem): ?Project
     {
         $result = $this->findOneBy(['jiraId' => $jiraId, 'ticketSystem' => $ticketSystem]);
+        if ($result instanceof Project) {
+            return $result;
+        }
 
-        return $result instanceof Project ? $result : null;
+        /** @var list<Project> $candidates */
+        $candidates = $this->createQueryBuilder('p')
+            ->where('p.ticketSystem = :ticketSystem')
+            ->andWhere('p.jiraId LIKE :jiraId')
+            ->setParameter('ticketSystem', $ticketSystem)
+            ->setParameter('jiraId', '%' . $jiraId . '%')
+            ->orderBy('p.id', 'ASC')
+            ->getQuery()
+            ->getResult();
+
+        foreach ($candidates as $candidate) {
+            if ($candidate->claimsJiraPrefix($jiraId)) {
+                return $candidate;
+            }
+        }
+
+        return null;
     }
 
     /**
-     * The subset of $jiraIds a project already claims on $ticketSystem — the
-     * prefixes to drop from the ADR-026 P1 project-import review because they
-     * now resolve. One query for the whole batch; empty in, empty out.
+     * The subset of $jiraIds a project already claims on $ticketSystem, alone
+     * or as one entry of a comma-separated list — the prefixes to drop from the
+     * ADR-026 P1 project-import review because they now resolve. One query for
+     * the whole batch; empty in, empty out.
      *
      * @param list<string> $jiraIds
      *
@@ -154,15 +184,17 @@ class ProjectRepository extends ServiceEntityRepository
             return [];
         }
 
-        /** @var list<string> */
-        return $this->createQueryBuilder('p')
-            ->select('DISTINCT p.jiraId')
-            ->where('p.ticketSystem = :ticketSystem')
-            ->andWhere('p.jiraId IN (:jiraIds)')
-            ->setParameter('ticketSystem', $ticketSystem)
-            ->setParameter('jiraIds', $jiraIds)
-            ->getQuery()
-            ->getSingleColumnResult();
+        $claimed = [];
+        foreach ($this->findByTicketSystem($ticketSystem) as $project) {
+            foreach ($project->getJiraPrefixes() as $prefix) {
+                $claimed[$prefix] = true;
+            }
+        }
+
+        return array_values(array_unique(array_filter(
+            $jiraIds,
+            static fn (string $jiraId): bool => isset($claimed[$jiraId]),
+        )));
     }
 
     /**

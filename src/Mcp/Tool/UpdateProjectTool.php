@@ -54,7 +54,7 @@ final readonly class UpdateProjectTool
         string $name = '',
         #[Schema(description: 'New customer name or numeric id. Empty leaves it unchanged.')]
         string $customer = '',
-        #[Schema(description: 'New ticket prefix (capital letters). Empty leaves it unchanged.')]
+        #[Schema(description: 'New ticket prefix: one or more Jira project keys (a letter, then letters or digits), separated by commas. Empty leaves it unchanged.')]
         string $ticketPrefix = '',
         #[Schema(description: 'Ticket system name or numeric id that worklogs are booked into (list_ticketsystems). Empty leaves it unchanged.')]
         string $ticketSystem = '',

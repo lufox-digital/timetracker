@@ -673,6 +673,23 @@ final class ProjectTest extends TestCase
         self::assertSame([], new Project()->getInternalJiraProjectKeys());
     }
 
+    public function testGetJiraPrefixesSplitsAtCommasAndTrims(): void
+    {
+        $project = new Project();
+        $project->setJiraId(' CST, IT ,,MO ');
+
+        self::assertSame(['CST', 'IT', 'MO'], $project->getJiraPrefixes());
+        self::assertTrue($project->claimsJiraPrefix('IT'));
+        self::assertFalse($project->claimsJiraPrefix('I'));
+    }
+
+    public function testGetJiraPrefixesIsEmptyWithoutAPrefix(): void
+    {
+        self::assertSame([], new Project()->getJiraPrefixes());
+        self::assertSame([], new Project()->setJiraId('')->getJiraPrefixes());
+        self::assertFalse(new Project()->claimsJiraPrefix(''));
+    }
+
     /**
      * A separator-only key yields no project to search or create in, so it must
      * not switch the internal mirroring on (it sent "project in ()" to Jira).
