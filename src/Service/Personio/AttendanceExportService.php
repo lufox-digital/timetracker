@@ -36,6 +36,7 @@ use Psr\Log\LoggerInterface;
 use function array_all;
 use function array_any;
 use function array_column;
+use function array_fill;
 use function array_filter;
 use function array_find_key;
 use function array_map;
@@ -67,6 +68,9 @@ use const PHP_INT_MAX;
  */
 class AttendanceExportService extends AbstractSyncRunService
 {
+    /** Stored for a period whose hours in Personio are not known, as after a lost answer. */
+    private const array UNKNOWN_HOURS = ['start' => 0, 'end' => 0];
+
     public function __construct(
         EntityManagerInterface $entityManager,
         private readonly EntryRepository $entryRepository,
@@ -155,18 +159,75 @@ class AttendanceExportService extends AbstractSyncRunService
         $storedIds = $state instanceof PersonioAttendanceExport ? $state->getPeriodIds() : [];
         $storedPayload = $state instanceof PersonioAttendanceExport ? $state->getBasePayload() : [];
 
+        if (array_any($storedPayload, static fn (array $base): bool => self::UNKNOWN_HOURS['end'] === $base['end'])) {
+            try {
+                [$storedIds, $storedPayload] = $this->readOwnPeriods($client, $personId, $day, $storedIds);
+            } catch (PersonioApiException $personioApiException) {
+                $this->recordReadError($syncRun, $personioApiException, $day->format('Y-m-d'));
+
+                return;
+            }
+        }
+
         $addsHours = count($intervals) > count($storedIds) || !$this->covers($storedPayload, $intervals);
         if ($addsHours && $this->isHeldByPersonio($syncRun, $client, $personId, $day, $intervals, $storedIds)) {
             return;
         }
 
+        $errors = $syncRun->getCounters()['errors'] ?? 0;
         [$resultIds, $resultBases] = $this->reconcile($syncRun, $client, $personId, $intervals, $storedIds, $storedPayload, $dryRun);
 
         if ($dryRun) {
             return;
         }
 
+        if ($errors !== ($syncRun->getCounters()['errors'] ?? 0)) {
+            // Personio may have made a change whose answer was lost: the next run reads the hours.
+            $resultBases = array_fill(0, count($resultIds), self::UNKNOWN_HOURS);
+        }
+
         $this->persistState($syncRun, $user, $day, $resultBases, $resultIds, $state);
+    }
+
+    /**
+     * The given periods with the hours they have in Personio; a deleted one is left out.
+     *
+     * @param list<string> $ids
+     *
+     * @throws PersonioApiException when Personio cannot be read
+     *
+     * @return array{0: list<string>, 1: list<array{start: int, end: int}>}
+     */
+    private function readOwnPeriods(PersonioClient $client, string $personId, DateTimeImmutable $day, array $ids): array
+    {
+        $found = [];
+        $bases = [];
+        foreach ($this->listPeriodsAround($client, $personId, $day) as $period) {
+            if (null !== $period->id && in_array($period->id, $ids, true)) {
+                $found[] = $period->id;
+                $bases[] = ['start' => $this->periodTimestamp($period->startDateTime), 'end' => $this->periodTimestamp($period->endDateTime ?? '')];
+            }
+        }
+
+        return [$found, $bases];
+    }
+
+    /**
+     * A shift over midnight counts for one of its two days only.
+     *
+     * @throws PersonioApiException
+     *
+     * @return list<AttendancePeriod>
+     */
+    private function listPeriodsAround(PersonioClient $client, string $personId, DateTimeImmutable $day): array
+    {
+        return $client->listAttendancePeriods($personId, $day->modify('-1 day'), $day->modify('+1 day'));
+    }
+
+    private function recordReadError(SyncRun $syncRun, PersonioApiException $personioApiException, string $date): void
+    {
+        $this->logger?->warning('Personio attendance read failed', ['status' => $personioApiException->getStatusCode()]);
+        $this->recordError($syncRun, $personioApiException, ['day' => $date]);
     }
 
     /**
@@ -200,15 +261,13 @@ class AttendanceExportService extends AbstractSyncRunService
     {
         $date = $day->format('Y-m-d');
         try {
-            // A shift over midnight counts for one of its two days only.
-            $periods = $client->listAttendancePeriods($personId, $day->modify('-1 day'), $day->modify('+1 day'));
+            $periods = $this->listPeriodsAround($client, $personId, $day);
             $held = array_any(
                 $periods,
                 fn (AttendancePeriod $period): bool => !in_array($period->id, $ownIds, true) && $this->overlaps($period, $date, $intervals),
             );
         } catch (PersonioApiException $personioApiException) {
-            $this->logger?->warning('Personio attendance read failed', ['status' => $personioApiException->getStatusCode()]);
-            $this->recordError($syncRun, $personioApiException, ['day' => $date]);
+            $this->recordReadError($syncRun, $personioApiException, $date);
 
             return true;
         }
@@ -254,7 +313,7 @@ class AttendanceExportService extends AbstractSyncRunService
         try {
             return '' !== $dateTime
                 ? new DateTimeImmutable($dateTime)->getTimestamp()
-                : throw new PersonioApiException('Personio returned an attendance period without a start.', 502);
+                : throw new PersonioApiException('Personio returned an attendance period without a start or end.', 502);
         } catch (DateMalformedStringException $dateMalformedStringException) {
             throw new PersonioApiException(sprintf('Personio returned an attendance period with an unreadable time: %s', $dateTime), 502, $dateMalformedStringException);
         }
@@ -608,7 +667,7 @@ class AttendanceExportService extends AbstractSyncRunService
             // Not written: Personio still holds the OLD base, so keep it — the next run then
             // sees a diff again and retries instead of falsely recording the change as in sync.
             // Base unknown (corrupt/legacy state) → a never-matching sentinel forces the retry.
-            return ['id' => $storedId, 'base' => $base ?? ['start' => 0, 'end' => 0]];
+            return ['id' => $storedId, 'base' => $base ?? self::UNKNOWN_HOURS];
         }
     }
 
@@ -641,7 +700,7 @@ class AttendanceExportService extends AbstractSyncRunService
             $this->handleWriteError($syncRun, $personioApiException, $storedId, $base['start'] ?? null);
 
             // Not deleted: retain the id AND its base so a later run retries the removal.
-            return ['id' => $storedId, 'base' => $base ?? ['start' => 0, 'end' => 0]];
+            return ['id' => $storedId, 'base' => $base ?? self::UNKNOWN_HOURS];
         }
     }
 

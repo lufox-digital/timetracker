@@ -46,6 +46,8 @@ final class PersonioClientTest extends TestCase
     /** @var callable(string, string, array<string, mixed>): Response */
     private $handler;
 
+    private ?Response $tokenResponse = null;
+
     protected function setUp(): void
     {
         $this->requests = [];
@@ -300,6 +302,24 @@ final class PersonioClientTest extends TestCase
     }
 
     /**
+     * A 404 of the sign-in, as with a wrong base URL, says nothing about the period.
+     */
+    public function testAFailedSignInDoesNotLookLikeAMissingPeriod(): void
+    {
+        $this->tokenResponse = new Response(404, [], 'not found');
+
+        try {
+            $this->createClient()->deleteAttendancePeriod('1001');
+            self::fail('Expected PersonioApiException.');
+        } catch (PersonioApiException $personioApiException) {
+            self::assertSame(502, $personioApiException->getStatusCode());
+            self::assertStringContainsString('HTTP 404', $personioApiException->getMessage());
+        }
+
+        self::assertSame([], $this->apiRequests());
+    }
+
+    /**
      * A redirect would send the client secret to whatever host it names.
      */
     public function testTheTokenRequestFollowsNoRedirect(): void
@@ -325,7 +345,7 @@ final class PersonioClientTest extends TestCase
             $client->deleteAttendancePeriod('1001');
             self::fail('Expected PersonioApiException.');
         } catch (PersonioApiException $personioApiException) {
-            self::assertSame(307, $personioApiException->getStatusCode());
+            self::assertStringContainsString('HTTP 307', $personioApiException->getMessage());
         }
 
         self::assertSame('api.personio.test', $answers->getLastRequest()?->getUri()->getHost());
@@ -416,7 +436,7 @@ final class PersonioClientTest extends TestCase
                 $this->requests[] = ['method' => $method, 'path' => $path, 'options' => $options];
 
                 if ('v2/auth/token' === $path) {
-                    return new Response(200, [], (string) json_encode(['access_token' => 'tok', 'expires_in' => 3600]));
+                    return $this->tokenResponse ?? new Response(200, [], (string) json_encode(['access_token' => 'tok', 'expires_in' => 3600]));
                 }
 
                 return ($this->handler)($method, $path, $options);

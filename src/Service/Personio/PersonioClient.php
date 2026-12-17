@@ -309,15 +309,22 @@ class PersonioClient
             return $this->accessToken;
         }
 
-        $decoded = $this->decodeObject($this->send('POST', 'v2/auth/token', [
-            'form_params' => [
-                'grant_type' => 'client_credentials',
-                'client_id' => $this->clientId,
-                'client_secret' => $this->clientSecret,
-            ],
-            // A redirect would carry the client secret to the host it names.
-            'allow_redirects' => false,
-        ], false));
+        try {
+            $response = $this->send('POST', 'v2/auth/token', [
+                'form_params' => [
+                    'grant_type' => 'client_credentials',
+                    'client_id' => $this->clientId,
+                    'client_secret' => $this->clientSecret,
+                ],
+                // A redirect would carry the client secret to the host it names.
+                'allow_redirects' => false,
+            ], false);
+        } catch (PersonioApiException $personioApiException) {
+            // The caller reads a 403 or 404 as an answer about the record it asked for.
+            throw new PersonioApiException('Personio sign-in failed: ' . $personioApiException->getMessage(), 502, $personioApiException);
+        }
+
+        $decoded = $this->decodeObject($response);
 
         $token = $decoded->access_token ?? null;
         $expiresIn = $decoded->expires_in ?? null;

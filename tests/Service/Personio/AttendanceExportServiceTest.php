@@ -44,6 +44,7 @@ use function array_combine;
 use function array_filter;
 use function array_keys;
 use function array_map;
+use function array_shift;
 use function array_values;
 use function count;
 use function intdiv;
@@ -550,6 +551,58 @@ final class AttendanceExportServiceTest extends TestCase
     }
 
     /**
+     * 13-17 is deleted for the sake of 08-17, but the answer is lost. The next run must see that
+     * the period is gone instead of taking the day for in sync.
+     */
+    public function testTheNextRunReadsTheHoursAfterALostAnswer(): void
+    {
+        $user = $this->mappedUser();
+        $this->configRepository->method('findActive')->willReturn(new PersonioConfig());
+        $state = $this->storedDay($user, [
+            '1001' => $this->entry($user, '2026-07-01', '08:00:00', '12:00:00'),
+            '1002' => $this->entry($user, '2026-07-01', '13:00:00', '17:00:00'),
+        ]);
+        $this->entriesByDay['2026-07-01'] = [$this->entry($user, '2026-07-01', '08:00:00', '17:00:00')];
+        $this->client->method('deleteAttendancePeriod')->willThrowException(new PersonioApiException('gateway timeout', 504));
+        $written = [];
+        $this->client->method('updateAttendancePeriod')->willReturnCallback(
+            static function (string $id, string $start, string $end) use (&$written): void {
+                $written[] = $id . ' ' . substr($start, 11) . '-' . substr($end, 11);
+            },
+        );
+        $answers = [
+            [self::period('2026-07-01T08:00:00', '2026-07-01T12:00:00', id: '1001'), self::period('2026-07-01T13:00:00', '2026-07-01T17:00:00', id: '1002')],
+            [self::period('2026-07-01T08:00:00', '2026-07-01T13:00:00', id: '1001')],
+        ];
+        $this->client->method('listAttendancePeriods')->willReturnCallback(static function () use (&$answers): array {
+            return count($answers) > 1 ? array_shift($answers) : $answers[0];
+        });
+
+        $first = $this->service->exportUser($user, $this->day('2026-07-01'), $this->day('2026-07-01'));
+        $second = $this->service->exportUser($user, $this->day('2026-07-01'), $this->day('2026-07-01'));
+
+        self::assertEquals(['updated' => 1, 'errors' => 1], $first->getCounters());
+        self::assertSame(['updated' => 1], $second->getCounters());
+        self::assertSame(['1001 08:00:00-13:00:00', '1001 08:00:00-17:00:00'], $written);
+        self::assertSame(['1001'], $state->getPeriodIds());
+    }
+
+    public function testADayWithUnknownHoursIsNotChangedWhenItCannotBeRead(): void
+    {
+        $user = $this->mappedUser();
+        $this->configRepository->method('findActive')->willReturn(new PersonioConfig());
+        $state = $this->storedDay($user, ['1001' => $this->entry($user, '2026-07-01', '13:00:00', '17:00:00')]);
+        $state->setBasePayload([['start' => 0, 'end' => 0]]);
+        $this->client->method('listAttendancePeriods')->willThrowException(new PersonioApiException('gateway timeout', 504));
+        $this->client->expects(self::never())->method('deleteAttendancePeriod');
+
+        $run = $this->service->exportUser($user, $this->day('2026-07-01'), $this->day('2026-07-01'));
+
+        self::assertSame(['errors' => 1], $run->getCounters());
+        self::assertSame(['1001'], $state->getPeriodIds());
+    }
+
+    /**
      * Someone deleted the period in Personio: its id is forgotten, so that the next run
      * looks at the day afresh instead of failing on every run.
      */
@@ -810,7 +863,7 @@ final class AttendanceExportServiceTest extends TestCase
         self::assertSame([$longer], $state->getBasePayload());
     }
 
-    public function testFailedUpdateKeepsOldBaseSoNextRunRetries(): void
+    public function testAFailedUpdateLeavesTheHoursUnknownForTheNextRun(): void
     {
         $user = $this->mappedUser();
         $this->configRepository->method('findActive')->willReturn(new PersonioConfig());
@@ -824,7 +877,7 @@ final class AttendanceExportServiceTest extends TestCase
             ->setLastExportedAt(new DateTimeImmutable('2026-06-30 10:00:00'));
         $this->stateByDay['2026-07-01'] = $state;
 
-        // A transient (non-approval) failure: the PATCH did not land.
+        // A transient (non-approval) failure: the PATCH may have landed.
         $this->client->method('updateAttendancePeriod')
             ->willThrowException(new PersonioApiException('gateway timeout', 500));
 
@@ -834,9 +887,9 @@ final class AttendanceExportServiceTest extends TestCase
         self::assertSame(1, $run->getCounters()['errors'] ?? 0);
         self::assertTrue($this->runHasItem($run, SyncItemKind::ERROR));
         self::assertSame(['1001'], $state->getPeriodIds());
-        // The write failed, so the base MUST stay the old value — recording the projected interval
-        // here would falsely mark the day in sync and the failed change would never be retried.
-        self::assertSame([['start' => 1, 'end' => 2]], $state->getBasePayload());
+        // Whether the change was made is unknown: neither the old nor the new hours may be recorded,
+        // or the next run could take the day for in sync.
+        self::assertSame([['start' => 0, 'end' => 0]], $state->getBasePayload());
     }
 
     public function testNoEmployeeIdFailsRun(): void
