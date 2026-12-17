@@ -82,7 +82,7 @@ export const PAGE_RELATIONS = new Map<string, PageRelations>([
   ['contracts', { title: m.admin_e_contracts, needs: ['users'], affects: ['targetHours', 'bulkEntry', 'personioSync'], note: m.relations_note_contracts }],
   [STATUS_KEY, { title: m.admin_status, needs: [], affects: [] }],
   [WORKLOG_SYNC_KEY, { title: m.worklogsync_admin_title, needs: ['ticketsystems', 'jiraConnections'], affects: ['entries', 'jiraWorklogs'] }],
-  [PROJECT_IMPORT_KEY, { title: m.projectimport_admin_title, needs: ['ticketsystems'], affects: ['projects', 'customers'] }],
+  [PROJECT_IMPORT_KEY, { title: m.projectimport_admin_title, needs: ['ticketsystems', 'jiraConnections'], affects: ['projects', 'customers'], note: m.relations_note_project_import }],
   [PERSONIO_MATCH_KEY, { title: m.personiomatch_admin_title, needs: ['personio'], affects: ['users'] }],
 ])
 

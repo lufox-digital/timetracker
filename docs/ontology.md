@@ -73,9 +73,9 @@ flowchart LR
 ```
 
 - The contract that covers a day decides its target. When several cover it, the one with the latest start wins. Bulk entry differs: it takes the one with the earliest start.
-- **Without a contract the target is 8 hours from Monday to Friday**, not zero.
+- **Without a contract the target is 8 hours per day, Monday to Friday**, not zero.
 - Only human time counts as worked time. Entries with the source *agent* are kept apart ([ADR-025](adr/ADR-025-agent-vs-human-time.md)).
-- Bulk entry can take its hours from the contract. It then refuses to run for a user without any contract, and silently skips days that no contract covers or that have 0 hours.
+- Bulk entry can take its hours from the contract. It then refuses to run for a user without any contract. It skips days that no contract covers or that have 0 hours. The result names the days before the first contract and after the last one; gaps between contracts and days with 0 hours are skipped without a message.
 
 ## Tickets and Jira
 
@@ -132,7 +132,7 @@ Each user opts in their own worklogs per ticket system. A `PL` or `ADMIN` can ad
 **Personio** works in two directions ([personio-sync.md](personio-sync.md)). Both need an active Personio configuration and a Personio employee ID on the user. A run for all users covers only those who opted in; a run started for one user does not check the opt-in.
 
 - *Export:* the human entries of a day become attendance periods.
-- *Import:* an absence becomes entries on the **absence project**, with the hours of the user's **contract** (8 hours from Monday to Friday without one). The TimeTracker activity is looked up by the exact names `Urlaub` and `Krank`. Renaming one of these two activities breaks the import and the vacation and sickness counts of the billing export.
+- *Import:* an absence becomes entries on the **absence project**, with the hours of the user's **contract** (8 hours per day, Monday to Friday, without one). The TimeTracker activity is looked up by the exact names `Urlaub` and `Krank`. Renaming one of these two activities breaks the import and the vacation and sickness counts of the billing export.
 
 ## Administration pages
 
@@ -151,15 +151,15 @@ Each user opts in their own worklogs per ticket system. A `PL` or `ADMIN` can ad
 | **Ticket systems** | – | Projects, Personal Jira connections, Sync runs and their results, Sync state of time entries |  |
 | **Personio** | Projects | Personio synchronization | The project is the absence project. It is only needed to import absences. |
 | **Activities** | – | Time entries, Presets, Default import activity of ticket systems, Personio synchronization | Do not rename the activities “Urlaub” and “Krank”: the absence import and the billing export find them by these names. |
-| **Contracts** | Users | Target hours, Bulk entry, Personio synchronization | Without a contract, the target is 8 hours from Monday to Friday. |
+| **Contracts** | Users | Target hours, Bulk entry, Personio synchronization | Without a contract, the target is 8 hours per day, Monday to Friday. |
 | **Status** | – | – |  |
 | **Worklog sync** | Ticket systems, Personal Jira connections | Time entries, Jira worklogs |  |
-| **Project import** | Ticket systems | Projects, Customers |  |
+| **Project import** | Ticket systems, Personal Jira connections | Projects, Customers | Lists the Jira prefixes that a worklog sync or import could not assign to a project. They are looked up with your own Jira connection. |
 | **Personio employee match** | Personio | Users |  |
 
 <!-- /generated:pages -->
 
-Users need a team and teams need a lead, so a new installation starts with an account that has no team yet: one created with `app:user:create`, or by a first LDAP login. A workable order after that: ticket systems, activities, teams led by this account, users, customers, projects, contracts, holidays, presets, Personio.
+Users need a team and teams need a lead, so a new installation starts with an account that has no team yet: an administrator created with `app:user:create`. (A first LDAP login creates an account of type `DEV`, which cannot open the administration.) A workable order after that: ticket systems, activities, teams led by this account, users, customers, projects, contracts, holidays, presets, Personio.
 
 ## Delete rules
 
@@ -258,4 +258,4 @@ These fields can be edited, but the code does not do what their label suggests. 
 
 `frontend/src/admin/relations.ts` is the source for the two generated tables on this page, for the Relationships page and for the *Relationships* button. Edit that file and its texts in `frontend/messages/`, then write the tables with `bun run test src/admin/relations.test.ts -u` in `frontend/`.
 
-The same test fails when a foreign key in `sql/full.sql` and the delete rules disagree, when an administration page has no entry, or when the tables here are out of date. It cannot check the "Needs", "Affects" and "Good to know" columns, the diagrams or the prose against the code. Review those by hand when you add or remove an entity, change a relation, or change what a save or delete does.
+The same test fails when a foreign key in `sql/full.sql` and the delete rules disagree, when an administration page has no entry, or when the tables here are out of date. The rules that the application applies itself, without a foreign key, are compared with a fixed list in the test, not with the PHP code. The test also cannot check the "Needs", "Affects" and "Good to know" columns, the diagrams or the prose against the code. Review those by hand when you add or remove an entity, change a relation, or change what a save or delete does.

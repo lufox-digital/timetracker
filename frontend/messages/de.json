@@ -425,7 +425,7 @@
   "admin_desc_customers": "Kunden, für die Zeit gebucht wird. Globale Kunden stehen allen Teams zur Verfügung; inaktive werden nicht zur Buchung angeboten.",
   "admin_desc_projects": "Projekte gehören zu einem Kunden. Inaktive Projekte werden nicht zur Buchung angeboten.",
   "admin_desc_users": "Mitarbeiter-Konten. Inaktive Benutzer können sich nicht anmelden und werden nicht als Leiter angeboten — ihre Buchungen bleiben erhalten.",
-  "admin_desc_teams": "Teams gruppieren Benutzer und Kunden für Auswertungen und Zugriff.",
+  "admin_desc_teams": "Teams gruppieren Benutzer und Kunden. Sie bestimmen, welche Kunden die Zeiterfassung anbietet, und filtern Auswertungen.",
   "admin_desc_holidays": "Gesetzliche Feiertage, die in der Zeitauswertung als arbeitsfrei gelten.",
   "admin_holiday_import": "iCal importieren",
   "admin_holiday_import_hint": "Feiertage aus einer iCal-Feed-URL oder einer hochgeladenen .ics-Datei importieren. Vorhandene Tage werden aktualisiert, neue hinzugefügt.",
@@ -986,5 +986,6 @@
   "relations_note_presets": "Das Projekt muss zum Kunden gehören oder global sein.",
   "relations_note_personio": "Gemeint ist das Abwesenheitsprojekt. Es ist nur für den Import von Abwesenheiten nötig.",
   "relations_note_activities": "Die Tätigkeiten „Urlaub“ und „Krank“ nicht umbenennen: Der Abwesenheitsimport und der Abrechnungsexport finden sie über diese Namen.",
-  "relations_note_contracts": "Ohne Vertrag gelten 8 Sollstunden von Montag bis Freitag."
+  "relations_note_contracts": "Ohne Vertrag gelten 8 Sollstunden pro Tag, Montag bis Freitag.",
+  "relations_note_project_import": "Listet die Jira-Präfixe auf, die eine Worklog-Synchronisation oder ein Worklog-Import keinem Projekt zuordnen konnte. Sie werden über Ihre eigene Jira-Verbindung abgefragt."
 }
