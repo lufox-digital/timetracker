@@ -16,6 +16,8 @@ use App\Exception\Personio\PersonioApiException;
 use App\Service\Personio\PersonioClient;
 use DateTimeImmutable;
 use GuzzleHttp\Client;
+use GuzzleHttp\Handler\MockHandler;
+use GuzzleHttp\HandlerStack;
 use GuzzleHttp\Psr7\Response;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -295,6 +297,38 @@ final class PersonioClientTest extends TestCase
             static fn (array $request): bool => 'v2/auth/token' === $request['path'],
         );
         self::assertCount(1, $tokenRequests);
+    }
+
+    /**
+     * A redirect would send the client secret to whatever host it names.
+     */
+    public function testTheTokenRequestFollowsNoRedirect(): void
+    {
+        $answers = new MockHandler([
+            new Response(307, ['Location' => 'https://elsewhere.test/token']),
+            new Response(200, [], (string) json_encode(['access_token' => 'tok', 'expires_in' => 3600])),
+            new Response(204),
+        ]);
+        $client = new class('https://api.personio.test/', 'client-id', 'plain-secret', $answers) extends PersonioClient {
+            public function __construct(string $baseUrl, string $clientId, string $clientSecret, private readonly MockHandler $answers)
+            {
+                parent::__construct($baseUrl, $clientId, $clientSecret);
+            }
+
+            protected function createHttpClient(array $config): Client
+            {
+                return new Client([...$config, 'handler' => HandlerStack::create($this->answers)]);
+            }
+        };
+
+        try {
+            $client->deleteAttendancePeriod('1001');
+            self::fail('Expected PersonioApiException.');
+        } catch (PersonioApiException $personioApiException) {
+            self::assertSame(307, $personioApiException->getStatusCode());
+        }
+
+        self::assertSame('api.personio.test', $answers->getLastRequest()?->getUri()->getHost());
     }
 
     public function testNon2xxThrowsPersonioApiExceptionWithStatus(): void

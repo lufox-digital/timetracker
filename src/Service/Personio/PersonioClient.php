@@ -261,7 +261,7 @@ class PersonioClient
     }
 
     /**
-     * @param array{json?: array<string, mixed>, query?: array<string, scalar>, form_params?: array<string, string>, headers?: array<string, string>} $options
+     * @param array{json?: array<string, mixed>, query?: array<string, scalar>, form_params?: array<string, string>, headers?: array<string, string>, allow_redirects?: bool} $options
      *
      * @throws PersonioApiException
      */
@@ -315,6 +315,8 @@ class PersonioClient
                 'client_id' => $this->clientId,
                 'client_secret' => $this->clientSecret,
             ],
+            // A redirect would carry the client secret to the host it names.
+            'allow_redirects' => false,
         ], false));
 
         $token = $decoded->access_token ?? null;
