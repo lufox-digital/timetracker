@@ -190,6 +190,7 @@ Rules that are easy to miss:
 - Deleting a **team** does not ask about its members. They are no longer offered the customers they reached only through this team, and can end up without any team.
 - Deleting a **user** leaves their **contracts** and **passkeys** in the database, because neither has a foreign key to the user. The Contracts page no longer lists such contracts, so delete the contracts first.
 - A **ticket system** that a project uses only as its *internal* Jira does not block the delete. The project keeps the ID of a system that no longer exists.
+- Deleting a **time entry** also deletes its Jira worklog. If Jira refuses or cannot be reached, the entry is deleted anyway and the worklog stays in Jira.
 - Emptying the ticket system in the project form has no effect: the project keeps its current one. Choose another ticket system instead.
 
 ## Links without a foreign key

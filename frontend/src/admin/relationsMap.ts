@@ -17,6 +17,9 @@ export const MAP_NODES = new Map<Concept, readonly [number, number]>([
 /** What a time entry needs: the four records it is booked on. */
 export const ENTRY_NEEDS: Concept[] = ['users', 'customers', 'projects', 'activities']
 
+/** Where a time entry is copied to. */
+export const ENTRY_AFFECTS: Concept[] = ['jiraWorklogs', 'personioSync']
+
 export interface MapEdge { from: Concept; to: Concept; both: boolean }
 
 /** One arrow per "needs" relation between two records on the map; a mutual need

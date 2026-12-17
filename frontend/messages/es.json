@@ -948,7 +948,7 @@
   "relations_affects": "Afecta a",
   "relations_note": "Conviene saber",
   "relations_delete_heading": "Al eliminar",
-  "relations_delete_intro": "Desactive los clientes, proyectos y usuarios con tiempo registrado en lugar de eliminarlos. Sus entradas y evaluaciones se conservan.",
+  "relations_delete_intro": "Desactive los clientes, proyectos y usuarios con tiempo registrado en lugar de eliminarlos. Sus entradas y evaluaciones se conservan. Un worklog de Jira permanece si Jira no puede eliminarlo al borrar la entrada.",
   "relations_col_record": "Registro",
   "relations_blocked_by": "Lo impiden",
   "relations_removed": "Se elimina también",

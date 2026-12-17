@@ -6,7 +6,7 @@
 import { A } from '@solidjs/router'
 import { createUniqueId, For, Show } from 'solid-js'
 
-import { MAP_NODES, mapEdges } from '../admin/relationsMap'
+import { ENTRY_AFFECTS, ENTRY_NEEDS, MAP_NODES, mapEdges } from '../admin/relationsMap'
 import { type Concept, conceptLabel, conceptPage, DELETE_OUTCOMES, DELETE_RULES, PAGE_RELATIONS, SETUP_ORDER } from '../admin/relations'
 import { m } from '../paraglide/messages.js'
 
@@ -143,6 +143,13 @@ export default function AdminRelations() {
                   </tr>
                 )}
               </For>
+              {/* Has no administration page, but is on the map. */}
+              <tr>
+                <th scope="row">{conceptLabel('entries')}</th>
+                <td><ConceptList concepts={ENTRY_NEEDS} /></td>
+                <td><ConceptList concepts={ENTRY_AFFECTS} /></td>
+                <td />
+              </tr>
             </tbody>
           </table>
         </div>

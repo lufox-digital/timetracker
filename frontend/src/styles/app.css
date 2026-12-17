@@ -3293,6 +3293,18 @@ th[aria-sort='descending'] .th-sort-glyph {
   vertical-align: top;
 }
 
+/* A page link fills the height of its cell; its text stays level with the row. */
+.relations-table th[scope='row']:has(a) {
+  padding-block: 0;
+}
+
+.relations-table th[scope='row'] a {
+  box-sizing: border-box;
+  display: inline-block;
+  min-block-size: min(44px, var(--ctl-h, 44px));
+  padding-block: 0.5rem;
+}
+
 .relations-nothing {
   color: var(--color-text-muted);
 }

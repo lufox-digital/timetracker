@@ -948,7 +948,7 @@
   "relations_affects": "Wirkt sich aus auf",
   "relations_note": "Gut zu wissen",
   "relations_delete_heading": "Beim Löschen",
-  "relations_delete_intro": "Kunden, Projekte und Nutzer mit gebuchter Zeit besser deaktivieren statt löschen. Ihre Buchungen und Auswertungen bleiben dann erhalten.",
+  "relations_delete_intro": "Kunden, Projekte und Nutzer mit gebuchter Zeit besser deaktivieren statt löschen. Ihre Buchungen und Auswertungen bleiben dann erhalten. Ein Jira-Worklog bleibt bestehen, wenn Jira ihn beim Löschen der Buchung nicht entfernen kann.",
   "relations_col_record": "Datensatz",
   "relations_blocked_by": "Verhindert durch",
   "relations_removed": "Wird mitgelöscht",

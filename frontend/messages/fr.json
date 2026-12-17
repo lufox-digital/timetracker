@@ -948,7 +948,7 @@
   "relations_affects": "Affecte",
   "relations_note": "Bon à savoir",
   "relations_delete_heading": "Lors de la suppression",
-  "relations_delete_intro": "Désactivez les clients, projets et utilisateurs ayant du temps saisi au lieu de les supprimer. Leurs saisies et analyses sont conservées.",
+  "relations_delete_intro": "Désactivez les clients, projets et utilisateurs ayant du temps saisi au lieu de les supprimer. Leurs saisies et analyses sont conservées. Un worklog Jira subsiste si Jira ne peut pas le supprimer en même temps que la saisie.",
   "relations_col_record": "Enregistrement",
   "relations_blocked_by": "Empêchée par",
   "relations_removed": "Supprimé également",

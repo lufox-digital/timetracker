@@ -948,7 +948,7 @@
   "relations_affects": "Affects",
   "relations_note": "Good to know",
   "relations_delete_heading": "When deleting",
-  "relations_delete_intro": "Deactivate customers, projects and users with booked time instead of deleting them. Their entries and evaluations are kept.",
+  "relations_delete_intro": "Deactivate customers, projects and users with booked time instead of deleting them. Their entries and evaluations are kept. A Jira worklog stays behind when Jira cannot remove it while the entry is deleted.",
   "relations_col_record": "Record",
   "relations_blocked_by": "Blocked by",
   "relations_removed": "Deleted along with it",
