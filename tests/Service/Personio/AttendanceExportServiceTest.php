@@ -39,11 +39,13 @@ use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Clock\MockClock;
 
+use function array_combine;
 use function array_filter;
 use function array_keys;
 use function array_map;
 use function array_values;
 use function intdiv;
+use function ksort;
 use function sprintf;
 use function strval;
 
@@ -343,6 +345,115 @@ final class AttendanceExportServiceTest extends TestCase
 
         self::assertSame(['conflicts' => 1], $run->getCounters());
         self::assertEqualsCanonicalizing(['1001', '1002'], $state->getPeriodIds());
+    }
+
+    /**
+     * The afternoon is approved, then the morning is booked and the afternoon extended: the
+     * morning must not be lost to the refusal of the afternoon.
+     */
+    public function testARefusedPeriodDoesNotKeepOtherHoursOut(): void
+    {
+        $user = $this->mappedUser();
+        $this->configRepository->method('findActive')->willReturn(new PersonioConfig());
+        $state = $this->storedDay($user, ['1001' => $this->entry($user, '2026-07-01', '13:00:00', '17:00:00')]);
+        $this->entriesByDay['2026-07-01'] = [
+            $this->entry($user, '2026-07-01', '09:00:00', '12:00:00'),
+            $this->entry($user, '2026-07-01', '13:00:00', '18:00:00'),
+        ];
+        $this->client->expects(self::once())->method('updateAttendancePeriod')
+            ->with('1001', '2026-07-01T13:00:00', '2026-07-01T18:00:00')
+            ->willThrowException(new PersonioApiException('approved', 403));
+        $this->client->expects(self::once())->method('createAttendancePeriod')
+            ->with('42', 'WORK', '2026-07-01T09:00:00', '2026-07-01T12:00:00')
+            ->willReturn('1002');
+
+        $run = $this->service->exportUser($user, $this->day('2026-07-01'), $this->day('2026-07-01'));
+
+        self::assertEqualsCanonicalizing(['conflicts' => 1, 'created' => 1], $run->getCounters());
+        self::assertArrayHasKey('created', $run->getCounters());
+        self::assertEqualsCanonicalizing(['1001', '1002'], $state->getPeriodIds());
+    }
+
+    /**
+     * The ids are stored in the order the periods were created, not in that of the day.
+     */
+    public function testChangedIntervalsKeepTheirOwnPeriods(): void
+    {
+        $user = $this->mappedUser();
+        $this->configRepository->method('findActive')->willReturn(new PersonioConfig());
+        $this->storedDay($user, [
+            '1001' => $this->entry($user, '2026-07-01', '10:00:00', '12:00:00'),
+            '1002' => $this->entry($user, '2026-07-01', '08:00:00', '09:00:00'),
+        ]);
+        $this->entriesByDay['2026-07-01'] = [
+            $this->entry($user, '2026-07-01', '08:00:00', '09:30:00'),
+            $this->entry($user, '2026-07-01', '10:00:00', '12:30:00'),
+        ];
+        $written = [];
+        $this->client->method('updateAttendancePeriod')->willReturnCallback(
+            static function (string $id, string $start, string $end) use (&$written): void {
+                $written[$id] = $start . '/' . $end;
+            },
+        );
+
+        $this->service->exportUser($user, $this->day('2026-07-01'), $this->day('2026-07-01'));
+
+        ksort($written);
+        self::assertSame(['1001' => '2026-07-01T10:00:00/2026-07-01T12:30:00', '1002' => '2026-07-01T08:00:00/2026-07-01T09:30:00'], array_combine(array_map(strval(...), array_keys($written)), $written));
+    }
+
+    /**
+     * The first interval grows into hours the second period gives up: the second one is changed
+     * first, and if Personio refuses that, the first one must not cover its hours as well.
+     */
+    public function testAPeriodGrowsOnlyIntoHoursAnotherOneHasGivenUp(): void
+    {
+        $user = $this->mappedUser();
+        $this->configRepository->method('findActive')->willReturn(new PersonioConfig());
+        $state = $this->storedDay($user, [
+            '1001' => $this->entry($user, '2026-07-01', '08:00:00', '12:00:00'),
+            '1002' => $this->entry($user, '2026-07-01', '13:00:00', '17:00:00'),
+        ]);
+        $stored = $state->getBasePayload();
+        $this->entriesByDay['2026-07-01'] = [
+            $this->entry($user, '2026-07-01', '08:00:00', '13:30:00'),
+            $this->entry($user, '2026-07-01', '14:30:00', '17:00:00'),
+        ];
+        $this->client->expects(self::once())->method('updateAttendancePeriod')
+            ->with('1002', '2026-07-01T14:30:00', '2026-07-01T17:00:00')
+            ->willThrowException(new PersonioApiException('approved', 403));
+
+        $this->service->exportUser($user, $this->day('2026-07-01'), $this->day('2026-07-01'));
+
+        self::assertEqualsCanonicalizing($stored, $state->getBasePayload());
+    }
+
+    /**
+     * Each of the last two periods moves into hours the other one still holds: neither can be
+     * changed first, so one is deleted and its hours are created again.
+     */
+    public function testPeriodsThatSwapHoursDoNotBlockEachOther(): void
+    {
+        $user = $this->mappedUser();
+        $this->configRepository->method('findActive')->willReturn(new PersonioConfig());
+        $state = $this->storedDay($user, [
+            '1001' => $this->entry($user, '2026-07-01', '13:30:00', '16:30:00'),
+            '1002' => $this->entry($user, '2026-07-01', '17:00:00', '19:00:00'),
+        ]);
+        $this->entriesByDay['2026-07-01'] = [
+            $this->entry($user, '2026-07-01', '12:00:00', '14:30:00'),
+            $this->entry($user, '2026-07-01', '15:00:00', '18:00:00'),
+        ];
+        $this->client->expects(self::once())->method('deleteAttendancePeriod')->with('1001');
+        $this->client->expects(self::once())->method('updateAttendancePeriod')
+            ->with('1002', '2026-07-01T12:00:00', '2026-07-01T14:30:00');
+        $this->client->expects(self::once())->method('createAttendancePeriod')
+            ->with('42', 'WORK', '2026-07-01T15:00:00', '2026-07-01T18:00:00')
+            ->willReturn('1003');
+
+        $this->service->exportUser($user, $this->day('2026-07-01'), $this->day('2026-07-01'));
+
+        self::assertEqualsCanonicalizing(['1002', '1003'], $state->getPeriodIds());
     }
 
     /**

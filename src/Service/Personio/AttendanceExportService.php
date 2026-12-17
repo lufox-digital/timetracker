@@ -37,11 +37,14 @@ use function array_all;
 use function array_any;
 use function array_filter;
 use function array_find_key;
+use function array_key_first;
 use function array_shift;
 use function count;
 use function date_default_timezone_get;
 use function in_array;
+use function max;
 use function mb_substr;
+use function min;
 use function sprintf;
 use function substr;
 
@@ -256,12 +259,11 @@ class AttendanceExportService extends AbstractSyncRunService
 
     /**
      * Pairs the stored periods with the projected intervals and writes the difference. An interval
-     * Personio already holds keeps its period, so a new first interval does not shift the others
-     * onto foreign ids; the rest is paired by position. An interval that overlaps a period Personio
-     * refused to change or delete is not written, as its hours would count twice. Returns the id set the day
-     * now owns (created + kept, minus deleted) AND the base value each retained period actually holds
-     * in Personio — the base is NOT the aspirational projection: a failed write keeps the OLD base so
-     * the next run retries it instead of falsely treating it as in sync.
+     * that overlaps a period Personio refused to change or delete is not written, as its hours
+     * would count twice. Returns the id set the day now owns (created + kept, minus deleted) AND the
+     * base value each retained period actually holds in Personio — the base is NOT the aspirational
+     * projection: a failed write keeps the OLD base so the next run retries it instead of falsely
+     * treating it as in sync.
      *
      * @param list<WorkInterval>                $intervals
      * @param list<string>                      $storedIds
@@ -274,11 +276,27 @@ class AttendanceExportService extends AbstractSyncRunService
         $resultIds = [];
         $resultBases = [];
 
-        foreach ($this->pair($intervals, $storedIds, $storedPayload) as [$interval, $storedId, $base]) {
-            $blocked = $interval instanceof WorkInterval && array_any(
-                $resultBases,
-                static fn (array $kept): bool => $interval->startTimestamp < $kept['end'] && $kept['start'] < $interval->endTimestamp,
+        $pairs = $this->pair($intervals, $storedIds, $storedPayload);
+        while ([] !== $pairs) {
+            // An interval that grows into the hours of another period waits until that one is written.
+            $next = array_find_key(
+                $pairs,
+                fn (array $pair, int $key): bool => !array_any(
+                    $pairs,
+                    fn (array $other, int $otherKey): bool => $otherKey !== $key && $this->sharedSeconds($pair[0], $other[2]) > 0,
+                ),
             );
+            $waiting = null === $next;
+            $next ??= array_find_key($pairs, static fn (array $pair): bool => null !== $pair[1]) ?? array_key_first($pairs);
+            [$interval, $storedId, $base] = $pairs[$next];
+            unset($pairs[$next]);
+            if ($waiting) {
+                // Every one waits for another: delete one period and create its interval afterwards.
+                $pairs[] = [$interval, null, null];
+                $interval = null;
+            }
+
+            $blocked = array_any($resultBases, fn (array $kept): bool => $this->sharedSeconds($interval, $kept) > 0);
             if ($blocked) {
                 // The refusal was reported with its day; the next run tries both again.
                 $slot = null !== $storedId ? ['id' => $storedId, 'base' => $base ?? ['start' => 0, 'end' => 0]] : null;
@@ -296,44 +314,62 @@ class AttendanceExportService extends AbstractSyncRunService
     }
 
     /**
-     * Periods to delete come first: whether Personio lets go of them decides what may be written.
+     * Gives every stored period the interval it shares the most time with. The others are paired
+     * in their order (an entry was moved), and what is then left is deleted or created.
      *
      * @param list<WorkInterval>                $intervals
      * @param list<string>                      $storedIds
      * @param list<array{start: int, end: int}> $storedPayload
      *
-     * @return list<array{WorkInterval|null, string|null, array{start: int, end: int}|null}>
+     * @return array<int, array{WorkInterval|null, string|null, array{start: int, end: int}|null}>
      */
     private function pair(array $intervals, array $storedIds, array $storedPayload): array
     {
         $pairs = [];
-        $deletions = [];
+        $unpaired = [];
         foreach ($storedIds as $slot => $storedId) {
             $base = $storedPayload[$slot] ?? null;
-            $held = array_find_key($intervals, static fn (WorkInterval $interval): bool => $interval->toArray() === $base);
-            if (null === $held) {
+            $best = null;
+            $mostShared = 0;
+            foreach ($intervals as $key => $interval) {
+                $shared = $this->sharedSeconds($interval, $base);
+                if ($shared > $mostShared) {
+                    $best = $key;
+                    $mostShared = $shared;
+                }
+            }
+
+            if (null === $best) {
+                $unpaired[] = [$storedId, $base];
+
                 continue;
             }
 
-            $pairs[] = [$intervals[$held], $storedId, $base];
-            unset($intervals[$held], $storedIds[$slot], $storedPayload[$slot]);
+            $pairs[] = [$intervals[$best], $storedId, $base];
+            unset($intervals[$best]);
         }
 
-        foreach ($storedIds as $slot => $storedId) {
-            $interval = array_shift($intervals);
-            $pair = [$interval, $storedId, $storedPayload[$slot] ?? null];
-            if (null === $interval) {
-                $deletions[] = $pair;
-            } else {
-                $pairs[] = $pair;
-            }
+        foreach ($unpaired as [$storedId, $base]) {
+            $pairs[] = [array_shift($intervals), $storedId, $base];
         }
 
         foreach ($intervals as $interval) {
             $pairs[] = [$interval, null, null];
         }
 
-        return [...$deletions, ...$pairs];
+        return $pairs;
+    }
+
+    /**
+     * @param array{start: int, end: int}|null $base
+     */
+    private function sharedSeconds(?WorkInterval $interval, ?array $base): int
+    {
+        if (!$interval instanceof WorkInterval || null === $base) {
+            return 0;
+        }
+
+        return max(0, min($interval->endTimestamp, $base['end']) - max($interval->startTimestamp, $base['start']));
     }
 
     /**
