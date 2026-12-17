@@ -176,7 +176,7 @@ A static OpenAPI 3.0 specification ships at `public/api.yml` (title "Time Tracke
   "endtime": "16:30:00",       // Default end time
   "usecontract": 1,            // Use contract hours (0/1)
   "skipweekend": 1,            // Skip weekends (0/1)
-  "skipholidays": 1            // Skip holidays (0/1)
+  "skipholidays": 1            // Skip the days of the holidays table (0/1)
 }
 ```
 

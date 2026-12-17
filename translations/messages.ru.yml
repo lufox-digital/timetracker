@@ -34,6 +34,7 @@
 "No contract for user found. Please use custom time.": "Для пользователя не найден договор. Используйте пользовательское время."
 "Contract expired at %date%.": "Договор истёк %date%."
 "Contract is valid from %date%.": "Договор действует с %date%."
+"No holidays are maintained for %year%; none was skipped.": "Для %year% года праздники не заданы; ни один не пропущен."
 "There is already an ongoing contract with a closed end date in the future.": "Уже существует действующий договор с датой окончания в будущем."
 "There is already an ongoing contract with a start date in the future that overlaps with the new contract.": "Уже существует действующий договор с датой начала в будущем, который пересекается с новым договором."
 "There is more than one open-ended contract for the user.": "У пользователя более одного бессрочного договора."

@@ -36,8 +36,25 @@ class HolidayRepository extends ServiceEntityRepository
     public function findByMonth(int $year, int $month): array
     {
         $from = new DateTime(sprintf('%04d-%02d-01', $year, $month));
-        $to = (clone $from)->modify('first day of next month');
 
+        return $this->findFromUntil($from, (clone $from)->modify('first day of next month'));
+    }
+
+    /**
+     * All holidays from the first day of one year to the last day of another.
+     *
+     * @return list<Holiday>
+     */
+    public function findByYears(int $firstYear, int $lastYear): array
+    {
+        return $this->findFromUntil(new DateTime(sprintf('%04d-01-01', $firstYear)), new DateTime(sprintf('%04d-01-01', $lastYear + 1)));
+    }
+
+    /**
+     * @return list<Holiday> the holidays from the first day up to, but not including, the second
+     */
+    private function findFromUntil(DateTime $from, DateTime $to): array
+    {
         $result = $this->createQueryBuilder('h')
             ->where('h.day >= :from')
             ->andWhere('h.day < :to')
