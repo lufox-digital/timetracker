@@ -64,7 +64,6 @@ const exactReasons: Record<string, () => string> = {
   'issue search hit the pagination safety cap; import may be incomplete — narrow the date range and re-run':
     m.worklogsync_reason_search_cap_import,
   'entry has no linked Jira worklog': m.worklogsync_reason_never_synced,
-  'attendance approved in Personio; not modified': m.worklogsync_reason_personio_approved,
   'absence entries modified locally; not rebuilt': m.worklogsync_reason_absence_modified,
   'cancelled absence has locally-modified entries; not removed': m.worklogsync_reason_absence_cancelled,
   'Jira worklog has no matching entry (import candidate)': m.worklogsync_reason_import_candidate,
@@ -92,6 +91,9 @@ const prefixReasons: [string, (detail: string) => string][] = [
   ['worklog left in Jira, remove it there: ', (detail) => m.worklogsync_reason_worklog_left({ detail })],
   ['internal ticket remap failed: ', (detail) => m.worklogsync_reason_remap_failed({ detail })],
   ['auto-import proposal derivation failed: ', (detail) => m.worklogsync_reason_derivation_failed({ detail })],
+  ['change refused by Personio; not modified: ', (detail) => m.worklogsync_reason_personio_refused({ detail })],
+  ['Personio already holds attendance; day not exported: ', (detail) => m.worklogsync_reason_personio_held({ detail })],
+  ['period no longer exists in Personio; exported again by the next run: ', (detail) => m.worklogsync_reason_personio_gone({ detail })],
   ['no TT activity for Personio absence type: ', (detail) => m.worklogsync_reason_no_absence_activity({ detail })],
 ]
 

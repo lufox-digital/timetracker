@@ -16,8 +16,11 @@ use App\Exception\Personio\PersonioApiException;
 use App\Service\Personio\PersonioClient;
 use DateTimeImmutable;
 use GuzzleHttp\Client;
+use GuzzleHttp\Handler\MockHandler;
+use GuzzleHttp\HandlerStack;
 use GuzzleHttp\Psr7\Response;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 use function array_filter;
@@ -42,6 +45,8 @@ final class PersonioClientTest extends TestCase
 
     /** @var callable(string, string, array<string, mixed>): Response */
     private $handler;
+
+    private ?Response $tokenResponse = null;
 
     protected function setUp(): void
     {
@@ -98,7 +103,8 @@ final class PersonioClientTest extends TestCase
                         'type' => 'WORK',
                         'start' => ['date_time' => '2026-07-01T09:00:00+02:00'],
                         'end' => ['date_time' => '2026-07-01T12:30:00+02:00'],
-                        'status' => 'CONFIRMED',
+                        'approval' => ['status' => 'CONFIRMED'],
+                        'attribution_date' => '2026-07-01',
                         'comment' => 'morning',
                     ]],
                     '_meta' => ['links' => ['next' => ['href' => 'https://api.personio.test/v2/attendance-periods?cursor=CUR2']]],
@@ -112,7 +118,7 @@ final class PersonioClientTest extends TestCase
                     'type' => 'WORK',
                     'start' => ['date_time' => '2026-07-01T13:00:00+02:00'],
                     'end' => ['date_time' => '2026-07-01T17:30:00+02:00'],
-                    'status' => null,
+                    'approval' => null,
                     'comment' => null,
                 ]],
                 '_meta' => ['links' => ['next' => null]],
@@ -136,6 +142,7 @@ final class PersonioClientTest extends TestCase
         self::assertSame('2026-07-01T12:30:00+02:00', $periods[0]->endDateTime);
         self::assertSame('CONFIRMED', $periods[0]->status);
         self::assertSame('morning', $periods[0]->comment);
+        self::assertSame('2026-07-01', $periods[0]->attributionDate);
         self::assertTrue($periods[0]->isApproved());
 
         self::assertSame('1002', $periods[1]->id);
@@ -147,10 +154,42 @@ final class PersonioClientTest extends TestCase
         self::assertCount(2, $listRequests);
         $firstQuery = $listRequests[0]['options']['query'] ?? null;
         self::assertIsArray($firstQuery);
-        self::assertSame('emp-1', $firstQuery['person.id'] ?? null);
+        // By attributed day, with the periods that have a duration but no times.
+        self::assertSame([
+            'person.id' => 'emp-1',
+            'attribution_date.gte' => '2026-07-01',
+            'attribution_date.lte' => '2026-07-01',
+            'duration_type' => 'ALL',
+            'limit' => 100,
+        ], $firstQuery);
         $secondQuery = $listRequests[1]['options']['query'] ?? null;
         self::assertIsArray($secondQuery);
         self::assertSame('CUR2', $secondQuery['cursor'] ?? null);
+    }
+
+    /**
+     * An answer without a list must not read as "no periods": the export would then
+     * create a day Personio already holds, and the import would drop absences.
+     *
+     * @param array<string, mixed> $body
+     */
+    #[DataProvider('answerWithoutListProvider')]
+    public function testAnAnswerWithoutAListIsAnError(array $body): void
+    {
+        $this->handler = static fn (): Response => new Response(200, [], (string) json_encode($body));
+
+        $this->expectException(PersonioApiException::class);
+        $this->createClient()->listAttendancePeriods('emp-1', new DateTimeImmutable('2026-07-01'), new DateTimeImmutable('2026-07-01'));
+    }
+
+    /**
+     * @return iterable<string, array{array<string, mixed>}>
+     */
+    public static function answerWithoutListProvider(): iterable
+    {
+        yield 'no data' => [['errors' => [['title' => 'oops']]]];
+        yield 'null' => [['_data' => null]];
+        yield 'no list' => [['_data' => ['items' => []]]];
     }
 
     public function testListAbsencePeriodsParsesAndSendsWindowFilter(): void
@@ -215,6 +254,17 @@ final class PersonioClientTest extends TestCase
         self::assertSame('v2/absence-types', $this->apiRequests()[0]['path']);
     }
 
+    public function testListPersonsStaysWithinThePageLimit(): void
+    {
+        $this->handler = static fn (): Response => new Response(200, [], (string) json_encode(['_data' => []]));
+
+        self::assertSame([], $this->createClient()->listPersons());
+
+        $request = $this->apiRequests()[0];
+        self::assertSame('v2/persons', $request['path']);
+        self::assertSame(['limit' => 50], $request['options']['query'] ?? null);
+    }
+
     public function testUpdateAndDeleteHitCorrectPaths(): void
     {
         $this->handler = static fn (): Response => new Response(204, [], '');
@@ -249,6 +299,56 @@ final class PersonioClientTest extends TestCase
             static fn (array $request): bool => 'v2/auth/token' === $request['path'],
         );
         self::assertCount(1, $tokenRequests);
+    }
+
+    /**
+     * A 404 of the sign-in, as with a wrong base URL, says nothing about the period.
+     */
+    public function testAFailedSignInDoesNotLookLikeAMissingPeriod(): void
+    {
+        $this->tokenResponse = new Response(404, [], 'not found');
+
+        try {
+            $this->createClient()->deleteAttendancePeriod('1001');
+            self::fail('Expected PersonioApiException.');
+        } catch (PersonioApiException $personioApiException) {
+            self::assertSame(502, $personioApiException->getStatusCode());
+            self::assertStringContainsString('HTTP 404', $personioApiException->getMessage());
+        }
+
+        self::assertSame([], $this->apiRequests());
+    }
+
+    /**
+     * A redirect would send the client secret to whatever host it names.
+     */
+    public function testTheTokenRequestFollowsNoRedirect(): void
+    {
+        $answers = new MockHandler([
+            new Response(307, ['Location' => 'https://elsewhere.test/token']),
+            new Response(200, [], (string) json_encode(['access_token' => 'tok', 'expires_in' => 3600])),
+            new Response(204),
+        ]);
+        $client = new class('https://api.personio.test/', 'client-id', 'plain-secret', $answers) extends PersonioClient {
+            public function __construct(string $baseUrl, string $clientId, string $clientSecret, private readonly MockHandler $answers)
+            {
+                parent::__construct($baseUrl, $clientId, $clientSecret);
+            }
+
+            protected function createHttpClient(array $config): Client
+            {
+                return new Client([...$config, 'handler' => HandlerStack::create($this->answers)]);
+            }
+        };
+
+        try {
+            $client->deleteAttendancePeriod('1001');
+            self::fail('Expected PersonioApiException.');
+        } catch (PersonioApiException $personioApiException) {
+            self::assertStringContainsString('HTTP 307', $personioApiException->getMessage());
+        }
+
+        self::assertSame('api.personio.test', $answers->getLastRequest()?->getUri()->getHost());
     }
 
     public function testNon2xxThrowsPersonioApiExceptionWithStatus(): void
@@ -336,7 +436,7 @@ final class PersonioClientTest extends TestCase
                 $this->requests[] = ['method' => $method, 'path' => $path, 'options' => $options];
 
                 if ('v2/auth/token' === $path) {
-                    return new Response(200, [], (string) json_encode(['access_token' => 'tok', 'expires_in' => 3600]));
+                    return $this->tokenResponse ?? new Response(200, [], (string) json_encode(['access_token' => 'tok', 'expires_in' => 3600]));
                 }
 
                 return ($this->handler)($method, $path, $options);

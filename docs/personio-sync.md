@@ -6,7 +6,10 @@ TimeTracker exports each opted-in user's worklogs to Personio as daily **work at
 
 - A worklog day is projected into **work periods**: the day's entries are merged into overlap-free intervals (one Personio `WORK` period per worked segment). The break Personio shows is the gap between those periods — TimeTracker never double-counts overlaps.
 - TimeTracker only ever creates, updates, or deletes the attendance periods **it created itself** (tracked per user and day). Periods entered manually in Personio are never touched.
-- A period already **confirmed** (approved) in Personio cannot be changed; if the TimeTracker data diverges afterwards, the day is parked as a conflict in the run report and left untouched — resolve it manually in Personio.
+- Before TimeTracker creates a period or extends one, it reads the attendances Personio already holds around that day. If one that TimeTracker has no record of overlaps the day's hours, or states only a duration for the day, the whole day is parked as a conflict in the run report and nothing is written. The period was either entered by hand or created by an earlier run that could not record it (up to version 7.0.4, no run could be stored). To export the day, delete the period in Personio and run the export again for that day.
+- A period that was deleted in Personio and whose hours change in TimeTracker is reported as a conflict once; the next run that covers the day exports it again.
+- After a server error or a lost answer, TimeTracker does not know whether Personio made the change. The next run reads the day's own periods from Personio before it changes anything. If a newly created period was lost this way, the day is parked as a conflict as described above.
+- A period already **confirmed** (approved) in Personio cannot be changed; if the TimeTracker data diverges afterwards, the change is parked as a conflict in the run report and the period is left untouched — resolve it manually in Personio. The other hours of the day are still exported, without recording any hour twice. Personio answers in the same way (HTTP 403) when the API credential lacks the permission or the day's update limit is reached, so the report names all three causes.
 - Every Jira operation is under the company Personio API credential, but participation is a per-user decision: nobody is exported without opting in.
 
 ## Setup
@@ -41,7 +44,7 @@ docker compose exec app php bin/console tt:export-personio-attendances --from=20
 
 Schedule the default form on a cron (like `tt:sync-subtickets`); the 14-day rolling window plus the TT-owned-record bookkeeping makes re-runs idempotent — a day whose worklogs are unchanged is skipped, a changed day is patched, an emptied day's TT periods are removed.
 
-Each run is recorded as a `SyncRun` (type `personio_export`, one per user) with per-day counters (`created`, `updated`, `in_sync`, `deleted`, `errors`) and items for anything parked (approved-attendance conflicts, errors). A run with `errors` > 0 ends with status `completed_with_errors` instead of `completed`. The `--dry-run` form reports `would_create` / `would_update` / `would_delete` without writing.
+Each run is recorded as a `SyncRun` (type `personio_export`, one per user) with per-day counters (`created`, `updated`, `in_sync`, `deleted`, `conflicts`, `errors`) and items for anything parked (conflicts, errors). A run with `errors` > 0 ends with status `completed_with_errors` instead of `completed`. The `--dry-run` form reports `would_create` / `would_update` / `would_delete` without writing.
 
 ## Running the absence import
 

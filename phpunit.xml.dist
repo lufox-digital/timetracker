@@ -68,6 +68,7 @@
             <exclude>tests/Service/Sync/SyncLostPushAnswerTest.php</exclude>
             <exclude>tests/Service/Sync/WorklogCreateAttemptsDeadlockTest.php</exclude>
             <exclude>tests/Service/Sync/ShadowUserMergerTest.php</exclude>
+            <exclude>tests/Service/Personio/PersonioRunDatabaseTest.php</exclude>
             <!-- Entity unit tests (not *DatabaseTest) -->
             <file>tests/Entity/ActivityTest.php</file>
             <file>tests/Entity/CustomerTest.php</file>
@@ -113,6 +114,7 @@
             <file>tests/Service/Sync/SyncLostPushAnswerTest.php</file>
             <file>tests/Service/Sync/WorklogCreateAttemptsDeadlockTest.php</file>
             <file>tests/Service/Sync/ShadowUserMergerTest.php</file>
+            <file>tests/Service/Personio/PersonioRunDatabaseTest.php</file>
             <file>tests/Entity/ActivityDatabaseTest.php</file>
             <file>tests/Entity/CustomerDatabaseTest.php</file>
             <file>tests/Entity/HolidayDatabaseTest.php</file>
