@@ -260,6 +260,58 @@ final class AttendanceExportServiceTest extends TestCase
         self::assertSame(['1001'], $state->getPeriodIds());
     }
 
+    /**
+     * An own period grows over hours Personio holds in a period TimeTracker does not know.
+     */
+    public function testAnOwnPeriodIsNotExtendedOverAnUnknownOne(): void
+    {
+        $user = $this->mappedUser();
+        $this->configRepository->method('findActive')->willReturn(new PersonioConfig());
+        $stored = new AttendanceProjector()->project([$this->entry($user, '2026-07-01', '09:00:00', '10:00:00')])[0];
+        $this->entriesByDay['2026-07-01'] = [$this->entry($user, '2026-07-01', '09:00:00', '12:00:00')];
+        $state = new PersonioAttendanceExport()
+            ->setUser($user)
+            ->setDay($this->day('2026-07-01'))
+            ->setPeriodIds(['1001'])
+            ->setBasePayload([$stored->toArray()])
+            ->setLastExportedAt(new DateTimeImmutable('2026-06-30 10:00:00'));
+        $this->stateByDay['2026-07-01'] = $state;
+        $this->client->method('listAttendancePeriods')->willReturn([
+            self::period('2026-07-01T09:00:00', '2026-07-01T10:00:00', id: '1001'),
+            self::period('2026-07-01T11:00:00', '2026-07-01T12:00:00', id: '1002'),
+        ]);
+        $this->client->expects(self::never())->method('updateAttendancePeriod');
+
+        $run = $this->service->exportUser($user, $this->day('2026-07-01'), $this->day('2026-07-01'));
+
+        self::assertSame(['conflicts' => 1], $run->getCounters());
+        self::assertSame([$stored->toArray()], $state->getBasePayload());
+    }
+
+    /**
+     * Hours taken off an own period cannot collide; the day needs no question to Personio.
+     */
+    public function testAShortenedPeriodIsPatchedWithoutAskingPersonio(): void
+    {
+        $user = $this->mappedUser();
+        $this->configRepository->method('findActive')->willReturn(new PersonioConfig());
+        $stored = new AttendanceProjector()->project([$this->entry($user, '2026-07-01', '09:00:00', '12:00:00')])[0];
+        $this->entriesByDay['2026-07-01'] = [$this->entry($user, '2026-07-01', '09:00:00', '10:00:00')];
+        $this->stateByDay['2026-07-01'] = new PersonioAttendanceExport()
+            ->setUser($user)
+            ->setDay($this->day('2026-07-01'))
+            ->setPeriodIds(['1001'])
+            ->setBasePayload([$stored->toArray()])
+            ->setLastExportedAt(new DateTimeImmutable('2026-06-30 10:00:00'));
+        $this->client->expects(self::never())->method('listAttendancePeriods');
+        $this->client->expects(self::once())->method('updateAttendancePeriod')
+            ->with('1001', '2026-07-01T09:00:00', '2026-07-01T10:00:00');
+
+        $run = $this->service->exportUser($user, $this->day('2026-07-01'), $this->day('2026-07-01'));
+
+        self::assertSame(['updated' => 1], $run->getCounters());
+    }
+
     public function testAnAdditionalPeriodIsCreatedNextToTheOwnOnes(): void
     {
         $user = $this->dayWithTwoIntervals();

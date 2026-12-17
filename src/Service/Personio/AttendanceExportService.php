@@ -33,6 +33,7 @@ use Doctrine\ORM\EntityManagerInterface;
 use Psr\Clock\ClockInterface;
 use Psr\Log\LoggerInterface;
 
+use function array_all;
 use function array_any;
 use function array_filter;
 use function count;
@@ -54,7 +55,7 @@ use const PHP_INT_MAX;
  * reconciled positionally against the current projection — create the new, patch the changed,
  * delete the vanished — so the export is idempotent over a rolling window. Approved periods that
  * Personio refuses to modify (HTTP 403/409) are parked as conflicts and left untouched, and so is
- * a day without a record whose hours Personio already holds. Read-only
+ * a day that would gain hours Personio already holds in a period TimeTracker did not create. Read-only
  * on the TT side: it only reads entries and never dispatches an EntryEvent.
  */
 class AttendanceExportService extends AbstractSyncRunService
@@ -145,11 +146,12 @@ class AttendanceExportService extends AbstractSyncRunService
         }
 
         $storedIds = $state instanceof PersonioAttendanceExport ? $state->getPeriodIds() : [];
-        if (count($intervals) > count($storedIds) && $this->isHeldByPersonio($syncRun, $client, $personId, $day, $intervals, $storedIds)) {
+        $storedPayload = $state instanceof PersonioAttendanceExport ? $state->getBasePayload() : [];
+
+        $addsHours = count($intervals) > count($storedIds) || !$this->covers($storedPayload, $intervals);
+        if ($addsHours && $this->isHeldByPersonio($syncRun, $client, $personId, $day, $intervals, $storedIds)) {
             return;
         }
-
-        $storedPayload = $state instanceof PersonioAttendanceExport ? $state->getBasePayload() : [];
 
         [$resultIds, $resultBases] = $this->reconcile($syncRun, $client, $personId, $intervals, $storedIds, $storedPayload, $dryRun);
 
@@ -161,7 +163,24 @@ class AttendanceExportService extends AbstractSyncRunService
     }
 
     /**
-     * Asked before periods are created: whether Personio already holds working time that
+     * Whether every interval lies within hours TimeTracker already wrote to Personio.
+     *
+     * @param list<array{start: int, end: int}> $bases
+     * @param list<WorkInterval>                $intervals
+     */
+    private function covers(array $bases, array $intervals): bool
+    {
+        return array_all(
+            $intervals,
+            static fn (WorkInterval $interval): bool => array_any(
+                $bases,
+                static fn (array $base): bool => $base['start'] <= $interval->startTimestamp && $interval->endTimestamp <= $base['end'],
+            ),
+        );
+    }
+
+    /**
+     * Asked before hours are added to a day: whether Personio already holds working time that
      * overlaps the day and that TimeTracker has no record of. Such a period was typed in by hand,
      * or created by a write whose answer or record was lost; which of the two is unknown, so the
      * day is parked as a whole instead of being recorded twice. Also true when Personio could not

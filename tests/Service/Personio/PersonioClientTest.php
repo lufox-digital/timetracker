@@ -250,6 +250,17 @@ final class PersonioClientTest extends TestCase
         self::assertSame('v2/absence-types', $this->apiRequests()[0]['path']);
     }
 
+    public function testListPersonsStaysWithinThePageLimit(): void
+    {
+        $this->handler = static fn (): Response => new Response(200, [], (string) json_encode(['_data' => []]));
+
+        self::assertSame([], $this->createClient()->listPersons());
+
+        $request = $this->apiRequests()[0];
+        self::assertSame('v2/persons', $request['path']);
+        self::assertSame(['limit' => 50], $request['options']['query'] ?? null);
+    }
+
     public function testUpdateAndDeleteHitCorrectPaths(): void
     {
         $this->handler = static fn (): Response => new Response(204, [], '');

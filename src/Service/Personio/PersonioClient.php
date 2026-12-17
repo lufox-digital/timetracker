@@ -57,8 +57,8 @@ class PersonioClient
     /** Total attempts (initial + retries) for a 429-throttled request. */
     private const int MAX_ATTEMPTS = 3;
 
-    /** Page size requested from the persons endpoint. */
-    private const int PERSONS_PAGE_SIZE = 200;
+    /** The persons endpoint caps `limit` at 50. */
+    private const int PERSONS_PAGE_SIZE = 50;
 
     /** The absence and attendance endpoints cap `limit` at 100. */
     private const int PAGE_SIZE = 100;
