@@ -51,7 +51,7 @@ describe('Relationships popover', () => {
     vi.mocked(getJson).mockImplementation((path) => Promise.resolve(path === '/getAllTeams' ? [{ team: { id: 1, name: 'Alpha', lead_user_id: 1 } }] : []))
     renderAdmin('/admin/teams')
     const inToolbar = () => screen.queryAllByRole('button', { name: m.relations_title() }).filter((button) => button.closest('.admin-crud-toolbar') !== null)
-    await waitFor(() => expect(document.querySelectorAll('.admin-table tbody input[type="checkbox"]').length).toBe(1))
+    await waitFor(() => expect(document.querySelectorAll('.admin-table tbody input[type="checkbox"]')).toHaveLength(1))
     expect(inToolbar()).toHaveLength(1)
     fireEvent.click(document.querySelector('.admin-table tbody input[type="checkbox"]')!)
     await screen.findByRole('region', { name: m.admin_bulk_actions() })
