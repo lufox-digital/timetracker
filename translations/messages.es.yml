@@ -34,6 +34,7 @@
 "No contract for user found. Please use custom time.": "No se encontró ningún contrato para el usuario. Use una hora personalizada."
 "Contract expired at %date%.": "El contrato venció el %date%."
 "Contract is valid from %date%.": "El contrato es válido desde el %date%."
+"No holidays are maintained for %year%; none was skipped.": "No hay festivos registrados para %year%; no se omitió ninguno."
 "There is already an ongoing contract with a closed end date in the future.": "Ya existe un contrato en curso con una fecha de fin fijada en el futuro."
 "There is already an ongoing contract with a start date in the future that overlaps with the new contract.": "Ya existe un contrato en curso con una fecha de inicio en el futuro que se solapa con el nuevo contrato."
 "There is more than one open-ended contract for the user.": "Existe más de un contrato indefinido para el usuario."

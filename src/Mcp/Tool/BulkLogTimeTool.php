@@ -57,7 +57,7 @@ final readonly class BulkLogTimeTool
         bool $useContract = true,
         #[Schema(description: 'Skip Saturdays and Sundays.')]
         bool $skipWeekend = true,
-        #[Schema(description: 'Skip public holidays.')]
+        #[Schema(description: 'Skip the holidays maintained in the administration. The message names a year without any.')]
         bool $skipHolidays = true,
         #[Schema(description: 'Start time HH:MM when not using contract hours.')]
         string $startTime = '',

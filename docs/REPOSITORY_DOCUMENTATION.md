@@ -255,6 +255,7 @@ The `getRawData` method uses optimized direct SQL for performance:
 | Method | Signature | Description |
 |--------|-----------|-------------|
 | `findByMonth` | `(int $year, int $month): array<Holiday>` | Get holidays in date range |
+| `findByYears` | `(int $firstYear, int $lastYear): array<Holiday>` | Get the holidays of all years in the range |
 
 **Date Range Logic**:
 ```php

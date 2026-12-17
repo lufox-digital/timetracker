@@ -220,7 +220,9 @@ description and are maintained by administrators.
 2. Either keep **Use time from contract** (each day gets your contractual
    hours for that weekday) or disable it and enter explicit start/end times.
 3. **Skip weekends** and **Skip holidays** exclude those days (both on by
-   default).
+   default). Holidays are the days maintained under Administration → Holidays,
+   the same ones the calendar shows. For a year without any, the result says
+   that none was skipped.
 4. **Create entries** writes the whole range at once.
 
 A preset whose project belongs to another customer creates no entries; the

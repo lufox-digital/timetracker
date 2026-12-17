@@ -76,6 +76,7 @@ flowchart LR
 - **Without a contract the target is 8 hours per day, Monday to Friday**, not zero.
 - Only human time counts as worked time. Entries with the source *agent* are kept apart ([ADR-025](adr/ADR-025-agent-vs-human-time.md)).
 - Bulk entry can take its hours from the contract. It then refuses to run for a user without any contract. It skips days that no contract covers or that have 0 hours. The result names the days before the first contract and after the last one; gaps between contracts and days with 0 hours are skipped without a message.
+- Bulk entry can skip the maintained holidays. The result names the years without any.
 
 ## Tickets and Jira
 
@@ -146,7 +147,7 @@ Each user opts in their own worklogs per ticket system. A `PL` or `ADMIN` can ad
 | **Projects** | Customers, Ticket systems, Users | Presets, Time entries, Jira worklogs, Personio | A ticket system is only needed for Jira. Subtickets are read with the Jira connection of the project lead. |
 | **Users** | Teams | Teams, Projects, Contracts, Time entries, Personal Jira connections | Every user needs at least one team. Delete a user’s contracts before the user: the Contracts page no longer lists them afterwards. |
 | **Teams** | Users | Users, Customers | A team needs a lead. Teams only decide which customers the tracking form offers; they grant no rights. Deleting a team does not ask about its members. |
-| **Holidays** | – | Target hours |  |
+| **Holidays** | – | Target hours, Bulk entry |  |
 | **Presets** | Customers, Projects, Activities | Bulk entry | The project must belong to the customer or be global. |
 | **Ticket systems** | – | Projects, Personal Jira connections, Sync runs and their results, Sync state of time entries |  |
 | **Personio** | Projects | Personio synchronization | The project is the absence project. It is only needed to import absences. |
@@ -251,7 +252,6 @@ These fields can be edited, but the code does not do what their label suggests. 
 |---|---|---|
 | Activity: *factor* | Weights the duration in evaluations | Stored and listed only. No evaluation reads it. |
 | Activity: *needs ticket* | A ticket number is required | Stored, and passed on by the activity list. No save checks it. |
-| Holidays and bulk entry | *Skip holidays* uses the holidays maintained here | Bulk entry uses its own fixed list in `BulkEntryAction`: six fixed dates per year, and movable holidays only for 2012 to 2015. |
 | Project: *billing* | Covers every billing type | `BillingType` has a fourth value, `MIXED`, that the form does not offer. |
 | Project: *technical lead*; team: *team lead* | Gives the person a responsibility in the application | No permission or notification depends on it. The team lead is also read by the SQL view `v_Projektsummen`. Being a lead blocks deleting the user. |
 

@@ -426,7 +426,7 @@
   "admin_desc_projects": "Los proyectos pertenecen a un cliente. Los proyectos inactivos no se ofrecen al registrar.",
   "admin_desc_users": "Cuentas del personal. Los usuarios inactivos no pueden iniciar sesión y no se ofrecen como responsables — sus entradas se conservan.",
   "admin_desc_teams": "Los equipos agrupan usuarios y clientes. Determinan qué clientes ofrece el formulario de registro de tiempo y filtran las evaluaciones.",
-  "admin_desc_holidays": "Festivos oficiales que cuentan como días no laborables en las evaluaciones de tiempo.",
+  "admin_desc_holidays": "Festivos oficiales que cuentan como días no laborables en las evaluaciones de tiempo y que el registro masivo puede omitir.",
   "admin_holiday_import": "Importar iCal",
   "admin_holiday_import_hint": "Importe días festivos desde una URL de iCal o un archivo .ics subido. Las fechas existentes se actualizan y las nuevas se añaden.",
   "admin_holiday_import_url": "URL del feed iCal",

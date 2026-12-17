@@ -426,7 +426,7 @@
   "admin_desc_projects": "Projects belong to a customer. Inactive projects aren't offered for booking.",
   "admin_desc_users": "Staff accounts. Inactive users can't log in and aren't offered as leads — their entries are kept.",
   "admin_desc_teams": "Teams group users and customers. They decide which customers a time entry form offers and filter evaluations.",
-  "admin_desc_holidays": "Public holidays counted as non-working days in time evaluations.",
+  "admin_desc_holidays": "Public holidays counted as non-working days in time evaluations. Bulk entry can skip them.",
   "admin_holiday_import": "Import iCal",
   "admin_holiday_import_hint": "Import public holidays from an iCal feed URL or an uploaded .ics file. Existing dates are updated, new dates added.",
   "admin_holiday_import_url": "iCal feed URL",

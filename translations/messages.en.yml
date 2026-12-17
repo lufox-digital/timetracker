@@ -38,6 +38,7 @@
 "No contract for user found. Please use custom time.": "No contract for user found. Please use custom time."
 "Contract expired at %date%.": "Contract expired at %date%."
 "Contract is valid from %date%.": "Contract is valid from %date%."
+"No holidays are maintained for %year%; none was skipped.": "No holidays are maintained for %year%; none was skipped."
 "There is already an ongoing contract with a closed end date in the future.": "There is already an ongoing contract with a closed end date in the future."
 "There is already an ongoing contract with a start date in the future that overlaps with the new contract.": "There is already an ongoing contract with a start date in the future that overlaps with the new contract."
 "There is more than one open-ended contract for the user.": "There is more than one open-ended contract for the user."

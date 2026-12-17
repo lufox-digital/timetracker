@@ -21,6 +21,7 @@ use App\Enum\EntryClass;
 use App\Event\EntryEvent;
 use App\Exception\PresetNotFoundException;
 use App\Model\Response;
+use App\Repository\HolidayRepository;
 use App\Response\Error;
 use DateInterval;
 use DateTime;
@@ -34,25 +35,32 @@ use Symfony\Component\Validator\Validator\ValidatorInterface;
 use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
 use Symfony\Contracts\Service\Attribute\Required;
 
+use function array_fill_keys;
+use function array_keys;
+use function array_map;
 use function count;
+use function implode;
 use function in_array;
 use function is_array;
 use function is_string;
 use function json_decode;
+use function max;
+use function min;
+use function range;
 use function sprintf;
 
 final class BulkEntryAction extends BaseTrackingController
 {
     private const array WEEKEND_DAYS = ['0', '6', '7'];
 
-    private const array REGULAR_HOLIDAYS = ['01-01', '05-01', '10-03', '10-31', '12-25', '12-26'];
-
-    private const array IRREGULAR_HOLIDAYS = ['2012-04-06', '2012-04-09', '2012-05-17', '2012-05-28', '2012-11-21', '2013-03-29', '2013-04-01', '2013-05-09', '2013-05-20', '2013-11-20', '2014-04-18', '2014-04-21', '2014-05-29', '2014-06-09', '2014-11-19', '2015-04-03', '2015-04-04', '2015-05-14', '2015-05-25', '2015-11-18'];
+    /** Days of the range one run looks at, skipped ones included. */
+    private const int MAX_DAYS = 100;
 
     private ?EventDispatcherInterface $eventDispatcher = null;
 
     public function __construct(
         private readonly ValidatorInterface $validator,
+        private readonly HolidayRepository $holidayRepository,
     ) {
         parent::__construct();
     }
@@ -144,16 +152,17 @@ final class BulkEntryAction extends BaseTrackingController
         $em = $doctrine->getManager();
         $date = $this->createDateOrNow($bulkEntryDto->startdate);
         $endDate = $this->createDateOrNow($bulkEntryDto->enddate);
+        $holidaysByYear = $bulkEntryDto->isSkipHolidays() ? $this->loadHolidays($date, $endDate) : [];
 
         $c = 0;
         $numAdded = 0;
         do {
             ++$c;
-            if ($c > 100) {
+            if ($c > self::MAX_DAYS) {
                 break;
             }
 
-            if ($this->shouldSkipDay($date, $bulkEntryDto)) {
+            if ($this->shouldSkipDay($date, $bulkEntryDto, $holidaysByYear)) {
                 $date->add(new DateInterval('P1D'));
 
                 continue;
@@ -184,7 +193,7 @@ final class BulkEntryAction extends BaseTrackingController
         } while ($date <= $endDate);
 
         return $this->createResponse(
-            $this->buildResultMessage($bulkEntryDto, $contractHoursArray, $endDate, $numAdded),
+            $this->buildResultMessage($bulkEntryDto, $contractHoursArray, $endDate, $numAdded) . $this->missingHolidaysNote($holidaysByYear),
             \Symfony\Component\HttpFoundation\Response::HTTP_OK,
         );
     }
@@ -228,18 +237,48 @@ final class BulkEntryAction extends BaseTrackingController
         return $contractHoursArray;
     }
 
-    private function shouldSkipDay(DateTime $date, BulkEntryDto $bulkEntryDto): bool
+    /**
+     * The maintained holidays (Administration → Holidays, #1207) of every year the run
+     * reaches: the same days the time balance counts as free.
+     *
+     * @return array<int, list<string>> the days (`Y-m-d`) per year, an empty list for a year without any
+     */
+    private function loadHolidays(DateTime $from, DateTime $to): array
+    {
+        $lastDay = min($to, (clone $from)->add(new DateInterval('P' . (self::MAX_DAYS - 1) . 'D')));
+        $firstYear = (int) $from->format('Y');
+        $lastYear = max($firstYear, (int) $lastDay->format('Y'));
+        $days = array_fill_keys(range($firstYear, $lastYear), []);
+        foreach ($this->holidayRepository->findByYears($firstYear, $lastYear) as $holiday) {
+            $days[(int) $holiday->getDay()->format('Y')][] = $holiday->getDay()->format('Y-m-d');
+        }
+
+        return $days;
+    }
+
+    /**
+     * Names the years whose holidays nobody maintains: their holidays were not skipped.
+     *
+     * @param array<int, list<string>> $holidaysByYear
+     */
+    private function missingHolidaysNote(array $holidaysByYear): string
+    {
+        return implode('', array_map(
+            fn (int $year): string => ' ' . $this->translator->trans('No holidays are maintained for %year%; none was skipped.', ['%year%' => $year]),
+            array_keys($holidaysByYear, [], true),
+        ));
+    }
+
+    /**
+     * @param array<int, list<string>> $holidaysByYear
+     */
+    private function shouldSkipDay(DateTime $date, BulkEntryDto $bulkEntryDto, array $holidaysByYear): bool
     {
         if ($bulkEntryDto->isSkipWeekend() && in_array($date->format('w'), self::WEEKEND_DAYS, true)) {
             return true;
         }
 
-        if (!$bulkEntryDto->isSkipHolidays()) {
-            return false;
-        }
-
-        return in_array($date->format('m-d'), self::REGULAR_HOLIDAYS, true)
-            || in_array($date->format('Y-m-d'), self::IRREGULAR_HOLIDAYS, true);
+        return in_array($date->format('Y-m-d'), $holidaysByYear[(int) $date->format('Y')] ?? [], true);
     }
 
     /**
@@ -336,12 +375,12 @@ final class BulkEntryAction extends BaseTrackingController
         }
 
         if ($this->createDateOrNow($bulkEntryDto->startdate) < $contractHoursArray[0]['start']) {
-            $responseContent .= '<br/>' . $this->translator->trans('Contract is valid from %date%.', ['%date%' => $contractHoursArray[0]['start']->format('d.m.Y')]);
+            $responseContent .= ' ' . $this->translator->trans('Contract is valid from %date%.', ['%date%' => $contractHoursArray[0]['start']->format('d.m.Y')]);
         }
 
         $lastContract = end($contractHoursArray);
         if ($endDate > $lastContract['stop']) {
-            $responseContent .= '<br/>' . $this->translator->trans('Contract expired at %date%.', ['%date%' => $lastContract['stop']->format('d.m.Y')]);
+            $responseContent .= ' ' . $this->translator->trans('Contract expired at %date%.', ['%date%' => $lastContract['stop']->format('d.m.Y')]);
         }
 
         return $responseContent;
