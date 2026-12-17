@@ -107,10 +107,10 @@ class Project extends Base implements AdminVersioned
     protected $presets;
 
     /**
-     * Estimated project duration in minutes.
+     * Estimated project duration in minutes; the column allows NULL, which counts as 0.
      */
-    #[ORM\Column(name: 'estimation', type: 'integer', options: ['default' => 0])]
-    protected int $estimation = 0;
+    #[ORM\Column(name: 'estimation', type: 'integer', nullable: true)]
+    protected ?int $estimation = 0;
 
     /**
      * Offer number.
@@ -532,7 +532,7 @@ class Project extends Base implements AdminVersioned
      */
     public function getEstimation(): int
     {
-        return $this->estimation;
+        return $this->estimation ?? 0;
     }
 
     /**
