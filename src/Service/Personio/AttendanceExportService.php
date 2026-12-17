@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace App\Service\Personio;
 
+use App\Dto\Personio\AttendancePeriod;
 use App\Entity\PersonioAttendanceExport;
 use App\Entity\PersonioConfig;
 use App\Entity\SyncRun;
@@ -25,6 +26,7 @@ use App\Repository\PersonioConfigRepository;
 use App\Repository\UserRepository;
 use App\Service\Sync\AbstractSyncRunService;
 use App\ValueObject\Personio\WorkInterval;
+use DateMalformedStringException;
 use DateTimeImmutable;
 use DateTimeInterface;
 use DateTimeZone;
@@ -32,10 +34,14 @@ use Doctrine\ORM\EntityManagerInterface;
 use Psr\Clock\ClockInterface;
 use Psr\Log\LoggerInterface;
 
+use function array_any;
 use function count;
 use function date_default_timezone_get;
 use function max;
 use function mb_substr;
+use function sprintf;
+
+use const PHP_INT_MAX;
 
 /**
  * Exports opted-in users' TT worklogs to Personio as daily WORK attendance periods (ADR-024 §3).
@@ -45,7 +51,8 @@ use function mb_substr;
  * tracked per (user, day) in {@see PersonioAttendanceExport}: on every run the stored id set is
  * reconciled positionally against the current projection — create the new, patch the changed,
  * delete the vanished — so the export is idempotent over a rolling window. Approved periods that
- * Personio refuses to modify (HTTP 403/409) are parked as conflicts and left untouched. Read-only
+ * Personio refuses to modify (HTTP 403/409) are parked as conflicts and left untouched, and so is
+ * a day without a record whose hours Personio already holds. Read-only
  * on the TT side: it only reads entries and never dispatches an EntryEvent.
  */
 class AttendanceExportService extends AbstractSyncRunService
@@ -135,6 +142,10 @@ class AttendanceExportService extends AbstractSyncRunService
             return;
         }
 
+        if (!$state instanceof PersonioAttendanceExport && $this->isHeldByPersonio($syncRun, $client, $personId, $day, $intervals)) {
+            return;
+        }
+
         $storedIds = $state instanceof PersonioAttendanceExport ? $state->getPeriodIds() : [];
         $storedPayload = $state instanceof PersonioAttendanceExport ? $state->getBasePayload() : [];
 
@@ -145,6 +156,68 @@ class AttendanceExportService extends AbstractSyncRunService
         }
 
         $this->persistState($syncRun, $user, $day, $resultBases, $resultIds, $state);
+    }
+
+    /**
+     * Whether Personio already holds working time that overlaps a day TimeTracker has no record
+     * of. Such a period was typed in by hand or created by a run that could not be stored; which
+     * of the two is unknown, so the day is parked as a whole instead of being recorded twice.
+     * Also true when Personio could not be asked: the next run tries again.
+     *
+     * @param list<WorkInterval> $intervals
+     */
+    private function isHeldByPersonio(SyncRun $syncRun, PersonioClient $client, string $personId, DateTimeImmutable $day, array $intervals): bool
+    {
+        try {
+            $periods = $client->listAttendancePeriods($personId, $day, $day->setTime(23, 59, 59));
+            $held = array_any($periods, fn (AttendancePeriod $period): bool => $this->overlaps($period, $intervals));
+        } catch (PersonioApiException $personioApiException) {
+            $this->logger?->warning('Personio attendance read failed', ['status' => $personioApiException->getStatusCode()]);
+            $this->recordError($syncRun, $personioApiException);
+
+            return true;
+        }
+
+        if ($held) {
+            $syncRun->incrementCounter('conflicts');
+            $this->addItem($syncRun, SyncItemKind::CONFLICT, reason: sprintf('Personio already holds attendance for %s that TimeTracker has no record of; day not exported', $day->format('Y-m-d')));
+        }
+
+        return $held;
+    }
+
+    /**
+     * @param list<WorkInterval> $intervals
+     *
+     * @throws PersonioApiException when the period has no readable start or end
+     */
+    private function overlaps(AttendancePeriod $period, array $intervals): bool
+    {
+        if ('WORK' !== $period->type) {
+            return false;
+        }
+
+        $start = $this->periodTimestamp($period->startDateTime);
+        // A period without an end is still running.
+        $end = null === $period->endDateTime ? PHP_INT_MAX : $this->periodTimestamp($period->endDateTime);
+
+        return array_any($intervals, static fn (WorkInterval $interval): bool => $interval->startTimestamp < $end && $start < $interval->endTimestamp);
+    }
+
+    /**
+     * Personio may send the time without an offset; it is then read in the server timezone.
+     *
+     * @throws PersonioApiException
+     */
+    private function periodTimestamp(string $dateTime): int
+    {
+        try {
+            return '' !== $dateTime
+                ? new DateTimeImmutable($dateTime)->getTimestamp()
+                : throw new PersonioApiException('Personio returned an attendance period without a start.', 502);
+        } catch (DateMalformedStringException $dateMalformedStringException) {
+            throw new PersonioApiException(sprintf('Personio returned an attendance period with an unreadable time: %s', $dateTime), 502, $dateMalformedStringException);
+        }
     }
 
     /**
@@ -309,6 +382,14 @@ class AttendanceExportService extends AbstractSyncRunService
         }
 
         $this->logger?->warning('Personio attendance write failed', ['status' => $status, 'period' => $periodId]);
+        $this->recordError($syncRun, $personioApiException, $payload);
+    }
+
+    /**
+     * @param array<string, mixed>|null $payload
+     */
+    private function recordError(SyncRun $syncRun, PersonioApiException $personioApiException, ?array $payload = null): void
+    {
         $syncRun->incrementCounter('errors');
         $this->addItem($syncRun, SyncItemKind::ERROR, reason: mb_substr($personioApiException->getMessage(), 0, 255), payload: $payload);
     }

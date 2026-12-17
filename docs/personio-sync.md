@@ -6,6 +6,7 @@ TimeTracker exports each opted-in user's worklogs to Personio as daily **work at
 
 - A worklog day is projected into **work periods**: the day's entries are merged into overlap-free intervals (one Personio `WORK` period per worked segment). The break Personio shows is the gap between those periods — TimeTracker never double-counts overlaps.
 - TimeTracker only ever creates, updates, or deletes the attendance periods **it created itself** (tracked per user and day). Periods entered manually in Personio are never touched.
+- Before TimeTracker exports a day for the first time, it reads the attendances Personio already holds for that day. If one of them overlaps the day's hours, the whole day is parked as a conflict in the run report and nothing is written. The period was either entered by hand or created by an earlier run that could not be stored (up to version 7.0.4, no run could be stored). To export the day, delete the period in Personio and run the export again.
 - A period already **confirmed** (approved) in Personio cannot be changed; if the TimeTracker data diverges afterwards, the day is parked as a conflict in the run report and left untouched — resolve it manually in Personio.
 - Every Jira operation is under the company Personio API credential, but participation is a per-user decision: nobody is exported without opting in.
 
@@ -41,7 +42,7 @@ docker compose exec app php bin/console tt:export-personio-attendances --from=20
 
 Schedule the default form on a cron (like `tt:sync-subtickets`); the 14-day rolling window plus the TT-owned-record bookkeeping makes re-runs idempotent — a day whose worklogs are unchanged is skipped, a changed day is patched, an emptied day's TT periods are removed.
 
-Each run is recorded as a `SyncRun` (type `personio_export`, one per user) with per-day counters (`created`, `updated`, `in_sync`, `deleted`, `errors`) and items for anything parked (approved-attendance conflicts, errors). A run with `errors` > 0 ends with status `completed_with_errors` instead of `completed`. The `--dry-run` form reports `would_create` / `would_update` / `would_delete` without writing.
+Each run is recorded as a `SyncRun` (type `personio_export`, one per user) with per-day counters (`created`, `updated`, `in_sync`, `deleted`, `conflicts`, `errors`) and items for anything parked (conflicts, errors). A run with `errors` > 0 ends with status `completed_with_errors` instead of `completed`. The `--dry-run` form reports `would_create` / `would_update` / `would_delete` without writing.
 
 ## Running the absence import
 

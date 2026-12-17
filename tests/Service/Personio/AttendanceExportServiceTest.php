@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace Tests\Service\Personio;
 
+use App\Dto\Personio\AttendancePeriod;
 use App\Entity\Entry;
 use App\Entity\PersonioAttendanceExport;
 use App\Entity\PersonioConfig;
@@ -30,6 +31,7 @@ use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
 use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Clock\MockClock;
@@ -137,6 +139,113 @@ final class AttendanceExportServiceTest extends TestCase
         self::assertCount(2, $state->getBasePayload());
     }
 
+    /**
+     * Personio already holds hours of a day TimeTracker has no record of: typed in
+     * there by hand, or created by a run that could not be stored. The day is left
+     * alone as a whole, so the hours are not recorded twice.
+     */
+    #[DataProvider('collidingPeriodProvider')]
+    public function testADayPersonioAlreadyHoldsIsNotExported(AttendancePeriod $untracked): void
+    {
+        $user = $this->dayWithTwoIntervals();
+        $this->client->method('listAttendancePeriods')->willReturn([$untracked]);
+        $this->client->expects(self::never())->method('createAttendancePeriod');
+        $this->client->expects(self::never())->method('updateAttendancePeriod');
+        $this->client->expects(self::never())->method('deleteAttendancePeriod');
+
+        $run = $this->service->exportUser($user, $this->day('2026-07-01'), $this->day('2026-07-01'));
+
+        self::assertSame(SyncRunStatus::COMPLETED, $run->getStatus());
+        self::assertSame(['conflicts' => 1], $run->getCounters());
+        self::assertTrue($this->runHasItem($run, SyncItemKind::CONFLICT, '2026-07-01'));
+        self::assertNull($this->firstPersisted(PersonioAttendanceExport::class));
+    }
+
+    /**
+     * @return iterable<string, array{AttendancePeriod}>
+     */
+    public static function collidingPeriodProvider(): iterable
+    {
+        yield 'the same hours' => [self::period('2026-07-01T09:00:00', '2026-07-01T10:00:00')];
+        yield 'overlapping the second interval' => [self::period('2026-07-01T11:30:00', '2026-07-01T13:00:00')];
+        yield 'still running' => [self::period('2026-07-01T10:30:00', null)];
+        yield 'with an offset' => [self::period('2026-07-01T09:30:00' . new DateTimeImmutable('2026-07-01')->format('P'), '2026-07-01T09:45:00' . new DateTimeImmutable('2026-07-01')->format('P'))];
+    }
+
+    #[DataProvider('compatiblePeriodProvider')]
+    public function testOtherHoursInPersonioDoNotStopTheExport(AttendancePeriod $untracked): void
+    {
+        $user = $this->dayWithTwoIntervals();
+        $this->client->expects(self::once())->method('listAttendancePeriods')
+            ->with('42', self::equalTo($this->day('2026-07-01')), self::equalTo(new DateTimeImmutable('2026-07-01 23:59:59')))
+            ->willReturn([$untracked]);
+        $this->client->expects(self::exactly(2))->method('createAttendancePeriod')->willReturnOnConsecutiveCalls('1001', '1002');
+
+        $run = $this->service->exportUser($user, $this->day('2026-07-01'), $this->day('2026-07-01'));
+
+        self::assertSame(['created' => 2], $run->getCounters());
+    }
+
+    /**
+     * @return iterable<string, array{AttendancePeriod}>
+     */
+    public static function compatiblePeriodProvider(): iterable
+    {
+        yield 'hours that only touch' => [self::period('2026-07-01T10:00:00', '2026-07-01T11:00:00')];
+        yield 'a break' => [self::period('2026-07-01T09:00:00', '2026-07-01T10:00:00', 'BREAK')];
+    }
+
+    #[DataProvider('unreadablePeriodsProvider')]
+    public function testNothingIsCreatedWhenThePeriodsCannotBeRead(?AttendancePeriod $answer): void
+    {
+        $user = $this->dayWithTwoIntervals();
+        $listing = $this->client->method('listAttendancePeriods');
+        if ($answer instanceof AttendancePeriod) {
+            $listing->willReturn([$answer]);
+        } else {
+            $listing->willThrowException(new PersonioApiException('gateway timeout', 504));
+        }
+        $this->client->expects(self::never())->method('createAttendancePeriod');
+
+        $run = $this->service->exportUser($user, $this->day('2026-07-01'), $this->day('2026-07-01'));
+
+        self::assertSame(SyncRunStatus::COMPLETED_WITH_ERRORS, $run->getStatus());
+        self::assertSame(['errors' => 1], $run->getCounters());
+        self::assertNull($this->firstPersisted(PersonioAttendanceExport::class));
+    }
+
+    /**
+     * @return iterable<string, array{AttendancePeriod|null}>
+     */
+    public static function unreadablePeriodsProvider(): iterable
+    {
+        yield 'the request fails' => [null];
+        yield 'a period without a readable start' => [self::period('soon-ish', null)];
+        yield 'a period without a start' => [self::period('', null)];
+    }
+
+    public function testAMissingReadPermissionIsAnErrorAndNoApproval(): void
+    {
+        $user = $this->dayWithTwoIntervals();
+        $this->client->method('listAttendancePeriods')->willThrowException(new PersonioApiException('forbidden', 403));
+
+        $run = $this->service->exportUser($user, $this->day('2026-07-01'), $this->day('2026-07-01'));
+
+        self::assertSame(['errors' => 1], $run->getCounters());
+        self::assertTrue($this->runHasItem($run, SyncItemKind::ERROR, 'forbidden'));
+    }
+
+    public function testADryRunReportsADayPersonioAlreadyHolds(): void
+    {
+        $user = $this->dayWithTwoIntervals();
+        $this->client->method('listAttendancePeriods')->willReturn([self::period('2026-07-01T09:00:00', '2026-07-01T10:00:00')]);
+        $this->client->expects(self::never())->method('createAttendancePeriod');
+
+        $run = $this->service->exportUser($user, $this->day('2026-07-01'), $this->day('2026-07-01'), true);
+
+        self::assertSame(['conflicts' => 1], $run->getCounters());
+    }
+
     public function testAgentIntervalsAreExcludedFromExport(): void
     {
         $user = $this->mappedUser();
@@ -177,6 +286,7 @@ final class AttendanceExportServiceTest extends TestCase
             ->setLastExportedAt(new DateTimeImmutable('2026-06-30 10:00:00'));
         $this->stateByDay['2026-07-01'] = $state;
 
+        $this->client->expects(self::never())->method('listAttendancePeriods');
         $this->client->expects(self::never())->method('createAttendancePeriod');
         $this->client->expects(self::never())->method('updateAttendancePeriod');
         $this->client->expects(self::never())->method('deleteAttendancePeriod');
@@ -356,6 +466,23 @@ final class AttendanceExportServiceTest extends TestCase
         foreach ($runs as $run) {
             self::assertSame(SyncRunStatus::COMPLETED, $run->getStatus());
         }
+    }
+
+    private function dayWithTwoIntervals(): User
+    {
+        $user = $this->mappedUser();
+        $this->configRepository->method('findActive')->willReturn(new PersonioConfig());
+        $this->entriesByDay['2026-07-01'] = [
+            $this->entry($user, '2026-07-01', '09:00:00', '10:00:00'),
+            $this->entry($user, '2026-07-01', '11:00:00', '12:00:00'),
+        ];
+
+        return $user;
+    }
+
+    private static function period(string $start, ?string $end, string $type = 'WORK'): AttendancePeriod
+    {
+        return new AttendancePeriod('foreign-1', '42', $type, $start, $end, null, null);
     }
 
     private function mappedUser(): User
