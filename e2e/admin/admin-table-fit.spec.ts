@@ -276,8 +276,8 @@ test('a truncated cell shows its full value on hover and keyboard focus; Escape 
   // The pointer can move onto the tip without it closing (WCAG 1.4.13).
   const box = (await tip.boundingBox())!;
   const own = (await cell.boundingBox())!;
-  expect(box.x + box.width - 5).toBeGreaterThan(own.x + own.width); // a point beside the cell
-  await page.mouse.move(box.x + box.width - 5, box.y + box.height / 2, { steps: 5 });
+  expect(box.y + box.height - 3).toBeGreaterThan(own.y + own.height); // a point below the cell
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height - 3, { steps: 5 });
   await expect(tip).toHaveText(full);
   await page.keyboard.press('Escape');
   await expect(tip).toHaveCount(0);
@@ -322,6 +322,33 @@ test('the tooltip follows the pointer to the next row, down and up', async ({ pa
     await page.mouse.move(row.x, row.y, { steps: 4 });
     await expect(tip).toHaveText(row.text.trim());
   }
+});
+
+test('the tooltip follows the pointer to the next column, right and left', async ({ page }) => {
+  await page.setViewportSize(WIDTHS[1]!);
+  await adminLogin(page);
+  const { table } = await openProjects(page);
+  const tip = page.locator('.cell-full-tip');
+  const row = table.locator('tbody tr', { hasText: `${PREFIX}_${stamp}_03` });
+  const name = row.locator('td[data-col-key="name"]');
+  const prefix = row.locator('td', { hasText: 'ALPHABRAVO' });
+
+  // Floor: both values are cut off.
+  for (const cell of [name, prefix]) {
+    expect(await cell.evaluate((td) => td.scrollWidth > td.clientWidth)).toBe(true);
+  }
+  await name.scrollIntoViewIfNeeded();
+  const point = async (cell: Locator) => {
+    const box = (await cell.boundingBox())!;
+    return [box.x + 20, box.y + box.height / 2] as const;
+  };
+
+  await page.mouse.move(...await point(name));
+  await expect(tip).toContainText('Relaunch');
+  await page.mouse.move(...await point(prefix), { steps: 8 });
+  await expect(tip).toHaveText('ALPHABRAVOCHARLIEDELTAECHOFOXTROTGOLFHOTEL');
+  await page.mouse.move(...await point(name), { steps: 8 });
+  await expect(tip).toContainText('Relaunch');
 });
 
 test('the tooltip does not block the row below it', async ({ page }) => {

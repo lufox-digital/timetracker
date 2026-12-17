@@ -20,7 +20,7 @@ function stubLayout(firstRowTop: number): void {
   vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(400)
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function rect(this: HTMLElement) {
     if (this.classList.contains('cell-full-tip')) {
-      return new DOMRect(Number.parseFloat(this.style.left), Number.parseFloat(this.style.top), 400, TIP)
+      return new DOMRect(Number.parseFloat(this.style.left), Number.parseFloat(this.style.top), Number.parseFloat(this.style.width) || 400, TIP)
     }
 
     return new DOMRect(20, firstRowTop + (this.textContent === 'second' ? ROW : 0), 200, ROW)
@@ -78,10 +78,18 @@ describe('CellOverflowTip', () => {
     hover('first', 300)
 
     const box = tip()!.getBoundingClientRect()
-    fireEvent.mouseMove(document.body, { clientX: box.right - 5, clientY: box.top + box.height / 2 })
+    fireEvent.mouseMove(document.body, { clientX: box.left + 5, clientY: box.bottom - 2 })
     expect(tip()).toHaveTextContent('full first')
-    fireEvent.mouseMove(document.body, { clientX: box.right + 5, clientY: box.top + box.height / 2 })
+    fireEvent.mouseMove(document.body, { clientX: box.left + 5, clientY: box.bottom + 5 })
     expect(tip()).toBeNull()
+  })
+
+  it('stays within the column of a hovered cell', () => {
+    stubLayout(300)
+    renderGrid()
+    hover('first', 300)
+
+    expect(tip()!.getBoundingClientRect().right).toBe(20 + 200)
   })
 
   it('leaves a focused cell visible', () => {

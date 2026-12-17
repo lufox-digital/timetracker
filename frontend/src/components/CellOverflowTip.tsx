@@ -22,9 +22,9 @@ function isTruncated(cell: HTMLElement): boolean {
  * full value from the cell itself. Portalled to <body> so the grid's scroll
  * container cannot clip it.
  *
- * On hover it lies over its own cell, so that the pointer reaches the next row
- * without crossing it. On focus it stands below the cell, which keeps the focus
- * ring visible.
+ * On hover it lies over its own cell and is as wide as it, so that the pointer
+ * reaches the next row or column without crossing it. On focus it stands below
+ * the cell, which keeps the focus ring visible.
  */
 export function CellOverflowTip(props: Readonly<{
   /** Cells that may carry a tip (`td[data-col-key]` inside this grid). */
@@ -34,6 +34,7 @@ export function CellOverflowTip(props: Readonly<{
 }>) {
   const [text, setText] = createSignal('')
   const [position, setPosition] = createSignal({ left: 0, top: 0 })
+  const [width, setWidth] = createSignal<string>()
   // The tip lets clicks through to the grid unless its own content has to be
   // scrolled (a very long value), when it needs the pointer.
   const [interactive, setInteractive] = createSignal(false)
@@ -52,7 +53,8 @@ export function CellOverflowTip(props: Readonly<{
 
   function place(cell: HTMLElement): void {
     const rect = cell.getBoundingClientRect()
-    const width = tip?.offsetWidth ?? 0
+    setWidth(hovered ? `${rect.width}px` : undefined) // before the tip is measured
+    const tipWidth = tip?.offsetWidth ?? 0
     const height = tip?.offsetHeight ?? 0
     let top: number
     if (hovered) {
@@ -65,7 +67,7 @@ export function CellOverflowTip(props: Readonly<{
         top = Math.max(8, rect.top - height + 1)
       }
     }
-    setPosition({ left: Math.max(8, Math.min(rect.left, window.innerWidth - width - 8)), top })
+    setPosition({ left: Math.max(8, Math.min(rect.left, window.innerWidth - tipWidth - 8)), top })
     setInteractive(tip !== undefined && tip.scrollHeight > tip.clientHeight + 1)
   }
 
@@ -170,7 +172,7 @@ export function CellOverflowTip(props: Readonly<{
           ref={(el) => { tip = el }}
           class="cell-full-tip"
           aria-hidden="true"
-          style={{ left: `${position().left}px`, top: `${position().top}px`, 'pointer-events': interactive() ? 'auto' : 'none' }}
+          style={{ left: `${position().left}px`, top: `${position().top}px`, width: width(), 'pointer-events': interactive() ? 'auto' : 'none' }}
         >
           {text()}
         </div>
