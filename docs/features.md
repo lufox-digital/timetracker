@@ -54,7 +54,7 @@ with search, sorting, show-inactive toggle, CSV export and bulk actions, for:
   type, references, estimation, internal-Jira mapping), **Users**, **Teams**
 - **Holidays** (non-working days), **Presets** (bulk-entry templates)
 - **Ticket systems** (Jira connections, write-only OAuth secrets)
-- **Activities** (needs-ticket flag, evaluation factor)
+- **Activities** (needs-ticket flag for users of type Developer)
 - **Contracts** (per-user validity and target hours per weekday)
 - **Status** — read-only diagnostics: versions, build info, database, package
   list and a GitHub update check.
