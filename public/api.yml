@@ -2576,7 +2576,7 @@ paths:
                   type: string
                   example: Button hinzugefügt
                 ticket:
-                  description: May be empty
+                  description: May be empty, except for users of type DEV when the activity needs a ticket
                   type: string
                   example: 'PHR-1'
                 class:
@@ -2598,6 +2598,9 @@ paths:
                 projectOfAnotherCustomer:
                   value:
                     message: Project "Website" does not belong to customer "Acme".
+                activityWithoutTicket:
+                  value:
+                    message: For the activity "Development" you must specify a ticket.
         '500':
           description: Error
         '401':

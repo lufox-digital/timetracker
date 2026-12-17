@@ -104,6 +104,7 @@ A static OpenAPI 3.0 specification ships at `public/api.yml` (title "Time Tracke
 - Ticket format: alphanumeric with hyphens/underscores
 - All referenced entities must exist and be active
 - The project must be global or belong to the given customer, otherwise `422` with a message naming both. An existing entry that keeps its stored customer and project is not checked, so it stays editable
+- A user of type `DEV` must give a ticket when the activity has *needs ticket* set, otherwise `422`. An existing entry without a ticket that keeps its activity is not checked
 
 **Response (200 OK)**:
 ```json
@@ -128,7 +129,7 @@ A static OpenAPI 3.0 specification ships at `public/api.yml` (title "Time Tracke
 **Errors**:
 - `400 Bad Request`: Invalid data, missing required fields, time validation errors
 - `401 Unauthorized`: Not authenticated
-- `422 Unprocessable Entity`: The project belongs to another customer and is not global
+- `422 Unprocessable Entity`: The project belongs to another customer and is not global, or the activity needs a ticket
 - `500 Internal Server Error`: Database operation failed
 
 ---
