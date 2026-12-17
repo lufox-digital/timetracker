@@ -817,6 +817,8 @@
   "worklogsync_type_verify": "Проверка",
   "worklogsync_type_import": "Импорт",
   "worklogsync_type_sync": "Синхронизация",
+  "worklogsync_type_personio_export": "Экспорт в Personio",
+  "worklogsync_type_personio_import": "Импорт из Personio",
   "worklogsync_run_history": "История запусков",
   "worklogsync_run_status": "Статус",
   "worklogsync_status_running": "Выполняется",

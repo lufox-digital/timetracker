@@ -815,6 +815,8 @@
   "worklogsync_type_verify": "Verify",
   "worklogsync_type_import": "Import",
   "worklogsync_type_sync": "Sync",
+  "worklogsync_type_personio_export": "Personio export",
+  "worklogsync_type_personio_import": "Personio import",
   "worklogsync_run_history": "Run history",
   "worklogsync_run_status": "Status",
   "worklogsync_status_running": "Running",

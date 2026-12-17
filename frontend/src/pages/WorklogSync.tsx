@@ -42,7 +42,13 @@ const typeLabels: Record<RunType, () => string> = {
   import: m.worklogsync_type_import,
   sync: m.worklogsync_type_sync,
 }
-const typeLabel = (type: string): string => (typeLabels[type as RunType] ?? (() => type))()
+// The history also lists the Personio runs, which are started elsewhere.
+const historyTypeLabels: Record<string, () => string> = {
+  ...typeLabels,
+  personio_export: m.worklogsync_type_personio_export,
+  personio_import: m.worklogsync_type_personio_import,
+}
+const typeLabel = (type: string): string => (historyTypeLabels[type] ?? (() => type))()
 
 // Status value → localized badge label; an unknown status falls back to its raw
 // value (paired with the is-<status> class) so a future backend status still reads.

@@ -59,6 +59,28 @@ const RUNS: SyncRun[] = [
     started_at: '2026-07-08T08:00:00+00:00',
     finished_at: '2026-07-08T08:02:00+00:00',
   },
+  {
+    id: 13,
+    type: 'personio_export',
+    status: 'partial',
+    ticket_system_id: null,
+    triggered_by: 'admin',
+    scope: {},
+    counters: { created: 1 },
+    started_at: '2026-07-07T08:00:00+00:00',
+    finished_at: '2026-07-07T08:01:00+00:00',
+  },
+  {
+    id: 14,
+    type: 'personio_import',
+    status: 'partial',
+    ticket_system_id: null,
+    triggered_by: 'admin',
+    scope: {},
+    counters: { created: 1 },
+    started_at: '2026-07-06T08:00:00+00:00',
+    finished_at: '2026-07-06T08:01:00+00:00',
+  },
 ]
 
 vi.mock('../api/worklogSync', () => ({
@@ -167,6 +189,13 @@ afterEach(() => {
 })
 
 describe('WorklogSync', () => {
+  it('names the Personio runs in the history', async () => {
+    mockRefs()
+    renderWithProviders(() => <WorklogSync />)
+    expect(await screen.findByText('Personio export')).toBeInTheDocument()
+    expect(screen.getByText('Personio import')).toBeInTheDocument()
+  })
+
   it('lists recent runs and triggers a new run', async () => {
     mockRefs()
     createSyncRun.mockResolvedValue(makeRun({ status: 'completed', counters: { created: 2 } }))
