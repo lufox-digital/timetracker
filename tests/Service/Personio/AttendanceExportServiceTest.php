@@ -300,6 +300,52 @@ final class AttendanceExportServiceTest extends TestCase
     }
 
     /**
+     * 09-17 was exported and approved, a break is booked later: the refused period still holds
+     * the afternoon, which must not be created a second time.
+     */
+    public function testARefusedPeriodIsNotDoubledByTheRestOfTheDay(): void
+    {
+        $user = $this->mappedUser();
+        $this->configRepository->method('findActive')->willReturn(new PersonioConfig());
+        $state = $this->storedDay($user, ['1001' => $this->entry($user, '2026-07-01', '09:00:00', '17:00:00')]);
+        $stored = $state->getBasePayload();
+        $this->entriesByDay['2026-07-01'] = [
+            $this->entry($user, '2026-07-01', '09:00:00', '12:00:00'),
+            $this->entry($user, '2026-07-01', '13:00:00', '17:00:00'),
+        ];
+        $this->client->method('updateAttendancePeriod')->willThrowException(new PersonioApiException('approved', 403));
+        $this->client->expects(self::never())->method('createAttendancePeriod');
+
+        $run = $this->service->exportUser($user, $this->day('2026-07-01'), $this->day('2026-07-01'));
+
+        self::assertSame(['conflicts' => 1], $run->getCounters());
+        self::assertSame(['1001'], $state->getPeriodIds());
+        self::assertSame($stored, $state->getBasePayload());
+    }
+
+    /**
+     * Two intervals became one, but Personio keeps the second period: the first one must not
+     * grow over it.
+     */
+    public function testAPeriodDoesNotGrowOverOneThatCouldNotBeDeleted(): void
+    {
+        $user = $this->mappedUser();
+        $this->configRepository->method('findActive')->willReturn(new PersonioConfig());
+        $state = $this->storedDay($user, [
+            '1001' => $this->entry($user, '2026-07-01', '09:00:00', '10:00:00'),
+            '1002' => $this->entry($user, '2026-07-01', '11:00:00', '12:00:00'),
+        ]);
+        $this->entriesByDay['2026-07-01'] = [$this->entry($user, '2026-07-01', '09:00:00', '12:00:00')];
+        $this->client->method('deleteAttendancePeriod')->willThrowException(new PersonioApiException('approved', 403));
+        $this->client->expects(self::never())->method('updateAttendancePeriod');
+
+        $run = $this->service->exportUser($user, $this->day('2026-07-01'), $this->day('2026-07-01'));
+
+        self::assertSame(['conflicts' => 1], $run->getCounters());
+        self::assertEqualsCanonicalizing(['1001', '1002'], $state->getPeriodIds());
+    }
+
+    /**
      * Someone deleted the period in Personio: its id is forgotten, so that the next run
      * looks at the day afresh instead of failing on every run.
      */

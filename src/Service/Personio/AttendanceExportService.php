@@ -257,7 +257,8 @@ class AttendanceExportService extends AbstractSyncRunService
     /**
      * Pairs the stored periods with the projected intervals and writes the difference. An interval
      * Personio already holds keeps its period, so a new first interval does not shift the others
-     * onto foreign ids; the rest is paired by position. Returns the id set the day
+     * onto foreign ids; the rest is paired by position. An interval that overlaps a period Personio
+     * refused to change or delete is not written, as its hours would count twice. Returns the id set the day
      * now owns (created + kept, minus deleted) AND the base value each retained period actually holds
      * in Personio — the base is NOT the aspirational projection: a failed write keeps the OLD base so
      * the next run retries it instead of falsely treating it as in sync.
@@ -274,7 +275,17 @@ class AttendanceExportService extends AbstractSyncRunService
         $resultBases = [];
 
         foreach ($this->pair($intervals, $storedIds, $storedPayload) as [$interval, $storedId, $base]) {
-            $slot = $this->reconcileSlot($syncRun, $client, $personId, $interval, $storedId, $base, $dryRun);
+            $blocked = $interval instanceof WorkInterval && array_any(
+                $resultBases,
+                static fn (array $kept): bool => $interval->startTimestamp < $kept['end'] && $kept['start'] < $interval->endTimestamp,
+            );
+            if ($blocked) {
+                // The refusal was reported with its day; the next run tries both again.
+                $slot = null !== $storedId ? ['id' => $storedId, 'base' => $base ?? ['start' => 0, 'end' => 0]] : null;
+            } else {
+                $slot = $this->reconcileSlot($syncRun, $client, $personId, $interval, $storedId, $base, $dryRun);
+            }
+
             if (null !== $slot) {
                 $resultIds[] = $slot['id'];
                 $resultBases[] = $slot['base'];
@@ -285,6 +296,8 @@ class AttendanceExportService extends AbstractSyncRunService
     }
 
     /**
+     * Periods to delete come first: whether Personio lets go of them decides what may be written.
+     *
      * @param list<WorkInterval>                $intervals
      * @param list<string>                      $storedIds
      * @param list<array{start: int, end: int}> $storedPayload
@@ -294,6 +307,7 @@ class AttendanceExportService extends AbstractSyncRunService
     private function pair(array $intervals, array $storedIds, array $storedPayload): array
     {
         $pairs = [];
+        $deletions = [];
         foreach ($storedIds as $slot => $storedId) {
             $base = $storedPayload[$slot] ?? null;
             $held = array_find_key($intervals, static fn (WorkInterval $interval): bool => $interval->toArray() === $base);
@@ -306,14 +320,20 @@ class AttendanceExportService extends AbstractSyncRunService
         }
 
         foreach ($storedIds as $slot => $storedId) {
-            $pairs[] = [array_shift($intervals), $storedId, $storedPayload[$slot] ?? null];
+            $interval = array_shift($intervals);
+            $pair = [$interval, $storedId, $storedPayload[$slot] ?? null];
+            if (null === $interval) {
+                $deletions[] = $pair;
+            } else {
+                $pairs[] = $pair;
+            }
         }
 
         foreach ($intervals as $interval) {
             $pairs[] = [$interval, null, null];
         }
 
-        return $pairs;
+        return [...$deletions, ...$pairs];
     }
 
     /**
