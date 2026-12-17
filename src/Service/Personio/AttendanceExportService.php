@@ -281,14 +281,7 @@ class AttendanceExportService extends AbstractSyncRunService
 
         $pairs = $this->pair($intervals, $storedIds, $storedPayload);
         while ([] !== $pairs) {
-            // An interval that grows into the hours of another period waits until that one is written.
-            $next = array_find_key(
-                $pairs,
-                fn (array $pair, int $key): bool => !array_any(
-                    $pairs,
-                    fn (array $other, int $otherKey): bool => $otherKey !== $key && $this->sharedSeconds($pair[0], $other[2]) > 0,
-                ),
-            );
+            $next = $this->nextPair($pairs);
             $waiting = null === $next;
             $next ??= array_find_key($pairs, static fn (array $pair): bool => null !== $pair[1]) ?? array_key_first($pairs);
             [$interval, $storedId, $base] = $pairs[$next];
@@ -318,17 +311,33 @@ class AttendanceExportService extends AbstractSyncRunService
 
         // A refused change may have cost hours that are still booked: create exactly those. Not after
         // an error or a vanished period, where it is unknown what Personio holds; the next run sees to it.
-        if (!$dryRun && !$gone && $errors === ($syncRun->getCounters()['errors'] ?? 0)) {
-            foreach ($this->missing($intervals, [...$resultBases, ...$refused]) as $interval) {
-                $slot = $this->createPeriod($syncRun, $client, $personId, $interval, $dryRun);
-                if (null !== $slot) {
-                    $resultIds[] = $slot['id'];
-                    $resultBases[] = $slot['base'];
-                }
+        $known = !$dryRun && !$gone && $errors === ($syncRun->getCounters()['errors'] ?? 0);
+        foreach ($known ? $this->missing($intervals, [...$resultBases, ...$refused]) : [] as $interval) {
+            $slot = $this->createPeriod($syncRun, $client, $personId, $interval, $dryRun);
+            if (null !== $slot) {
+                $resultIds[] = $slot['id'];
+                $resultBases[] = $slot['base'];
             }
         }
 
         return [$resultIds, $resultBases];
+    }
+
+    /**
+     * The first pair that can be written now: an interval that grows into the hours of another
+     * period waits until that one is written. Null when every pair waits for another.
+     *
+     * @param array<int, array{WorkInterval|null, string|null, array{start: int, end: int}|null}> $pairs
+     */
+    private function nextPair(array $pairs): ?int
+    {
+        return array_find_key(
+            $pairs,
+            fn (array $pair, int $key): bool => !array_any(
+                $pairs,
+                fn (array $other, int $otherKey): bool => $otherKey !== $key && $this->sharedSeconds($pair[0], $other[2]) > 0,
+            ),
+        );
     }
 
     /**
@@ -406,27 +415,15 @@ class AttendanceExportService extends AbstractSyncRunService
      */
     private function pair(array $intervals, array $storedIds, array $storedPayload): array
     {
-        $trimOnly = $this->holdAll($intervals, $storedPayload);
+        if ($this->holdAll($intervals, $storedPayload)) {
+            return $this->trim($intervals, $storedIds, $storedPayload);
+        }
+
         $pairs = [];
         $unpaired = [];
         foreach ($storedIds as $slot => $storedId) {
             $base = $storedPayload[$slot] ?? null;
-            $best = null;
-            $mostShared = 0;
-            foreach ($intervals as $key => $interval) {
-                $shared = $this->sharedSeconds($interval, $base);
-                if ($shared > $mostShared) {
-                    $best = $key;
-                    $mostShared = $shared;
-                }
-            }
-
-            if ($trimOnly) {
-                $pairs[] = [null !== $best && null !== $base ? $this->overlap($intervals[$best], $base) : null, $storedId, $base];
-
-                continue;
-            }
-
+            $best = $this->mostShared($intervals, $base);
             if (null === $best) {
                 $unpaired[] = [$storedId, $base];
 
@@ -435,10 +432,6 @@ class AttendanceExportService extends AbstractSyncRunService
 
             $pairs[] = [$intervals[$best], $storedId, $base];
             unset($intervals[$best]);
-        }
-
-        if ($trimOnly) {
-            return $pairs;
         }
 
         foreach ($unpaired as [$storedId, $base]) {
@@ -450,6 +443,48 @@ class AttendanceExportService extends AbstractSyncRunService
         }
 
         return $pairs;
+    }
+
+    /**
+     * Pairs every stored period with the booked part of its own hours.
+     *
+     * @param list<WorkInterval>                $intervals
+     * @param list<string>                      $storedIds
+     * @param list<array{start: int, end: int}> $storedPayload
+     *
+     * @return list<array{WorkInterval|null, string, array{start: int, end: int}|null}>
+     */
+    private function trim(array $intervals, array $storedIds, array $storedPayload): array
+    {
+        $pairs = [];
+        foreach ($storedIds as $slot => $storedId) {
+            $base = $storedPayload[$slot] ?? null;
+            $best = $this->mostShared($intervals, $base);
+            $pairs[] = [null !== $best && null !== $base ? $this->overlap($intervals[$best], $base) : null, $storedId, $base];
+        }
+
+        return $pairs;
+    }
+
+    /**
+     * The key of the interval that shares the most time with the period, null when none does.
+     *
+     * @param array<int, WorkInterval>         $intervals
+     * @param array{start: int, end: int}|null $base
+     */
+    private function mostShared(array $intervals, ?array $base): ?int
+    {
+        $best = null;
+        $most = 0;
+        foreach ($intervals as $key => $interval) {
+            $shared = $this->sharedSeconds($interval, $base);
+            if ($shared > $most) {
+                $best = $key;
+                $most = $shared;
+            }
+        }
+
+        return $best;
     }
 
     /**
