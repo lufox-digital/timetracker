@@ -28,18 +28,20 @@ use App\Service\Sync\AbstractSyncRunService;
 use App\ValueObject\Personio\WorkInterval;
 use DateMalformedStringException;
 use DateTimeImmutable;
-use DateTimeInterface;
 use DateTimeZone;
 use Doctrine\ORM\EntityManagerInterface;
 use Psr\Clock\ClockInterface;
 use Psr\Log\LoggerInterface;
 
 use function array_any;
+use function array_filter;
 use function count;
 use function date_default_timezone_get;
+use function in_array;
 use function max;
 use function mb_substr;
 use function sprintf;
+use function substr;
 
 use const PHP_INT_MAX;
 
@@ -142,11 +144,11 @@ class AttendanceExportService extends AbstractSyncRunService
             return;
         }
 
-        if (!$state instanceof PersonioAttendanceExport && $this->isHeldByPersonio($syncRun, $client, $personId, $day, $intervals)) {
+        $storedIds = $state instanceof PersonioAttendanceExport ? $state->getPeriodIds() : [];
+        if (count($intervals) > count($storedIds) && $this->isHeldByPersonio($syncRun, $client, $personId, $day, $intervals, $storedIds)) {
             return;
         }
 
-        $storedIds = $state instanceof PersonioAttendanceExport ? $state->getPeriodIds() : [];
         $storedPayload = $state instanceof PersonioAttendanceExport ? $state->getBasePayload() : [];
 
         [$resultIds, $resultBases] = $this->reconcile($syncRun, $client, $personId, $intervals, $storedIds, $storedPayload, $dryRun);
@@ -159,28 +161,35 @@ class AttendanceExportService extends AbstractSyncRunService
     }
 
     /**
-     * Whether Personio already holds working time that overlaps a day TimeTracker has no record
-     * of. Such a period was typed in by hand or created by a run that could not be stored; which
-     * of the two is unknown, so the day is parked as a whole instead of being recorded twice.
-     * Also true when Personio could not be asked: the next run tries again.
+     * Asked before periods are created: whether Personio already holds working time that
+     * overlaps the day and that TimeTracker has no record of. Such a period was typed in by hand,
+     * or created by a write whose answer or record was lost; which of the two is unknown, so the
+     * day is parked as a whole instead of being recorded twice. Also true when Personio could not
+     * be asked: the next run tries again.
      *
      * @param list<WorkInterval> $intervals
+     * @param list<string>       $ownIds
      */
-    private function isHeldByPersonio(SyncRun $syncRun, PersonioClient $client, string $personId, DateTimeImmutable $day, array $intervals): bool
+    private function isHeldByPersonio(SyncRun $syncRun, PersonioClient $client, string $personId, DateTimeImmutable $day, array $intervals, array $ownIds): bool
     {
+        $date = $day->format('Y-m-d');
         try {
-            $periods = $client->listAttendancePeriods($personId, $day, $day->setTime(23, 59, 59));
-            $held = array_any($periods, fn (AttendancePeriod $period): bool => $this->overlaps($period, $intervals));
+            // A shift over midnight counts for one of its two days only.
+            $periods = $client->listAttendancePeriods($personId, $day->modify('-1 day'), $day->modify('+1 day'));
+            $held = array_any(
+                $periods,
+                fn (AttendancePeriod $period): bool => !in_array($period->id, $ownIds, true) && $this->overlaps($period, $date, $intervals),
+            );
         } catch (PersonioApiException $personioApiException) {
             $this->logger?->warning('Personio attendance read failed', ['status' => $personioApiException->getStatusCode()]);
-            $this->recordError($syncRun, $personioApiException);
+            $this->recordError($syncRun, $personioApiException, ['day' => $date]);
 
             return true;
         }
 
         if ($held) {
             $syncRun->incrementCounter('conflicts');
-            $this->addItem($syncRun, SyncItemKind::CONFLICT, reason: sprintf('Personio already holds attendance for %s that TimeTracker has no record of; day not exported', $day->format('Y-m-d')));
+            $this->addItem($syncRun, SyncItemKind::CONFLICT, reason: 'Personio already holds attendance; day not exported: ' . $date, payload: ['day' => $date]);
         }
 
         return $held;
@@ -191,10 +200,15 @@ class AttendanceExportService extends AbstractSyncRunService
      *
      * @throws PersonioApiException when the period has no readable start or end
      */
-    private function overlaps(AttendancePeriod $period, array $intervals): bool
+    private function overlaps(AttendancePeriod $period, string $date, array $intervals): bool
     {
         if ('WORK' !== $period->type) {
             return false;
+        }
+
+        // A duration without times covers no particular hours of its day: any of them may be meant.
+        if ('' === $period->startDateTime && null !== $period->attributionDate) {
+            return $period->attributionDate === $date;
         }
 
         $start = $this->periodTimestamp($period->startDateTime);
@@ -292,13 +306,13 @@ class AttendanceExportService extends AbstractSyncRunService
         }
 
         try {
-            $id = $client->createAttendancePeriod($personId, 'WORK', $this->iso($interval->startTimestamp), $this->iso($interval->endTimestamp));
+            $id = $client->createAttendancePeriod($personId, 'WORK', $this->localTime($interval->startTimestamp), $this->localTime($interval->endTimestamp));
             $syncRun->incrementCounter('created');
 
             // Written: the interval is now the base Personio holds for this period.
             return ['id' => $id, 'base' => $interval->toArray()];
         } catch (PersonioApiException $personioApiException) {
-            $this->handleWriteError($syncRun, $personioApiException, null);
+            $this->handleWriteError($syncRun, $personioApiException, null, $interval->startTimestamp);
 
             return null;
         }
@@ -324,13 +338,13 @@ class AttendanceExportService extends AbstractSyncRunService
         }
 
         try {
-            $client->updateAttendancePeriod($storedId, $this->iso($interval->startTimestamp), $this->iso($interval->endTimestamp));
+            $client->updateAttendancePeriod($storedId, $this->localTime($interval->startTimestamp), $this->localTime($interval->endTimestamp));
             $syncRun->incrementCounter('updated');
 
             // Patched: the interval is what Personio now holds.
             return ['id' => $storedId, 'base' => $interval->toArray()];
         } catch (PersonioApiException $personioApiException) {
-            $this->handleWriteError($syncRun, $personioApiException, $storedId);
+            $this->handleWriteError($syncRun, $personioApiException, $storedId, $interval->startTimestamp);
 
             // Not written: Personio still holds the OLD base, so keep it — the next run then
             // sees a diff again and retries instead of falsely recording the change as in sync.
@@ -358,7 +372,7 @@ class AttendanceExportService extends AbstractSyncRunService
 
             return null;
         } catch (PersonioApiException $personioApiException) {
-            $this->handleWriteError($syncRun, $personioApiException, $storedId);
+            $this->handleWriteError($syncRun, $personioApiException, $storedId, $base['start'] ?? null);
 
             // Not deleted: retain the id AND its base so a later run retries the removal.
             return ['id' => $storedId, 'base' => $base ?? ['start' => 0, 'end' => 0]];
@@ -366,17 +380,19 @@ class AttendanceExportService extends AbstractSyncRunService
     }
 
     /**
-     * Parks an approved-period rejection (403/409) as a conflict, any other API failure as an error;
-     * either way the day and run continue.
+     * Parks a refusal (403/409) as a conflict, any other API failure as an error; either way the
+     * day and run continue. Personio refuses a change of an approved period, but also one for which
+     * the credential lacks the permission or the day's update limit is reached.
      */
-    private function handleWriteError(SyncRun $syncRun, PersonioApiException $personioApiException, ?string $periodId): void
+    private function handleWriteError(SyncRun $syncRun, PersonioApiException $personioApiException, ?string $periodId, ?int $periodStart): void
     {
-        $payload = null !== $periodId ? ['period_id' => $periodId] : null;
+        $day = null !== $periodStart ? substr($this->localTime($periodStart), 0, 10) : '';
+        $payload = array_filter(['period_id' => $periodId, 'day' => $day], static fn (?string $value): bool => null !== $value && '' !== $value);
         $status = $personioApiException->getStatusCode();
 
         if (403 === $status || 409 === $status) {
             $syncRun->incrementCounter('conflicts');
-            $this->addItem($syncRun, SyncItemKind::CONFLICT, reason: 'attendance approved in Personio; not modified', payload: $payload);
+            $this->addItem($syncRun, SyncItemKind::CONFLICT, reason: 'change refused by Personio; not modified: ' . $day, payload: $payload);
 
             return;
         }
@@ -428,13 +444,13 @@ class AttendanceExportService extends AbstractSyncRunService
     }
 
     /**
-     * Renders a work-interval Unix timestamp as an ISO-8601 string with the server offset, matching
-     * the wall-clock time the projector built it from.
+     * Renders a work-interval Unix timestamp as the wall-clock time the projector built it from.
+     * Personio takes times without an offset.
      */
-    private function iso(int $timestamp): string
+    private function localTime(int $timestamp): string
     {
         return new DateTimeImmutable('@' . $timestamp)
             ->setTimezone(new DateTimeZone(date_default_timezone_get()))
-            ->format(DateTimeInterface::ATOM);
+            ->format('Y-m-d\TH:i:s');
     }
 }

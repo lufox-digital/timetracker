@@ -27,10 +27,13 @@ final readonly class AttendancePeriod
         public ?string $id,
         public string $personId,
         public string $type,
+        /** Empty for a period that has a duration but no times. */
         public string $startDateTime,
         public ?string $endDateTime,
         public ?string $status,
         public ?string $comment,
+        /** The day the period counts for, `Y-m-d`; it can differ from the day it starts. */
+        public ?string $attributionDate = null,
     ) {
     }
 
@@ -48,8 +51,9 @@ final readonly class AttendancePeriod
             self::stringValue($data['type'] ?? null),
             self::nestedString($data['start'] ?? null, 'date_time'),
             self::nestedStringOrNull($data['end'] ?? null, 'date_time'),
-            self::stringOrNull($data['status'] ?? null),
+            self::nestedStringOrNull($data['approval'] ?? null, 'status'),
             self::stringOrNull($data['comment'] ?? null),
+            self::stringOrNull($data['attribution_date'] ?? null),
         );
     }
 

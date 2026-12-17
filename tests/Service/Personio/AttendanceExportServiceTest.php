@@ -14,6 +14,7 @@ use App\Entity\Entry;
 use App\Entity\PersonioAttendanceExport;
 use App\Entity\PersonioConfig;
 use App\Entity\SyncRun;
+use App\Entity\SyncRunItem;
 use App\Entity\User;
 use App\Enum\EntrySource;
 use App\Enum\SyncItemKind;
@@ -28,6 +29,8 @@ use App\Service\Personio\AttendanceProjector;
 use App\Service\Personio\PersonioClient;
 use App\Service\Personio\PersonioClientFactory;
 use DateTimeImmutable;
+use DateTimeInterface;
+use DateTimeZone;
 use Doctrine\ORM\EntityManagerInterface;
 use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
 use PHPUnit\Framework\Attributes\CoversClass;
@@ -39,6 +42,8 @@ use Symfony\Component\Clock\MockClock;
 use function array_filter;
 use function array_map;
 use function array_values;
+use function intdiv;
+use function sprintf;
 
 #[CoversClass(AttendanceExportService::class)]
 #[AllowMockObjectsWithoutExpectations]
@@ -157,7 +162,7 @@ final class AttendanceExportServiceTest extends TestCase
 
         self::assertSame(SyncRunStatus::COMPLETED, $run->getStatus());
         self::assertSame(['conflicts' => 1], $run->getCounters());
-        self::assertTrue($this->runHasItem($run, SyncItemKind::CONFLICT, '2026-07-01'));
+        self::assertTrue($this->runHasItem($run, SyncItemKind::CONFLICT, 'Personio already holds attendance; day not exported: 2026-07-01'));
         self::assertNull($this->firstPersisted(PersonioAttendanceExport::class));
     }
 
@@ -169,7 +174,9 @@ final class AttendanceExportServiceTest extends TestCase
         yield 'the same hours' => [self::period('2026-07-01T09:00:00', '2026-07-01T10:00:00')];
         yield 'overlapping the second interval' => [self::period('2026-07-01T11:30:00', '2026-07-01T13:00:00')];
         yield 'still running' => [self::period('2026-07-01T10:30:00', null)];
-        yield 'with an offset' => [self::period('2026-07-01T09:30:00' . new DateTimeImmutable('2026-07-01')->format('P'), '2026-07-01T09:45:00' . new DateTimeImmutable('2026-07-01')->format('P'))];
+        yield 'from the evening before' => [self::period('2026-06-30T22:00:00', '2026-07-01T09:30:00', day: '2026-06-30')];
+        yield 'with another offset' => [self::period(self::elsewhere('2026-07-01 09:30:00'), self::elsewhere('2026-07-01 09:45:00'))];
+        yield 'a duration without times' => [self::period('', null)];
     }
 
     #[DataProvider('compatiblePeriodProvider')]
@@ -177,7 +184,7 @@ final class AttendanceExportServiceTest extends TestCase
     {
         $user = $this->dayWithTwoIntervals();
         $this->client->expects(self::once())->method('listAttendancePeriods')
-            ->with('42', self::equalTo($this->day('2026-07-01')), self::equalTo(new DateTimeImmutable('2026-07-01 23:59:59')))
+            ->with('42', self::equalTo($this->day('2026-06-30')), self::equalTo($this->day('2026-07-02')))
             ->willReturn([$untracked]);
         $this->client->expects(self::exactly(2))->method('createAttendancePeriod')->willReturnOnConsecutiveCalls('1001', '1002');
 
@@ -192,6 +199,7 @@ final class AttendanceExportServiceTest extends TestCase
     public static function compatiblePeriodProvider(): iterable
     {
         yield 'hours that only touch' => [self::period('2026-07-01T10:00:00', '2026-07-01T11:00:00')];
+        yield 'a duration of the day before' => [self::period('', null, day: '2026-06-30')];
         yield 'a break' => [self::period('2026-07-01T09:00:00', '2026-07-01T10:00:00', 'BREAK')];
     }
 
@@ -211,6 +219,7 @@ final class AttendanceExportServiceTest extends TestCase
 
         self::assertSame(SyncRunStatus::COMPLETED_WITH_ERRORS, $run->getStatus());
         self::assertSame(['errors' => 1], $run->getCounters());
+        self::assertSame('2026-07-01', $run->getItems()->first() instanceof SyncRunItem ? $run->getItems()->first()->getDay() : null);
         self::assertNull($this->firstPersisted(PersonioAttendanceExport::class));
     }
 
@@ -221,7 +230,57 @@ final class AttendanceExportServiceTest extends TestCase
     {
         yield 'the request fails' => [null];
         yield 'a period without a readable start' => [self::period('soon-ish', null)];
-        yield 'a period without a start' => [self::period('', null)];
+        yield 'a period without a start or a day' => [self::period('', null, day: null)];
+    }
+
+    /**
+     * The second period of a day reached Personio, but its answer was lost: the day has
+     * a record with the first period only, and the next run must not create the second again.
+     */
+    public function testAPeriodMissingInTheRecordIsNotCreatedAgain(): void
+    {
+        $user = $this->dayWithTwoIntervals();
+        $first = new AttendanceProjector()->project($this->entriesByDay['2026-07-01'])[0];
+        $state = new PersonioAttendanceExport()
+            ->setUser($user)
+            ->setDay($this->day('2026-07-01'))
+            ->setPeriodIds(['1001'])
+            ->setBasePayload([$first->toArray()])
+            ->setLastExportedAt(new DateTimeImmutable('2026-06-30 10:00:00'));
+        $this->stateByDay['2026-07-01'] = $state;
+        $this->client->method('listAttendancePeriods')->willReturn([
+            self::period('2026-07-01T09:00:00', '2026-07-01T10:00:00', id: '1001'),
+            self::period('2026-07-01T11:00:00', '2026-07-01T12:00:00', id: '1002'),
+        ]);
+        $this->client->expects(self::never())->method('createAttendancePeriod');
+
+        $run = $this->service->exportUser($user, $this->day('2026-07-01'), $this->day('2026-07-01'));
+
+        self::assertSame(['conflicts' => 1], $run->getCounters());
+        self::assertSame(['1001'], $state->getPeriodIds());
+    }
+
+    public function testAnAdditionalPeriodIsCreatedNextToTheOwnOnes(): void
+    {
+        $user = $this->dayWithTwoIntervals();
+        $first = new AttendanceProjector()->project($this->entriesByDay['2026-07-01'])[0];
+        $state = new PersonioAttendanceExport()
+            ->setUser($user)
+            ->setDay($this->day('2026-07-01'))
+            ->setPeriodIds(['1001'])
+            ->setBasePayload([$first->toArray()])
+            ->setLastExportedAt(new DateTimeImmutable('2026-06-30 10:00:00'));
+        $this->stateByDay['2026-07-01'] = $state;
+        $this->client->method('listAttendancePeriods')->willReturn([self::period('2026-07-01T09:00:00', '2026-07-01T10:00:00', id: '1001')]);
+        // Personio takes local times without an offset.
+        $this->client->expects(self::once())->method('createAttendancePeriod')
+            ->with('42', 'WORK', '2026-07-01T11:00:00', '2026-07-01T12:00:00')
+            ->willReturn('1002');
+
+        $run = $this->service->exportUser($user, $this->day('2026-07-01'), $this->day('2026-07-01'));
+
+        self::assertSame(['in_sync' => 1, 'created' => 1], $run->getCounters());
+        self::assertSame(['1001', '1002'], $state->getPeriodIds());
     }
 
     public function testAMissingReadPermissionIsAnErrorAndNoApproval(): void
@@ -369,7 +428,7 @@ final class AttendanceExportServiceTest extends TestCase
 
         self::assertSame(SyncRunStatus::COMPLETED, $run->getStatus());
         self::assertSame(1, $run->getCounters()['conflicts'] ?? 0);
-        self::assertTrue($this->runHasItem($run, SyncItemKind::CONFLICT));
+        self::assertTrue($this->runHasItem($run, SyncItemKind::CONFLICT, 'change refused by Personio; not modified: 2026-07-01'));
         // The TT-owned id survives so a later run can retry once the approval is lifted.
         self::assertSame(['1001'], $state->getPeriodIds());
         // The base still reflects what Personio holds (the OLD value), not the rejected projection —
@@ -480,9 +539,20 @@ final class AttendanceExportServiceTest extends TestCase
         return $user;
     }
 
-    private static function period(string $start, ?string $end, string $type = 'WORK'): AttendancePeriod
+    private static function period(string $start, ?string $end, string $type = 'WORK', ?string $day = '2026-07-01', string $id = 'foreign-1'): AttendancePeriod
     {
-        return new AttendancePeriod('foreign-1', '42', $type, $start, $end, null, null);
+        return new AttendancePeriod($id, '42', $type, $start, $end, null, null, $day);
+    }
+
+    /**
+     * A local time as a place eight hours ahead writes it.
+     */
+    private static function elsewhere(string $local): string
+    {
+        $time = new DateTimeImmutable($local);
+        $offset = intdiv($time->getOffset(), 3600) + 8;
+
+        return $time->setTimezone(new DateTimeZone(sprintf('+%02d:00', $offset)))->format(DateTimeInterface::ATOM);
     }
 
     private function mappedUser(): User

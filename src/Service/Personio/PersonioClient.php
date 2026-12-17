@@ -14,7 +14,6 @@ use App\Dto\Personio\AbsenceType;
 use App\Dto\Personio\AttendancePeriod;
 use App\Exception\Personio\PersonioApiException;
 use DateTimeImmutable;
-use DateTimeInterface;
 use GuzzleHttp\Client;
 use GuzzleHttp\Exception\GuzzleException;
 use JsonException;
@@ -58,11 +57,11 @@ class PersonioClient
     /** Total attempts (initial + retries) for a 429-throttled request. */
     private const int MAX_ATTEMPTS = 3;
 
-    /** Page size requested from the cursor-paginated list endpoints. */
-    private const int PAGE_SIZE = 200;
+    /** Page size requested from the persons endpoint. */
+    private const int PERSONS_PAGE_SIZE = 200;
 
-    /** The absence endpoints cap `limit` at 100 (attendance/persons allow 200). */
-    private const int ABSENCE_PAGE_SIZE = 100;
+    /** The absence and attendance endpoints cap `limit` at 100. */
+    private const int PAGE_SIZE = 100;
 
     /**
      * Personio absence timestamps are timezone-less (`DateTimeWithoutTimezone`,
@@ -85,7 +84,8 @@ class PersonioClient
     }
 
     /**
-     * Lists the person's attendance periods whose start falls within the window.
+     * Lists the person's attendance periods that count for a day within the window, the
+     * ones with a duration but no times included.
      *
      * @throws PersonioApiException
      *
@@ -97,8 +97,9 @@ class PersonioClient
             'v2/attendance-periods',
             [
                 'person.id' => $personId,
-                'start.date_time.gte' => $from->format(DateTimeInterface::ATOM),
-                'start.date_time.lte' => $to->format(DateTimeInterface::ATOM),
+                'attribution_date.gte' => $from->format('Y-m-d'),
+                'attribution_date.lte' => $to->format('Y-m-d'),
+                'duration_type' => 'ALL',
                 'limit' => self::PAGE_SIZE,
             ],
             static fn (object $item): AttendancePeriod => AttendancePeriod::fromApiResponse($item),
@@ -121,7 +122,7 @@ class PersonioClient
                 'person.id' => $personId,
                 'starts_from.date_time.gte' => $from->format(self::ABSENCE_DATE_FORMAT),
                 'starts_from.date_time.lte' => $to->format(self::ABSENCE_DATE_FORMAT),
-                'limit' => self::ABSENCE_PAGE_SIZE,
+                'limit' => self::PAGE_SIZE,
             ],
             static fn (object $item): AbsencePeriod => AbsencePeriod::fromApiResponse($item),
         );
@@ -139,13 +140,14 @@ class PersonioClient
     {
         return $this->paginate(
             'v2/absence-types',
-            ['limit' => self::ABSENCE_PAGE_SIZE],
+            ['limit' => self::PAGE_SIZE],
             static fn (object $item): AbsenceType => AbsenceType::fromApiResponse($item),
         );
     }
 
     /**
-     * Creates a WORK attendance period and returns its Personio id.
+     * Creates a WORK attendance period and returns its Personio id. Personio takes the
+     * times as local times without an offset (`2026-07-01T09:00:00`).
      *
      * @throws PersonioApiException
      */
@@ -201,7 +203,7 @@ class PersonioClient
     {
         return $this->paginate(
             'v2/persons',
-            ['limit' => self::PAGE_SIZE],
+            ['limit' => self::PERSONS_PAGE_SIZE],
             fn (object $item): array => $this->mapPerson($item),
         );
     }
@@ -363,7 +365,10 @@ class PersonioClient
     }
 
     /**
-     * The list items under the `_data` envelope.
+     * The list items under the `_data` envelope. An answer without that list is an error:
+     * read as an empty list, it would tell the caller that Personio holds nothing.
+     *
+     * @throws PersonioApiException
      *
      * @return list<object>
      */
@@ -371,7 +376,7 @@ class PersonioClient
     {
         $data = $decoded->_data ?? null;
         if (!is_array($data)) {
-            return [];
+            throw new PersonioApiException('Personio API returned a list response without a list.', 502);
         }
 
         $items = [];
