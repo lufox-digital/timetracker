@@ -74,7 +74,7 @@ export const PAGE_RELATIONS = new Map<string, PageRelations>([
   ['projects', { title: m.admin_e_projects, needs: ['customers', 'ticketsystems', 'users'], affects: ['presets', 'entries', 'jiraWorklogs', 'personio'], note: m.relations_note_projects }],
   ['users', { title: m.admin_e_users, needs: ['teams'], affects: ['teams', 'projects', 'contracts', 'entries', 'jiraConnections'], note: m.relations_note_users }],
   ['teams', { title: m.admin_e_teams, needs: ['users'], affects: ['users', 'customers'], note: m.relations_note_teams }],
-  ['holidays', { title: m.admin_e_holidays, needs: [], affects: ['targetHours'] }],
+  ['holidays', { title: m.admin_e_holidays, needs: [], affects: ['targetHours', 'bulkEntry'] }],
   ['presets', { title: m.admin_e_presets, needs: ['customers', 'projects', 'activities'], affects: ['bulkEntry'], note: m.relations_note_presets }],
   ['ticketsystems', { title: m.admin_e_ticketsystems, needs: [], affects: ['projects', 'jiraConnections', 'syncRuns', 'syncState'] }],
   ['personio', { title: m.admin_e_personio, needs: ['projects'], affects: ['personioSync'], note: m.relations_note_personio }],

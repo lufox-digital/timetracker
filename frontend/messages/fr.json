@@ -426,7 +426,7 @@
   "admin_desc_projects": "Les projets appartiennent à un client. Les projets inactifs ne sont pas proposés à la saisie.",
   "admin_desc_users": "Comptes du personnel. Les utilisateurs inactifs ne peuvent pas se connecter et ne sont pas proposés comme responsables — leurs saisies sont conservées.",
   "admin_desc_teams": "Les équipes regroupent utilisateurs et clients. Elles déterminent les clients proposés dans le formulaire de saisie et filtrent les analyses.",
-  "admin_desc_holidays": "Jours fériés comptés comme non travaillés dans les analyses de temps.",
+  "admin_desc_holidays": "Jours fériés comptés comme non travaillés dans les analyses de temps et que la saisie groupée peut ignorer.",
   "admin_holiday_import": "Importer iCal",
   "admin_holiday_import_hint": "Importez les jours fériés depuis une URL de flux iCal ou un fichier .ics téléversé. Les dates existantes sont mises à jour, les nouvelles ajoutées.",
   "admin_holiday_import_url": "URL du flux iCal",
