@@ -35,10 +35,12 @@ use Psr\Log\LoggerInterface;
 
 use function array_all;
 use function array_any;
+use function array_column;
 use function array_filter;
 use function array_find_key;
-use function array_key_first;
+use function array_map;
 use function array_shift;
+use function array_values;
 use function count;
 use function date_default_timezone_get;
 use function in_array;
@@ -47,6 +49,7 @@ use function mb_substr;
 use function min;
 use function sprintf;
 use function substr;
+use function usort;
 
 use const PHP_INT_MAX;
 
@@ -282,16 +285,14 @@ class AttendanceExportService extends AbstractSyncRunService
         $pairs = $this->pair($intervals, $storedIds, $storedPayload);
         while ([] !== $pairs) {
             $next = $this->nextPair($pairs);
-            $waiting = null === $next;
-            $next ??= array_find_key($pairs, static fn (array $pair): bool => null !== $pair[1]) ?? array_key_first($pairs);
-            [$interval, $storedId, $base] = $pairs[$next];
-            unset($pairs[$next]);
-            if ($waiting) {
-                // Every one waits for another: delete one period and create its interval afterwards.
-                $pairs[] = [$interval, null, null];
-                $interval = null;
+            if (null === $next) {
+                // Every one waits for another: paired in their order, at least one can go first.
+                $pairs = $this->inOrder($pairs);
+                $next = $this->nextPair($pairs) ?? 0;
             }
 
+            [$interval, $storedId, $base] = $pairs[$next];
+            unset($pairs[$next]);
             if ($interval instanceof WorkInterval) {
                 // Only what no period holds already: one that could not be changed keeps its old hours.
                 $interval = $this->missing([$interval], $resultBases)[0] ?? null;
@@ -311,7 +312,7 @@ class AttendanceExportService extends AbstractSyncRunService
 
         // A refused change may have cost hours that are still booked: create exactly those. Not after
         // an error or a vanished period, where it is unknown what Personio holds; the next run sees to it.
-        $known = !$dryRun && !$gone && $errors === ($syncRun->getCounters()['errors'] ?? 0);
+        $known = !$gone && $errors === ($syncRun->getCounters()['errors'] ?? 0);
         foreach ($known ? $this->missing($intervals, [...$resultBases, ...$refused]) : [] as $interval) {
             $slot = $this->createPeriod($syncRun, $client, $personId, $interval, $dryRun);
             if (null !== $slot) {
@@ -337,6 +338,27 @@ class AttendanceExportService extends AbstractSyncRunService
                 $pairs,
                 fn (array $other, int $otherKey): bool => $otherKey !== $key && $this->sharedSeconds($pair[0], $other[2]) > 0,
             ),
+        );
+    }
+
+    /**
+     * The same intervals and periods, paired by their start.
+     *
+     * @param array<int, array{WorkInterval|null, string|null, array{start: int, end: int}|null}> $pairs
+     *
+     * @return list<array{WorkInterval|null, string|null, array{start: int, end: int}|null}>
+     */
+    private function inOrder(array $pairs): array
+    {
+        $intervals = array_column($pairs, 0);
+        usort($intervals, static fn (?WorkInterval $a, ?WorkInterval $b): int => $a?->startTimestamp <=> $b?->startTimestamp);
+        $periods = array_values(array_filter($pairs, static fn (array $pair): bool => null !== $pair[1]));
+        usort($periods, static fn (array $a, array $b): int => ($a[2]['start'] ?? 0) <=> ($b[2]['start'] ?? 0));
+
+        return array_map(
+            static fn (?WorkInterval $interval, ?array $period): array => [$interval, $period[1] ?? null, $period[2] ?? null],
+            $intervals,
+            $periods,
         );
     }
 
@@ -530,7 +552,7 @@ class AttendanceExportService extends AbstractSyncRunService
         if ($dryRun) {
             $syncRun->incrementCounter('would_create');
 
-            return null;
+            return ['id' => '', 'base' => $interval->toArray()];
         }
 
         try {

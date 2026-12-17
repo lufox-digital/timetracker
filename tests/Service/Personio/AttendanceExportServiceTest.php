@@ -438,8 +438,8 @@ final class AttendanceExportServiceTest extends TestCase
     }
 
     /**
-     * Each of the last two periods moves into hours the other one still holds: neither can be
-     * changed first, so one is deleted and its hours are created again.
+     * Each of the two periods would move into hours the other one still holds. Paired in their
+     * order, both can be changed, and no booked hour is deleted in between.
      */
     public function testPeriodsThatSwapHoursDoNotBlockEachOther(): void
     {
@@ -453,16 +453,40 @@ final class AttendanceExportServiceTest extends TestCase
             $this->entry($user, '2026-07-01', '12:00:00', '14:30:00'),
             $this->entry($user, '2026-07-01', '15:00:00', '18:00:00'),
         ];
-        $this->client->expects(self::once())->method('deleteAttendancePeriod')->with('1001');
-        $this->client->expects(self::once())->method('updateAttendancePeriod')
-            ->with('1002', '2026-07-01T12:00:00', '2026-07-01T14:30:00');
-        $this->client->expects(self::once())->method('createAttendancePeriod')
-            ->with('42', 'WORK', '2026-07-01T15:00:00', '2026-07-01T18:00:00')
-            ->willReturn('1003');
+        $written = [];
+        $this->client->method('updateAttendancePeriod')->willReturnCallback(
+            static function (string $id, string $start, string $end) use (&$written): void {
+                $written[] = $id . ' ' . substr($start, 11) . '-' . substr($end, 11);
+            },
+        );
+        $this->client->expects(self::never())->method('deleteAttendancePeriod');
+        $this->client->expects(self::never())->method('createAttendancePeriod');
 
         $this->service->exportUser($user, $this->day('2026-07-01'), $this->day('2026-07-01'));
 
-        self::assertEqualsCanonicalizing(['1002', '1003'], $state->getPeriodIds());
+        self::assertSame(['1001 12:00:00-14:30:00', '1002 15:00:00-18:00:00'], $written);
+        self::assertEqualsCanonicalizing(['1001', '1002'], $state->getPeriodIds());
+    }
+
+    /**
+     * 09-17 is cut to 13-17, 18-19 is deleted, and 09-12 is created in the end.
+     */
+    public function testADryRunCountsHoursThatAreCreatedAfterTheOtherChanges(): void
+    {
+        $user = $this->mappedUser();
+        $this->configRepository->method('findActive')->willReturn(new PersonioConfig());
+        $this->storedDay($user, [
+            '1001' => $this->entry($user, '2026-07-01', '09:00:00', '17:00:00'),
+            '1002' => $this->entry($user, '2026-07-01', '18:00:00', '19:00:00'),
+        ]);
+        $this->entriesByDay['2026-07-01'] = [
+            $this->entry($user, '2026-07-01', '09:00:00', '12:00:00'),
+            $this->entry($user, '2026-07-01', '13:00:00', '17:00:00'),
+        ];
+
+        $run = $this->service->exportUser($user, $this->day('2026-07-01'), $this->day('2026-07-01'), true);
+
+        self::assertEquals(['would_update' => 1, 'would_delete' => 1, 'would_create' => 1], $run->getCounters());
     }
 
     /**
