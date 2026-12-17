@@ -21,6 +21,10 @@ function isTruncated(cell: HTMLElement): boolean {
  * closing (WCAG 1.4.13), and it is aria-hidden: assistive technology reads the
  * full value from the cell itself. Portalled to <body> so the grid's scroll
  * container cannot clip it.
+ *
+ * On hover it lies over its own cell, so that the pointer reaches the next row
+ * without crossing it. On focus it stands below the cell, which keeps the focus
+ * ring visible.
  */
 export function CellOverflowTip(props: Readonly<{
   /** Cells that may carry a tip (`td[data-col-key]` inside this grid). */
@@ -30,11 +34,12 @@ export function CellOverflowTip(props: Readonly<{
 }>) {
   const [text, setText] = createSignal('')
   const [position, setPosition] = createSignal({ left: 0, top: 0 })
-  // The tip lies over the next row. It lets clicks through to that row unless
-  // its own content has to be scrolled (a very long value), when it needs the pointer.
+  // The tip lets clicks through to the grid unless its own content has to be
+  // scrolled (a very long value), when it needs the pointer.
   const [interactive, setInteractive] = createSignal(false)
   let tip: HTMLDivElement | undefined
   let current: HTMLElement | null = null
+  let hovered = false // what opened the tip: the pointer, or focus
   // A cell whose tip was dismissed with Escape: it stays dismissed until the
   // pointer leaves that cell (WCAG 1.4.13, dismissible), so a small pointer
   // movement inside the cell does not bring the tip back over the next row.
@@ -49,11 +54,16 @@ export function CellOverflowTip(props: Readonly<{
     const rect = cell.getBoundingClientRect()
     const width = tip?.offsetWidth ?? 0
     const height = tip?.offsetHeight ?? 0
-    // Overlap the cell's edge by a pixel: a gap would lie over the next row, and
-    // a pointer crossing it would re-target the tip before reaching it (1.4.13).
-    let top = rect.bottom - 1
-    if (top + height > window.innerHeight - 8) {
-      top = Math.max(8, rect.top - height + 1)
+    let top: number
+    if (hovered) {
+      top = Math.max(8, Math.min(rect.top + (rect.height - height) / 2, window.innerHeight - height - 8))
+    } else {
+      // Overlap the cell's edge by a pixel: a gap would lie over the next row, and
+      // a pointer crossing it would re-target the tip before reaching it (1.4.13).
+      top = rect.bottom - 1
+      if (top + height > window.innerHeight - 8) {
+        top = Math.max(8, rect.top - height + 1)
+      }
     }
     setPosition({ left: Math.max(8, Math.min(rect.left, window.innerWidth - width - 8)), top })
     setInteractive(tip !== undefined && tip.scrollHeight > tip.clientHeight + 1)
@@ -78,7 +88,7 @@ export function CellOverflowTip(props: Readonly<{
     return area === undefined || (rect.bottom > area.top && rect.top < area.bottom && rect.right > area.left && rect.left < area.right)
   }
 
-  function show(cell: HTMLElement): void {
+  function show(cell: HTMLElement, byPointer: boolean): void {
     if (cell.hasAttribute('data-inline-editing') || !isTruncated(cell)) {
       hide()
 
@@ -90,6 +100,8 @@ export function CellOverflowTip(props: Readonly<{
 
       return
     }
+    // A click focuses the cell the pointer is on: the tip stays where it is.
+    hovered = byPointer || (hovered && cell === current)
     current = cell
     setText(value)
     place(cell) // after the text is in, so the tip's own size is known
@@ -109,7 +121,7 @@ export function CellOverflowTip(props: Readonly<{
       }
       if (cell !== null) {
         if (cell !== current && cell !== dismissed) {
-          show(cell)
+          show(cell, true)
         }
       } else if (current !== null && !(document.activeElement instanceof Element && current.contains(document.activeElement))) {
         hide()
@@ -118,7 +130,7 @@ export function CellOverflowTip(props: Readonly<{
     const onFocusIn = (event: FocusEvent): void => {
       const cell = cellOf(event.target)
       if (cell !== null) {
-        show(cell)
+        show(cell, false)
       } else {
         hide()
       }

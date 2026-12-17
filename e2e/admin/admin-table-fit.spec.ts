@@ -275,10 +275,13 @@ test('a truncated cell shows its full value on hover and keyboard focus; Escape 
   await expect(tip).toHaveText(full);
   // The pointer can move onto the tip without it closing (WCAG 1.4.13).
   const box = (await tip.boundingBox())!;
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 5 });
-  await expect(tip).toBeVisible();
+  const own = (await cell.boundingBox())!;
+  expect(box.x + box.width - 5).toBeGreaterThan(own.x + own.width); // a point beside the cell
+  await page.mouse.move(box.x + box.width - 5, box.y + box.height / 2, { steps: 5 });
+  await expect(tip).toHaveText(full);
   await page.keyboard.press('Escape');
   await expect(tip).toHaveCount(0);
+  await page.mouse.move(0, 0);
   // Dismissed stays dismissed while the pointer is still in that cell (1.4.13):
   // hover it again, Escape, then move inside the cell.
   const cellBox = (await cell.boundingBox())!;
@@ -298,6 +301,29 @@ test('a truncated cell shows its full value on hover and keyboard focus; Escape 
   await expect(tip).toHaveCount(0);
 });
 
+test('the tooltip follows the pointer to the next row, down and up', async ({ page }) => {
+  await page.setViewportSize(WIDTHS[1]!);
+  await adminLogin(page);
+  const { table } = await openProjects(page);
+  const tip = page.locator('.cell-full-tip');
+  const cells = table.locator('td[data-col-key="name"]', { hasText: `${PREFIX}_${stamp}_` });
+
+  // The rows in view down to the last one: near the window's edge the tip has no room below.
+  await cells.last().scrollIntoViewIfNeeded();
+  const rows = await cells.evaluateAll((tds) => tds.flatMap((td) => {
+    const box = td.getBoundingClientRect();
+    const x = box.left + 40;
+    const y = box.top + box.height / 2;
+    return td.contains(document.elementFromPoint(x, y)) ? [{ x, y, text: td.textContent ?? '' }] : [];
+  }));
+  expect(rows.length).toBeGreaterThan(4);
+
+  for (const row of [...rows, ...rows.toReversed()]) {
+    await page.mouse.move(row.x, row.y, { steps: 4 });
+    await expect(tip).toHaveText(row.text.trim());
+  }
+});
+
 test('the tooltip does not block the row below it', async ({ page }) => {
   await page.setViewportSize(WIDTHS[1]!);
   await adminLogin(page);
@@ -307,7 +333,8 @@ test('the tooltip does not block the row below it', async ({ page }) => {
   const lower = lowerRow.locator('td[data-col-key="name"]');
   const tip = page.locator('.cell-full-tip');
 
-  await upper.hover();
+  // On focus the tip stands below its cell, so it lies over the next row.
+  await upper.focus();
   await expect(tip).toBeVisible();
   // Floor: the tip really lies over the cell below; pick a point inside both.
   const tipBox = (await tip.boundingBox())!;
