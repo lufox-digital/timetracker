@@ -32,7 +32,7 @@
 # build time while a digest sits still.
 
 variable "PHP_BASE_IMAGE" {
-  default = "php:8.6-fpm@sha256:cf1219d285d49cc07f37b94babecd02db21947dbd14c1d60d13860e051209790"
+  default = "php:8.6-fpm@sha256:a38260cd07f22cf7e1b1bc52c467913fc7b1a54c5d9c6f83334e773b5d1c1713"
 }
 
 # Node is copied out of the official image rather than installed from
