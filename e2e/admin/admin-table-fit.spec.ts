@@ -301,9 +301,10 @@ test('a truncated cell shows its full value on hover and keyboard focus; Escape 
   await expect(tip).toHaveCount(0);
 });
 
-test('the tooltip follows the pointer to the next row, down and up', async ({ page }) => {
+for (const density of ['comfort', 'ultra-compact']) test(`the tooltip follows the pointer to the next row, down and up (${density})`, async ({ page }) => {
   await page.setViewportSize(WIDTHS[1]!);
   await adminLogin(page);
+  await page.evaluate((value) => localStorage.setItem('timetracker-density', value), density);
   const { table } = await openProjects(page);
   const tip = page.locator('.cell-full-tip');
   const cells = table.locator('td[data-col-key="name"]', { hasText: `${PREFIX}_${stamp}_` });
@@ -340,7 +341,7 @@ test('the tooltip follows the pointer to the next column, right and left', async
   await name.scrollIntoViewIfNeeded();
   const point = async (cell: Locator) => {
     const box = (await cell.boundingBox())!;
-    return [box.x + 20, box.y + box.height / 2] as const;
+    return [box.x + box.width / 2, box.y + box.height / 2] as const;
   };
 
   await page.mouse.move(...await point(name));
