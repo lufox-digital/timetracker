@@ -102,6 +102,16 @@ make reset-test-db   # drop volume + reseed db_unittest from sql/full.sql
 `make reset-test-db`: the target generates the schema file, starts
 `db_unittest` and waits until it accepts connections.
 
+A console command run with `APP_ENV=test` writes to this database and its rows
+stay, unlike those of the tests. A leftover row in `sync_runs`, for example,
+makes `SyncSurfaceQueriesTest` and `WorklogSyncRunActionsTest` fail, because
+they expect only their own runs. `make reset-test-db` restores the seed.
+
+After `make e2e-up` the same command writes to the development database `db`
+instead: the generated `.env.test.local` overrides `.env.test`. Set
+`DATABASE_URL` in the environment of the command to reach `db_unittest`, as
+`make test` does.
+
 Generate the file before `db_unittest` starts for the first time. If it is missing,
 Docker creates `sql/unittest/001_testtables.sql` as an empty directory owned by
 root, the container starts without tables, and the database-backed tests fail

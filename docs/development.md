@@ -171,6 +171,11 @@ All variables are described in [configuration.md](configuration.md).
   declares PHP 8.6 support ([laminas-ldap#62](https://github.com/laminas/laminas-ldap/issues/62)).
 - **Schema changed, tests fail**: `make reset-test-db` recreates the
   `db_unittest` container and volume from `sql/full.sql`.
+- **`UnknownLockfileVersion: failed to parse lockfile: 'bun.lock'`**: the local
+  bun is older than the lock file. bun 1.3.12 fails this way; use the
+  `bun-version` from [ci.yml](../.github/workflows/ci.yml) or newer
+  (`bun upgrade`). `make npm-build` uses the bun of the `app-dev` image
+  instead: rebuild an older image with `docker compose build app-dev`.
 - **Out-of-memory in tests**: the dev container mounts
   [`docker/php/test.ini`](../docker/php/test.ini) (2G memory limit); for ad-hoc
   runs use `php -d memory_limit=2G ./bin/phpunit`.
