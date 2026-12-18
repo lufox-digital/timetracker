@@ -1001,6 +1001,28 @@ describe('Tracking (Worklog grid)', () => {
     unmount()
   })
 
+  it('opens the field the block cell shows after the order changes in the grouped view', async () => {
+    // A double-click on the block cell edits its primary field, and that field
+    // depends on the order: the project by time, the date by customer. The cell
+    // must follow an order change made while the grid is on screen.
+    localStorage.setItem('tt-worklog-view', 'grouped')
+    mockApi()
+    const { container, unmount } = renderTracking()
+    await waitFor(() => expect(container.querySelector('tbody.worklog-day')).not.toBeNull())
+
+    const groups = container.querySelectorAll('[role="radiogroup"]')
+    fireEvent.keyDown(groups[groups.length - 1]!, { key: 'ArrowRight' })
+    await waitFor(() => expect(container.querySelector('td[data-col-key="context"]')?.textContent).not.toContain('ACME'))
+
+    const cell = container.querySelector<HTMLElement>('td[data-col-key="context"]')!
+    fireEvent.dblClick(cell)
+
+    await waitFor(() => expect(cell.querySelector('input.inline-date-input')).not.toBeNull())
+    expect(document.querySelector('.combobox-input')).toBeNull()
+
+    unmount()
+  })
+
   it('changes the order with the arrow keys', async () => {
     // The order switch is a radiogroup: only the checked option is a tab stop, so
     // without arrow keys the other order could be reached by pointer only.

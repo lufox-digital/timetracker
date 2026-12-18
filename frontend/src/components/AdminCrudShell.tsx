@@ -983,10 +983,10 @@ export function AdminCrudShell(props: {
                     <For each={props.descriptor.columns}>
                       {(col) => {
                         const rowId = Number(row.id)
-                        const editable = inlineEditable(col)
+                        const editable = (): boolean => inlineEditable(col)
                         // A column whose field is modal-only (multiselect / locked
                         // relation) still opens the full form on double-click.
-                        const modalOnly = !editable && fieldFor(col.key) !== undefined
+                        const modalOnly = (): boolean => !editable() && fieldFor(col.key) !== undefined
                         const fieldType = fieldFor(col.key)?.type
                         // Single-line editors overlay a hidden ghost of the value (below)
                         // so opening one can't re-flow the auto-layout column.
@@ -994,16 +994,16 @@ export function AdminCrudShell(props: {
 
                         return (
                           <td
-                            classList={{ numeric: col.align === 'right', boolean: col.align === 'center', 'is-editable': editable, 'is-invalid': editor.fieldInvalid(rowId, col.key) }}
+                            classList={{ numeric: col.align === 'right', boolean: col.align === 'center', 'is-editable': editable(), 'is-invalid': editor.fieldInvalid(rowId, col.key) }}
                             data-row-id={String(rowId)}
                             data-col-key={col.key}
                             data-col-hidden={isColHidden(col.key) ? '' : undefined}
                             data-inline-editing={editor.isEditing(rowId, col.key) ? '' : undefined}
                             aria-label={editor.isEditing(rowId, col.key) ? col.label() : undefined}
                             onDblClick={() => {
-                              if (editable) {
+                              if (editable()) {
                                 editor.beginEdit(rowId, col.key)
-                              } else if (modalOnly) {
+                              } else if (modalOnly()) {
                                 openForm(row)
                               }
                             }}
