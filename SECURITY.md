@@ -6,7 +6,8 @@ Only the current minor line receives fixes. A new minor release ends support for
 
 | Version         | Supported          | End of life                                   |
 |-----------------|--------------------|-----------------------------------------------|
-| 7.0.x           | :white_check_mark: | when 7.1.0 is released                        |
+| 7.1.x           | :white_check_mark: | when 7.2.0 is released                        |
+| 7.0.x           | :x:                | 2026-12-18, with the release of v7.1.0        |
 | 6.x             | :x:                | 2026-12-13, with the release of v7.0.0        |
 | 5.x             | :x:                | 2026-07-04, with the release of v6.0.0        |
 | 4.x             | :x:                | 2026-07-05, final release [`v4.5.0`](https://github.com/lufox-digital/timetracker/releases/tag/v4.5.0) |
