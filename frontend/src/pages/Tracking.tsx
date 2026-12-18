@@ -2206,9 +2206,9 @@ export default function Tracking() {
                         {(col) => {
                           // In the grouped view a composite cell is editable through its
                           // primary field; elsewhere the column key IS the field key.
-                          const primary = col.key === 'context' ? CONTEXT_PRIMARY_FIELD_BY_SORT[sort()] : COMPOSITE_PRIMARY_FIELD[col.key]
-                          const fieldKey = view() === 'grouped' ? (primary ?? col.key) : col.key
-                          const editable = FIELD_BY_KEY.has(fieldKey)
+                          const primary = (): string | undefined => (col.key === 'context' ? CONTEXT_PRIMARY_FIELD_BY_SORT[sort()] : COMPOSITE_PRIMARY_FIELD[col.key])
+                          const fieldKey = (): string => (view() === 'grouped' ? (primary() ?? col.key) : col.key)
+                          const editable = (): boolean => FIELD_BY_KEY.has(fieldKey())
                           const fieldType = FIELD_BY_KEY.get(col.key)?.type
                           // Single-line editors overlay a hidden ghost of the value
                           // (below) so opening one can't re-flow the auto-layout column.
@@ -2218,7 +2218,7 @@ export default function Tracking() {
                             <td
                               classList={{
                                 numeric: col.numeric,
-                                'is-editable': editable,
+                                'is-editable': editable(),
                                 'is-invalid': editor.fieldInvalid(id, col.key),
                                 // The block cell only shows its content on the block's
                                 // first row; the continuation cells drop the top border
@@ -2239,8 +2239,8 @@ export default function Tracking() {
                                 if ((event.target as HTMLElement).closest('.inline-editor, .worklog-part-edit') !== null) {
                                   return
                                 }
-                                if (editable) {
-                                  editor.beginEdit(id, fieldKey)
+                                if (editable()) {
+                                  editor.beginEdit(id, fieldKey())
                                 }
                               }}
                             >

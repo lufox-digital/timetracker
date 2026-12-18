@@ -46,7 +46,7 @@ export function DateField(props: DateFieldProps) {
   // Tracks props.value AND the date-format pref (via formatUserDate), so the
   // resting display reformats live when either changes.
   const formatted = createMemo(() => (props.value === '' ? '' : formatUserDate(props.value)))
-  // eslint-disable-next-line solid/reactivity -- one-time initial seed; the effect below keeps text in sync
+  // One-time initial seed; the effect below keeps text in sync.
   const [text, setText] = createSignal(formatted())
   const [invalid, setInvalid] = createSignal(false)
   const [open, setOpen] = createSignal(false)

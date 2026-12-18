@@ -211,7 +211,6 @@ export function ChipSelect(props: {
         // Commit once focus leaves the whole widget — including the body-portalled
         // popup (data-chipselect-popup) — checked after focus settles so moving into
         // the listbox/search doesn't commit/close the editor.
-        // eslint-disable-next-line solid/reactivity -- deferred commit after focus settles
         queueMicrotask(() => {
           const active = document.activeElement
           const inPopup = active instanceof HTMLElement && active.closest('[data-chipselect-popup]') !== null
