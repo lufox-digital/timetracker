@@ -63,6 +63,7 @@
   "month_saturday": "Суббота",
   "month_sunday": "Воскресенье",
   "month_cell_off": "{date}: {label}",
+  "month_cell_off_worked": "{date}: {label}, отработано {worked}",
   "month_cell_working": "{date}: отработано {worked} из {expected}, баланс {diff}",
   "month_calendar_week": "Календарная неделя",
   "month_calendar_week_n": "Календарная неделя {week}",

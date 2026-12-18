@@ -11,10 +11,12 @@ import type { HolidayRecord, WorktimeRecord } from '../api/queries'
 import { renderWithProviders } from '../test/renderWithProviders'
 import Month, { resolveDayTokens } from './Month'
 
-// One booking in the past, one in the future (Fri 2026-06-19) relative to the
-// frozen "today" — the until-today summary must ignore the future one.
+// Two bookings in the past (the Pfingstmontag holiday and Sat 2026-06-06), one
+// in the future (Fri 2026-06-19) relative to the frozen "today" — the
+// until-today summary must ignore the future one.
 const times: WorktimeRecord[] = [
   { id: null, name: '26-06-01', day: '01.06.', hours: 8, quota: '50%', expected: 8 },
+  { id: null, name: '26-06-06', day: '06.06.', hours: 2.5, quota: '50%', expected: 0 },
   { id: null, name: '26-06-19', day: '19.06.', hours: 8, quota: '50%', expected: 8 },
 ]
 const holidays: HolidayRecord[] = [
@@ -71,12 +73,12 @@ describe('Month page', () => {
     })
 
     // 21 working days (holiday on Mon 1st), 9 of them until the frozen 12th.
-    // Until today: 8h worked (on the holiday) - 9 * 8h expected = -64:00
-    // (shown in the ring AND the summary row); the 8h booked on the future
-    // 19th must not count yet.
-    expect(getAllByText('-64:00').length).toBeGreaterThanOrEqual(2)
-    // Whole month: 16h worked - 21 * 8h expected = -152:00.
-    expect(getByText('-152:00')).toBeInTheDocument()
+    // Until today: 8h (on the holiday) + 2.5h (on Saturday) worked - 9 * 8h
+    // expected = -61:30 (shown in the ring AND the summary row); the 8h booked
+    // on the future 19th must not count yet.
+    expect(getAllByText('-61:30').length).toBeGreaterThanOrEqual(2)
+    // Whole month: 18.5h worked - 21 * 8h expected = -149:30.
+    expect(getByText('-149:30')).toBeInTheDocument()
 
     unmount()
   })
@@ -86,7 +88,7 @@ describe('Month page', () => {
     await waitFor(() => expect(container.querySelectorAll('td.cell')).toHaveLength(30))
 
     // Whole-month balance is shown initially.
-    expect(getByText('-152:00')).toBeInTheDocument()
+    expect(getByText('-149:30')).toBeInTheDocument()
 
     // Click Tue 2026-06-02 (a working day: 0 worked, 8h expected → -08:00).
     const dayButtons = [...container.querySelectorAll<HTMLButtonElement>('button.cell-btn')]
@@ -96,12 +98,12 @@ describe('Month page', () => {
     await waitFor(() => expect(getByText('1 selected')).toBeInTheDocument())
     // Summary now reflects only that day: -08:00 balance (ring + row), month total gone.
     expect(getAllByText('-08:00').length).toBeGreaterThanOrEqual(2)
-    expect(queryByText('-152:00')).not.toBeInTheDocument()
+    expect(queryByText('-149:30')).not.toBeInTheDocument()
     expect(june2).toHaveAttribute('aria-pressed', 'true')
 
     // Clicking again deselects → back to the whole-month scope.
     fireEvent.click(june2 as HTMLButtonElement)
-    await waitFor(() => expect(getByText('-152:00')).toBeInTheDocument())
+    await waitFor(() => expect(getByText('-149:30')).toBeInTheDocument())
     expect(june2).toHaveAttribute('aria-pressed', 'false')
 
     unmount()
@@ -116,6 +118,32 @@ describe('Month page', () => {
     // WCAG 2.5.3: an aria-label would replace the visible "2 00:00 -08:00".
     expect(june2).not.toHaveAttribute('aria-label')
     expect(june2).toHaveAccessibleDescription(/worked 00:00 of 08:00, balance -08:00/)
+
+    unmount()
+  })
+
+  it('shows the time booked on a weekend or holiday in its cell', async () => {
+    const { container, unmount } = renderMonth()
+    await waitFor(() => expect(container.querySelectorAll('td.cell')).toHaveLength(30))
+
+    const dayButtons = [...container.querySelectorAll<HTMLButtonElement>('button.cell-btn')]
+    const dayButton = (day: string) =>
+      dayButtons.find((b) => b.querySelector('.cell-num')?.textContent === day) as HTMLButtonElement
+
+    // Sat 2026-06-06: 2.5h booked, nothing expected.
+    const june6 = dayButton('6')
+    expect(june6.querySelector('.cell-time')?.textContent).toBe('02:30')
+    expect(june6.querySelector('.cell-delta')?.textContent).toBe('+02:30')
+    expect(june6).toHaveAccessibleDescription(/Saturday, worked 02:30/)
+
+    // Mon 2026-06-01 (Pfingstmontag): label and the 8h booked on it.
+    const june1 = dayButton('1')
+    expect(june1.querySelector('.cell-holiday')?.textContent).toBe('Pfingstmontag')
+    expect(june1.querySelector('.cell-time')?.textContent).toBe('08:00')
+    expect(june1).toHaveAccessibleDescription(/Pfingstmontag, worked 08:00/)
+
+    // Sun 2026-06-07: nothing booked, so the cell stays empty.
+    expect(dayButton('7').querySelector('.cell-time')).toBeNull()
 
     unmount()
   })

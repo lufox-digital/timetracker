@@ -61,6 +61,7 @@
   "month_saturday": "Saturday",
   "month_sunday": "Sunday",
   "month_cell_off": "{date}: {label}",
+  "month_cell_off_worked": "{date}: {label}, worked {worked}",
   "month_cell_working": "{date}: worked {worked} of {expected}, balance {diff}",
   "month_calendar_week": "Calendar week",
   "month_calendar_week_n": "Calendar week {week}",
