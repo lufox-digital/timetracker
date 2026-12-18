@@ -11,7 +11,9 @@ See [`README.md`](README.md) for the full stack description.
 
 ## Setup & environment
 
-- Package manager: **bun** (not npm/yarn) — `bun install`
+- Package manager: **bun** (not npm/yarn) — `bun install`, with the version
+  `.github/workflows/ci.yml` pins as `bun-version`: bun 1.3.12 cannot read
+  `bun.lock` and stops with `UnknownLockfileVersion`
 - Dev server with HMR: `bun run dev` (run next to the Symfony app)
 - Production build: `bun run build` (writes to `../public/build-ui`)
 
