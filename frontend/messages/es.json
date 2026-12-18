@@ -61,6 +61,7 @@
   "month_saturday": "Sábado",
   "month_sunday": "Domingo",
   "month_cell_off": "{date}: {label}",
+  "month_cell_off_worked": "{date}: {label}, trabajado {worked}",
   "month_cell_working": "{date}: trabajado {worked} de {expected}, saldo {diff}",
   "month_calendar_week": "Semana natural",
   "month_calendar_week_n": "Semana natural {week}",

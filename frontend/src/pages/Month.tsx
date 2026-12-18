@@ -73,7 +73,9 @@ function isSameDay(a: Date, b: Date): boolean {
 function cellAriaLabel(day: DayRow, locale: string): string {
   const date = formatDay(day.date, locale)
   if (day.holiday !== null) {
-    return m.month_cell_off({ date, label: day.holiday })
+    return day.worked > 0
+      ? m.month_cell_off_worked({ date, label: day.holiday, worked: formatMinutes(day.worked) })
+      : m.month_cell_off({ date, label: day.holiday })
   }
 
   if (day.isFuture) {
@@ -143,9 +145,15 @@ function CalendarDayCell(props: { cell: CalendarCell; locale: string; selected: 
             onClick={() => props.onToggle(isoDate(day().date))}
           >
             <span class="cell-num">{day().date.getDate()}</span>
+            <Show when={day().holiday !== null && day().date.getDay() !== 0 && day().date.getDay() !== 6}>
+              <span class="cell-holiday">{day().holiday}</span>
+            </Show>
             <Switch>
-              <Match when={day().holiday !== null && day().date.getDay() !== 0 && day().date.getDay() !== 6}>
-                <span class="cell-holiday">{day().holiday}</span>
+              {/* Time booked on a weekend or holiday: shown, but without a
+                  progress bar, since nothing is expected on that day. */}
+              <Match when={props.cell.category === 'off' && day().worked > 0}>
+                <span class="cell-time">{formatMinutes(day().worked)}</span>
+                <span class="cell-delta">{formatMinutes(day().diff, true)}</span>
               </Match>
               <Match when={props.cell.category !== 'off' && props.cell.category !== 'future'}>
                 <span class="cell-time">{formatMinutes(day().worked)}</span>
