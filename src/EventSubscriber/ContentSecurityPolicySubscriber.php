@@ -37,6 +37,9 @@ use function str_contains;
  */
 final readonly class ContentSecurityPolicySubscriber implements EventSubscriberInterface
 {
+    /** Request attribute a controller sets to true when its form ends on another site. */
+    public const string FORM_LEAVES_SITE_ATTRIBUTE = '_csp_form_leaves_site';
+
     public function __construct(
         private ContentSecurityPolicyBuilder $builder,
         private CspNonceProvider $nonceProvider,
@@ -84,7 +87,10 @@ final readonly class ContentSecurityPolicySubscriber implements EventSubscriberI
 
         $headers->set(
             'Content-Security-Policy',
-            $this->builder->build($this->nonceProvider->getNonce()),
+            $this->builder->build(
+                $this->nonceProvider->getNonce(),
+                restrictFormAction: true !== $event->getRequest()->attributes->get(self::FORM_LEAVES_SITE_ATTRIBUTE),
+            ),
         );
     }
 }

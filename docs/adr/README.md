@@ -37,6 +37,7 @@ ADRs are historical records: bodies are not rewritten when reality moves on. Whe
 | [ADR-027](ADR-027-worklog-grouped-presentation.md) | Worklog Grouped Presentation with Composite Cells | Accepted | 2026-09-17 |
 | [ADR-028](ADR-028-app-cache-on-doctrine-dbal.md) | App Cache on Doctrine DBAL instead of APCu | Accepted | 2026-11-19 |
 | [ADR-029](ADR-029-abbreviation-casing-in-paths-and-namespaces.md) | Abbreviations Spelled Like Words in Paths and Namespaces | Accepted | 2026-11-30 |
+| [ADR-030](ADR-030-oauth-server-for-mcp-clients.md) | OAuth Server for MCP Clients | Accepted | 2026-12-24 |
 
 ## ADR Format
 

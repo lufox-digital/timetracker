@@ -110,6 +110,18 @@ final class RememberMeFlowTest extends AbstractWebTestCase
         $this->assertStatusCode(200);
     }
 
+    public function testOAuthConsentAsksARememberedUserToSignInAgain(): void
+    {
+        $rememberMe = $this->loginWithRememberMe();
+        $this->simulateBrowserRestart($rememberMe);
+
+        // Allowing a client hands out a token that outlives this cookie (ADR-030).
+        $this->client->request(Request::METHOD_GET, '/oauth/authorize?response_type=code');
+
+        self::assertResponseRedirects();
+        self::assertStringContainsString(self::PATH_LOGIN, (string) $this->client->getResponse()->headers->get('Location'));
+    }
+
     public function testStepUpRedirectLandsOnTheLoginForm(): void
     {
         $rememberMe = $this->loginWithRememberMe();

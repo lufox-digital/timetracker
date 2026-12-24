@@ -12,6 +12,8 @@ namespace App\Security\ApiToken;
 use App\Entity\ApiToken;
 use App\Entity\User;
 use App\Service\ApiToken\ApiTokenService;
+use App\Service\Oauth\OAuthMetadata;
+use App\Service\Oauth\TokenStore;
 use Override;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
@@ -37,8 +39,11 @@ use function substr;
  */
 final class ApiTokenAuthenticator extends AbstractAuthenticator
 {
-    public function __construct(private readonly ApiTokenService $apiTokenService)
-    {
+    public function __construct(
+        private readonly ApiTokenService $apiTokenService,
+        private readonly TokenStore $oauthTokens,
+        private readonly McpEntryPoint $entryPoint,
+    ) {
     }
 
     public function supports(Request $request): bool
@@ -48,9 +53,11 @@ final class ApiTokenAuthenticator extends AbstractAuthenticator
 
     public function authenticate(Request $request): SelfValidatingPassport
     {
-        // Strip the "Bearer " scheme (case-insensitive); the rest is the tt_pat_… plaintext.
+        // Strip the "Bearer " scheme (case-insensitive); the rest is the plaintext token.
         $plaintext = substr((string) $request->headers->get('Authorization'), strlen(ApiTokenRequestMatcher::SCHEME));
-        $apiToken = $this->apiTokenService->findActiveByPlaintext($plaintext);
+        // An OAuth access token is issued for the MCP endpoint and valid only there.
+        $oauthToken = OAuthMetadata::isResource($request) ? $this->oauthTokens->findActiveAccessToken($plaintext) : null;
+        $apiToken = $oauthToken?->getConnection() ?? $this->apiTokenService->findActiveByPlaintext($plaintext);
         if (!$apiToken instanceof ApiToken) {
             throw new CustomUserMessageAuthenticationException('Invalid API token.');
         }
@@ -59,7 +66,7 @@ final class ApiTokenAuthenticator extends AbstractAuthenticator
         $user = $apiToken->getUser();
 
         $passport = new SelfValidatingPassport(new UserBadge($user->getUserIdentifier(), static fn (): User => $user));
-        $passport->setAttribute('scopes', $apiToken->getScopes());
+        $passport->setAttribute('scopes', $oauthToken?->getScopes() ?? $apiToken->getScopes());
 
         return $passport;
     }
@@ -78,7 +85,7 @@ final class ApiTokenAuthenticator extends AbstractAuthenticator
 
     public function onAuthenticationFailure(Request $request, AuthenticationException $exception): JsonResponse
     {
-        return new JsonResponse(['error' => 'Unauthorized'], Response::HTTP_UNAUTHORIZED);
+        return $this->entryPoint->unauthorized($request, invalidToken: true);
     }
 
     public function onAuthenticationSuccess(Request $request, TokenInterface $token, string $firewallName): ?Response

@@ -1802,6 +1802,21 @@ label.field-check input[type='checkbox'] {
   color: var(--color-text-muted);
 }
 
+/* OAuth consent page (templates/oauth/authorize.html.twig): the requested permissions. */
+.oauth-scopes {
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  display: grid;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0.75rem 1rem;
+}
+
+/* A label that wraps must not squeeze its box. */
+.oauth-scopes .field-check input {
+  flex-shrink: 0;
+}
+
 .twofactor-gate-logout {
   align-self: flex-start;
   margin-top: 0.5rem;

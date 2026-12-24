@@ -592,7 +592,8 @@ INSERT INTO `doctrine_migration_versions` (`version`, `executed_at`, `execution_
 ('DoctrineMigrations\\Version20261211_HolidaySurrogateKey',     '2026-12-11 00:00:00', 0),
 ('DoctrineMigrations\\Version20261211_WorklogCreateAttempts',    '2026-12-11 00:00:00', 0),
 ('DoctrineMigrations\\Version20261212_AdminVersion',            '2026-12-12 00:00:00', 0),
-('DoctrineMigrations\\Version20261215_SyncRunWithoutTicketSystem', '2026-12-15 00:00:00', 0);
+('DoctrineMigrations\\Version20261215_SyncRunWithoutTicketSystem', '2026-12-15 00:00:00', 0),
+('DoctrineMigrations\\Version20261224_AddOAuthServer',           '2026-12-24 00:00:00', 0);
 
 
 -- EXPORT-VIEWS ---------------------------------------------------------------------------
@@ -670,18 +671,43 @@ WHERE u.type = 'DEV'
 GROUP BY Team, Jahr,Monat ORDER BY Jahr ASC, Monat ASC, Team ASC;
 
 -- User-bound API personal access tokens (ADR-021). Only the SHA-256 hash is stored.
+CREATE TABLE `oauth_clients` (
+  `id` VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+  `name` VARCHAR(100) NOT NULL,
+  `redirect_uris` JSON NOT NULL,
+  `fetched_at` DATETIME NOT NULL COMMENT '(DC2Type:datetime_immutable)',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE `api_tokens` (
   `id` int(11) NOT NULL AUTO_INCREMENT,
   `user_id` int(11) NOT NULL,
   `name` VARCHAR(100) NOT NULL,
-  `token_hash` VARCHAR(64) NOT NULL,
+  `token_hash` VARCHAR(64) DEFAULT NULL,
   `scopes` JSON NOT NULL,
   `created_at` DATETIME NOT NULL COMMENT '(DC2Type:datetime_immutable)',
   `expires_at` DATETIME DEFAULT NULL COMMENT '(DC2Type:datetime_immutable)',
   `last_used_at` DATETIME DEFAULT NULL COMMENT '(DC2Type:datetime_immutable)',
   `revoked_at` DATETIME DEFAULT NULL COMMENT '(DC2Type:datetime_immutable)',
+  `oauth_client_id` VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL,
   PRIMARY KEY (`id`),
   UNIQUE KEY `uniq_api_token_hash` (`token_hash`),
   KEY `idx_api_token_user` (`user_id`),
+  KEY `idx_api_token_oauth_client` (`oauth_client_id`),
+  CONSTRAINT `FK_api_tokens_oauth_client` FOREIGN KEY (`oauth_client_id`) REFERENCES `oauth_clients` (`id`) ON DELETE CASCADE,
   CONSTRAINT `FK_api_tokens_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE `oauth_tokens` (
+  `id` int(11) NOT NULL AUTO_INCREMENT,
+  `api_token_id` int(11) NOT NULL,
+  `kind` VARCHAR(16) NOT NULL,
+  `token_hash` VARCHAR(64) NOT NULL,
+  `scopes` JSON NOT NULL,
+  `expires_at` DATETIME NOT NULL COMMENT '(DC2Type:datetime_immutable)',
+  `revoked_at` DATETIME DEFAULT NULL COMMENT '(DC2Type:datetime_immutable)',
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uniq_oauth_token_hash` (`token_hash`),
+  KEY `idx_oauth_token_connection` (`api_token_id`),
+  CONSTRAINT `FK_oauth_tokens_api_token` FOREIGN KEY (`api_token_id`) REFERENCES `api_tokens` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

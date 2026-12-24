@@ -2,8 +2,8 @@
 # `timetracker` server at mcp.servers.timetracker.http.path (/mcp), route
 # `_mcp_endpoint_timetracker` → Symfony\AI\McpBundle McpController::handle. The bundle
 # provides the route *loader* (type: mcp) but does not import it, so this file is
-# required. The endpoint sits behind the stateless ApiToken firewall by virtue of
-# the Bearer-header request matcher — no security.yaml change needed.
+# required. The endpoint sits behind the stateless ApiToken firewall: its request
+# matcher claims every request to /mcp, with or without a token (ADR-030).
 mcp:
     resource: .
     type: mcp

@@ -1,0 +1,51 @@
+{#
+ # Copyright (c) 2026 Lufox Digital GmbH
+ # SPDX-License-Identifier: AGPL-3.0-only
+ -#}
+<!DOCTYPE html>
+<html lang="{{ app.request.locale }}">
+    <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>{{ 'Connect %client%'|trans({'%client%': consent.clientName}) }} - {{ apptitle }}</title>
+        <meta name="robots" content="noindex,nofollow">
+        {% include 'partials/theme-init.html.twig' %}
+        {% include 'partials/font-init.html.twig' %}
+        {% include 'partials/density-init.html.twig' %}
+        {{ vite_entry_link_tags('login') }}
+        {% include 'partials/theme-stylesheet.html.twig' %}
+    </head>
+    <body>
+        <main class="twofactor-gate">
+            {# No action: the form posts to this address with its query string, which
+               holds the client's request and is checked again. #}
+            <form class="twofactor-gate-card" method="post">
+                <img class="login-logo" src="{{ logo_url }}" alt="{{ apptitle }}">
+                <h1 class="twofactor-gate-title">{{ 'Connect %client%'|trans({'%client%': consent.clientName}) }}</h1>
+                <p class="twofactor-gate-intro">{{ '%client% wants to use %app% in your name. You are signed in as %user%.'|trans({'%client%': consent.clientName, '%app%': apptitle, '%user%': username}) }}</p>
+                {% if nothing_ticked %}
+                    <p class="form-status is-error" role="alert">{{ 'Tick at least one permission, or decline.'|trans }}</p>
+                {% endif %}
+                <fieldset class="oauth-scopes">
+                    <legend>{{ 'It may'|trans }}</legend>
+                    {% for scope in consent.scopes %}
+                        {% set parts = scope|split(':') %}
+                        <label class="field-check">
+                            <input type="checkbox" name="scopes[]" value="{{ scope }}"{{ nothing_ticked ? '' : ' checked' }}>
+                            <span>{{ ('api_scope.' ~ parts[0])|trans }}: {{ ('api_scope.action.' ~ parts[1])|trans }}</span>
+                        </label>
+                    {% endfor %}
+                </fieldset>
+                <p class="twofactor-gate-intro">{{ 'It can never do more than your account. You can end the connection at any time under Settings, API tokens.'|trans }}</p>
+                {% if consent.redirectsToThisComputer %}
+                    <p class="form-status is-warning">{{ 'You will be sent to a program on this computer (%target%). Allow this only if you have just started the connection yourself.'|trans({'%target%': consent.redirectOrigin}) }}</p>
+                {% else %}
+                    <p class="twofactor-gate-intro">{{ 'You will be sent to %target%.'|trans({'%target%': consent.redirectOrigin}) }}</p>
+                {% endif %}
+                <input type="hidden" name="_csrf_token" value="{{ csrf_token(csrf_token_id) }}">
+                <button type="submit" name="decision" value="allow" class="primary-button">{{ 'Allow'|trans }}</button>
+                <button type="submit" name="decision" value="deny" class="ghost-button">{{ 'Decline'|trans }}</button>
+            </form>
+        </main>
+    </body>
+</html>

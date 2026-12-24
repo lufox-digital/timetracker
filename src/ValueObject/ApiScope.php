@@ -33,6 +33,17 @@ final class ApiScope
     /** @var list<string> */
     public const array ACTIONS = ['read', 'write'];
 
+    /**
+     * What an OAuth client is offered when it does not ask for specific scopes:
+     * every scope a non-admin MCP tool requires (ADR-030).
+     *
+     * @var list<string>
+     */
+    public const array MCP_DEFAULT = [
+        'entries:read', 'entries:write', 'projects:read', 'customers:read', 'activities:read',
+        'presets:read', 'teams:read', 'reporting:read', 'sync:read', 'sync:write',
+    ];
+
     /** @var list<string>|null memoised scope list (resources/actions are constant) */
     private static ?array $all = null;
 
