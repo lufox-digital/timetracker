@@ -709,7 +709,7 @@
   "status_subsystem_cache": "Cache",
   "status_subsystem_cache_desc": "Zwischenspeicherung von Abfragen und Auswertungen.",
   "status_subsystem_api_tokens": "API-Token",
-  "status_subsystem_api_tokens_desc": "Persönliche Zugriffstoken für den API-Zugriff.",
+  "status_subsystem_api_tokens_desc": "Persönliche Zugriffstoken für den API-Zugriff und OAuth-Verbindungen zum MCP-Endpunkt.",
   "status_subsystem_passkeys_mfa": "Passkeys & 2FA",
   "status_subsystem_passkeys_mfa_desc": "WebAuthn-Passkeys und TOTP-Zwei-Faktor-Secrets.",
   "status_subsystem_authentication": "Authentifizierung",

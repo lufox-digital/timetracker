@@ -31,6 +31,8 @@ The MCP specification (revisions 2025-11-25 and 2026-07-28) prescribes the parts
 - The server needs outgoing access to the hosts in `OAUTH_CLIENT_HOSTS`, and claude.ai has to reach the installation from the internet.
 - Codes and refresh tokens carry a payload encrypted with a key derived from `APP_ENCRYPTION_KEY` (or `APP_SECRET`). Changing it ends every connection at the next refresh; the users connect again.
 - The consent page's Content Security Policy has no `form-action` directive. Chromium applies it to every redirect that follows a form, and where the client sends the browser after its own redirect address is not known here.
+- Each approval creates a connection of its own. A user who connects the same client again sees two entries under Settings until the older one is revoked or expires, at most 30 days after its last use. The older one is not ended automatically, because it can belong to a second device.
+- Refused clients and reused codes or refresh tokens are logged in the channel `oauth`.
 - An MCP client that supports only dynamic client registration cannot use OAuth here. It can use a personal access token.
 
 ## Alternatives considered

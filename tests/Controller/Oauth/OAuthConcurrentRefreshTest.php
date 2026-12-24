@@ -28,7 +28,6 @@ use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\Event\PostLoadEventArgs;
 use Doctrine\ORM\Events;
 use PHPUnit\Framework\Attributes\CoversClass;
-use PHPUnit\Framework\Attributes\TestWith;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Tests\AbstractWebTestCase;
@@ -91,18 +90,16 @@ final class OAuthConcurrentRefreshTest extends AbstractWebTestCase
     }
 
     /**
-     * Where the request has to wait matters: at the check of the token. Waiting only
-     * when it marks the token as used would be too late, both would have passed the
-     * check. The connection row comes next, before any new token is stored.
+     * Where the request has to wait matters: at the connection, before it reads the
+     * token. Waiting only when it marks the token as used would be too late, both
+     * requests would have passed the check.
      */
-    #[TestWith(['SELECT id FROM oauth_tokens WHERE token_hash = ? FOR UPDATE', 'oauth_tokens'])]
-    #[TestWith(['SELECT id FROM api_tokens WHERE id = (SELECT api_token_id FROM oauth_tokens WHERE token_hash = ?) FOR UPDATE', 'api_tokens'])]
-    public function testARequestWaitsForTheOneBeforeIt(string $lock, string $table): void
+    public function testARequestWaitsForTheOneBeforeIt(): void
     {
         $refreshToken = $this->storeRefreshToken();
         $other = $this->otherConnection();
         $other->beginTransaction();
-        $other->executeQuery($lock, [hash('sha256', 'refresh-id')])->fetchAllAssociative();
+        $other->executeQuery('SELECT id FROM api_tokens WHERE id = (SELECT api_token_id FROM oauth_tokens WHERE token_hash = ?) FOR UPDATE', [hash('sha256', 'refresh-id')])->fetchAllAssociative();
         $this->entityManager()->getConnection()->executeStatement('SET SESSION innodb_lock_wait_timeout = 1');
 
         try {
@@ -110,8 +107,7 @@ final class OAuthConcurrentRefreshTest extends AbstractWebTestCase
             self::fail('The request did not wait.');
         } catch (LockWaitTimeoutException $exception) {
             $sql = $exception->getQuery()?->getSQL() ?? '';
-            self::assertStringContainsString('FOR UPDATE', $sql);
-            self::assertStringContainsString('FROM ' . $table, $sql);
+            self::assertSame('SELECT id FROM api_tokens WHERE id = ? FOR UPDATE', $sql);
         } finally {
             $other->rollBack();
             $this->entityManager()->getConnection()->executeStatement('SET SESSION innodb_lock_wait_timeout = DEFAULT');

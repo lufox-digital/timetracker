@@ -14,7 +14,6 @@ use App\Entity\OAuthToken;
 use App\Enum\OAuthTokenKind;
 use DateTimeImmutable;
 use Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository;
-use Doctrine\DBAL\LockMode;
 use Doctrine\DBAL\Types\Types;
 use Doctrine\Persistence\ManagerRegistry;
 
@@ -34,22 +33,17 @@ class OAuthTokenRepository extends ServiceEntityRepository
     }
 
     /**
-     * Same lookup with a row lock, so two requests redeeming one code or refresh
-     * token run one after the other. Needs an open transaction, and has to be the
-     * first read of the row in its request: an entity already loaded is not reread.
+     * Locks the connection a code or refresh token belongs to, so that requests for one
+     * connection run one after the other. Needs an open transaction, and comes before
+     * the token itself is read: every request then takes its locks in the same order.
      */
-    public function lockOneByHash(OAuthTokenKind $kind, string $tokenHash): ?OAuthToken
+    public function lockConnectionOf(OAuthTokenKind $kind, string $tokenHash): void
     {
-        $token = $this->createQueryBuilder('t')
-            ->where('t.kind = :kind')
-            ->andWhere('t.tokenHash = :hash')
-            ->setParameter('kind', $kind)
-            ->setParameter('hash', $tokenHash)
-            ->getQuery()
-            ->setLockMode(LockMode::PESSIMISTIC_WRITE)
-            ->getOneOrNullResult();
-
-        return $token instanceof OAuthToken ? $token : null;
+        $connection = $this->getEntityManager()->getConnection();
+        $id = $connection->fetchOne('SELECT api_token_id FROM oauth_tokens WHERE kind = ? AND token_hash = ?', [$kind->value, $tokenHash]);
+        if (false !== $id) {
+            $connection->fetchOne('SELECT id FROM api_tokens WHERE id = ? FOR UPDATE', [$id]);
+        }
     }
 
     /**

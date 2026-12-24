@@ -163,3 +163,7 @@
 "api_scope.sync": "Jira-Worklog-Sync"
 "api_scope.action.read": "Ansehen"
 "api_scope.action.write": "Anlegen & bearbeiten"
+"Connection failed": "Verbindung fehlgeschlagen"
+"This connection is not possible. The program that sent you here is unknown, not allowed, or cannot be reached.": "Diese Verbindung ist nicht möglich. Das Programm, das Sie hierher geschickt hat, ist unbekannt, nicht zugelassen oder nicht erreichbar."
+"This page was open for too long. Please start the connection again in the program that sent you here.": "Diese Seite war zu lange geöffnet. Bitte starten Sie die Verbindung in dem Programm neu, das Sie hierher geschickt hat."
+"If this happens again, ask your administrator.": "Wenn das erneut passiert, wenden Sie sich an Ihre Administration."

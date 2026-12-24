@@ -1,0 +1,28 @@
+{#
+ # Copyright (c) 2026 Lufox Digital GmbH
+ # SPDX-License-Identifier: AGPL-3.0-only
+ -#}
+<!DOCTYPE html>
+<html lang="{{ app.request.locale }}">
+    <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>{{ 'Connection failed'|trans }} - {{ apptitle }}</title>
+        <meta name="robots" content="noindex,nofollow">
+        {% include 'partials/theme-init.html.twig' %}
+        {% include 'partials/font-init.html.twig' %}
+        {% include 'partials/density-init.html.twig' %}
+        {{ vite_entry_link_tags('login') }}
+        {% include 'partials/theme-stylesheet.html.twig' %}
+    </head>
+    <body>
+        <main class="twofactor-gate">
+            <div class="twofactor-gate-card">
+                <img class="login-logo" src="{{ logo_url }}" alt="{{ apptitle }}">
+                <h1 class="twofactor-gate-title">{{ 'Connection failed'|trans }}</h1>
+                <p class="form-status is-error" role="alert">{{ message|trans }}</p>
+                <p class="twofactor-gate-intro">{{ 'If this happens again, ask your administrator.'|trans }}</p>
+            </div>
+        </main>
+    </body>
+</html>

@@ -19,7 +19,6 @@ use App\Service\Oauth\Entity\AccessTokenEntity;
 use App\Service\Oauth\Entity\AuthCodeEntity;
 use App\Service\Oauth\Entity\RefreshTokenEntity;
 use DateTimeImmutable;
-use Doctrine\DBAL\LockMode;
 use Doctrine\ORM\EntityManagerInterface;
 use League\OAuth2\Server\Entities\AccessTokenEntityInterface;
 use League\OAuth2\Server\Entities\AuthCodeEntityInterface;
@@ -197,7 +196,9 @@ final class TokenStore implements AccessTokenRepositoryInterface, AuthCodeReposi
      */
     private function present(OAuthTokenKind $kind, #[SensitiveParameter] string $secret): bool
     {
-        $token = $this->tokens->lockOneByHash($kind, $this->hash($secret));
+        $hash = $this->hash($secret);
+        $this->tokens->lockConnectionOf($kind, $hash);
+        $token = $this->tokens->findOneByHash($kind, $hash);
         if (!$token instanceof OAuthToken) {
             return false;
         }
@@ -219,10 +220,6 @@ final class TokenStore implements AccessTokenRepositoryInterface, AuthCodeReposi
             return false;
         }
 
-        // Taken now, because storing the new tokens would first share this lock (foreign
-        // key) and then need it alone (expires_at): a deadlock with a parallel request
-        // that writes last_used_at.
-        $this->entityManager->lock($connection, LockMode::PESSIMISTIC_WRITE);
         $this->connection = $connection;
 
         return true;

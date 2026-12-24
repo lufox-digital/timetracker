@@ -202,6 +202,7 @@ final class OAuthFlowTest extends AbstractWebTestCase
         $this->client->request('POST', $this->authorizeUrl(), ['_csrf_token' => 'forged', 'decision' => 'allow', 'scopes' => ['entries:read']]);
 
         self::assertSame(400, $this->client->getResponse()->getStatusCode());
+        self::assertStringContainsString('zu lange', $this->client->getCrawler()->filterXPath('//*[@role="alert"]')->text());
         self::assertSame([], $this->connections());
     }
 
@@ -215,6 +216,7 @@ final class OAuthFlowTest extends AbstractWebTestCase
 
         self::assertSame(400, $this->client->getResponse()->getStatusCode());
         self::assertFalse($this->client->getResponse()->headers->has('Location'));
+        self::assertCount(1, $this->client->getCrawler()->filterXPath('//*[@role="alert"]'));
     }
 
     /**

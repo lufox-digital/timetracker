@@ -42,7 +42,12 @@ final class AuthorizeAction extends AbstractController
     #[IsGranted('IS_AUTHENTICATED_FULLY')]
     public function __invoke(Request $request, #[CurrentUser] User $user): Response
     {
-        $consent = $this->server->describe($request);
+        try {
+            $consent = $this->server->describe($request);
+        } catch (BadRequestHttpException) {
+            return $this->errorPage('This connection is not possible. The program that sent you here is unknown, not allowed, or cannot be reached.');
+        }
+
         if (!$consent instanceof ConsentRequest) {
             return $consent;
         }
@@ -52,7 +57,7 @@ final class AuthorizeAction extends AbstractController
         }
 
         if (!$this->isCsrfTokenValid(self::CSRF_TOKEN_ID, $request->request->getString('_csrf_token'))) {
-            throw new BadRequestHttpException('The form has expired. Please start the connection again.');
+            return $this->errorPage('This page was open for too long. Please start the connection again in the program that sent you here.');
         }
 
         if ('allow' !== $request->request->getString('decision')) {
@@ -65,6 +70,21 @@ final class AuthorizeAction extends AbstractController
         return [] === $scopes
             ? $this->page($request, $consent, $user, nothingTicked: true)
             : $this->server->decide($request, $user, $scopes);
+    }
+
+    /**
+     * The general error page only says "try again later", which does not help here.
+     */
+    private function errorPage(string $message): Response
+    {
+        $response = $this->render('oauth/error.html.twig', [
+            'message' => $message,
+            'apptitle' => $this->getParameter('app_title'),
+            'logo_url' => $this->getParameter('app_logo_url'),
+        ], new Response(status: Response::HTTP_BAD_REQUEST));
+        $response->headers->set('Cache-Control', 'no-store');
+
+        return $response;
     }
 
     private function page(Request $request, ConsentRequest $consent, User $user, bool $nothingTicked = false): Response

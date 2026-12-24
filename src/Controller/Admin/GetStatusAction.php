@@ -341,7 +341,7 @@ final class GetStatusAction extends BaseController
                     'endpoint' => '/mcp',
                     'transport' => 'streamable-http',
                     'tools' => count($this->mcpTools->getProvidedServices()),
-                    'auth' => 'scoped ' . ApiTokenService::PREFIX . '… (per-tool)',
+                    'auth' => 'OAuth or scoped ' . ApiTokenService::PREFIX . '… (per-tool)',
                 ],
                 'adr' => 'ADR-021',
             ],

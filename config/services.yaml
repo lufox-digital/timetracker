@@ -141,6 +141,15 @@ services:
         tags:
             - { name: monolog.logger, channel: ldap }
 
+    # Refused OAuth clients and reused codes or refresh tokens (ADR-030)
+    App\Service\Oauth\ClientRegistry:
+        tags:
+            - { name: monolog.logger, channel: oauth }
+
+    App\Service\Oauth\TokenStore:
+        tags:
+            - { name: monolog.logger, channel: oauth }
+
     # Access denied subscriber to keep legacy 403 message
     App\EventSubscriber\AccessDeniedSubscriber:
         tags:
