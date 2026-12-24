@@ -257,8 +257,6 @@ final class OAuthFlowTest extends AbstractWebTestCase
         yield 'redirect URI of somebody else' => [['redirect_uri' => 'https://evil.example/callback']];
         yield 'registered redirect URI with a suffix' => [['redirect_uri' => self::REDIRECT_URI . '/more']];
         yield 'localhost, which only the command-line client registered' => [['redirect_uri' => 'http://localhost:4711/callback']];
-        yield 'no PKCE' => [['code_challenge' => null, 'code_challenge_method' => null]];
-        yield 'PKCE without hashing' => [['code_challenge_method' => 'plain']];
         yield 'implicit flow' => [['response_type' => 'token']];
     }
 
@@ -361,7 +359,7 @@ final class OAuthFlowTest extends AbstractWebTestCase
     }
 
     /**
-     * @param array<string, string> $parameters
+     * @param array<string, string|null> $parameters
      */
     #[DataProvider('refusedRequests')]
     public function testARefusalGoesToTheClient(array $parameters, string $error): void
@@ -375,13 +373,15 @@ final class OAuthFlowTest extends AbstractWebTestCase
     }
 
     /**
-     * @return iterable<string, array{array<string, string>, string}>
+     * @return iterable<string, array{array<string, string|null>, string}>
      */
     public static function refusedRequests(): iterable
     {
         yield 'another resource' => [['resource' => 'https://other.example/mcp'], 'invalid_target'];
         yield 'the wildcard scope' => [['scope' => '*'], 'invalid_scope'];
         yield 'an unknown scope' => [['scope' => 'entries:reed'], 'invalid_scope'];
+        yield 'no PKCE' => [['code_challenge' => null, 'code_challenge_method' => null], 'invalid_request'];
+        yield 'PKCE without hashing' => [['code_challenge_method' => 'plain'], 'invalid_request'];
     }
 
     public function testCommandLineClientMayListenOnAnyLocalPort(): void
@@ -418,6 +418,20 @@ final class OAuthFlowTest extends AbstractWebTestCase
             'code_verifier' => $this->verifier(),
             'resource' => 'https://other.example/mcp',
         ])['error'] ?? null);
+    }
+
+    public function testAJsonTokenRequestForAnotherResourceIsRefused(): void
+    {
+        $this->client->request('POST', '/oauth/token', server: ['CONTENT_TYPE' => 'application/json'], content: json_encode([
+            'client_id' => self::CLIENT_ID,
+            'grant_type' => 'authorization_code',
+            'code' => $this->allow()['code'],
+            'redirect_uri' => self::REDIRECT_URI,
+            'code_verifier' => $this->verifier(),
+            'resource' => 'https://other.example/mcp',
+        ], JSON_THROW_ON_ERROR));
+
+        self::assertStringContainsString('"invalid_target"', (string) $this->client->getResponse()->getContent());
     }
 
     public function testASecondUseOfTheCodeEndsTheConnection(): void

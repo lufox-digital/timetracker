@@ -34,12 +34,17 @@ final class PkceAuthCodeGrant extends AuthCodeGrant
     #[Override]
     public function validateAuthorizationRequest(ServerRequestInterface $request): AuthorizationRequestInterface
     {
+        // The check below covers a missing challenge too. The library's own check would
+        // not tell the client, although its redirect URI is valid by then.
+        $this->disableRequireCodeChallengeForPublicClients();
         $authorizationRequest = parent::validateAuthorizationRequest($request);
-        if ('S256' !== $authorizationRequest->getCodeChallengeMethod()) {
-            throw OAuthServerException::invalidRequest('code_challenge_method', 'Only S256 is supported.');
+        if ('S256' === $authorizationRequest->getCodeChallengeMethod()) {
+            return $authorizationRequest;
         }
 
-        return $authorizationRequest;
+        $state = $authorizationRequest->getState();
+
+        throw new OAuthServerException('PKCE with the method S256 is required.', 3, 'invalid_request', 400, null, $this->makeRedirectUri($authorizationRequest->getRedirectUri() ?? $this->getClientRedirectUri($authorizationRequest->getClient()), null === $state ? [] : ['state' => $state]));
     }
 
     #[Override]

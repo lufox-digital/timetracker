@@ -25,6 +25,7 @@ use function in_array;
 use function is_array;
 use function is_string;
 use function mb_substr;
+use function parse_url;
 use function preg_match;
 use function strlen;
 use function trim;
@@ -165,6 +166,10 @@ final readonly class ClientRegistry
         foreach (is_array($listed) ? $listed : [] as $uri) {
             if (!is_string($uri) || 1 !== preg_match('~^(?:https://[A-Za-z0-9.-]+|http://(?:localhost|127\.0\.0\.1|\[::1]))(?::\d+)?(?:/[^#\s]*)?$~D', $uri)) {
                 throw new OAuthClientMetadataException('A redirect URI is neither https nor a loopback address.');
+            }
+
+            if (false === parse_url($uri)) {
+                throw new OAuthClientMetadataException('A redirect URI is malformed.');
             }
 
             $redirectUris[] = $uri;
