@@ -45,7 +45,7 @@ final class AuthorizeAction extends AbstractController
         try {
             $consent = $this->server->describe($request);
         } catch (BadRequestHttpException) {
-            return $this->errorPage('This connection is not possible. The program that sent you here is unknown, not allowed, or cannot be reached.');
+            return $this->errorPage('This connection is not possible. The program that sent you here is unknown, not allowed, cannot be reached, or sent an invalid request.');
         }
 
         if (!$consent instanceof ConsentRequest) {

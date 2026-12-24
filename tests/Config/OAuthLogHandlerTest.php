@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace Tests\Config;
 
 use App\Service\Oauth\ClientRegistry;
+use App\Service\Oauth\OAuthServer;
 use App\Service\Oauth\TokenStore;
 use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
@@ -39,7 +40,7 @@ final class OAuthLogHandlerTest extends TestCase
 
         /** @var array{services: array<string, array{tags?: list<array{name: string, channel?: string}>}|string|null>} $services */
         $services = Yaml::parseFile($config . '/services.yaml', Yaml::PARSE_CUSTOM_TAGS);
-        foreach ([ClientRegistry::class, TokenStore::class] as $service) {
+        foreach ([ClientRegistry::class, OAuthServer::class, TokenStore::class] as $service) {
             $definition = $services['services'][$service] ?? null;
             self::assertIsArray($definition);
             self::assertSame([['name' => 'monolog.logger', 'channel' => 'oauth']], $definition['tags'] ?? null);

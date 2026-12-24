@@ -23,6 +23,7 @@ use League\OAuth2\Server\RequestTypes\AuthorizationRequestInterface;
 use LogicException;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
+use Psr\Log\LoggerInterface;
 use SensitiveParameter;
 use Symfony\Bridge\PsrHttpMessage\Factory\HttpFoundationFactory;
 use Symfony\Bridge\PsrHttpMessage\Factory\PsrHttpFactory;
@@ -39,6 +40,7 @@ use function array_values;
 use function implode;
 use function in_array;
 use function is_string;
+use function mb_substr;
 use function parse_url;
 use function rawurlencode;
 use function sprintf;
@@ -65,6 +67,7 @@ final readonly class OAuthServer
         private TokenStore $tokenStore,
         private OAuthMetadata $metadata,
         private Connection $connection,
+        private LoggerInterface $logger,
         #[Autowire(param: 'app.encryption_key')]
         #[SensitiveParameter]
         private string $encryptionKey,
@@ -171,8 +174,13 @@ final readonly class OAuthServer
     {
         $clientId = $request->query->all()['client_id'] ?? null;
         $psrRequest = $this->psrRequest($request);
-        if (!is_string($clientId) || !$this->clients->register($clientId)) {
-            throw OAuthServerException::invalidClient($psrRequest);
+        if (!is_string($clientId)) {
+            throw OAuthServerException::invalidRequest('client_id');
+        }
+
+        if (!$this->clients->register($clientId)) {
+            // The registry has logged why.
+            throw new BadRequestHttpException('The client is not accepted.');
         }
 
         $authorization = $server->validateAuthorizationRequest($psrRequest);
@@ -210,6 +218,13 @@ final readonly class OAuthServer
     private function authorizationError(OAuthServerException $exception, Request $request): RedirectResponse
     {
         if (!$exception->hasRedirect()) {
+            $clientId = $request->query->all()['client_id'] ?? null;
+            $this->logger->notice('OAuth authorization request refused.', [
+                'client_id' => is_string($clientId) ? mb_substr($clientId, 0, 255) : null,
+                'error' => $exception->getErrorType(),
+                'hint' => $exception->getHint(),
+            ]);
+
             throw new BadRequestHttpException($exception->getHint() ?? $exception->getMessage(), $exception);
         }
 

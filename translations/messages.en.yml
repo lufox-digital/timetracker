@@ -168,6 +168,6 @@
 "api_scope.action.read": "View"
 "api_scope.action.write": "Create & edit"
 "Connection failed": "Connection failed"
-"This connection is not possible. The program that sent you here is unknown, not allowed, or cannot be reached.": "This connection is not possible. The program that sent you here is unknown, not allowed, or cannot be reached."
+"This connection is not possible. The program that sent you here is unknown, not allowed, cannot be reached, or sent an invalid request.": "This connection is not possible. The program that sent you here is unknown, not allowed, cannot be reached, or sent an invalid request."
 "This page was open for too long. Please start the connection again in the program that sent you here.": "This page was open for too long. Please start the connection again in the program that sent you here."
 "If this happens again, ask your administrator.": "If this happens again, ask your administrator."

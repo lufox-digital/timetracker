@@ -15,6 +15,8 @@ use App\ValueObject\ApiScope;
 use DateTimeImmutable;
 use Doctrine\Bundle\DoctrineBundle\Registry;
 use Doctrine\ORM\EntityManagerInterface;
+use Monolog\Handler\TestHandler;
+use Monolog\Logger;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\DomCrawler\Crawler;
 use Symfony\Component\HttpFoundation\Request;
@@ -232,6 +234,33 @@ final class OAuthFlowTest extends AbstractWebTestCase
         yield 'no PKCE' => [['code_challenge' => null, 'code_challenge_method' => null]];
         yield 'PKCE without hashing' => [['code_challenge_method' => 'plain']];
         yield 'implicit flow' => [['response_type' => 'token']];
+    }
+
+    public function testARefusalWithoutARedirectIsLogged(): void
+    {
+        $logger = self::getContainer()->get('monolog.logger.oauth');
+        self::assertInstanceOf(Logger::class, $logger);
+        $records = new TestHandler();
+        $logger->pushHandler($records);
+
+        $this->client->request('GET', $this->authorizeUrl(['redirect_uri' => 'https://evil.example/callback']));
+
+        self::assertTrue($records->hasNoticeThatContains('OAuth authorization request refused.'));
+        self::assertSame(self::CLIENT_ID, $records->getRecords()[0]->context['client_id']);
+    }
+
+    public function testExpiredTokensAreRemovedAtTheNextRefresh(): void
+    {
+        $first = $this->redeem($this->allow()['code']);
+        $connection = $this->entityManager()->getConnection();
+        $connection->executeStatement("UPDATE oauth_tokens SET expires_at = '2020-01-01 00:00:00' WHERE kind <> 'refresh'");
+        $this->entityManager()->clear();
+        self::assertArrayHasKey('access_token', $this->refresh($first['refresh_token']));
+
+        self::assertSame(
+            ['access', 'refresh', 'refresh'],
+            $connection->fetchFirstColumn('SELECT kind FROM oauth_tokens WHERE api_token_id = ? ORDER BY kind', [$this->connections()[0]->getId()]),
+        );
     }
 
     /**

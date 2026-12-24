@@ -52,12 +52,24 @@ class OAuthTokenRepository extends ServiceEntityRepository
      */
     public function deleteExpired(ApiToken $connection, DateTimeImmutable $now): void
     {
-        $this->createQueryBuilder('t')
-            ->delete()
+        // Read first, then delete by primary key: a DELETE by date can scan the table and
+        // wait for rows another connection's request holds.
+        $ids = $this->createQueryBuilder('t')
+            ->select('t.id')
             ->where('t.connection = :connection')
             ->andWhere('t.expiresAt < :now')
             ->setParameter('connection', $connection)
             ->setParameter('now', $now, Types::DATETIME_IMMUTABLE)
+            ->getQuery()
+            ->getSingleColumnResult();
+        if ([] === $ids) {
+            return;
+        }
+
+        $this->createQueryBuilder('t')
+            ->delete()
+            ->where('t.id IN (:ids)')
+            ->setParameter('ids', $ids)
             ->getQuery()
             ->execute();
     }

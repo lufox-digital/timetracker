@@ -164,6 +164,6 @@
 "api_scope.action.read": "Просмотр"
 "api_scope.action.write": "Создание и редактирование"
 "Connection failed": "Не удалось подключиться"
-"This connection is not possible. The program that sent you here is unknown, not allowed, or cannot be reached.": "Это подключение невозможно. Программа, которая вас сюда направила, неизвестна, не разрешена или недоступна."
+"This connection is not possible. The program that sent you here is unknown, not allowed, cannot be reached, or sent an invalid request.": "Это подключение невозможно. Программа, которая вас сюда направила, неизвестна, не разрешена, недоступна или отправила неверный запрос."
 "This page was open for too long. Please start the connection again in the program that sent you here.": "Эта страница была открыта слишком долго. Начните подключение заново в программе, которая вас сюда направила."
 "If this happens again, ask your administrator.": "Если это повторится, обратитесь к администратору."
