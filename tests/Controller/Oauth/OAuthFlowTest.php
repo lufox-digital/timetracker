@@ -137,7 +137,10 @@ final class OAuthFlowTest extends AbstractWebTestCase
         $this->client->request('POST', $url, ['_csrf_token' => $token, 'decision' => 'allow', 'scopes' => ApiScope::MCP_DEFAULT]);
 
         self::assertResponseStatusCodeSame(303);
-        self::assertSame($url, $this->client->getResponse()->headers->get('Location'));
+        // Symfony sorts the query string.
+        $location = (string) $this->client->getResponse()->headers->get('Location');
+        self::assertStringStartsWith('/oauth/authorize?', $location);
+        self::assertSame(Request::create($url)->getUri(), Request::create($location)->getUri());
         self::assertSame([], $this->connections());
     }
 

@@ -59,7 +59,7 @@ final readonly class AccessDeniedSubscriber implements EventSubscriberInterface
         // The session ended while the consent page was open. Symfony stores the address
         // for the return after the login only for a GET, so the browser asks again.
         if ($request->isMethod('POST') && '/oauth/authorize' === $request->getPathInfo() && !$this->security->isGranted('IS_AUTHENTICATED_FULLY')) {
-            $exceptionEvent->setResponse(new RedirectResponse($request->getRequestUri(), Response::HTTP_SEE_OTHER));
+            $exceptionEvent->setResponse(new RedirectResponse($this->router->generate('oauth_authorize', $request->query->all()), Response::HTTP_SEE_OTHER));
 
             return;
         }
