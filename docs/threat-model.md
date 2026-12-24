@@ -100,7 +100,8 @@ Data arriving from Jira is attacker-influenced whenever the customer's Jira is. 
 
 **Threat** — an agent or an MCP client reaching tools beyond what its user may do. The MCP surface exposes 31 tools, including user onboarding, contract changes and Personio sync.
 **Controls** — MCP requests authenticate as a user and inherit that user's role; `ScopeGuard` checks the token's scopes per tool and narrows what the user may do, never widens it; admin tools additionally require `ROLE_ADMIN` on the owning user. The Streamable-HTTP transport accepts only the `Host`/`Origin` values listed in `MCP_ALLOWED_HOSTS`, which is a DNS-rebinding guard on the inbound request.
-**Residual risk** — an API token is a bearer credential. Its blast radius is the role of the user who issued it, which is why admin tokens are issued narrowly.
+OAuth clients ([ADR-030](adr/ADR-030-oauth-server-for-mcp-clients.md)) get the same scoped access: only clients of the hosts in `OAUTH_CLIENT_HOSTS` can ask, the redirect address must match the client's metadata document, the user confirms after a full login, PKCE with S256 is mandatory, and codes and tokens are stored as hashes. An access token is valid for one hour and for `/mcp` only; using a code a second time, or a refresh token more than 60 seconds after its first use, ends the connection.
+**Residual risk** — an API token is a bearer credential. Its blast radius is the role of the user who issued it, which is why admin tokens are issued narrowly. An OAuth connection hands its data to the operator of the client: what a user lets Claude read leaves the installation. A program on the user's computer can pose as a command-line client, because its loopback address proves nothing; the consent page warns about that.
 
 ### 11. Supply-chain compromise
 

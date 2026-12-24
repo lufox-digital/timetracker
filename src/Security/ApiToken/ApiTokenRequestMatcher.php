@@ -10,6 +10,8 @@ declare(strict_types=1);
 namespace App\Security\ApiToken;
 
 use App\Service\ApiToken\ApiTokenService;
+use App\Service\Oauth\Entity\AccessTokenEntity;
+use App\Service\Oauth\OAuthMetadata;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\RequestMatcherInterface;
 
@@ -20,8 +22,10 @@ use function substr;
 
 /**
  * Claims a request for the stateless `api` firewall (ADR-021) iff it carries an
- * `Authorization: Bearer tt_pat_…` header. Everything else falls through to the
- * session-based `main` firewall, so the SPA is untouched.
+ * `Authorization: Bearer` header with one of our tokens, or goes to the MCP
+ * endpoint, which serves tokens only and answers everybody else with the OAuth
+ * challenge (ADR-030). Everything else falls through to the session-based `main`
+ * firewall, so the SPA is untouched.
  */
 final readonly class ApiTokenRequestMatcher implements RequestMatcherInterface
 {
@@ -30,15 +34,22 @@ final readonly class ApiTokenRequestMatcher implements RequestMatcherInterface
 
     public function matches(Request $request): bool
     {
-        return self::hasBearerToken((string) $request->headers->get('Authorization'));
+        return OAuthMetadata::isResource($request)
+            || self::hasBearerToken((string) $request->headers->get('Authorization'));
     }
 
     /**
-     * Whether the header is a `Bearer` (any case) carrying a `tt_pat_` token.
+     * Whether the header is a `Bearer` (any case) carrying a personal access token
+     * (`tt_pat_`) or an OAuth access token (`tt_oat_`).
      */
     public static function hasBearerToken(string $authorization): bool
     {
-        return str_starts_with(strtolower($authorization), self::SCHEME)
-            && str_starts_with(substr($authorization, strlen(self::SCHEME)), ApiTokenService::PREFIX);
+        if (!str_starts_with(strtolower($authorization), self::SCHEME)) {
+            return false;
+        }
+
+        $token = substr($authorization, strlen(self::SCHEME));
+
+        return str_starts_with($token, ApiTokenService::PREFIX) || str_starts_with($token, AccessTokenEntity::PREFIX);
     }
 }

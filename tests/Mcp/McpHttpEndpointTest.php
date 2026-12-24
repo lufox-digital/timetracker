@@ -12,6 +12,7 @@ namespace Tests\Mcp;
 use App\Entity\User;
 use App\Repository\UserRepository;
 use App\Service\ApiToken\ApiTokenService;
+use Symfony\Component\Security\Core\Authentication\Token\Storage\TokenStorageInterface;
 use Tests\AbstractWebTestCase;
 use Tests\Traits\RemovesEnvironmentVariablesTrait;
 
@@ -221,15 +222,15 @@ final class McpHttpEndpointTest extends AbstractWebTestCase
 
     public function testMissingTokenIsNotServed(): void
     {
-        // Without a Bearer PAT the api firewall does not claim the request; the
-        // session firewall must not let an anonymous caller reach the transport.
+        // An MCP client learns from this 401 how to get a token (ADR-030).
         $server = $this->mcpServer('localhost');
         unset($server['HTTP_AUTHORIZATION']);
         $this->client->getCookieJar()->clear();
+        $this->forgetToken();
         $this->client->request('POST', '/mcp', server: $server, content: self::INITIALIZE);
 
-        // The session firewall's form_login entry point sends the caller to log in.
-        self::assertResponseRedirects('/login');
+        self::assertSame(401, $this->client->getResponse()->getStatusCode());
+        self::assertStringContainsString('resource_metadata=', (string) $this->client->getResponse()->headers->get('WWW-Authenticate'));
     }
 
     public function testHandshakeToolCallIsRefusedWithoutTheToolScope(): void
@@ -254,23 +255,34 @@ final class McpHttpEndpointTest extends AbstractWebTestCase
         $server = $this->modernServer('get_day', $this->readToken());
         unset($server['HTTP_AUTHORIZATION']);
         $this->client->getCookieJar()->clear();
+        $this->forgetToken();
         $this->client->request('POST', '/mcp', server: $server, content: $this->modernToolCall('get_day'));
 
-        // The session firewall's form_login entry point sends the caller to log in.
-        self::assertResponseRedirects('/login');
+        self::assertSame(401, $this->client->getResponse()->getStatusCode());
+        self::assertStringContainsString('resource_metadata=', (string) $this->client->getResponse()->headers->get('WWW-Authenticate'));
     }
 
     public function testModernEraToolCallWithOnlyASessionCookieIsRefused(): void
     {
-        // setUp() logged a user in through the session firewall. That cookie may
-        // reach the transport, but a tool must still demand a PAT (ScopeGuard).
+        // setUp() logged a user in through the session firewall. The endpoint is
+        // behind the token firewall, which does not look at that cookie.
         $server = $this->modernServer('get_day', $this->readToken());
         unset($server['HTTP_AUTHORIZATION']);
+        $this->forgetToken();
         $this->client->request('POST', '/mcp', server: $server, content: $this->modernToolCall('get_day'));
-        $result = $this->toolResult();
 
-        self::assertTrue($result['isError'] ?? false, 'a session cookie without a PAT must not run get_day');
-        self::assertStringContainsString('requires a personal access token', $result['content'][0]['text'] ?? '');
+        self::assertSame(401, $this->client->getResponse()->getStatusCode());
+    }
+
+    /**
+     * The test keeps one kernel, and the stateless firewall does not clear what the
+     * previous request (or loginUser) left in the token storage. PHP-FPM starts empty.
+     */
+    private function forgetToken(): void
+    {
+        $tokenStorage = self::getContainer()->get('security.token_storage');
+        self::assertInstanceOf(TokenStorageInterface::class, $tokenStorage);
+        $tokenStorage->setToken(null);
     }
 
     public function testModernEraToolCallIsRefusedWithoutTheToolScope(): void

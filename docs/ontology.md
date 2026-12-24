@@ -239,7 +239,9 @@ These links exist only by value. The database does not protect them, so a rename
 | `PersonioConfig` | `personio_configs` | Absence project |
 | `PersonioAttendanceExport` | `personio_attendance_export` | User, last sync run |
 | `PersonioAbsenceImport` | `personio_absence_import` | User, last sync run |
-| `ApiToken` | `api_tokens` | User |
+| `ApiToken` | `api_tokens` | User; OAuth client if it is a connection a user allowed |
+| `OAuthClient` | `oauth_clients` | – |
+| `OAuthToken` | `oauth_tokens` | API token |
 | `WebauthnCredential` | `webauthn_credentials` | User, through the user handle |
 
 `AdminVersioned` and `AdminVersionTrait` in the same directory are not entities. They add the version number that detects concurrent changes to a master-data record.

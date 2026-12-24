@@ -1,0 +1,6 @@
+# The DSN comes from the environment variable SENTRY_DSN; without it nothing is sent.
+sentry:
+    options:
+        # Bodies hold secrets: passwords on /login, authorization codes and refresh
+        # tokens on /oauth/token. The SDK does not filter form fields.
+        max_request_body_size: none

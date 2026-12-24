@@ -20,9 +20,15 @@ use Symfony\Component\Routing\RouterInterface;
 use Symfony\Component\Security\Core\Exception\AccessDeniedException;
 use Symfony\Component\Security\Core\User\UserInterface;
 
+use function in_array;
+use function rawurldecode;
+
 final readonly class AccessDeniedSubscriber implements EventSubscriberInterface
 {
     private const string MIME_TYPE_JSON = 'application/json';
+
+    /** @var list<string> paths whose anonymous callers the firewall's entry point answers */
+    private const array ENTRY_POINT_PATHS = ['/mcp', '/oauth/authorize'];
 
     public function __construct(
         private Security $security,
@@ -49,6 +55,22 @@ final readonly class AccessDeniedSubscriber implements EventSubscriberInterface
         $request = $exceptionEvent->getRequest();
         $hasRememberMeCookie = $request->cookies->has('REMEMBERME');
         $user = $this->security->getUser();
+
+        // The session ended while the consent page was open. Symfony stores the address
+        // for the return after the login only for a GET, so the browser asks again.
+        if ($request->isMethod('POST') && '/oauth/authorize' === $request->getPathInfo() && !$this->security->isGranted('IS_AUTHENTICATED_FULLY')) {
+            $exceptionEvent->setResponse(new RedirectResponse($this->router->generate('oauth_authorize', $request->query->all()), Response::HTTP_SEE_OTHER));
+
+            return;
+        }
+
+        // The token firewall answers for itself on the MCP endpoint (a 401 with the
+        // OAuth challenge), and a visitor sent here by an OAuth client has to come
+        // back after the login: Symfony's entry point stores the address, the plain
+        // redirect below does not (ADR-030).
+        if (!$user instanceof UserInterface && in_array(rawurldecode($request->getPathInfo()), self::ENTRY_POINT_PATHS, true)) {
+            return;
+        }
 
         // Case 1: User is not authenticated at all
         // If they have a stale remember_me cookie, clear it and redirect to login

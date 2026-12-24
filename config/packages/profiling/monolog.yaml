@@ -20,3 +20,9 @@ monolog:
             path: "php://stderr"
             level: warning
             channels: ["ldap"]
+        # Refused OAuth clients and reused tokens, as in prod/monolog.yaml.
+        oauth:
+            type: stream
+            path: "php://stderr"
+            level: notice
+            channels: ["oauth"]

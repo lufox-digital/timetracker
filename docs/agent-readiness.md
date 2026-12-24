@@ -42,8 +42,20 @@ agent can now authenticate and call it, narrowed to `resource:action` scopes. Se
 ### MCP server (ADR-021 Phase 5)
 
 Coding agents (Claude Code / Cursor) use a native **MCP server** over Streamable
-HTTP at `/mcp`, authenticated with the same PAT, exposing a curated set of tools
-(flagship: "log time on a ticket"). Discovery: `/.well-known/mcp/server.json`.
+HTTP at `/mcp`, authenticated with the same PAT or with OAuth, exposing a curated
+set of tools (flagship: "log time on a ticket"). Discovery:
+`/.well-known/mcp/server.json`.
+
+### OAuth (ADR-030)
+
+A client without a token gets a `401` from `/mcp` whose `WWW-Authenticate` header
+names `/.well-known/oauth-protected-resource/mcp` (RFC 9728). That document leads to
+`/.well-known/oauth-authorization-server` (RFC 8414), `/oauth/authorize` and
+`/oauth/token`. The user signs in, sees what the client asks for and allows all or
+part of it. Clients identify themselves with a Client ID Metadata Document on a host
+listed in `OAUTH_CLIENT_HOSTS`; there is no open registration. An OAuth access token
+(`tt_oat_…`) is valid for `/mcp` only, not for the HTTP API.
+See [ADR-030](adr/ADR-030-oauth-server-for-mcp-clients.md).
 
 The originally-planned `/.well-known/agent-skills.json` was **dropped** — 2026 has
 no client-consumed standard for a callable-skill manifest; MCP is the convergent

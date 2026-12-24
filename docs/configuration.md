@@ -27,7 +27,7 @@ defaults in [.env](../.env):
 | `APP_ENV` | `dev` | Symfony environment (`dev`, `prod`, `test`) |
 | `APP_DEBUG` | derived from `APP_ENV` | Debug mode |
 | `APP_SECRET` | change it | Symfony kernel secret |
-| `APP_ENCRYPTION_KEY` | falls back to `APP_SECRET` | Key for encrypting Jira OAuth tokens at rest (generate: `openssl rand -base64 32`) |
+| `APP_ENCRYPTION_KEY` | falls back to `APP_SECRET` | Key for encrypting Jira OAuth tokens at rest and the OAuth codes and refresh tokens issued for `/mcp` (generate: `openssl rand -base64 32`). It also protects authenticator app secrets and the Personio client secret; read [what a change of the key ends](security.md#2-tokenencryptionservice) first |
 | `APP_TITLE` | `Lufox TimeTracker` | Title shown in the UI |
 | `APP_LOCALE` | `en` | Default locale |
 | `APP_LOGO_URL` | `/images/lufox_kopf_blau-favicon.svg` | Logo shown in the UI |
@@ -37,19 +37,20 @@ defaults in [.env](../.env):
 | `APP_SHOW_BILLABLE_FIELD_IN_EXPORT` | `false` | Include the billable column in exports |
 | `REQUIRE_TWO_FACTOR` | `false` | Org-wide mandatory 2FA: every user must enrol a second factor (authenticator app or passkey) before they can use the app. A user whose only factor is a passkey must sign in with it; the password login is refused. See [Variables compose.yml does not forward](#variables-composeyml-does-not-forward) |
 | `MCP_ALLOWED_HOSTS` | `localhost,127.0.0.1,[::1]` when missing | Comma-separated host names (no port, no spaces) the MCP endpoint `/mcp` accepts; list the public domain to use MCP there. See [Variables compose.yml does not forward](#variables-composeyml-does-not-forward) |
+| `OAUTH_CLIENT_HOSTS` | `claude.ai` when missing | Comma-separated host names (no port, no spaces) whose OAuth clients may ask a user for access to `/mcp`. The application reads the client's metadata document from that host over https, so the server needs outgoing access to it. Empty refuses every client; connections that exist already keep working until they are revoked or expire. See [Connecting Claude to the MCP endpoint](#connecting-claude-to-the-mcp-endpoint) and [Variables compose.yml does not forward](#variables-composeyml-does-not-forward) |
 
 ### Variables compose.yml does not forward
 
 The bundled `compose.yml` does not forward `REQUIRE_TWO_FACTOR`,
 `WEBAUTHN_RP_ID`, `WEBAUTHN_ALLOWED_ORIGINS`, `WEBAUTHN_LEGACY_RP_ID`,
-`WEBAUTHN_LEGACY_RP_ID_DEADLINE`, `MCP_ALLOWED_HOSTS`,
+`WEBAUTHN_LEGACY_RP_ID_DEADLINE`, `MCP_ALLOWED_HOSTS`, `OAUTH_CLIENT_HOSTS`,
 `APP_THEME_STYLESHEET_URL` and `APP_LOGIN_NOTICE` to the
 production `app` service. Setting one of them in the Compose `.env` or in the
 shell has no effect there. When they are missing from the container, the
 defaults in [config/services.yaml](../config/services.yaml) apply: no mandatory
 2FA, RP ID `localhost`, no passkey origin (every passkey is rejected), no legacy
-RP ID, and MCP on
-local host names only.
+RP ID, MCP on
+local host names only, and OAuth clients of `claude.ai` only.
 
 Set them on the `app` service in `compose.override.yml`:
 
@@ -66,6 +67,32 @@ services:
 `env_file:` works too. An `environment:` entry overrides the same variable from
 `env_file:`, and an entry without a value (`- WEBAUTHN_RP_ID`) removes it when
 Compose has no value for it.
+
+## Connecting Claude to the MCP endpoint
+
+claude.ai, the Claude apps and Claude Code sign in to `/mcp` with OAuth
+([ADR-030](adr/ADR-030-oauth-server-for-mcp-clients.md)). The server has to meet
+these conditions:
+
+- `MCP_ALLOWED_HOSTS` contains the public host name.
+- claude.ai and the Claude apps connect from Anthropic's network, so `/mcp`,
+  `/oauth/token` and `/.well-known/` have to be reachable from there on port 443.
+- The server can open `https://claude.ai`.
+- Behind a reverse proxy, the application knows its public https address
+  (`TRUSTED_PROXY_LIST` or `TRUSTED_PROXY_ALL`): the addresses it gives the client
+  are built from it. `/.well-known/oauth-authorization-server` shows them.
+
+In claude.ai, an owner adds a custom connector with the address
+`https://<your-timetracker>/mcp` and the sign-in method OAuth with Claude's own
+client. Each member then connects with their own TimeTracker account and books in
+their own name. A member ends the connection under Settings, API tokens.
+
+The connector asks for the permissions of the tools every user can run. To allow
+one that was unticked, the member connects again. The administrative tools need a
+personal access token.
+
+A personal access token still works, for clients that send a fixed
+`Authorization` header.
 
 ## Passkeys (WebAuthn)
 
@@ -266,7 +293,7 @@ books the worklog there
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
-| `SENTRY_DSN` | empty (disabled) | DSN for [sentry/sentry-symfony](https://github.com/getsentry/sentry-symfony); set to enable error reporting. Disabled in tests via [config/packages/test/sentry.yaml](../config/packages/test/sentry.yaml) |
+| `SENTRY_DSN` | empty (disabled) | DSN for [sentry/sentry-symfony](https://github.com/getsentry/sentry-symfony); set to enable error reporting. Request bodies are not sent, because they can hold passwords and tokens ([config/packages/sentry.yaml](../config/packages/sentry.yaml)). Disabled in tests via [config/packages/test/sentry.yaml](../config/packages/test/sentry.yaml) |
 
 ## Docker Compose level
 

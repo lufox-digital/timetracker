@@ -53,9 +53,13 @@ final readonly class ContentSecurityPolicyBuilder
     }
 
     /**
-     * @param string $nonce base64 nonce, without the `nonce-` prefix
+     * @param string $nonce              base64 nonce, without the `nonce-` prefix
+     * @param bool   $restrictFormAction false for the OAuth consent page, whose form is
+     *                                   answered with a redirect to the client (ADR-030):
+     *                                   Chromium applies form-action to every hop of it,
+     *                                   and the client's further hops are unknown here
      */
-    public function build(string $nonce): string
+    public function build(string $nonce, bool $restrictFormAction = true): string
     {
         $frameSrc = $this->frameSource();
 
@@ -83,9 +87,12 @@ final readonly class ContentSecurityPolicyBuilder
             // frame-ancestors is ignored in a report-only policy.
             "frame-ancestors 'none'",
             "base-uri 'self'",
-            "form-action 'self'",
             "object-src 'none'",
         ];
+
+        if ($restrictFormAction) {
+            $directives[] = "form-action 'self'";
+        }
 
         return implode('; ', $directives);
     }

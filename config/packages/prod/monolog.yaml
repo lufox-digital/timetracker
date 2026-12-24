@@ -18,6 +18,13 @@ monolog:
             path: "%kernel.logs_dir%/%kernel.environment%.log"
             level: warning
             channels: ["ldap"]
+        # Refused OAuth clients and reused codes or refresh tokens (ADR-030) are
+        # notices and warnings, which main drops for the same reason.
+        oauth:
+            type: stream
+            path: "%kernel.logs_dir%/%kernel.environment%.log"
+            level: notice
+            channels: ["oauth"]
         console:
             type: console
             process_psr_3_messages: false

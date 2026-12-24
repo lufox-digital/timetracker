@@ -20,15 +20,17 @@ security:
             security: false
 
         # Stateless API-token firewall (ADR-021). Claims ONLY requests carrying an
-        # `Authorization: Bearer tt_pat_…` header (via the request matcher), so the
-        # SPA/session flows below are untouched and no session cookie is set for API
-        # calls. Same user provider + user_checker, so a deactivated user's token is
+        # `Authorization: Bearer` header with a tt_pat_ or tt_oat_ token, and every
+        # request to /mcp (via the request matcher), so the SPA/session flows below
+        # are untouched and no session cookie is set for API calls. The entry point
+        # answers /mcp without a token with the OAuth challenge (ADR-030). Same user provider + user_checker, so a deactivated user's token is
         # rejected. Scope enforcement is RequireScopeSubscriber (#[RequireScope]).
         api:
             request_matcher: App\Security\ApiToken\ApiTokenRequestMatcher
             stateless: true
             provider: app_user_provider
             user_checker: App\Security\UserChecker
+            entry_point: App\Security\ApiToken\McpEntryPoint
             custom_authenticators:
                 - App\Security\ApiToken\ApiTokenAuthenticator
 
@@ -130,6 +132,8 @@ security:
         # /.well-known-x or /llms.txt.bak can't inherit PUBLIC_ACCESS.
         - { path: ^/\.well-known/, roles: PUBLIC_ACCESS }
         - { path: ^/llms\.txt$, roles: PUBLIC_ACCESS }
+        # The OAuth token endpoint authenticates the code or refresh token itself.
+        - { path: ^/oauth/token$, roles: PUBLIC_ACCESS }
         - { path: ^/admin, roles: ROLE_ADMIN }
         # Profiler/web-debug-toolbar routes exist only in the `profiling` env,
         # where the `dev` firewall is narrowed so these fall through to `main`;

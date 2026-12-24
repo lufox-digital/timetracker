@@ -18,6 +18,9 @@ use Doctrine\ORM\Mapping as ORM;
  * token is stored; the plaintext (prefix `tt_pat_…`) is shown once at creation.
  * Scopes narrow the owning user's access. A token is active while it is neither
  * revoked nor expired.
+ *
+ * A row with an OAuth client is a connection the user approved (ADR-030). It has
+ * no token of its own; the secrets issued for it are {@see OAuthToken}s.
  */
 #[ORM\Entity(repositoryClass: ApiTokenRepository::class)]
 #[ORM\Table(name: 'api_tokens')]
@@ -37,18 +40,21 @@ class ApiToken
         private readonly User $user,
         #[ORM\Column(type: 'string', length: 100)]
         private string $name,
-        #[ORM\Column(name: 'token_hash', type: 'string', length: 64, unique: true)]
-        private readonly string $tokenHash,
+        #[ORM\Column(name: 'token_hash', type: 'string', length: 64, unique: true, nullable: true)]
+        private readonly ?string $tokenHash,
         #[ORM\Column(type: 'json')]
         private array $scopes,
         #[ORM\Column(name: 'created_at', type: 'datetime_immutable')]
         private readonly DateTimeImmutable $createdAt,
         #[ORM\Column(name: 'expires_at', type: 'datetime_immutable', nullable: true)]
-        private readonly ?DateTimeImmutable $expiresAt = null,
+        private ?DateTimeImmutable $expiresAt = null,
         #[ORM\Column(name: 'last_used_at', type: 'datetime_immutable', nullable: true)]
         private ?DateTimeImmutable $lastUsedAt = null,
         #[ORM\Column(name: 'revoked_at', type: 'datetime_immutable', nullable: true)]
         private ?DateTimeImmutable $revokedAt = null,
+        #[ORM\ManyToOne(targetEntity: OAuthClient::class)]
+        #[ORM\JoinColumn(name: 'oauth_client_id', referencedColumnName: 'id', nullable: true, onDelete: 'CASCADE')]
+        private readonly ?OAuthClient $oauthClient = null,
     ) {
     }
 
@@ -67,7 +73,7 @@ class ApiToken
         return $this->name;
     }
 
-    public function getTokenHash(): string
+    public function getTokenHash(): ?string
     {
         return $this->tokenHash;
     }
@@ -88,6 +94,19 @@ class ApiToken
     public function getExpiresAt(): ?DateTimeImmutable
     {
         return $this->expiresAt;
+    }
+
+    /**
+     * A connection lives as long as its newest refresh token.
+     */
+    public function setExpiresAt(DateTimeImmutable $expiresAt): void
+    {
+        $this->expiresAt = $expiresAt;
+    }
+
+    public function getOAuthClient(): ?OAuthClient
+    {
+        return $this->oauthClient;
     }
 
     public function getLastUsedAt(): ?DateTimeImmutable

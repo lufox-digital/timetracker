@@ -224,7 +224,8 @@ Jira sync uses per-user OAuth tokens stored (encrypted) in the
   "avoid connection" flag for that ticket system.
 - **Tokens undecryptable after key change:** tokens are encrypted with
   `APP_ENCRYPTION_KEY` (fallback: `APP_SECRET`). Changing that key invalidates
-  existing tokens — affected users must re-authorize via the OAuth flow.
+  existing tokens — affected users must re-authorize via the OAuth flow. MCP
+  clients connected through OAuth have to be connected again, too.
 - **Legacy plaintext tokens** (pre-encryption databases) are migrated with:
 
   ```bash
