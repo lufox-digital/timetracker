@@ -1471,6 +1471,9 @@ label.field-check input[type='checkbox'] {
   margin: 0;
   padding: 0;
   border: 0;
+  /* A fieldset is never narrower than its content by default; the names in the
+     grid have to wrap on a narrow screen. */
+  min-inline-size: 0;
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
