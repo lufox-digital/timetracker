@@ -176,6 +176,7 @@ final class ClientRegistryTest extends TestCase
         yield 'a host that only starts like localhost' => [['redirect_uris' => ['http://localhost.evil.example/callback']]];
         yield 'a separator of policy directives in the host' => [['redirect_uris' => ['https://claude.ai;x/callback']]];
         yield 'credentials in the redirect URI' => [['redirect_uris' => ['https://claude.ai@evil.example/callback']]];
+        yield 'a port that does not exist' => [['redirect_uris' => ['https://claude.ai:99999/callback']]];
         yield 'too large' => [['padding' => str_repeat('x', 20_000)]];
     }
 

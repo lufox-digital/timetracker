@@ -150,7 +150,8 @@ final readonly class OAuthServer
         $this->connection->beginTransaction();
         try {
             try {
-                $this->assertResource($request->request->all(), $request);
+                // The body as the library reads it: it accepts JSON as well as a form.
+                $this->assertResource((array) $psrRequest->getParsedBody(), $request);
                 $response = $this->server()->respondToAccessTokenRequest($psrRequest, $this->emptyResponse());
             } catch (OAuthServerException $exception) {
                 $response = $exception->generateHttpResponse($this->emptyResponse());
