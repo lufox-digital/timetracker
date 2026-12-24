@@ -16,6 +16,7 @@ use Doctrine\ORM\EntityManagerInterface;
 use Psr\Clock\ClockInterface;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
+use Symfony\Component\DependencyInjection\Attribute\AutowireInline;
 use Symfony\Component\HttpClient\NoPrivateNetworkHttpClient;
 use Symfony\Contracts\HttpClient\Exception\ExceptionInterface;
 use Symfony\Contracts\HttpClient\HttpClientInterface;
@@ -44,20 +45,18 @@ final readonly class ClientRegistry
 
     private const string STORED_COPY_LIFETIME = '-1 hour';
 
-    private HttpClientInterface $httpClient;
-
     /**
      * @param list<string> $allowedHosts
      */
     public function __construct(
-        HttpClientInterface $httpClient,
+        #[AutowireInline(NoPrivateNetworkHttpClient::class, ['@http_client'])]
+        private HttpClientInterface $httpClient,
         private EntityManagerInterface $entityManager,
         private ClockInterface $clock,
         private LoggerInterface $logger,
         #[Autowire(param: 'app.oauth_client_hosts')]
         private array $allowedHosts,
     ) {
-        $this->httpClient = new NoPrivateNetworkHttpClient($httpClient);
     }
 
     /**
@@ -66,7 +65,7 @@ final readonly class ClientRegistry
     public function register(string $clientId): bool
     {
         if (!$this->isAllowed($clientId)) {
-            $this->logger->notice('OAuth client refused: its id is not an https URL on an allowed host.', ['client_id' => mb_substr($clientId, 0, self::MAX_ID_LENGTH)]);
+            $this->logger->notice('OAuth client refused: its id is not an https URL on an allowed host.', ['client_id' => LoggableUrl::from($clientId)]);
 
             return false;
         }
@@ -120,7 +119,8 @@ final readonly class ClientRegistry
     private function fetch(string $url): array
     {
         $response = $this->httpClient->request('GET', $url, [
-            'headers' => ['Accept' => 'application/json'],
+            // Uncompressed, so that the size limit counts what is parsed.
+            'headers' => ['Accept' => 'application/json', 'Accept-Encoding' => 'identity'],
             'max_redirects' => 0,
             'timeout' => 5,
             'max_duration' => 5,

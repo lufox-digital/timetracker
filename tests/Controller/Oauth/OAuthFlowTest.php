@@ -11,6 +11,7 @@ namespace Tests\Controller\Oauth;
 
 use App\Entity\ApiToken;
 use App\Entity\OAuthClient;
+use App\Service\Oauth\ClientRegistry;
 use App\ValueObject\ApiScope;
 use DateTimeImmutable;
 use Doctrine\Bundle\DoctrineBundle\Registry;
@@ -18,7 +19,9 @@ use Doctrine\ORM\EntityManagerInterface;
 use Monolog\Handler\TestHandler;
 use Monolog\Logger;
 use PHPUnit\Framework\Attributes\DataProvider;
+use ReflectionProperty;
 use Symfony\Component\DomCrawler\Crawler;
+use Symfony\Component\HttpClient\NoPrivateNetworkHttpClient;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\Security\Core\Authentication\Token\Storage\TokenStorageInterface;
@@ -36,6 +39,7 @@ use function parse_url;
 use function rtrim;
 use function str_repeat;
 use function strtr;
+use function trim;
 
 use const JSON_THROW_ON_ERROR;
 use const PHP_URL_QUERY;
@@ -234,6 +238,21 @@ final class OAuthFlowTest extends AbstractWebTestCase
         yield 'no PKCE' => [['code_challenge' => null, 'code_challenge_method' => null]];
         yield 'PKCE without hashing' => [['code_challenge_method' => 'plain']];
         yield 'implicit flow' => [['response_type' => 'token']];
+    }
+
+    public function testThePageSaysThatTheClientMayDeleteEntries(): void
+    {
+        $this->client->request('GET', $this->authorizeUrl(['scope' => 'entries:read entries:write sync:write']));
+
+        $labels = $this->client->getCrawler()->filterXPath('//fieldset//label')->each(static fn (Crawler $label): string => trim($label->text()));
+        self::assertSame(['Zeiteinträge: Ansehen', 'Zeiteinträge: Anlegen, bearbeiten & löschen', 'Jira-Worklog-Sync: Anlegen, bearbeiten & löschen'], $labels);
+    }
+
+    public function testClientDocumentsAreNotReadFromThePrivateNetwork(): void
+    {
+        $registry = self::getContainer()->get(ClientRegistry::class);
+
+        self::assertInstanceOf(NoPrivateNetworkHttpClient::class, new ReflectionProperty(ClientRegistry::class, 'httpClient')->getValue($registry));
     }
 
     /**

@@ -13,9 +13,12 @@ use App\Entity\OAuthClient;
 use App\Service\Oauth\ClientRegistry;
 use Doctrine\DBAL\Connection;
 use Doctrine\ORM\EntityManagerInterface;
+use Monolog\Handler\TestHandler;
+use Monolog\Logger;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use Symfony\Component\Clock\MockClock;
 use Symfony\Component\HttpClient\MockHttpClient;
@@ -76,6 +79,25 @@ final class ClientRegistryTest extends TestCase
         self::assertSame(1, $http->getRequestsCount());
         self::assertSame('Claude', $stale->getName());
         self::assertSame(['https://claude.ai/api/mcp/auth_callback'], $stale->getRedirectUris());
+    }
+
+    public function testAsksForAnUncompressedDocument(): void
+    {
+        $response = new MockResponse(self::CLAUDE);
+
+        self::assertTrue($this->registry(new MockHttpClient($response))->register(self::CLAUDE_ID));
+        $headers = $response->getRequestOptions()['headers'];
+        self::assertIsArray($headers);
+        self::assertContains('Accept-Encoding: identity', $headers);
+    }
+
+    public function testARefusedIdIsLoggedWithoutItsSecrets(): void
+    {
+        $records = new TestHandler();
+        $registry = $this->registry(new MockHttpClient(), logger: new Logger('oauth', [$records]));
+
+        self::assertFalse($registry->register('https://user:secret@claude.ai/client?token=secret#secret'));
+        self::assertSame(['client_id' => 'https://claude.ai/client (shortened)'], $records->getRecords()[0]->context);
     }
 
     #[DataProvider('foreignIds')]
@@ -176,7 +198,7 @@ final class ClientRegistryTest extends TestCase
     /**
      * @param list<string> $hosts
      */
-    private function registry(MockHttpClient $http, ?OAuthClient $stored = null, array $hosts = ['claude.ai']): ClientRegistry
+    private function registry(MockHttpClient $http, ?OAuthClient $stored = null, array $hosts = ['claude.ai'], LoggerInterface $logger = new NullLogger()): ClientRegistry
     {
         $connection = self::createStub(Connection::class);
         $connection->method('executeStatement')->willReturnCallback(function (string $sql, array $values): int {
@@ -189,6 +211,6 @@ final class ClientRegistryTest extends TestCase
         $entityManager->method('find')->willReturn($stored);
         $entityManager->method('getConnection')->willReturn($connection);
 
-        return new ClientRegistry($http, $entityManager, new MockClock(self::NOW), new NullLogger(), $hosts);
+        return new ClientRegistry($http, $entityManager, new MockClock(self::NOW), $logger, $hosts);
     }
 }

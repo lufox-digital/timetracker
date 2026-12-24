@@ -30,9 +30,11 @@
                     <legend>{{ 'It may'|trans }}</legend>
                     {% for scope in consent.scopes %}
                         {% set parts = scope|split(':') %}
+                        {# Both can delete time entries: a sync removes an entry whose Jira worklog is gone. #}
+                        {% set action = scope in ['entries:write', 'sync:write'] ? 'write_and_delete' : parts[1] %}
                         <label class="field-check">
                             <input type="checkbox" name="scopes[]" value="{{ scope }}"{{ nothing_ticked ? '' : ' checked' }}>
-                            <span>{{ ('api_scope.' ~ parts[0])|trans }}: {{ ('api_scope.action.' ~ parts[1])|trans }}</span>
+                            <span>{{ ('api_scope.' ~ parts[0])|trans }}: {{ ('api_scope.action.' ~ action)|trans }}</span>
                         </label>
                     {% endfor %}
                 </fieldset>

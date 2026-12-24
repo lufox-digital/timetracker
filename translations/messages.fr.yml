@@ -163,6 +163,7 @@
 "api_scope.sync": "Synchronisation des worklogs Jira"
 "api_scope.action.read": "Consulter"
 "api_scope.action.write": "Créer et modifier"
+"api_scope.action.write_and_delete": "Créer, modifier et supprimer"
 "Connection failed": "Échec de la connexion"
 "This connection is not possible. The program that sent you here is unknown, not allowed, cannot be reached, or sent an invalid request.": "Cette connexion est impossible. Le programme qui vous a envoyé ici est inconnu, non autorisé, injoignable ou a envoyé une demande non valide."
 "This page was open for too long. Please start the connection again in the program that sent you here.": "Cette page est restée ouverte trop longtemps. Relancez la connexion dans le programme qui vous a envoyé ici."
