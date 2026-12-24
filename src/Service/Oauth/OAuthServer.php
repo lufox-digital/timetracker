@@ -60,6 +60,8 @@ final readonly class OAuthServer
 
     private const string REFRESH_TOKEN_LIFETIME = 'P30D';
 
+    private const int MAX_LOGGED_LENGTH = 255;
+
     public function __construct(
         private ClientRegistry $clients,
         private ClientRepository $clientRepository,
@@ -217,18 +219,44 @@ final readonly class OAuthServer
      */
     private function authorizationError(OAuthServerException $exception, Request $request): RedirectResponse
     {
-        if (!$exception->hasRedirect()) {
-            $clientId = $request->query->all()['client_id'] ?? null;
+        // access_denied is the user's own decision, not a refusal.
+        if ('access_denied' !== $exception->getErrorType()) {
             $this->logger->notice('OAuth authorization request refused.', [
-                'client_id' => is_string($clientId) ? mb_substr($clientId, 0, 255) : null,
+                'client_id' => $this->loggable($request, 'client_id'),
+                'redirect_uri' => $this->loggable($request, 'redirect_uri'),
+                'resource' => $this->loggable($request, 'resource'),
                 'error' => $exception->getErrorType(),
-                'hint' => $exception->getHint(),
+                'hint' => mb_substr($exception->getHint() ?? '', 0, self::MAX_LOGGED_LENGTH),
             ]);
+        }
 
+        if (!$exception->hasRedirect()) {
             throw new BadRequestHttpException($exception->getHint() ?? $exception->getMessage(), $exception);
         }
 
         return $this->redirect($exception->generateHttpResponse($this->emptyResponse()), $request);
+    }
+
+    /**
+     * A URL from the request for the log. Credentials, query string and fragment can
+     * hold a secret; the entry only says that something was left out.
+     */
+    private function loggable(Request $request, string $name): ?string
+    {
+        $value = $request->query->all()[$name] ?? null;
+
+        if (!is_string($value)) {
+            return null;
+        }
+
+        $parts = parse_url($value);
+        if (!isset($parts['scheme'], $parts['host'])) {
+            return '(not an absolute URL)';
+        }
+
+        $url = $parts['scheme'] . '://' . $parts['host'] . (isset($parts['port']) ? ':' . $parts['port'] : '') . ($parts['path'] ?? '');
+
+        return mb_substr($url, 0, self::MAX_LOGGED_LENGTH) . ($url === $value ? '' : ' (shortened)');
     }
 
     private function redirect(ResponseInterface $response, Request $request): RedirectResponse

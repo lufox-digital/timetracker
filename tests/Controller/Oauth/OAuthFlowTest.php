@@ -236,17 +236,52 @@ final class OAuthFlowTest extends AbstractWebTestCase
         yield 'implicit flow' => [['response_type' => 'token']];
     }
 
-    public function testARefusalWithoutARedirectIsLogged(): void
+    /**
+     * @param array<string, string> $parameters
+     */
+    #[DataProvider('loggedRefusals')]
+    public function testEveryRefusalIsLoggedOnce(array $parameters, string $error, string $field, string $value): void
+    {
+        $records = $this->recordOAuthLog();
+
+        $this->client->request('GET', $this->authorizeUrl($parameters));
+
+        self::assertCount(1, $records->getRecords());
+        $context = $records->getRecords()[0]->context;
+        self::assertSame(self::CLIENT_ID, $context['client_id']);
+        self::assertSame($error, $context['error']);
+        self::assertSame($value, $context[$field]);
+    }
+
+    /**
+     * @return iterable<string, array{array<string, string>, string, string, string}>
+     */
+    public static function loggedRefusals(): iterable
+    {
+        yield 'shown to the user' => [['redirect_uri' => 'https://evil.example/callback'], 'invalid_client', 'redirect_uri', 'https://evil.example/callback'];
+        yield 'secret in the query string' => [['redirect_uri' => 'https://evil.example/callback?key=secret'], 'invalid_client', 'redirect_uri', 'https://evil.example/callback (shortened)'];
+        yield 'secret in the fragment' => [['redirect_uri' => 'https://evil.example/callback#token=secret'], 'invalid_client', 'redirect_uri', 'https://evil.example/callback (shortened)'];
+        yield 'credentials in the URL' => [['resource' => 'https://user:secret@localhost:8443/mcp'], 'invalid_target', 'resource', 'https://localhost:8443/mcp (shortened)'];
+        yield 'no URL at all' => [['resource' => 'secret'], 'invalid_target', 'resource', '(not an absolute URL)'];
+        yield 'sent to the client' => [['resource' => 'https://localhost/mcp'], 'invalid_target', 'resource', 'https://localhost/mcp'];
+    }
+
+    public function testDecliningIsNotLoggedAsARefusal(): void
+    {
+        $records = $this->recordOAuthLog();
+        $this->decide('deny', $this->authorizeUrl(), []);
+
+        self::assertSame([], $records->getRecords());
+    }
+
+    private function recordOAuthLog(): TestHandler
     {
         $logger = self::getContainer()->get('monolog.logger.oauth');
         self::assertInstanceOf(Logger::class, $logger);
         $records = new TestHandler();
         $logger->pushHandler($records);
 
-        $this->client->request('GET', $this->authorizeUrl(['redirect_uri' => 'https://evil.example/callback']));
-
-        self::assertTrue($records->hasNoticeThatContains('OAuth authorization request refused.'));
-        self::assertSame(self::CLIENT_ID, $records->getRecords()[0]->context['client_id']);
+        return $records;
     }
 
     public function testExpiredTokensAreRemovedAtTheNextRefresh(): void
