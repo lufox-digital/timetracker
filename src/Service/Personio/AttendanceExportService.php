@@ -108,6 +108,10 @@ class AttendanceExportService extends AbstractSyncRunService
                 throw PersonioSyncPreconditionException::noActiveConfiguration();
             }
 
+            if (!$user->getPersonioSyncEnabled()) {
+                throw PersonioSyncPreconditionException::notOptedIn();
+            }
+
             $employeeId = $user->getPersonioEmployeeId();
             if (null === $employeeId) {
                 throw PersonioSyncPreconditionException::noEmployeeIdMapped();

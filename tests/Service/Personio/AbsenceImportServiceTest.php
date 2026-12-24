@@ -332,6 +332,17 @@ final class AbsenceImportServiceTest extends TestCase
         self::assertTrue($this->runHasItem($run, SyncItemKind::ERROR, 'no absence project configured'));
     }
 
+    public function testWithoutTheOptInNothingIsImported(): void
+    {
+        $this->activeConfig();
+        $this->client->expects(self::never())->method('listAbsencePeriods');
+
+        $run = $this->service->importUser($this->mappedUser()->setPersonioSyncEnabled(false), $this->day('2026-07-01'), $this->day('2026-07-31'));
+
+        self::assertSame(SyncRunStatus::FAILED, $run->getStatus());
+        self::assertTrue($this->runHasItem($run, SyncItemKind::ERROR, 'the user has not switched on the Personio sync in the settings'));
+    }
+
     public function testImportAllOptedInIteratesEnabledUsers(): void
     {
         $this->activeConfig();
@@ -356,7 +367,7 @@ final class AbsenceImportServiceTest extends TestCase
 
     private function mappedUser(): User
     {
-        return new User()->setPersonioEmployeeId(42);
+        return new User()->setPersonioEmployeeId(42)->setPersonioSyncEnabled(true);
     }
 
     private function ownedEntry(User $user): Entry

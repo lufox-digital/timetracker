@@ -51,7 +51,7 @@ final class PersonioRunDatabaseTest extends AbstractWebTestCase
         parent::setUp();
 
         $this->setUpWorklogSyncFixtures();
-        $this->developer->setPersonioEmployeeId(42);
+        $this->developer->setPersonioEmployeeId(42)->setPersonioSyncEnabled(true);
 
         $this->config = new PersonioConfig()
             ->setName('Personio')

@@ -104,6 +104,10 @@ class AbsenceImportService extends AbstractSyncRunService
                 throw PersonioSyncPreconditionException::noAbsenceProject();
             }
 
+            if (!$user->getPersonioSyncEnabled()) {
+                throw PersonioSyncPreconditionException::notOptedIn();
+            }
+
             $employeeId = $user->getPersonioEmployeeId();
             if (null === $employeeId) {
                 throw PersonioSyncPreconditionException::noEmployeeIdMapped();
