@@ -164,7 +164,7 @@ The most important variables:
 | `LDAP_CREATE_USER` | Auto-create accounts on first successful login |
 | `APP_TITLE`, `APP_LOGO_URL` | Branding |
 | `APP_LOCALE` | Default language (`en`/`de`) |
-| `APP_ENCRYPTION_KEY` | Encrypts stored Jira tokens at rest |
+| `APP_ENCRYPTION_KEY` | Encrypts stored Jira tokens at rest and the OAuth tokens issued for `/mcp` |
 
 Full reference: [docs/configuration.md](docs/configuration.md)
 

@@ -160,7 +160,7 @@
 "api_scope.ticketsystems": "Systèmes de tickets"
 "api_scope.reporting": "Rapports et synthèses"
 "api_scope.settings": "Paramètres du compte"
-"api_scope.sync": "Synchronisation des worklogs Jira"
+"api_scope.sync": "Synchronisation des worklogs Jira et de Personio"
 "api_scope.action.read": "Consulter"
 "api_scope.action.write": "Créer et modifier"
 "api_scope.action.write_and_delete": "Créer, modifier et supprimer"

@@ -160,7 +160,7 @@
 "api_scope.ticketsystems": "Тикет-системы"
 "api_scope.reporting": "Отчёты и сводки"
 "api_scope.settings": "Настройки аккаунта"
-"api_scope.sync": "Синхронизация worklog Jira"
+"api_scope.sync": "Синхронизация worklog Jira и Personio"
 "api_scope.action.read": "Просмотр"
 "api_scope.action.write": "Создание и редактирование"
 "api_scope.action.write_and_delete": "Создание, редактирование и удаление"

@@ -105,7 +105,7 @@ or set them in a compose override. The relevant ones:
 |----------|---------|---------|
 | `APP_ENV` / `APP_DEBUG` | `prod` / `0` (baked into the image) | Override only via a compose override file |
 | `APP_SECRET` | **required** — `docker compose up` fails fast when unset (the repository `.env` supplies an insecure dev placeholder; replace it) | Symfony secret (CSRF, remember-me). Generate: `openssl rand -base64 32` |
-| `APP_ENCRYPTION_KEY` | falls back to `APP_SECRET` | Dedicated key for Jira OAuth token encryption at rest |
+| `APP_ENCRYPTION_KEY` | falls back to `APP_SECRET` | Dedicated key for encrypting Jira OAuth tokens at rest and the OAuth codes and refresh tokens issued for `/mcp` |
 | `DATABASE_URL` | **required** — `docker compose up` fails fast when unset (the repository `.env` supplies a value matching the bundled `db` service) | Doctrine DBAL connection, e.g. `mysql://user:pass@db:3306/timetracker?serverVersion=mariadb-12.3.3&charset=utf8mb4` |
 | `SENTRY_DSN` | empty | Optional error tracking |
 | `APP_LOCALE` | `en` | Instance default locale (users pick their own in Settings) |
@@ -113,10 +113,11 @@ or set them in a compose override. The relevant ones:
 | `APP_SHOW_BILLABLE_FIELD_IN_EXPORT` | `false` | Adds the billable column to exports |
 
 `REQUIRE_TWO_FACTOR`, `WEBAUTHN_RP_ID`, `WEBAUTHN_ALLOWED_ORIGINS`,
-`WEBAUTHN_LEGACY_RP_ID`, `WEBAUTHN_LEGACY_RP_ID_DEADLINE` and
-`MCP_ALLOWED_HOSTS` are **not** passed through; set them on the `app` service in
-an override file. Without them the app starts with 2FA optional, every passkey
-rejected and MCP limited to local host names. See
+`WEBAUTHN_LEGACY_RP_ID`, `WEBAUTHN_LEGACY_RP_ID_DEADLINE`, `MCP_ALLOWED_HOSTS`
+and `OAUTH_CLIENT_HOSTS` are **not** passed through; set them on the `app`
+service in an override file. Without them the app starts with 2FA optional, every
+passkey rejected, MCP limited to local host names and OAuth clients of
+`claude.ai` accepted. See
 [configuration.md](configuration.md#variables-composeyml-does-not-forward).
 
 ### LDAP authentication
@@ -285,7 +286,7 @@ profiles live in the container cache and vanish when it is swapped back.
 
 - [ ] `APP_ENV=prod`, `APP_DEBUG=0`
 - [ ] Strong, unique `APP_SECRET` (`openssl rand -base64 32`)
-- [ ] `APP_ENCRYPTION_KEY` set (Jira token encryption independent of `APP_SECRET`)
+- [ ] `APP_ENCRYPTION_KEY` set (encryption of Jira and MCP OAuth tokens independent of `APP_SECRET`)
 - [ ] Non-default `DB_ROOT_PASSWORD` / `DB_PASSWORD`, matching `DATABASE_URL`
 - [ ] `LDAP_USESSL=true` (or LDAPS port 636) for production LDAP
 - [ ] HTTPS terminated at a reverse proxy; `TRUSTED_PROXY_LIST` set

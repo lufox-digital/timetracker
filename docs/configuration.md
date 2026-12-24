@@ -27,7 +27,7 @@ defaults in [.env](../.env):
 | `APP_ENV` | `dev` | Symfony environment (`dev`, `prod`, `test`) |
 | `APP_DEBUG` | derived from `APP_ENV` | Debug mode |
 | `APP_SECRET` | change it | Symfony kernel secret |
-| `APP_ENCRYPTION_KEY` | falls back to `APP_SECRET` | Key for encrypting Jira OAuth tokens at rest (generate: `openssl rand -base64 32`) |
+| `APP_ENCRYPTION_KEY` | falls back to `APP_SECRET` | Key for encrypting Jira OAuth tokens at rest and the OAuth codes and refresh tokens issued for `/mcp` (generate: `openssl rand -base64 32`). After a change, users have to authorize against Jira again and connect their MCP clients again |
 | `APP_TITLE` | `Lufox TimeTracker` | Title shown in the UI |
 | `APP_LOCALE` | `en` | Default locale |
 | `APP_LOGO_URL` | `/images/lufox_kopf_blau-favicon.svg` | Logo shown in the UI |
@@ -86,6 +86,10 @@ In claude.ai, an owner adds a custom connector with the address
 `https://<your-timetracker>/mcp` and the sign-in method OAuth with Claude's own
 client. Each member then connects with their own TimeTracker account and books in
 their own name. A member ends the connection under Settings, API tokens.
+
+The connector asks for the permissions of the tools every user can run. To allow
+one that was unticked, the member connects again. The administrative tools need a
+personal access token.
 
 A personal access token still works, for clients that send a fixed
 `Authorization` header.
@@ -289,7 +293,7 @@ books the worklog there
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
-| `SENTRY_DSN` | empty (disabled) | DSN for [sentry/sentry-symfony](https://github.com/getsentry/sentry-symfony); set to enable error reporting. Disabled in tests via [config/packages/test/sentry.yaml](../config/packages/test/sentry.yaml) |
+| `SENTRY_DSN` | empty (disabled) | DSN for [sentry/sentry-symfony](https://github.com/getsentry/sentry-symfony); set to enable error reporting. Request bodies are not sent, because they can hold passwords and tokens ([config/packages/sentry.yaml](../config/packages/sentry.yaml)). Disabled in tests via [config/packages/test/sentry.yaml](../config/packages/test/sentry.yaml) |
 
 ## Docker Compose level
 

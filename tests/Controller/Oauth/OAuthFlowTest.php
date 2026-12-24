@@ -245,7 +245,7 @@ final class OAuthFlowTest extends AbstractWebTestCase
         $this->client->request('GET', $this->authorizeUrl(['scope' => 'entries:read entries:write sync:write']));
 
         $labels = $this->client->getCrawler()->filterXPath('//fieldset//label')->each(static fn (Crawler $label): string => trim($label->text()));
-        self::assertSame(['Zeiteinträge: Ansehen', 'Zeiteinträge: Anlegen, bearbeiten & löschen', 'Jira-Worklog-Sync: Anlegen, bearbeiten & löschen'], $labels);
+        self::assertSame(['Zeiteinträge: Ansehen', 'Zeiteinträge: Anlegen, bearbeiten & löschen', 'Jira-Worklog- und Personio-Sync: Anlegen, bearbeiten & löschen'], $labels);
     }
 
     public function testClientDocumentsAreNotReadFromThePrivateNetwork(): void

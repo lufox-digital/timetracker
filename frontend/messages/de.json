@@ -695,7 +695,7 @@
   "settings_apitoken_scope_ticketsystems": "Ticketsysteme",
   "settings_apitoken_scope_reporting": "Berichte & Auswertungen",
   "settings_apitoken_scope_settings": "Kontoeinstellungen",
-  "settings_apitoken_scope_sync": "Jira-Worklog-Sync",
+  "settings_apitoken_scope_sync": "Jira-Worklog- und Personio-Sync",
   "status_subsystems": "Speicher & Subsysteme",
   "status_subsystem_backend": "Backend",
   "status_subsystem_ok": "OK",

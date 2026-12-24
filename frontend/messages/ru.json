@@ -697,7 +697,7 @@
   "settings_apitoken_scope_ticketsystems": "Тикет-системы",
   "settings_apitoken_scope_reporting": "Отчёты и сводки",
   "settings_apitoken_scope_settings": "Настройки аккаунта",
-  "settings_apitoken_scope_sync": "Синхронизация worklog Jira",
+  "settings_apitoken_scope_sync": "Синхронизация worklog Jira и Personio",
   "status_subsystems": "Хранилище и подсистемы",
   "status_subsystem_backend": "Бэкенд",
   "status_subsystem_ok": "OK",

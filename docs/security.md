@@ -308,7 +308,8 @@ idempotent console command `bin/console tt:encrypt-jira-tokens`
 
 > Changing `APP_ENCRYPTION_KEY` (or `APP_SECRET` while relying on the fallback)
 > makes existing tokens undecryptable — affected users must re-authorize
-> against Jira.
+> against Jira. The key also protects the OAuth codes and refresh tokens issued
+> for `/mcp`, so users of those clients have to connect them again.
 
 ### 3. SecurityController
 

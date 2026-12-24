@@ -164,7 +164,7 @@
 "api_scope.ticketsystems": "Ticket systems"
 "api_scope.reporting": "Reports & summaries"
 "api_scope.settings": "Account settings"
-"api_scope.sync": "Jira worklog sync"
+"api_scope.sync": "Jira worklog and Personio sync"
 "api_scope.action.read": "View"
 "api_scope.action.write": "Create & edit"
 "api_scope.action.write_and_delete": "Create, edit & delete"
