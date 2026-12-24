@@ -178,13 +178,13 @@ The database is a regular MariaDB instance in the `db-data` volume:
 
 ```bash
 # Backup
-docker compose exec db mariadb-dump -uroot -p"$DB_ROOT_PASSWORD" timetracker > backup-$(date +%F).sql
+docker compose exec -T db sh -c 'mariadb-dump -uroot -p"$MYSQL_ROOT_PASSWORD" timetracker' > backup-$(date +%F).sql
 
 # Restore, into an empty database: a dump does not remove tables that a later
 # version added, for example the one with the OAuth tokens of MCP clients
-docker compose stop app
-docker compose exec db mariadb -uroot -p"$DB_ROOT_PASSWORD" -e 'DROP DATABASE timetracker; CREATE DATABASE timetracker'
-docker compose exec -T db mariadb -uroot -p"$DB_ROOT_PASSWORD" timetracker < backup-2026-07-02.sql
+docker compose stop app &&
+docker compose exec -T db sh -c 'mariadb -uroot -p"$MYSQL_ROOT_PASSWORD" -e "DROP DATABASE timetracker; CREATE DATABASE timetracker"' &&
+docker compose exec -T db sh -c 'mariadb -uroot -p"$MYSQL_ROOT_PASSWORD" timetracker' < backup-2026-07-02.sql &&
 docker compose start app
 ```
 
