@@ -19,9 +19,14 @@ use Doctrine\ORM\EntityManagerInterface;
 use Monolog\Handler\TestHandler;
 use Monolog\Logger;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Psr\Log\NullLogger;
 use ReflectionProperty;
+use Symfony\Component\Clock\MockClock;
 use Symfony\Component\DomCrawler\Crawler;
+use Symfony\Component\HttpClient\Exception\TransportException;
+use Symfony\Component\HttpClient\MockHttpClient;
 use Symfony\Component\HttpClient\NoPrivateNetworkHttpClient;
+use Symfony\Component\HttpClient\Response\MockResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\Security\Core\Authentication\Token\Storage\TokenStorageInterface;
@@ -34,11 +39,13 @@ use function hash;
 use function http_build_query;
 use function implode;
 use function json_decode;
+use function json_encode;
 use function parse_str;
 use function parse_url;
 use function rtrim;
 use function str_repeat;
 use function strtr;
+use function time;
 use function trim;
 
 use const JSON_THROW_ON_ERROR;
@@ -120,6 +127,18 @@ final class OAuthFlowTest extends AbstractWebTestCase
         self::assertIsString($stored);
         // Symfony sorts the query string.
         self::assertSame(Request::create($url)->getUri(), $stored);
+    }
+
+    public function testAnAnswerAfterTheSessionEndedLeadsBackToTheRequest(): void
+    {
+        $url = $this->authorizeUrl();
+        $token = $this->csrfToken($this->client->request('GET', $url));
+        $this->signOut();
+        $this->client->request('POST', $url, ['_csrf_token' => $token, 'decision' => 'allow', 'scopes' => ApiScope::MCP_DEFAULT]);
+
+        self::assertResponseStatusCodeSame(303);
+        self::assertSame($url, $this->client->getResponse()->headers->get('Location'));
+        self::assertSame([], $this->connections());
     }
 
     public function testConsentPageNamesClientScopesAndTarget(): void
@@ -240,19 +259,40 @@ final class OAuthFlowTest extends AbstractWebTestCase
         yield 'implicit flow' => [['response_type' => 'token']];
     }
 
-    public function testThePageSaysThatTheClientMayDeleteEntries(): void
+    public function testThePageSaysWhatThePermissionsReach(): void
     {
-        $this->client->request('GET', $this->authorizeUrl(['scope' => 'entries:read entries:write sync:write']));
+        $this->client->request('GET', $this->authorizeUrl(['scope' => 'entries:read entries:write sync:write reporting:read']));
 
         $labels = $this->client->getCrawler()->filterXPath('//fieldset//label')->each(static fn (Crawler $label): string => trim($label->text()));
-        self::assertSame(['Zeiteinträge: Ansehen', 'Zeiteinträge: Anlegen, bearbeiten & löschen', 'Jira-Worklog- und Personio-Sync: Anlegen, bearbeiten & löschen'], $labels);
+        self::assertSame(['Zeiteinträge: Ansehen', 'Zeiteinträge: Anlegen, bearbeiten & löschen (auch ihre Jira-Worklogs; Löschen auch bei Einträgen anderer, wenn Ihr Konto das darf)', 'Jira-Worklog- und Personio-Sync: Anlegen, bearbeiten & löschen', 'Berichte & Auswertungen: Ansehen (auch gebuchte Zeiten anderer, wenn Ihr Konto sie sehen darf)'], $labels);
+    }
+
+    public function testANewClientIsStored(): void
+    {
+        $clientId = 'https://claude.ai/oauth/new-client';
+        $document = json_encode(['client_id' => $clientId, 'client_name' => 'New', 'redirect_uris' => [self::REDIRECT_URI]], JSON_THROW_ON_ERROR);
+        $now = new DateTimeImmutable('2026-12-24 12:00:00');
+        $registry = new ClientRegistry(new MockHttpClient(new MockResponse($document)), $this->entityManager(), new MockClock($now), new NullLogger(), ['claude.ai']);
+
+        self::assertTrue($registry->register($clientId));
+        $client = $this->entityManager()->find(OAuthClient::class, $clientId);
+        self::assertInstanceOf(OAuthClient::class, $client);
+        self::assertSame('New', $client->getName());
+        self::assertSame([self::REDIRECT_URI], $client->getRedirectUris());
+        self::assertEquals($now, $client->getFetchedAt());
     }
 
     public function testClientDocumentsAreNotReadFromThePrivateNetwork(): void
     {
         $registry = self::getContainer()->get(ClientRegistry::class);
 
-        self::assertInstanceOf(NoPrivateNetworkHttpClient::class, new ReflectionProperty(ClientRegistry::class, 'httpClient')->getValue($registry));
+        $httpClient = new ReflectionProperty(ClientRegistry::class, 'httpClient')->getValue($registry);
+        self::assertInstanceOf(NoPrivateNetworkHttpClient::class, $httpClient);
+
+        // Refused before a connection is opened, not because nothing listens there.
+        $this->expectException(TransportException::class);
+        $this->expectExceptionMessageIsOrContains('is blocked for');
+        $httpClient->request('GET', 'https://127.0.0.1/client')->getStatusCode();
     }
 
     /**
@@ -390,6 +430,18 @@ final class OAuthFlowTest extends AbstractWebTestCase
         ])['error'] ?? null);
         self::assertSame(401, $this->callMcp($tokens['access_token']));
         self::assertStringContainsString('error="invalid_token"', (string) $this->client->getResponse()->headers->get('WWW-Authenticate'));
+    }
+
+    public function testAccessTokensAreValidForAnHour(): void
+    {
+        $answer = $this->allow();
+        $first = $this->token(['grant_type' => 'authorization_code', 'code' => $answer['code'], 'redirect_uri' => self::REDIRECT_URI, 'code_verifier' => $this->verifier()]);
+        self::assertEqualsWithDelta(3600, (int) ($first['expires_in'] ?? 0), 10);
+        self::assertEqualsWithDelta(3600, (int) ($this->refresh($first['refresh_token'] ?? '')['expires_in'] ?? 0), 10);
+
+        $latest = $this->entityManager()->getConnection()->fetchOne("SELECT MAX(expires_at) FROM oauth_tokens WHERE kind = 'access'");
+        self::assertIsString($latest);
+        self::assertEqualsWithDelta(time() + 3600, new DateTimeImmutable($latest)->getTimestamp(), 10);
     }
 
     public function testRefreshReplacesBothTokens(): void

@@ -23,12 +23,12 @@ use function is_array;
 use function is_int;
 
 /**
- * MCP tool: delete one of the caller's own time entries (ADR-021 Phase 5).
+ * MCP tool: delete a time entry (ADR-021 Phase 5).
  *
  * Delegates to DeleteEntryAction so the ownership check (owner or admin/PL),
  * Jira worklog deletion and day-class recalc are the same code path as the web
- * UI — including the IDOR guard, so an entries:write token still cannot delete
- * another user's entry.
+ * UI — including the IDOR guard, so the entries:write token of a developer cannot
+ * delete another user's entry.
  */
 final readonly class DeleteEntryTool
 {
@@ -51,7 +51,7 @@ final readonly class DeleteEntryTool
      *
      * @return array{success: bool, deleted: list<int>}
      */
-    #[McpTool(name: 'delete_entry', description: 'Delete one of your own time entries by id. If it is half of an agent/human pair written by log_time, its partner is deleted too; the result lists all deleted ids.', annotations: new ToolAnnotations(title: 'Delete a time entry', readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true))]
+    #[McpTool(name: 'delete_entry', description: 'Delete a time entry by id: one of your own or, as an administrator or project lead, anybody\'s. If it is half of an agent/human pair written by log_time, its partner is deleted too; the result lists all deleted ids.', annotations: new ToolAnnotations(title: 'Delete a time entry', readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true))]
     public function deleteEntry(
         #[Schema(description: 'The id of the entry to delete.', minimum: 1)]
         int $id,

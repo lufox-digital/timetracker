@@ -56,6 +56,14 @@ final readonly class AccessDeniedSubscriber implements EventSubscriberInterface
         $hasRememberMeCookie = $request->cookies->has('REMEMBERME');
         $user = $this->security->getUser();
 
+        // The session ended while the consent page was open. Symfony stores the address
+        // for the return after the login only for a GET, so the browser asks again.
+        if ($request->isMethod('POST') && '/oauth/authorize' === $request->getPathInfo() && !$this->security->isGranted('IS_AUTHENTICATED_FULLY')) {
+            $exceptionEvent->setResponse(new RedirectResponse($request->getRequestUri(), Response::HTTP_SEE_OTHER));
+
+            return;
+        }
+
         // The token firewall answers for itself on the MCP endpoint (a 401 with the
         // OAuth challenge), and a visitor sent here by an OAuth client has to come
         // back after the login: Symfony's entry point stores the address, the plain

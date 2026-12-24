@@ -58,13 +58,11 @@ final class ClientRegistryTest extends TestCase
 
     public function testDoesNotFollowRedirects(): void
     {
-        $http = new MockHttpClient([
-            new MockResponse('', ['http_code' => 302, 'response_headers' => ['Location' => 'https://example.com/client'], 'redirect_url' => 'https://example.com/client']),
-            new MockResponse(self::CLAUDE),
-        ]);
+        // The mock never follows a redirect, so the option is what can be checked.
+        $response = new MockResponse('', ['http_code' => 302, 'response_headers' => ['Location' => 'https://example.com/client']]);
 
-        self::assertFalse($this->registry($http)->register(self::CLAUDE_ID));
-        self::assertSame(1, $http->getRequestsCount());
+        self::assertFalse($this->registry(new MockHttpClient($response))->register(self::CLAUDE_ID));
+        self::assertSame(0, $response->getRequestOptions()['max_redirects']);
     }
 
     public function testUsesAStoredCopyForAnHour(): void
@@ -79,6 +77,13 @@ final class ClientRegistryTest extends TestCase
         self::assertSame(1, $http->getRequestsCount());
         self::assertSame('Claude', $stale->getName());
         self::assertSame(['https://claude.ai/api/mcp/auth_callback'], $stale->getRedirectUris());
+    }
+
+    public function testRefusesAStoredClientWhoseDocumentIsGone(): void
+    {
+        $stale = new OAuthClient(self::CLAUDE_ID, 'Old', ['https://claude.ai/old'], new MockClock('2026-12-24 10:30:00')->now());
+
+        self::assertFalse($this->registry(new MockHttpClient(new MockResponse('', ['http_code' => 404])), $stale)->register(self::CLAUDE_ID));
     }
 
     public function testAsksForAnUncompressedDocument(): void

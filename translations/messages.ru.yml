@@ -164,6 +164,8 @@
 "api_scope.action.read": "Просмотр"
 "api_scope.action.write": "Создание и редактирование"
 "api_scope.action.write_and_delete": "Создание, редактирование и удаление"
+"api_scope.reach.entries:write": "включая их worklog в Jira; удаление также записей других людей, если это разрешено вашему аккаунту"
+"api_scope.reach.reporting:read": "включая время других людей, если оно доступно вашему аккаунту"
 "Connection failed": "Не удалось подключиться"
 "This connection is not possible. The program that sent you here is unknown, not allowed, cannot be reached, or sent an invalid request.": "Это подключение невозможно. Программа, которая вас сюда направила, неизвестна, не разрешена, недоступна или отправила неверный запрос."
 "This page was open for too long. Please start the connection again in the program that sent you here.": "Эта страница была открыта слишком долго. Начните подключение заново в программе, которая вас сюда направила."

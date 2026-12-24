@@ -1807,8 +1807,9 @@ label.field-check input[type='checkbox'] {
   border: 1px solid var(--color-border);
   border-radius: 10px;
   display: grid;
+  gap: 0.25rem;
   margin: 0;
-  padding: 0.25rem 1rem;
+  padding: 0.5rem 1rem;
 }
 
 .oauth-scopes .field-check {

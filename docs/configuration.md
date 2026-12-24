@@ -27,7 +27,7 @@ defaults in [.env](../.env):
 | `APP_ENV` | `dev` | Symfony environment (`dev`, `prod`, `test`) |
 | `APP_DEBUG` | derived from `APP_ENV` | Debug mode |
 | `APP_SECRET` | change it | Symfony kernel secret |
-| `APP_ENCRYPTION_KEY` | falls back to `APP_SECRET` | Key for encrypting Jira OAuth tokens at rest and the OAuth codes and refresh tokens issued for `/mcp` (generate: `openssl rand -base64 32`). After a change, users have to authorize against Jira again and connect their MCP clients again |
+| `APP_ENCRYPTION_KEY` | falls back to `APP_SECRET` | Key for encrypting Jira OAuth tokens at rest and the OAuth codes and refresh tokens issued for `/mcp` (generate: `openssl rand -base64 32`). It also protects authenticator app secrets and the Personio client secret; read [what a change of the key ends](security.md#2-tokenencryptionservice) first |
 | `APP_TITLE` | `Lufox TimeTracker` | Title shown in the UI |
 | `APP_LOCALE` | `en` | Default locale |
 | `APP_LOGO_URL` | `/images/lufox_kopf_blau-favicon.svg` | Logo shown in the UI |

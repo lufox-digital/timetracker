@@ -34,7 +34,7 @@
                         {% set action = scope in ['entries:write', 'sync:write'] ? 'write_and_delete' : parts[1] %}
                         <label class="field-check">
                             <input type="checkbox" name="scopes[]" value="{{ scope }}"{{ nothing_ticked ? '' : ' checked' }}>
-                            <span>{{ ('api_scope.' ~ parts[0])|trans }}: {{ ('api_scope.action.' ~ action)|trans }}</span>
+                            <span>{{ ('api_scope.' ~ parts[0])|trans }}: {{ ('api_scope.action.' ~ action)|trans }}{% if scope in ['entries:write', 'reporting:read'] %} ({{ ('api_scope.reach.' ~ scope)|trans }}){% endif %}</span>
                         </label>
                     {% endfor %}
                 </fieldset>

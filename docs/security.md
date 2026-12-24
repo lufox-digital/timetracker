@@ -157,6 +157,7 @@ access_control:
     - { path: ^/status/page, roles: PUBLIC_ACCESS }
     - { path: ^/\.well-known/, roles: PUBLIC_ACCESS }
     - { path: ^/llms\.txt$, roles: PUBLIC_ACCESS }
+    - { path: ^/oauth/token$, roles: PUBLIC_ACCESS }
     - { path: ^/admin, roles: ROLE_ADMIN }
     - { path: ^/_(profiler|wdt), roles: ROLE_ADMIN }
     - { path: ^/2fa, roles: IS_AUTHENTICATED_2FA_IN_PROGRESS }
@@ -166,8 +167,8 @@ access_control:
 
 The `^/` catch-all accepts sessions resumed from the 30-day `REMEMBERME`
 cookie ("Stay logged in", issue #587). Sensitive operations — password
-change, passkey add/delete, API-token create/revoke, 2FA enrol/disable,
-admin mutations, impersonation — step up to `IS_AUTHENTICATED_FULLY` via
+change, passkey add/delete, API-token create/revoke, allowing an OAuth client,
+2FA enrol/disable, admin mutations, impersonation — step up to `IS_AUTHENTICATED_FULLY` via
 controller attributes or the explicit rules above: a session resumed from
 the cookie is redirected to the login form for re-authentication before
 they proceed.
@@ -308,8 +309,13 @@ idempotent console command `bin/console tt:encrypt-jira-tokens`
 
 > Changing `APP_ENCRYPTION_KEY` (or `APP_SECRET` while relying on the fallback)
 > makes existing tokens undecryptable — affected users must re-authorize
-> against Jira. The key also protects the OAuth codes and refresh tokens issued
-> for `/mcp`, so users of those clients have to connect them again.
+> against Jira. The same key protects three more secrets:
+>
+> - the OAuth codes and refresh tokens issued for `/mcp`: users have to connect
+>   their MCP clients again;
+> - the secrets of authenticator apps: until they enrol again, these users sign in
+>   without that second factor;
+> - the Personio client secret: an administrator has to enter it again.
 
 ### 3. SecurityController
 
