@@ -10,11 +10,11 @@ declare(strict_types=1);
 namespace App\Service\Oauth;
 
 use App\Entity\OAuthClient;
+use App\Exception\OAuthClientMetadataException;
 use Doctrine\DBAL\Types\Types;
 use Doctrine\ORM\EntityManagerInterface;
 use Psr\Clock\ClockInterface;
 use Psr\Log\LoggerInterface;
-use RuntimeException;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use Symfony\Component\HttpClient\NoPrivateNetworkHttpClient;
 use Symfony\Contracts\HttpClient\Exception\ExceptionInterface;
@@ -79,7 +79,7 @@ final readonly class ClientRegistry
 
         try {
             [$name, $redirectUris] = $this->parse($clientId, $this->fetch($clientId));
-        } catch (ExceptionInterface|RuntimeException $exception) {
+        } catch (ExceptionInterface|OAuthClientMetadataException $exception) {
             $this->logger->warning('OAuth client refused: its metadata document is not usable.', ['client_id' => $clientId, 'reason' => $exception->getMessage()]);
 
             return false;
@@ -112,8 +112,8 @@ final readonly class ClientRegistry
     }
 
     /**
-     * @throws ExceptionInterface when the request fails, takes too long or answers no JSON object
-     * @throws RuntimeException   when the answer is not a 200
+     * @throws ExceptionInterface           when the request fails, takes too long or answers no JSON object
+     * @throws OAuthClientMetadataException when the answer is not a 200
      *
      * @return array<mixed>
      */
@@ -126,13 +126,13 @@ final readonly class ClientRegistry
             'max_duration' => 5,
             'on_progress' => static function (int $downloaded): void {
                 if ($downloaded > self::MAX_DOCUMENT_BYTES) {
-                    throw new RuntimeException('The document is too large.');
+                    throw new OAuthClientMetadataException('The document is too large.');
                 }
             },
         ]);
 
         if (200 !== $response->getStatusCode()) {
-            throw new RuntimeException('The document was not answered with status 200.');
+            throw new OAuthClientMetadataException('The document was not answered with status 200.');
         }
 
         return $response->toArray();
@@ -141,37 +141,37 @@ final readonly class ClientRegistry
     /**
      * @param array<mixed> $document
      *
-     * @throws RuntimeException when the document does not describe a client we can serve
+     * @throws OAuthClientMetadataException when the document does not describe a client we can serve
      *
      * @return array{string, list<string>}
      */
     private function parse(string $clientId, array $document): array
     {
         if (($document['client_id'] ?? null) !== $clientId) {
-            throw new RuntimeException('The document names another client_id.');
+            throw new OAuthClientMetadataException('The document names another client_id.');
         }
 
         if ('none' !== ($document['token_endpoint_auth_method'] ?? 'none')) {
-            throw new RuntimeException('Only public clients are supported.');
+            throw new OAuthClientMetadataException('Only public clients are supported.');
         }
 
         $name = $document['client_name'] ?? null;
         if (!is_string($name) || '' === trim($name)) {
-            throw new RuntimeException('The document has no client_name.');
+            throw new OAuthClientMetadataException('The document has no client_name.');
         }
 
         $redirectUris = [];
         $listed = $document['redirect_uris'] ?? null;
         foreach (is_array($listed) ? $listed : [] as $uri) {
             if (!is_string($uri) || 1 !== preg_match('~^(?:https://[A-Za-z0-9.-]+|http://(?:localhost|127\.0\.0\.1|\[::1]))(?::\d+)?(?:/[^#\s]*)?$~D', $uri)) {
-                throw new RuntimeException('A redirect URI is neither https nor a loopback address.');
+                throw new OAuthClientMetadataException('A redirect URI is neither https nor a loopback address.');
             }
 
             $redirectUris[] = $uri;
         }
 
         if ([] === $redirectUris) {
-            throw new RuntimeException('The document has no redirect_uris.');
+            throw new OAuthClientMetadataException('The document has no redirect_uris.');
         }
 
         return [mb_substr(trim($name), 0, self::MAX_NAME_LENGTH), $redirectUris];
