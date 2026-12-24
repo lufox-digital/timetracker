@@ -257,6 +257,7 @@ final class OAuthFlowTest extends AbstractWebTestCase
         yield 'redirect URI of somebody else' => [['redirect_uri' => 'https://evil.example/callback']];
         yield 'registered redirect URI with a suffix' => [['redirect_uri' => self::REDIRECT_URI . '/more']];
         yield 'localhost, which only the command-line client registered' => [['redirect_uri' => 'http://localhost:4711/callback']];
+        yield 'a port that does not exist' => [['client_id' => self::CLI_CLIENT_ID, 'redirect_uri' => 'http://localhost:99999/callback']];
         yield 'implicit flow' => [['response_type' => 'token']];
     }
 
@@ -324,6 +325,7 @@ final class OAuthFlowTest extends AbstractWebTestCase
         yield 'credentials in the URL' => [['resource' => 'https://user:secret@localhost:8443/mcp'], 'invalid_target', 'resource', 'https://localhost:8443/mcp (shortened)'];
         yield 'no URL at all' => [['resource' => 'secret'], 'invalid_target', 'resource', '(not an absolute URL)'];
         yield 'sent to the client' => [['resource' => 'https://localhost/mcp'], 'invalid_target', 'resource', 'https://localhost/mcp'];
+        yield 'PKCE without hashing' => [['code_challenge_method' => 'plain'], 'invalid_request', 'hint', 'Only S256 is supported.'];
     }
 
     public function testDecliningIsNotLoggedAsARefusal(): void

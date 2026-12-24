@@ -19,6 +19,7 @@ use Psr\Http\Message\ServerRequestInterface;
 
 use function array_filter;
 use function array_map;
+use function parse_url;
 use function preg_match;
 use function strlen;
 use function substr;
@@ -44,12 +45,17 @@ final class PkceAuthCodeGrant extends AuthCodeGrant
 
         $state = $authorizationRequest->getState();
 
-        throw new OAuthServerException('PKCE with the method S256 is required.', 3, 'invalid_request', 400, null, $this->makeRedirectUri($authorizationRequest->getRedirectUri() ?? $this->getClientRedirectUri($authorizationRequest->getClient()), null === $state ? [] : ['state' => $state]));
+        throw new OAuthServerException('PKCE with the method S256 is required.', 3, 'invalid_request', 400, 'Only S256 is supported.', $this->makeRedirectUri($authorizationRequest->getRedirectUri() ?? $this->getClientRedirectUri($authorizationRequest->getClient()), null === $state ? [] : ['state' => $state]));
     }
 
     #[Override]
     protected function validateRedirectUri(string $redirectUri, ClientEntityInterface $client, ServerRequestInterface $request): void
     {
+        // The comparison ignores the port of a loopback address, so also one above 65535.
+        if (false === parse_url($redirectUri)) {
+            throw OAuthServerException::invalidClient($request);
+        }
+
         if (self::isLocalhost($redirectUri)) {
             // Compared as 127.0.0.1, but only against what is registered for localhost.
             $registered = array_filter((array) $client->getRedirectUri(), self::isLocalhost(...));
