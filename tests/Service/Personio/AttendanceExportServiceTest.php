@@ -801,9 +801,22 @@ final class AttendanceExportServiceTest extends TestCase
         self::assertSame([['start' => 0, 'end' => 0]], $state->getBasePayload());
     }
 
+    public function testWithoutTheOptInNothingIsExported(): void
+    {
+        $user = $this->mappedUser()->setPersonioSyncEnabled(false);
+        $this->configRepository->method('findActive')->willReturn(new PersonioConfig());
+
+        $this->clientFactory->expects(self::never())->method('create');
+
+        $run = $this->service->exportUser($user, $this->day('2026-07-01'), $this->day('2026-07-01'));
+
+        self::assertSame(SyncRunStatus::FAILED, $run->getStatus());
+        self::assertTrue($this->runHasItem($run, SyncItemKind::ERROR, 'the user has not switched on the Personio sync in the settings'));
+    }
+
     public function testNoEmployeeIdFailsRun(): void
     {
-        $user = new User();
+        $user = new User()->setPersonioSyncEnabled(true);
         $this->configRepository->method('findActive')->willReturn(new PersonioConfig());
 
         $this->clientFactory->expects(self::never())->method('create');
@@ -965,7 +978,7 @@ final class AttendanceExportServiceTest extends TestCase
 
     private function mappedUser(): User
     {
-        return new User()->setPersonioEmployeeId(42);
+        return new User()->setPersonioEmployeeId(42)->setPersonioSyncEnabled(true);
     }
 
     private function entry(User $user, string $day, string $start, string $end): Entry

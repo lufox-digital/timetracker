@@ -13,7 +13,7 @@ use RuntimeException;
 
 /**
  * Raised when a Personio import or export run cannot start because the
- * configuration or the user mapping it needs is missing (ADR-024).
+ * configuration, the user's opt-in or the user mapping it needs is missing (ADR-024).
  *
  * The message is recorded verbatim as the run's ERROR item, so it stays a
  * stable, human-readable string.
@@ -28,6 +28,11 @@ final class PersonioSyncPreconditionException extends RuntimeException
     public static function noAbsenceProject(): self
     {
         return new self('no absence project configured');
+    }
+
+    public static function notOptedIn(): self
+    {
+        return new self('the user has not switched on the Personio sync in the settings');
     }
 
     public static function noEmployeeIdMapped(): self
