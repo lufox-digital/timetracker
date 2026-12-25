@@ -170,6 +170,7 @@
 "api_scope.action.write_and_delete": "Create, edit & delete"
 "api_scope.reach.entries:write": "including their Jira worklogs; deleting also other people's entries if your account may"
 "api_scope.reach.reporting:read": "including other people's booked time if your account can see it"
+"api_scope.reach.sync:write": "also for other people if you are an administrator"
 "Connection failed": "Connection failed"
 "This connection is not possible. The program that sent you here is unknown, not allowed, cannot be reached, or sent an invalid request.": "This connection is not possible. The program that sent you here is unknown, not allowed, cannot be reached, or sent an invalid request."
 "This page was open for too long. Please start the connection again in the program that sent you here.": "This page was open for too long. Please start the connection again in the program that sent you here."

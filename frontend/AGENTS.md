@@ -62,7 +62,16 @@ See [`README.md`](README.md) for the full stack description.
 - [ ] `bun run test` green
 - [ ] New strings present in all `messages/*.json` catalogs (en/de/es/fr/ru)
 - [ ] Accessibility upheld: WCAG 2.2 AA + documented AAA subset
-      (7:1 contrast in BOTH color schemes, 44px targets, keyboard reachable)
+      (7:1 contrast in BOTH color schemes, 44px targets in the comfort density,
+      keyboard reachable). The compact densities are the user's own choice and
+      set smaller targets through `--ctl-h`: use `min-height: var(--ctl-h, 44px)`
+- [ ] Changed a label, table or form: the page does not scroll sideways at 320px,
+      also in the language with the longest text. The `Reflow at 320 CSS px` tests
+      cover `/ui/tracking`, `/ui/settings/tokens` and `/ui/admin/status` in German;
+      open other pages and languages in a browser window 320px wide. To run the
+      tests, with the stack set up as in [`e2e/AGENTS.md`](../e2e/AGENTS.md):
+      `bun run build` here, then in the repository root `make e2e-up` and
+      `E2E_BASE_URL=http://localhost:8766 npx playwright test e2e/accessibility.spec.ts -g 'Reflow at 320'`
 
 ## When stuck
 

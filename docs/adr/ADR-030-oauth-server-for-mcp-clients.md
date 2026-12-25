@@ -29,11 +29,11 @@ The MCP specification (revisions 2025-11-25 and 2026-07-28) prescribes the parts
 - Each member of a claude.ai organization connects with their own account and books in their own name.
 - New public surface: `/oauth/token` and three metadata documents. `/oauth/authorize` is behind the login.
 - The server needs outgoing access to the hosts in `OAUTH_CLIENT_HOSTS`, and claude.ai has to reach the installation from the internet.
-- Codes and refresh tokens carry a payload encrypted with a key derived from `APP_ENCRYPTION_KEY` (or `APP_SECRET`). Changing it ends every connection at the next refresh; the users connect again.
+- Codes and refresh tokens carry a payload encrypted with a key derived from `APP_ENCRYPTION_KEY` (or `APP_SECRET`). Changing it ends every connection at the next refresh; the users connect again. The connections are not revoked: with the former key back in place, refresh tokens that have not expired work again.
 - The consent page's Content Security Policy has no `form-action` directive. Chromium applies it to every redirect that follows a form, and where the client sends the browser after its own redirect address is not known here.
 - Each approval creates a connection of its own. A user who connects the same client again sees two entries under Settings until the older one is revoked or expires, at most 30 days after its last use. The older one is not ended automatically, because it can belong to a second device.
 - A tool call that needs a scope the connection lacks gets a tool error, no `403` with `insufficient_scope`. So claude.ai, which requests the offered default scopes, does not ask the user for more: after unticking a scope the user has to connect again, and the administrative tools need a personal access token.
-- Refused clients and reused codes or refresh tokens are logged in the channel `oauth`.
+- Refused clients, authorization and token requests that the OAuth server refuses, and reused codes or refresh tokens are logged in the channel `oauth`. The consent page itself refuses a form that was open for too long; that is not logged.
 - An MCP client that supports only dynamic client registration cannot use OAuth here. It can use a personal access token.
 
 ## Alternatives considered

@@ -84,8 +84,10 @@ these conditions:
 
 In claude.ai, an owner adds a custom connector with the address
 `https://<your-timetracker>/mcp` and the sign-in method OAuth with Claude's own
-client. Each member then connects with their own TimeTracker account and books in
-their own name. A member ends the connection under Settings, API tokens.
+client. claude.ai suggests a name; enter one your members recognize, for example
+"TimeTracker". It has no effect on the connection. Each member then connects with
+their own TimeTracker account and books in their own name. A member ends the
+connection under Settings, API tokens.
 
 The connector asks for the permissions of the tools every user can run. To allow
 one that was unticked, the member connects again. The administrative tools need a

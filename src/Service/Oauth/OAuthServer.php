@@ -147,6 +147,7 @@ final readonly class OAuthServer
             $this->connection->executeStatement('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
         }
 
+        $refusal = null;
         $this->connection->beginTransaction();
         try {
             try {
@@ -154,6 +155,7 @@ final readonly class OAuthServer
                 $this->assertResource((array) $psrRequest->getParsedBody(), $request);
                 $response = $this->server()->respondToAccessTokenRequest($psrRequest, $this->emptyResponse());
             } catch (OAuthServerException $exception) {
+                $refusal = $exception;
                 $response = $exception->generateHttpResponse($this->emptyResponse());
             }
 
@@ -162,6 +164,14 @@ final readonly class OAuthServer
             $this->connection->rollBack();
 
             throw $throwable;
+        }
+
+        // After the commit, so that a failure to log does not undo what the refusal changed.
+        if ($refusal instanceof OAuthServerException) {
+            $this->logger->notice('OAuth token request refused.', [
+                'error' => $refusal->getErrorType(),
+                'hint' => $this->loggableHint($refusal),
+            ]);
         }
 
         $answer = new HttpFoundationFactory()->createResponse($response);
@@ -228,7 +238,7 @@ final readonly class OAuthServer
                 'redirect_uri' => LoggableUrl::from($query['redirect_uri'] ?? null),
                 'resource' => LoggableUrl::from($query['resource'] ?? null),
                 'error' => $exception->getErrorType(),
-                'hint' => mb_substr($exception->getHint() ?? '', 0, self::MAX_HINT_LENGTH),
+                'hint' => $this->loggableHint($exception),
             ]);
         }
 
@@ -237,6 +247,19 @@ final readonly class OAuthServer
         }
 
         return $this->redirect($exception->generateHttpResponse($this->emptyResponse()), $request);
+    }
+
+    /**
+     * The library puts the scope from the request into the hint. It can be anything,
+     * also a token sent in the wrong field.
+     */
+    private function loggableHint(OAuthServerException $exception): string
+    {
+        if ('invalid_scope' === $exception->getErrorType()) {
+            return 'A requested scope is not offered or not granted.';
+        }
+
+        return mb_substr($exception->getHint() ?? '', 0, self::MAX_HINT_LENGTH);
     }
 
     private function redirect(ResponseInterface $response, Request $request): RedirectResponse

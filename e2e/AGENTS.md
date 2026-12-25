@@ -15,8 +15,9 @@ Node 26 (`.nvmrc`); the Playwright tooling is the only npm usage at the repo roo
   `sql/testdata.sql` on first start; the target waits until /login responds)
 - Run against a running stack: `make e2e-run` (or `npm run e2e`)
 - Stop stack: `make e2e-down`
-- Install browsers once: `make e2e-install`
-- A fresh checkout needs three things `make e2e-up` does not do: `var/` writable
+- Install Playwright once per checkout: `npm ci` in the repository root
+- Install its browsers once, after `npm ci`: `make e2e-install`
+- A fresh checkout needs three more things `make e2e-up` does not do: `var/` writable
   for `www-data` (`chmod -R a+rwX var`, else every page answers 500 with
   `Failed to open stream: Permission denied` on `var/log/test.log`), `vendor/`
   (`composer install`; the repo is bind-mounted) and `public/build-ui`

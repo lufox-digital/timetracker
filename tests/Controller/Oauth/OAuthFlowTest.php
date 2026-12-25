@@ -266,7 +266,7 @@ final class OAuthFlowTest extends AbstractWebTestCase
         $this->client->request('GET', $this->authorizeUrl(['scope' => 'entries:read entries:write sync:write reporting:read']));
 
         $labels = $this->client->getCrawler()->filterXPath('//fieldset//label')->each(static fn (Crawler $label): string => trim($label->text()));
-        self::assertSame(['Zeiteinträge: Ansehen', 'Zeiteinträge: Anlegen, bearbeiten & löschen (auch ihre Jira-Worklogs; Löschen auch bei Einträgen anderer, wenn Ihr Konto das darf)', 'Jira-Worklog- und Personio-Sync: Anlegen, bearbeiten & löschen', 'Berichte & Auswertungen: Ansehen (auch gebuchte Zeiten anderer, wenn Ihr Konto sie sehen darf)'], $labels);
+        self::assertSame(['Zeiteinträge: Ansehen', 'Zeiteinträge: Anlegen, bearbeiten & löschen (auch ihre Jira-Worklogs; Löschen auch bei Einträgen anderer, wenn Ihr Konto das darf)', 'Jira-Worklog- und Personio-Sync: Anlegen, bearbeiten & löschen (auch für andere, wenn Sie Administrator sind)', 'Berichte & Auswertungen: Ansehen (auch gebuchte Zeiten anderer, wenn Ihr Konto sie sehen darf)'], $labels);
     }
 
     public function testANewClientIsStored(): void
@@ -403,10 +403,25 @@ final class OAuthFlowTest extends AbstractWebTestCase
     public function testCodeNeedsItsVerifier(): void
     {
         $answer = $this->allow();
+        $records = $this->recordOAuthLog();
         $refused = $this->token(['grant_type' => 'authorization_code', 'code' => $answer['code'], 'redirect_uri' => self::REDIRECT_URI, 'code_verifier' => str_repeat('b', 43)]);
 
         self::assertSame('invalid_grant', $refused['error'] ?? null);
         self::assertSame(400, $this->client->getResponse()->getStatusCode());
+
+        // The two values are all the entry holds: neither the code nor the verifier.
+        self::assertCount(1, $records->getRecords());
+        self::assertSame(['error' => 'invalid_grant', 'hint' => 'Failed to verify `code_verifier`.'], $records->getRecords()[0]->context);
+    }
+
+    public function testATokenSentAsAScopeIsNotLogged(): void
+    {
+        $tokens = $this->redeem($this->allow()['code']);
+        $records = $this->recordOAuthLog();
+
+        self::assertSame('invalid_scope', $this->refresh($tokens['refresh_token'], ['scope' => 'tt_pat_secret'])['error'] ?? null);
+        self::assertCount(1, $records->getRecords());
+        self::assertSame(['error' => 'invalid_scope', 'hint' => 'A requested scope is not offered or not granted.'], $records->getRecords()[0]->context);
     }
 
     public function testTokenRequestForAnotherResourceIsRefused(): void
