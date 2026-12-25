@@ -67,7 +67,7 @@ Schedule the default form on the same cron as the export; the window is one-dire
 Besides the console commands, a run can be started under a personal access token
 (scope `sync:write`):
 
-- **v2 API:** `POST /api/v2/personio/runs`. Body: `{"direction":"export"|"import","from":"YYYY-MM-DD","to":"YYYY-MM-DD","dry_run":true,"all_users":true}` (only `direction` is required). `export` pushes attendances, `import` pulls absences. By default the run covers the token owner; `all_users` runs for everyone opted-in and needs an admin token. Without the owner's opt-in the run ends as `failed`, and nothing is sent or imported.
+- **v2 API:** `POST /api/v2/personio/runs`. Body: `{"direction":"export"|"import","from":"YYYY-MM-DD","to":"YYYY-MM-DD","dry_run":true,"all_users":true}` (only `direction` is required). `export` pushes attendances, `import` pulls absences. By default the run covers the token owner; `all_users` runs for everyone opted-in and needs an admin token. A run for the token owner alone needs the owner's opt-in: without it the run ends as `failed`, and nothing is sent or imported.
 - **MCP tool:** `run_personio_sync` with the same `direction` and self/`allUsers` semantics.
 
 The response carries the finished run(s) with counters and parked items.
