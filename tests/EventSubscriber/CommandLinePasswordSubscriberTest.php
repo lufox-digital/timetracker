@@ -1,0 +1,148 @@
+<?php
+
+/*
+ * Copyright (c) 2026 Lufox Digital GmbH
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+
+declare(strict_types=1);
+
+namespace Tests\EventSubscriber;
+
+use App\Command\CreateUserCommand;
+use App\EventSubscriber\CommandLinePasswordSubscriber;
+use DateTimeImmutable;
+use Doctrine\ORM\EntityManagerInterface;
+use Monolog\Handler\TestHandler;
+use Monolog\Level;
+use Monolog\Logger;
+use Monolog\LogRecord;
+use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
+use RuntimeException;
+use Sentry\ClientBuilder;
+use Sentry\Event;
+use Sentry\Options;
+use Sentry\SentryBundle\EventListener\ConsoleListener;
+use Sentry\State\Hub;
+use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
+use Symfony\Component\Console\Application;
+use Symfony\Component\Console\Command\Command;
+use Symfony\Component\Console\ConsoleEvents;
+use Symfony\Component\Console\EventListener\ErrorListener;
+use Symfony\Component\Console\Input\ArgvInput;
+use Symfony\Component\Console\Output\BufferedOutput;
+use Symfony\Component\EventDispatcher\EventDispatcher;
+use Symfony\Component\PasswordHasher\Hasher\UserPasswordHasherInterface;
+use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
+
+use function is_array;
+
+/**
+ * @internal
+ */
+#[CoversClass(CommandLinePasswordSubscriber::class)]
+final class CommandLinePasswordSubscriberTest extends KernelTestCase
+{
+    private const string HIDDEN = '(hidden, it can hold a password)';
+
+    /**
+     * @param list<string> $arguments
+     */
+    #[DataProvider('failingCommandLines')]
+    public function testThePasswordOfAFailedCommandStaysOutOfLogAndSentry(array $arguments): void
+    {
+        $records = new TestHandler();
+        $sent = [];
+        $hub = new Hub(new ClientBuilder(new Options([
+            'dsn' => 'https://public@sentry.example/1',
+            'default_integrations' => false,
+            'before_send' => static function (Event $event) use (&$sent): ?Event {
+                $sent[] = $event->getExtra();
+
+                return null;
+            },
+        ]))->getClient());
+
+        $subscriber = new CommandLinePasswordSubscriber($hub);
+        $sentry = new ConsoleListener($hub);
+        $dispatcher = new EventDispatcher();
+        $dispatcher->addListener(ConsoleEvents::COMMAND, $sentry->handleConsoleCommandEvent(...), 128);
+        $dispatcher->addListener(ConsoleEvents::ERROR, $sentry->handleConsoleErrorEvent(...), -64);
+        $dispatcher->addSubscriber($subscriber);
+        $dispatcher->addSubscriber(new ErrorListener(new Logger('console', [$records], [$subscriber])));
+
+        $entityManager = self::createStub(EntityManagerInterface::class);
+        $entityManager->method('getRepository')->willThrowException(new RuntimeException('The database is gone'));
+        $command = new Command('app:user:create');
+        $command->setCode(new CreateUserCommand($entityManager, self::createStub(UserPasswordHasherInterface::class)));
+
+        $application = new Application();
+        $application->setAutoExit(false);
+        $application->setDispatcher($dispatcher);
+        $application->addCommand($command);
+
+        self::assertNotSame(Command::SUCCESS, $application->run(new ArgvInput(['bin/console', ...$arguments]), new BufferedOutput()));
+
+        // The error itself and, at debug, the exit code.
+        self::assertCount(2, $records->getRecords());
+        foreach ($records->getRecords() as $record) {
+            self::assertSame(self::HIDDEN, $record->context['command']);
+        }
+
+        self::assertSame([['Full command' => self::HIDDEN]], $sent);
+    }
+
+    /**
+     * @return iterable<string, array{list<string>}>
+     */
+    public static function failingCommandLines(): iterable
+    {
+        yield 'the database is down' => [['app:user:create', 'jane', '--password=s3cret']];
+        yield 'as a separate word' => [['app:user:create', 'jane', '--password', 's3cret', '--type=DEV']];
+        yield 'an argument too many' => [['app:user:create', 'jane', 's3cret']];
+        yield 'with one dash' => [['app:user:create', 'jane', '-password=s3cret']];
+        yield 'the option mistyped' => [['app:user:create', 'jane', '--pssword=s3cret']];
+        yield 'before the command' => [['--password=s3cret app:user:create', 'app:user:create', 'jane']];
+        yield 'in capitals' => [['APP:USER:CREATE', 'jane', 's3cret']];
+        yield 'abbreviated' => [['a:u:c', 'jane', 's3cret']];
+    }
+
+    #[DataProvider('otherCommandLines')]
+    public function testOtherCommandLinesKeepTheirArguments(string $logged, string $expected): void
+    {
+        $record = new LogRecord(new DateTimeImmutable(), 'console', Level::Critical, '', ['command' => $logged, 'code' => 1]);
+
+        self::assertSame(['command' => $expected, 'code' => 1], new CommandLinePasswordSubscriber(new Hub())($record)->context);
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     */
+    public static function otherCommandLines(): iterable
+    {
+        yield 'another command' => ["tt:sync-worklogs --user=jane --from='2026-12-01'", "tt:sync-worklogs --user=jane --from='2026-12-01'"];
+        yield 'a command with a similar name' => ["app:api-token:create jane ci --scope='entries:read'", "app:api-token:create jane ci --scope='entries:read'"];
+        yield 'an unknown command' => ["'pap:usr:create' jane --Password=s3cret", self::HIDDEN];
+    }
+
+    public function testTheApplicationUsesItInTheLogAndAfterSentry(): void
+    {
+        self::bootKernel();
+        $container = self::getContainer();
+        $logger = $container->get('monolog.logger.console');
+        self::assertInstanceOf(Logger::class, $logger);
+        self::assertCount(1, array_filter($logger->getProcessors(), static fn (mixed $processor): bool => $processor instanceof CommandLinePasswordSubscriber));
+
+        $dispatcher = $container->get(EventDispatcherInterface::class);
+        self::assertInstanceOf(\Symfony\Component\EventDispatcher\EventDispatcherInterface::class, $dispatcher);
+        $order = [];
+        foreach ($dispatcher->getListeners(ConsoleEvents::COMMAND) as $listener) {
+            if (is_array($listener) && ($listener[0] instanceof ConsoleListener || $listener[0] instanceof CommandLinePasswordSubscriber)) {
+                $order[] = $listener[0]::class;
+            }
+        }
+
+        self::assertSame([ConsoleListener::class, CommandLinePasswordSubscriber::class], $order);
+    }
+}
