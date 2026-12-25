@@ -48,6 +48,7 @@ Uses Doctrine ORM 3, Twig templating, and PER-CS + Symfony coding style.
 - Escape output in Twig templates (`{{ var|e }}` is default)
 - Never execute dynamic code or use unsafe functions
 - Sensitive data: never log or expose in errors
+- In production the `main` log handler drops messages below `error` unless the same request logs an error (404 and 405 do not count, and only the last 50 messages are kept). To keep the notices or warnings of a service, do as `ldap` and `oauth`: a `monolog.logger` tag with the channel in `config/services.yaml`, and a handler for that channel in `config/packages/prod/monolog.yaml` and `config/packages/profiling/monolog.yaml`
 - CSRF protection: enable for all forms
 - XSS protection: escape all user-generated content
 
