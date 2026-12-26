@@ -37,9 +37,12 @@ use Symfony\Component\PasswordHasher\Hasher\UserPasswordHasherInterface;
 use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
 use Throwable;
 
+use function fopen;
+use function fwrite;
 use function is_array;
 use function is_scalar;
 use function print_r;
+use function rewind;
 
 /**
  * @internal
@@ -86,7 +89,7 @@ final class CommandLinePasswordSubscriberTest extends KernelTestCase
             self::assertStringNotContainsString('s3cret', $exception->getValue());
         }
 
-        self::assertStringContainsString('app:user:create --help', $output);
+        self::assertStringContainsString('Run the command with --help', $output);
     }
 
     /**
@@ -106,6 +109,19 @@ final class CommandLinePasswordSubscriberTest extends KernelTestCase
     }
 
     /**
+     * Symfony raises an error of its own when the operator ends the prompt, but the command
+     * line is right then.
+     */
+    public function testAnAbortedPromptKeepsItsText(): void
+    {
+        // Without -v, the SHELL_VERBOSITY=-1 of phpunit.xml.dist turns the prompts off.
+        [$records] = $this->runFailing(['app:user:create', '-v'], '');
+
+        self::assertStringContainsString('Aborted', print_r($this->texts($records[0]), true));
+        self::assertStringNotContainsString('The command line is wrong', print_r($this->texts($records[0]), true));
+    }
+
+    /**
      * What a log file shows of a record: exceptions with their text and trace.
      *
      * @return array<string>
@@ -117,10 +133,11 @@ final class CommandLinePasswordSubscriberTest extends KernelTestCase
 
     /**
      * @param list<string> $arguments
+     * @param string|null  $typed     what the operator types at the prompts
      *
      * @return array{array<LogRecord>, list<Event>, string}
      */
-    private function runFailing(array $arguments): array
+    private function runFailing(array $arguments, ?string $typed = null): array
     {
         $records = new TestHandler();
         $sent = [];
@@ -152,8 +169,17 @@ final class CommandLinePasswordSubscriberTest extends KernelTestCase
         $application->setDispatcher($dispatcher);
         $application->addCommand($command);
 
+        $input = new ArgvInput(['bin/console', ...$arguments]);
+        if (null !== $typed) {
+            $stream = fopen('php://memory', 'r+');
+            self::assertIsResource($stream);
+            fwrite($stream, $typed);
+            rewind($stream);
+            $input->setStream($stream);
+        }
+
         $output = new BufferedOutput();
-        self::assertNotSame(Command::SUCCESS, $application->run(new ArgvInput(['bin/console', ...$arguments]), $output));
+        self::assertNotSame(Command::SUCCESS, $application->run($input, $output));
 
         return [$records->getRecords(), $sent, $output->fetch()];
     }

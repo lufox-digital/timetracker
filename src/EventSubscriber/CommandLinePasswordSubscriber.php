@@ -18,6 +18,7 @@ use Symfony\Component\Console\ConsoleEvents;
 use Symfony\Component\Console\Event\ConsoleCommandEvent;
 use Symfony\Component\Console\Event\ConsoleErrorEvent;
 use Symfony\Component\Console\Exception\ExceptionInterface;
+use Symfony\Component\Console\Exception\MissingInputException;
 use Symfony\Component\Console\Exception\RuntimeException;
 use Symfony\Component\Console\Input\ArgvInput;
 use Symfony\Component\EventDispatcher\EventSubscriberInterface;
@@ -61,13 +62,15 @@ final readonly class CommandLinePasswordSubscriber implements EventSubscriberInt
 
     /**
      * An error in the command line quotes the word that Symfony does not understand, and that
-     * can be the password. Errors of the command itself keep their text.
+     * can be the password. Errors of the command itself keep their text, and so does an aborted
+     * prompt, for which Symfony raises an error of its own.
      */
     public function onError(ConsoleErrorEvent $event): void
     {
         $input = $event->getInput();
-        if ($event->getError() instanceof ExceptionInterface && $input instanceof ArgvInput && self::HIDDEN === $this->mask((string) $input)) {
-            $event->setError(new RuntimeException('The command line is wrong. The details are hidden, because they can hold a password. See: bin/console app:user:create --help'));
+        $error = $event->getError();
+        if ($error instanceof ExceptionInterface && !$error instanceof MissingInputException && $input instanceof ArgvInput && self::HIDDEN === $this->mask((string) $input)) {
+            $event->setError(new RuntimeException('The command line is wrong. The details are hidden, because they can hold a password. Run the command with --help to see its options.'));
         }
     }
 
