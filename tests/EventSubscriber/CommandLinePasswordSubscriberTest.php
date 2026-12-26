@@ -35,8 +35,14 @@ use Symfony\Component\Console\Output\BufferedOutput;
 use Symfony\Component\EventDispatcher\EventDispatcher;
 use Symfony\Component\PasswordHasher\Hasher\UserPasswordHasherInterface;
 use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
+use Throwable;
 
+use function fopen;
+use function fwrite;
 use function is_array;
+use function is_scalar;
+use function print_r;
+use function rewind;
 
 /**
  * @internal
@@ -52,13 +58,94 @@ final class CommandLinePasswordSubscriberTest extends KernelTestCase
     #[DataProvider('failingCommandLines')]
     public function testThePasswordOfAFailedCommandStaysOutOfLogAndSentry(array $arguments): void
     {
+        [$records, $sent] = $this->runFailing($arguments);
+
+        // The error itself and, at debug, the exit code.
+        self::assertCount(2, $records);
+        foreach ($records as $record) {
+            self::assertSame(self::HIDDEN, $record->context['command']);
+        }
+
+        self::assertSame([['Full command' => self::HIDDEN]], array_map(static fn (Event $event): array => $event->getExtra(), $sent));
+    }
+
+    /**
+     * Symfony quotes a word that it does not understand in the text of the error.
+     *
+     * @param list<string> $arguments
+     */
+    #[DataProvider('commandLinesWithThePasswordInTheErrorText')]
+    public function testThePasswordStaysOutOfTheErrorText(array $arguments): void
+    {
+        [$records, $sent, $output] = $this->runFailing($arguments);
+
+        self::assertNotSame([], $records);
+        foreach ($records as $record) {
+            self::assertStringNotContainsString('s3cret', print_r($this->texts($record), true));
+        }
+
+        self::assertCount(1, $sent);
+        foreach ($sent[0]->getExceptions() as $exception) {
+            self::assertStringNotContainsString('s3cret', $exception->getValue());
+        }
+
+        self::assertStringContainsString('Run the command with --help', $output);
+    }
+
+    /**
+     * @return iterable<string, array{list<string>}>
+     */
+    public static function commandLinesWithThePasswordInTheErrorText(): iterable
+    {
+        yield 'the option before the command' => [['--password', 's3cret', 'app:user:create', 'jane']];
+        yield 'the password as an option' => [['app:user:create', 'jane', '--s3cret']];
+    }
+
+    public function testAnErrorOfTheCommandKeepsItsText(): void
+    {
+        [$records] = $this->runFailing(['app:user:create', 'jane', '--password=s3cret']);
+
+        self::assertContains('The database is gone', $this->texts($records[0]));
+    }
+
+    /**
+     * Symfony raises an error of its own when the operator ends the prompt, but the command
+     * line is right then.
+     */
+    public function testAnAbortedPromptKeepsItsText(): void
+    {
+        // Without -v, the SHELL_VERBOSITY=-1 of phpunit.xml.dist turns the prompts off.
+        [$records] = $this->runFailing(['app:user:create', '-v'], '');
+
+        self::assertStringContainsString('Aborted', print_r($this->texts($records[0]), true));
+        self::assertStringNotContainsString('The command line is wrong', print_r($this->texts($records[0]), true));
+    }
+
+    /**
+     * What a log file shows of a record: exceptions with their text and trace.
+     *
+     * @return array<string>
+     */
+    private function texts(LogRecord $record): array
+    {
+        return array_map(static fn (mixed $value): string => $value instanceof Throwable || is_scalar($value) ? (string) $value : '', $record->context);
+    }
+
+    /**
+     * @param list<string> $arguments
+     * @param string|null  $typed     what the operator types at the prompts
+     *
+     * @return array{array<LogRecord>, list<Event>, string}
+     */
+    private function runFailing(array $arguments, ?string $typed = null): array
+    {
         $records = new TestHandler();
         $sent = [];
         $hub = new Hub(new ClientBuilder(new Options([
             'dsn' => 'https://public@sentry.example/1',
             'default_integrations' => false,
             'before_send' => static function (Event $event) use (&$sent): ?Event {
-                $sent[] = $event->getExtra();
+                $sent[] = $event;
 
                 return null;
             },
@@ -82,15 +169,19 @@ final class CommandLinePasswordSubscriberTest extends KernelTestCase
         $application->setDispatcher($dispatcher);
         $application->addCommand($command);
 
-        self::assertNotSame(Command::SUCCESS, $application->run(new ArgvInput(['bin/console', ...$arguments]), new BufferedOutput()));
-
-        // The error itself and, at debug, the exit code.
-        self::assertCount(2, $records->getRecords());
-        foreach ($records->getRecords() as $record) {
-            self::assertSame(self::HIDDEN, $record->context['command']);
+        $input = new ArgvInput(['bin/console', ...$arguments]);
+        if (null !== $typed) {
+            $stream = fopen('php://memory', 'r+');
+            self::assertIsResource($stream);
+            fwrite($stream, $typed);
+            rewind($stream);
+            $input->setStream($stream);
         }
 
-        self::assertSame([['Full command' => self::HIDDEN]], $sent);
+        $output = new BufferedOutput();
+        self::assertNotSame(Command::SUCCESS, $application->run($input, $output));
+
+        return [$records->getRecords(), $sent, $output->fetch()];
     }
 
     /**

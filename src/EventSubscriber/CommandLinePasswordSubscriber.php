@@ -16,6 +16,10 @@ use Sentry\State\HubInterface;
 use Sentry\State\Scope;
 use Symfony\Component\Console\ConsoleEvents;
 use Symfony\Component\Console\Event\ConsoleCommandEvent;
+use Symfony\Component\Console\Event\ConsoleErrorEvent;
+use Symfony\Component\Console\Exception\ExceptionInterface;
+use Symfony\Component\Console\Exception\MissingInputException;
+use Symfony\Component\Console\Exception\RuntimeException;
 use Symfony\Component\Console\Input\ArgvInput;
 use Symfony\Component\EventDispatcher\EventSubscriberInterface;
 
@@ -24,7 +28,7 @@ use function is_string;
 /**
  * Hides the command line of app:user:create, which can hold a password. Symfony logs it
  * and Sentry reports it when the command fails, also when the arguments themselves are
- * wrong and the command never runs.
+ * wrong and the command never runs. The text of such an error is replaced as well.
  */
 #[AsMonologProcessor]
 final readonly class CommandLinePasswordSubscriber implements EventSubscriberInterface
@@ -36,12 +40,13 @@ final readonly class CommandLinePasswordSubscriber implements EventSubscriberInt
     }
 
     /**
-     * After Sentry's own listener (priority 128), which stores the command line.
+     * onCommand runs after Sentry's own listener (priority 128), which stores the command line.
+     * onError runs before the listeners of Sentry (-64) and of Symfony's log (-128), which report the error.
      */
     #[Override]
     public static function getSubscribedEvents(): array
     {
-        return [ConsoleEvents::COMMAND => 'onCommand'];
+        return [ConsoleEvents::COMMAND => 'onCommand', ConsoleEvents::ERROR => 'onError'];
     }
 
     public function onCommand(ConsoleCommandEvent $event): void
@@ -52,6 +57,20 @@ final readonly class CommandLinePasswordSubscriber implements EventSubscriberInt
             $this->hub->configureScope(static function (Scope $scope) use ($commandLine): void {
                 $scope->setExtra('Full command', $commandLine);
             });
+        }
+    }
+
+    /**
+     * An error in the command line quotes the word that Symfony does not understand, and that
+     * can be the password. Errors of the command itself keep their text, and so does an aborted
+     * prompt, for which Symfony raises an error of its own.
+     */
+    public function onError(ConsoleErrorEvent $event): void
+    {
+        $input = $event->getInput();
+        $error = $event->getError();
+        if ($error instanceof ExceptionInterface && !$error instanceof MissingInputException && $input instanceof ArgvInput && self::HIDDEN === $this->mask((string) $input)) {
+            $event->setError(new RuntimeException('The command line is wrong. The details are hidden, because they can hold a password. Run the command with --help to see its options.'));
         }
     }
 
