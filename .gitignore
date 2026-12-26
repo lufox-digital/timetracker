@@ -50,14 +50,6 @@ yarn-error.log
 .phpunit.cache
 /phpunit.xml
 ###< symfony/phpunit-bridge ###
-# ChunkHound config files
-.chunkhound.json
-*.chunkhound.json
-chunkhound.json
-
-# ChunkHound database
-.chunkhound.db
-.chunkhound/
 results.txt
 
 # PHPStan cache directories
