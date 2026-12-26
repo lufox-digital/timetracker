@@ -56,7 +56,6 @@ sql/unittest
 
 # Misc
 core
-.chunkhound*
 Makefile
 docker-compose*.yml
 compose*.yml
