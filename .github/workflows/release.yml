@@ -3,7 +3,7 @@
 #
 # Creates the GitHub Release for a pushed tag.
 #
-# Everything happens in netresearch/.github's release-source-archive.yml:
+# Everything happens in lufox-digital/.github's release-source-archive.yml:
 # checkout, the source archive, SPDX and CycloneDX SBOMs, checksums, Cosign
 # signatures, the build-provenance and SBOM attestations, and the release
 # itself, created last with every file attached. Because the build runs in a

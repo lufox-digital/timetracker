@@ -78,7 +78,7 @@ Every test named below exists in the repository and runs in the `CI Success` gat
 
 ## R8 — A released artefact is the one this repository built
 
-**Control.** Signed annotated tags; Cosign keyless signatures and an SBOM attestation on every published image; for the source archive, a build in `netresearch/.github`'s `release-source-archive.yml` — a reusable workflow this repository cannot edit — that also signs it, attests its provenance and SBOM, and creates the release. A rebuild on every release and weekly checks the archive is reproducible. See [threat 12](threat-model.md#12-compromise-of-the-release-path).
+**Control.** Signed annotated tags; Cosign keyless signatures and an SBOM attestation on every published image; for the source archive, a build in `lufox-digital/.github`'s `release-source-archive.yml` — a reusable workflow this repository cannot edit — that also signs it, attests its provenance and SBOM, and creates the release. A rebuild on every release and weekly checks the archive is reproducible. See [threat 12](threat-model.md#12-compromise-of-the-release-path).
 
 **Evidence.** Verifiable by anyone, which is stronger than a test: the commands are in [SECURITY.md](../SECURITY.md#verifying-a-release), and the identity patterns there name the signing workflows rather than accepting any workflow in the organisation.
 
