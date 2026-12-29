@@ -69,12 +69,14 @@ This project implements several security measures:
 
 Every release carries a source archive, SPDX and CycloneDX SBOMs, `checksums.txt`, a Cosign signature bundle per file and a build-provenance attestation; every published image carries a Cosign signature and an SBOM attestation. Check them before you deploy.
 
-The release files are built, signed and published by `netresearch/.github`'s `release-source-archive.yml`, a reusable workflow this repository cannot edit. That is what SLSA Build Level 3 asks of the build, and it is why the commands below name that workflow as the signer.
+The release files are built, signed and published by `lufox-digital/.github`'s `release-source-archive.yml`, a reusable workflow this repository cannot edit. That is what SLSA Build Level 3 asks of the build, and it is why the commands below name that workflow as the signer.
+
+Run each block in a new, empty directory. Files of another release in the same place can end in a check of the wrong file.
 
 ```bash
-TAG=v6.5.0   # any release from v6.5.0 on; v6.4.0 is covered below
+TAG=v7.2.1   # any release from v7.0.0 on; v6.4.0 to v6.8.1 are covered below
 ARCHIVE="timetracker-$TAG-source.tar.gz"
-SIGNER=netresearch/.github/.github/workflows/release-source-archive.yml
+SIGNER=lufox-digital/.github/.github/workflows/release-source-archive.yml
 
 gh release download "$TAG" --repo lufox-digital/timetracker
 
@@ -85,12 +87,13 @@ cosign verify-blob checksums.txt --bundle checksums.txt.sigstore.json \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 sha256sum -c checksums.txt
 
-# 2. the archive was built by that reusable workflow from this repository
-gh attestation verify "$ARCHIVE" --repo lufox-digital/timetracker --signer-workflow "$SIGNER"
+# 2. the archive was built by that reusable workflow from this tag of this repository
+gh attestation verify "$ARCHIVE" --repo lufox-digital/timetracker --signer-workflow "$SIGNER" \
+  --source-ref "refs/tags/$TAG"
 
 # 3. the SBOM was attested to that same archive
 gh attestation verify "$ARCHIVE" --repo lufox-digital/timetracker --signer-workflow "$SIGNER" \
-  --predicate-type https://spdx.dev/Document/v2.3
+  --source-ref "refs/tags/$TAG" --predicate-type https://spdx.dev/Document/v2.3
 
 # 4. the image is ours, signed without a long-lived key
 cosign verify "ghcr.io/lufox-digital/timetracker:${TAG#v}" \
@@ -104,23 +107,37 @@ cosign verify-attestation --type cyclonedx \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
-The identity patterns name the workflows that actually sign — all of them reusables in `netresearch/.github`, not workflows in this repository. Do not loosen them to `^https://github.com/lufox-digital/`: that accepts a certificate from **any** workflow in the organisation, so a signature produced somewhere else entirely would satisfy the check.
+The identity patterns name the workflows that actually sign — all of them reusables in `lufox-digital/.github`, not workflows in this repository. Do not loosen them to `^https://github.com/lufox-digital/`: that accepts a certificate from **any** workflow in the organisation, so a signature produced somewhere else entirely would satisfy the check.
 
-These commands check what `checksums.txt` names; they do not reject an extra file on the release. That check runs on every release instead: the `verify` job in `release.yml` calls `netresearch/.github`'s `verify-release.yml`, which fails when the release carries any file that `checksums.txt` does not list, or any file without a valid Cosign bundle from `release-source-archive.yml`.
+These commands check what `checksums.txt` names; they do not reject an extra file on the release. That check runs on every release instead: the `verify` job in `release.yml` calls `lufox-digital/.github`'s `verify-release.yml`, which fails when the release carries any file that `checksums.txt` does not list, or any file without a valid Cosign bundle from `release-source-archive.yml`.
 
 Each command exits non-zero when the check fails. Read the exit status rather than the output: `gh attestation verify` at the version used here (gh 2.100.0) prints nothing at all on success, and other versions print a summary instead.
 
-Without `--signer-workflow`, `gh attestation verify` checks the signer against this repository and rejects the attestation, because the signer is the reusable workflow.
+Without `--signer-workflow`, `gh attestation verify` checks the signer against this repository and rejects the attestation, because the signer is the reusable workflow. Without `--source-ref`, it accepts the archive of an older release under a newer file name.
 
-**v6.4.0 has a different layout.** Its archive was built in this repository, so its provenance is SLSA Build Level 2. It carries `timetracker-v6.4.0-source.tar.gz.sha256` instead of `checksums.txt`, no SBOM and no Cosign bundle, and it holds two provenance attestations: one signed by this repository's former `slsa-provenance.yml`, one by `netresearch/.github`'s `attest-release-files.yml`. Either check passes:
+**The releases from v6.4.0 to v6.8.1 need other commands.** They were signed before the organisation was renamed on 2026-12-04, so their certificates carry the old name `netresearch` and the commands above reject them. Do not add the old name to the patterns above. The commands below check the build provenance of the archive. They ask for the exact repository and workflow, for the file name that was attested, for a signing time before the rename, and for two IDs that a rename does not change: `58645540` for this repository and `151247` for our organisation. Earlier releases have no source archive that these commands can check.
 
 ```bash
-gh release download v6.4.0 --repo lufox-digital/timetracker --pattern 'timetracker-v6.4.0-source.tar.gz*'
-sha256sum -c timetracker-v6.4.0-source.tar.gz.sha256
-gh attestation verify timetracker-v6.4.0-source.tar.gz --repo lufox-digital/timetracker
-gh attestation verify timetracker-v6.4.0-source.tar.gz --repo lufox-digital/timetracker \
-  --signer-workflow lufox-digital/.github/.github/workflows/attest-release-files.yml
+set -o pipefail
+TAG=v6.8.1   # any release from v6.4.0 to v6.8.1
+ARCHIVE="timetracker-$TAG-source.tar.gz"
+OLD_SIGNER=netresearch/.github/.github/workflows/release-source-archive.yml   # v6.4.0 has other signers, see below
+
+gh release download "$TAG" --repo lufox-digital/timetracker --pattern "$ARCHIVE"
+gh attestation download "$ARCHIVE" --owner lufox-digital
+BUNDLE=$(ls -t sha256?*.jsonl | head -n 1)   # the newest one, written by the download
+TZ=UTC gh attestation verify "$ARCHIVE" --bundle "$BUNDLE" --format json \
+  --repo netresearch/timetracker --signer-workflow "$OLD_SIGNER" \
+  | jq -e --arg archive "$ARCHIVE" 'length > 0 and all(.[].verificationResult;
+      any(.statement.subject[]; .name == $archive)
+      and .signature.certificate.sourceRepositoryIdentifier == "58645540"
+      and .signature.certificate.sourceRepositoryOwnerIdentifier == "151247"
+      and (.verifiedTimestamps | length > 0 and all(.[]; (.timestamp | sub("\\.[0-9]+"; "") | fromdateiso8601) < ("2026-12-04T07:05:24Z" | fromdateiso8601))))'
 ```
+
+The archive is ours when the last command prints `true` and exits 0. The commands do not check the image, the SBOM files or `checksums.txt` of such a release.
+
+**v6.4.0 has a different layout.** Its archive was built in this repository, so its provenance is SLSA Build Level 2. It carries `timetracker-v6.4.0-source.tar.gz.sha256` instead of `checksums.txt`, no SBOM and no Cosign bundle, and it holds provenance attestations of two signers: this repository's former `slsa-provenance.yml` and `netresearch/.github`'s `attest-release-files.yml`. For this release, set `OLD_SIGNER` to `netresearch/timetracker/.github/workflows/slsa-provenance.yml` or to `netresearch/.github/.github/workflows/attest-release-files.yml`. Either check passes.
 
 ## Security Updates
 
