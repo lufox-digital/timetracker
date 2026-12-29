@@ -11,7 +11,6 @@ namespace Tests\Response;
 
 use App\Response\Error;
 use PHPUnit\Framework\Attributes\CoversClass;
-use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
@@ -94,7 +93,6 @@ final class ErrorResponseTest extends TestCase
     // ==================== Exception handling tests ====================
 
     #[RunInSeparateProcess]
-    #[PreserveGlobalState(false)]
     public function testConstructIncludesExceptionWhenDisplayErrorsEnabled(): void
     {
         ini_set('display_errors', '1');
@@ -116,7 +114,6 @@ final class ErrorResponseTest extends TestCase
     }
 
     #[RunInSeparateProcess]
-    #[PreserveGlobalState(false)]
     public function testConstructIncludesExceptionWhenDisplayErrorsSetToZero(): void
     {
         // Note: The implementation only excludes exception when display_errors is
@@ -134,7 +131,6 @@ final class ErrorResponseTest extends TestCase
     }
 
     #[RunInSeparateProcess]
-    #[PreserveGlobalState(false)]
     public function testConstructExcludesExceptionWhenDisplayErrorsEmpty(): void
     {
         ini_set('display_errors', '');
@@ -149,7 +145,6 @@ final class ErrorResponseTest extends TestCase
     }
 
     #[RunInSeparateProcess]
-    #[PreserveGlobalState(false)]
     public function testConstructIncludesPreviousException(): void
     {
         ini_set('display_errors', '1');
@@ -171,7 +166,6 @@ final class ErrorResponseTest extends TestCase
     }
 
     #[RunInSeparateProcess]
-    #[PreserveGlobalState(false)]
     public function testConstructHandlesNullThrowable(): void
     {
         ini_set('display_errors', '1');

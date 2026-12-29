@@ -11,7 +11,6 @@ namespace Tests\Controller;
 
 use PHPUnit\Framework\Attributes\CoversNothing;
 use PHPUnit\Framework\Attributes\DataProvider;
-use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 
@@ -31,7 +30,6 @@ final class TrustedProxyOriginTest extends TestCase
 
     #[DataProvider('proxySettings')]
     #[RunInSeparateProcess]
-    #[PreserveGlobalState(false)]
     public function testFrontControllerUsesConfiguredProxy(string $list, string $all, string $origin): void
     {
         // HTTP SAPIs can expose process environment variables only in $_ENV.
