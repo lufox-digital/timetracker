@@ -12,15 +12,19 @@ namespace App\Controller\Default;
 use App\Controller\BaseController;
 use App\Exception\UserscriptUnavailableException;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
+use Symfony\Component\HttpFoundation\Exception\BadRequestException;
 use Symfony\Component\HttpFoundation\IpUtils;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\Routing\Attribute\Route;
 
+use function in_array;
+use function is_string;
 use function json_encode;
-use function preg_match;
+use function parse_url;
 use function sprintf;
 use function str_ends_with;
+use function strtolower;
 use function trim;
 
 use const JSON_HEX_AMP;
@@ -29,6 +33,7 @@ use const JSON_HEX_QUOT;
 use const JSON_HEX_TAG;
 use const JSON_THROW_ON_ERROR;
 use const JSON_UNESCAPED_SLASHES;
+use const PHP_URL_SCHEME;
 
 /**
  * Serves the userscript for Jira Cloud with the address of this installation.
@@ -47,8 +52,7 @@ final class GetTicketTimeSummaryJsAction extends BaseController
     /** Stands in the script for the host that the script manager may contact. */
     private const string CONNECT_PLACEHOLDER = '// @connect  timetracker';
 
-    /** An origin without anything that could add a line to the script. */
-    private const string ORIGIN = '~^https?://(?:[a-z0-9._-]+|\[[0-9a-f:.]+])(?::\d+)?$~iD';
+    private const string NO_ADDRESS = 'The userscript for Jira Cloud takes its address from WEBAUTHN_ALLOWED_ORIGINS. The list has to name the address that people open, for example https://tt.example.com, and every web address in it has to be readable. A local entry such as http://localhost serves only requests to that same address.';
 
     /** @param list<string> $origins */
     public function __construct(
@@ -77,19 +81,18 @@ final class GetTicketTimeSummaryJsAction extends BaseController
      * that other computers can reach. The scheme of the request does not count: behind
      * a proxy that is not trusted it is http. An https entry goes before an http one.
      *
-     * @throws UserscriptUnavailableException When the list has no such entry
+     * @throws UserscriptUnavailableException When the list has no such entry, or one that cannot be read
      */
     private function origin(Request $request): Request
     {
         $sameHost = null;
         $first = null;
         foreach ($this->origins as $entry) {
-            if (1 !== preg_match(self::ORIGIN, $entry)) {
+            $origin = $this->readEntry($entry);
+            if (!$origin instanceof Request) {
                 continue;
             }
 
-            // Request writes a host in lower case and leaves out the default port.
-            $origin = Request::create($entry);
             if ($origin->getHttpHost() === $request->getHttpHost()) {
                 if ($origin->isSecure()) {
                     return $origin;
@@ -101,7 +104,30 @@ final class GetTicketTimeSummaryJsAction extends BaseController
             }
         }
 
-        return $sameHost ?? $first ?? throw new UserscriptUnavailableException('The userscript for Jira Cloud needs the address that people open, for example https://tt.example.com, in WEBAUTHN_ALLOWED_ORIGINS. A local entry such as http://localhost serves only requests to that same address.');
+        return $sameHost ?? $first ?? throw new UserscriptUnavailableException(self::NO_ADDRESS);
+    }
+
+    /**
+     * Reads scheme, host and port of an entry and ignores the rest, as the passkeys do
+     * (CheckAllowedOrigins): an entry without a scheme is an https one. Request accepts
+     * only a valid host, writes it in lower case and leaves out the default port.
+     *
+     * @throws UserscriptUnavailableException When a web address cannot be read
+     *
+     * @return Request|null Null for an entry of another kind, such as android:apk-key-hash:…
+     */
+    private function readEntry(string $entry): ?Request
+    {
+        $scheme = parse_url($entry, PHP_URL_SCHEME);
+        if (is_string($scheme) && !in_array(strtolower($scheme), ['http', 'https'], true)) {
+            return null;
+        }
+
+        try {
+            return Request::create(null === $scheme ? 'https://' . $entry : $entry);
+        } catch (BadRequestException $badRequestException) {
+            throw new UserscriptUnavailableException(self::NO_ADDRESS, 0, $badRequestException);
+        }
     }
 
     /** Whether the host names the computer of the reader itself. */

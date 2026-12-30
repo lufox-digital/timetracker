@@ -886,10 +886,12 @@ recognise a script by that ending.
 **Response (200 OK)**: `text/javascript`. The address is the entry of
 `WEBAUTHN_ALLOWED_ORIGINS` with the host and port that the request was sent to (an
 https entry before an http one), otherwise the first entry that is not a local one
-such as `http://localhost`. A host that is not in the list never gets into the script.
+such as `http://localhost`. Only scheme, host and port of an entry count, as for the
+passkeys. A host that is not in the list never gets into the script.
 
-**Response (500)**: `WEBAUTHN_ALLOWED_ORIGINS` names no usable address, or
-`public/` holds the script of another version. The log names the cause.
+**Response (500)**: `WEBAUTHN_ALLOWED_ORIGINS` names no usable address or one that
+cannot be read, such as a wildcard, or `public/` holds the script of another
+version. The log names the cause.
 
 ---
 

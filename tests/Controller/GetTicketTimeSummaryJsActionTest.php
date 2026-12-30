@@ -155,6 +155,52 @@ final class GetTicketTimeSummaryJsActionTest extends AbstractWebTestCase
         yield 'other scheme' => ['javascript://tt.example.com'];
     }
 
+    /** The passkeys read scheme, host and port of an entry and ignore the rest, so the script does too. */
+    #[DataProvider('readableEntries')]
+    public function testReadsAnEntryAsThePasskeysDo(string $entry): void
+    {
+        $action = new GetTicketTimeSummaryJsAction(dirname(__DIR__, 2) . self::SCRIPT_FILE, [$entry, 'https://old.example.org']);
+
+        self::assertStringContainsString('"https://tt.example.com/"', (string) $action(Request::create('https://tt.example.com/'))->getContent());
+    }
+
+    /** @return iterable<string, array{string}> */
+    public static function readableEntries(): iterable
+    {
+        yield 'trailing slash' => ['https://tt.example.com/'];
+        yield 'path' => ['https://tt.example.com/ui/'];
+        yield 'no scheme' => ['tt.example.com'];
+        yield 'upper case' => ['HTTPS://TT.example.com'];
+    }
+
+    public function testSkipsAnEntryThatIsNoWebAddress(): void
+    {
+        $action = new GetTicketTimeSummaryJsAction(dirname(__DIR__, 2) . self::SCRIPT_FILE, ['android:apk-key-hash:c2hhMjU2', 'https://tt.example.com']);
+
+        self::assertStringContainsString('"https://tt.example.com/"', (string) $action(Request::create('https://tt.example.com/'))->getContent());
+    }
+
+    #[DataProvider('unreadableEntries')]
+    public function testRefusesAnUnreadableEntryInsteadOfUsingTheNextOne(string $entry): void
+    {
+        $this->expectException(UserscriptUnavailableException::class);
+        $this->expectExceptionMessageIsOrContains('WEBAUTHN_ALLOWED_ORIGINS');
+
+        new GetTicketTimeSummaryJsAction(dirname(__DIR__, 2) . self::SCRIPT_FILE, [$entry, 'https://old.example.org'])(Request::create('https://tt.example.com/'));
+    }
+
+    /** @return iterable<string, array{string}> */
+    public static function unreadableEntries(): iterable
+    {
+        yield 'wildcard' => ['https://*.example.com'];
+        yield 'no slashes' => ['https:tt.example.com'];
+        yield 'empty label' => ['https://tt..example.com'];
+        yield 'port out of range' => ['https://tt.example.com:99999'];
+        yield 'short IPv4 address' => ['http://127.1'];
+        yield 'incomplete IPv6 address' => ['http://[1:2]'];
+        yield 'line break' => ["https://tt.example.com\n// @require https://attacker.example/x.js"];
+    }
+
     /** The .env of the repository lists http://localhost, which is no address for other computers. */
     #[DataProvider('localOrigins')]
     public function testRefusesALocalAddressForAnotherRequest(string $origin, string $requested): void
