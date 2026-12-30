@@ -4,6 +4,7 @@
  */
 
 import { test, expect } from '@playwright/test';
+import { strFromU8, unzipSync } from 'fflate';
 import { installFrozenClock } from './helpers/clock';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -42,6 +43,36 @@ async function loginWithFrozenClock(page: import('@playwright/test').Page, usern
   await page.locator('#form-submit').click();
   await expect(page).toHaveURL(/\/ui\//, { timeout: 15000 });
 }
+
+/**
+ * Reads the first sheet of a workbook: the value of each cell, keyed by its
+ * reference ("G3"). The page only lends its XML parser.
+ */
+async function readFirstSheet(page: import('@playwright/test').Page, file: string): Promise<Record<string, string>> {
+  const parts = unzipSync(fs.readFileSync(file));
+
+  return page.evaluate(
+    ({ sheet, sharedStrings }) => {
+      const parse = (xml: string) => new DOMParser().parseFromString(xml, 'application/xml');
+      const texts = [...parse(sharedStrings).querySelectorAll('si')].map((item) => item.textContent ?? '');
+
+      return Object.fromEntries(
+        [...parse(sheet).querySelectorAll('c')].map((cell) => {
+          const value = cell.querySelector('v')?.textContent ?? '';
+
+          return [cell.getAttribute('r') ?? '', cell.getAttribute('t') === 's' ? texts[Number(value)] : value];
+        }),
+      );
+    },
+    {
+      sheet: strFromU8(parts['xl/worksheets/sheet1.xml']),
+      sharedStrings: strFromU8(parts['xl/sharedStrings.xml']),
+    },
+  );
+}
+
+/** The date of an Excel day number, whose day 25569 is 1970-01-01. */
+const excelDate = (serial: string): string => new Date((Number(serial) - 25569) * 86_400_000).toISOString().slice(0, 10);
 
 test.describe('Controlling Export', () => {
   test('should export entries with all filters set to "all" (no filtering)', async ({ page }) => {
@@ -87,15 +118,28 @@ test.describe('Controlling Export', () => {
     console.log(`Downloaded file: ${filename}`);
     expect(filename).toMatch(/\.xlsx$/);
 
-    // Save to temp location and verify file has content
+    // Save to temp location and read the workbook
     const downloadPath = path.join('/tmp', filename);
     await download.saveAs(downloadPath);
 
-    const stats = fs.statSync(downloadPath);
-    console.log(`Export file size: ${stats.size} bytes`);
+    const cells = await readFirstSheet(page, downloadPath);
 
-    // The template is ~11KB. With the January 2026 test data, expect ~30KB
-    expect(stats.size).toBeGreaterThan(25000);
-    console.log('Export file size validates data is present (>25KB)');
+    // The entries start in row 3, below the total and the headings. Every
+    // January 2026 entry of sql/testdata.sql is there, whatever its customer
+    // or project, and no entry of another month.
+    const rows: string[][] = [];
+    for (let row = 3; cells[`A${row}`]; row += 1) {
+      rows.push([excelDate(cells[`A${row}`]), ...['D', 'E', 'F', 'G', 'H', 'J'].map((column) => cells[`${column}${row}`])]);
+    }
+    expect(rows).toEqual([
+      ['2026-01-15', 'Dark Net Society', 'Phreaking', 'Hacken', 'Phreaking session', 'PHR-50', 'IMY'],
+      ['2026-01-10', 'Freizeit', 'Frei haben', 'Urlauben', 'Ausruhen', '', 'IMY'],
+      ['2026-01-10', 'Der Bäcker von nebenan', 'Bienenstich', 'Kneten', 'Neuer Bienenstich', 'BS-99', 'IMY'],
+      ['2026-01-05', 'Dark Net Society', 'Server attack', 'Hacken', 'Server hardening 2026', 'SA-100', 'IMY'],
+      ['2026-01-05', 'Der Bäcker von nebenan', 'Lebkuchen', 'Backen', 'Lebkuchen für 2026', 'LK-50', 'IMY'],
+    ]);
+
+    // J1 is the total in hours: the sum of end minus start over all rows.
+    expect(Number(cells['J1'])).toBeCloseTo(13, 5);
   });
 });
