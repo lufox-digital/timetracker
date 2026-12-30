@@ -10,7 +10,7 @@ The published images are unaffected; they run PHP 8.6. An installation without t
 
 ### Migration
 
-Install PHP 8.6 with the extensions listed in the [README](../README.md#requirements), then run `composer install --ignore-platform-req=php+`. The older flag `--ignore-platform-req=php` weakens the generated check, so a PHP that is too old fails later, inside the application.
+Install PHP 8.6 with the extensions listed in the [README](../README.md#requirements), then run `composer install --ignore-platform-req=php+`. With the older flag `--ignore-platform-req=php` the generated check accepts PHP 8.3 and newer, although only 8.6 is tested.
 
 ## 2026-12-12 — v7.0.0: admin saves carry a version (#1134)
 

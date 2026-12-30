@@ -18,6 +18,6 @@ The image build, CI and the README passed `--ignore-platform-req=php`, because `
 ## Consequences
 
 - The version that is declared is the version that is tested.
-- Code can use PHP 8.6, for example `clamp()`.
+- Code can use the syntax of PHP 8.6, not only the functions that `symfony/polyfill-php86` provides.
 - An installation without the image needs PHP 8.6 before the update. Debian and Ubuntu do not ship it in their stable releases; the official Docker image or a third-party repository does.
 - `php+` goes away once laminas-ldap allows PHP 8.6.
