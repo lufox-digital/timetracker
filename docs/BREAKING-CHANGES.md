@@ -19,12 +19,12 @@ Before, `GET /scripts/timeSummaryForJira` required a login and returned the addr
 ### Impact
 
 - A client that reads the JSON string gets JavaScript instead.
-- The address comes from `WEBAUTHN_ALLOWED_ORIGINS`, not from the request. While that list is empty, both paths answer 500 and the log names the setting.
+- The address comes from `WEBAUTHN_ALLOWED_ORIGINS`, not from the request. While that list is empty, or holds only the default `http://localhost` of the repository's `.env`, both paths answer 500 and the log names the setting.
 
 ### Migration
 
-- Set `WEBAUTHN_ALLOWED_ORIGINS` to the public address of the installation, see [configuration.md](configuration.md#passkeys-webauthn).
-- Recreate the `app-pub` volume with the update, see [Upgrades](DEPLOYMENT_GUIDE.md#upgrades). With the script of an older version in it, both paths answer 500 and the log names the file.
+- Set `WEBAUTHN_ALLOWED_ORIGINS` to the address that people open, with the port if it is not the default one, see [configuration.md](configuration.md#passkeys-webauthn).
+- Recreate the `app-pub` and `app-cache` volumes with the update, see [Upgrades](DEPLOYMENT_GUIDE.md#upgrades). An old `app-pub` keeps the script of the older version: both paths then answer 500, and the log names the file. An old `app-cache` keeps the routes and access rules of the older version.
 - Everybody who uses the userscript removes the old one in the script manager first and then installs it as described in [features.md](features.md#jira-cloud-time-display-userscript). Otherwise both scripts can run.
 
 ## 2026-12-12 — v7.0.0: admin saves carry a version (#1134)

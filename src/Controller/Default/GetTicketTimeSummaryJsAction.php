@@ -10,16 +10,17 @@ declare(strict_types=1);
 namespace App\Controller\Default;
 
 use App\Controller\BaseController;
-use RuntimeException;
+use App\Exception\UserscriptUnavailableException;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\Routing\Attribute\Route;
 
-use function in_array;
 use function json_encode;
+use function parse_url;
 use function preg_match;
 use function sprintf;
+use function strtolower;
 
 use const JSON_HEX_AMP;
 use const JSON_HEX_APOS;
@@ -27,6 +28,7 @@ use const JSON_HEX_QUOT;
 use const JSON_HEX_TAG;
 use const JSON_THROW_ON_ERROR;
 use const JSON_UNESCAPED_SLASHES;
+use const PHP_URL_HOST;
 
 /**
  * Serves the userscript for Jira Cloud with the address of this installation.
@@ -45,6 +47,12 @@ final class GetTicketTimeSummaryJsAction extends BaseController
     /** Stands in the script for the host that the script manager may contact. */
     private const string CONNECT_PLACEHOLDER = '// @connect  timetracker';
 
+    /** An origin; the group holds the host and the port. */
+    private const string ORIGIN = '~^https?://((?:[a-z0-9._-]+|\[[0-9a-f:.]+])(?::\d+)?)$~iD';
+
+    /** A host, with or without a port, that names the computer of the reader itself. */
+    private const string LOCAL = '~^(?:(?:.+\.)?localhost|127\.[\d.]+|\[::1])(?::\d+)?$~iD';
+
     /** @param list<string> $origins */
     public function __construct(
         #[Autowire('%kernel.project_dir%/public/scripts/timeSummaryForJira.js')]
@@ -58,27 +66,53 @@ final class GetTicketTimeSummaryJsAction extends BaseController
     #[Route(path: '/scripts/timeSummaryForJira.user.js', name: '_getTicketTimeSummaryUserJs_attr', methods: ['GET'])]
     public function __invoke(Request $request): Response
     {
-        $requested = $request->getSchemeAndHttpHost();
-        $origin = in_array($requested, $this->origins, true) ? $requested : $this->origins[0] ?? '';
-        if (1 !== preg_match('~^https?://([a-z0-9._-]+|\[[0-9a-f:.]+])(?::\d+)?$~iD', $origin, $matches)) {
-            throw new RuntimeException('The userscript for Jira Cloud needs the address of this installation, for example https://tt.example.com, as the first entry of WEBAUTHN_ALLOWED_ORIGINS.');
-        }
-
+        $origin = $this->origin($request);
+        $host = (string) parse_url($origin, PHP_URL_HOST);
         $address = json_encode($origin . '/', JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
         $script = is_readable($this->scriptFile) ? (string) file_get_contents($this->scriptFile) : '';
         $script = $this->replace(self::ADDRESS_PLACEHOLDER, $address, $script);
-        $script = $this->replace(self::CONNECT_PLACEHOLDER, '// @connect  ' . $matches[1], $script);
+        $script = $this->replace(self::CONNECT_PLACEHOLDER, '// @connect  ' . $host, $script);
 
         return new Response($script, Response::HTTP_OK, ['Content-Type' => 'text/javascript; charset=UTF-8']);
     }
 
     /**
-     * @throws RuntimeException When the script does not contain the placeholder
+     * The entry of the list with the scheme, host and port of the request, else the one
+     * with its host and port: behind a proxy that is not trusted, the scheme of the
+     * request is http. Else the first entry that other computers can reach.
+     *
+     * @throws UserscriptUnavailableException When the list has no such entry
+     */
+    private function origin(Request $request): string
+    {
+        $sameHost = null;
+        $first = null;
+        foreach ($this->origins as $origin) {
+            if (1 !== preg_match(self::ORIGIN, $origin, $matches)) {
+                continue;
+            }
+
+            if (strtolower($origin) === $request->getSchemeAndHttpHost()) {
+                return $origin;
+            }
+
+            if (strtolower($matches[1]) === $request->getHttpHost()) {
+                $sameHost ??= $origin;
+            } elseif (1 !== preg_match(self::LOCAL, $matches[1])) {
+                $first ??= $origin;
+            }
+        }
+
+        return $sameHost ?? $first ?? throw new UserscriptUnavailableException('The userscript for Jira Cloud needs the address that people open, for example https://tt.example.com, in WEBAUTHN_ALLOWED_ORIGINS. A local entry such as http://localhost serves only requests to that same address.');
+    }
+
+    /**
+     * @throws UserscriptUnavailableException When the script does not contain the placeholder
      */
     private function replace(string $placeholder, string $value, string $script): string
     {
         if (!str_contains($script, $placeholder)) {
-            throw new RuntimeException(sprintf('%s is missing or does not belong to this version: it has no "%s". Recreate the volume that holds public/ after an update.', $this->scriptFile, $placeholder));
+            throw new UserscriptUnavailableException(sprintf('%s is missing or does not belong to this version: it has no "%s". Recreate the volume that holds public/ after an update.', $this->scriptFile, $placeholder));
         }
 
         return str_replace($placeholder, $value, $script);

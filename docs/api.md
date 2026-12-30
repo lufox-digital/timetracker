@@ -884,11 +884,12 @@ recognise a script by that ending.
 **Authentication**: None. A script manager downloads the script without a session.
 
 **Response (200 OK)**: `text/javascript`. The address is the entry of
-`WEBAUTHN_ALLOWED_ORIGINS` that the request was sent to, otherwise the first
-entry. A host that is not in the list never gets into the script.
+`WEBAUTHN_ALLOWED_ORIGINS` with the host and port that the request was sent to,
+otherwise the first entry that is not a local one such as `http://localhost`. A
+host that is not in the list never gets into the script.
 
-**Response (500)**: `WEBAUTHN_ALLOWED_ORIGINS` names no address, or `public/`
-holds the script of another version. The log names the cause.
+**Response (500)**: `WEBAUTHN_ALLOWED_ORIGINS` names no usable address, or
+`public/` holds the script of another version. The log names the cause.
 
 ---
 

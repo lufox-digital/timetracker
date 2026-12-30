@@ -10,9 +10,9 @@ declare(strict_types=1);
 namespace Tests\Controller;
 
 use App\Controller\Default\GetTicketTimeSummaryJsAction;
+use App\Exception\UserscriptUnavailableException;
 use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
-use RuntimeException;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\Security\Http\AccessMapInterface;
 use Tests\AbstractWebTestCase;
@@ -37,7 +37,7 @@ final class GetTicketTimeSummaryJsActionTest extends AbstractWebTestCase
     protected function setUp(): void
     {
         $this->envBackup = $_ENV;
-        $_ENV['WEBAUTHN_ALLOWED_ORIGINS'] = 'https://tt.example.com, https://tt.example.org:8443';
+        $_ENV['WEBAUTHN_ALLOWED_ORIGINS'] = 'https://tt.example.com, https://tt.example.org:8443, https://tt.example.net, https://both.example.com, http://both.example.com';
         parent::setUp();
     }
 
@@ -76,6 +76,17 @@ final class GetTicketTimeSummaryJsActionTest extends AbstractWebTestCase
         self::assertStringNotContainsString('@namespace', $body);
     }
 
+    /** Greasemonkey knows GM.xmlHttpRequest, the other managers know GM_xmlhttpRequest too. */
+    public function testRunsOnJiraCloudAndMayAskTheScriptManager(): void
+    {
+        $this->client->request(Request::METHOD_GET, '/scripts/timeSummaryForJira.user.js');
+
+        $body = (string) $this->client->getResponse()->getContent();
+        self::assertStringContainsString("\n// @match    https://*.atlassian.net/*\n", $body);
+        self::assertStringContainsString("\n// @grant    GM.xmlHttpRequest\n", $body);
+        self::assertStringContainsString("\n// @grant    GM_xmlhttpRequest\n", $body);
+    }
+
     #[DataProvider('requestedAddresses')]
     public function testCarriesOnlyAConfiguredAddress(string $requested, string $address, string $host): void
     {
@@ -98,7 +109,10 @@ final class GetTicketTimeSummaryJsActionTest extends AbstractWebTestCase
         yield 'first address' => ['https://tt.example.com', 'https://tt.example.com/', 'tt.example.com'];
         yield 'second address, with a port' => ['https://tt.example.org:8443', 'https://tt.example.org:8443/', 'tt.example.org'];
         yield 'foreign Host header' => ['https://attacker.example', 'https://tt.example.com/', 'tt.example.com'];
-        yield 'http behind a proxy that is not trusted' => ['http://tt.example.com', 'https://tt.example.com/', 'tt.example.com'];
+        yield 'http behind a proxy that is not trusted' => ['http://tt.example.net', 'https://tt.example.net/', 'tt.example.net'];
+        yield 'http behind a proxy that is not trusted, with a port' => ['http://tt.example.org:8443', 'https://tt.example.org:8443/', 'tt.example.org'];
+        yield 'listed host with another port' => ['https://tt.example.org', 'https://tt.example.com/', 'tt.example.com'];
+        yield 'host listed with both schemes' => ['http://both.example.com', 'http://both.example.com/', 'both.example.com'];
     }
 
     /** A script manager downloads the script without the session cookie. */
@@ -123,7 +137,7 @@ final class GetTicketTimeSummaryJsActionTest extends AbstractWebTestCase
     #[DataProvider('unusableOrigins')]
     public function testRefusesAnAddressThatIsNoOrigin(string $origin): void
     {
-        $this->expectException(RuntimeException::class);
+        $this->expectException(UserscriptUnavailableException::class);
         $this->expectExceptionMessageIsOrContains('WEBAUTHN_ALLOWED_ORIGINS');
 
         new GetTicketTimeSummaryJsAction(dirname(__DIR__, 2) . self::SCRIPT_FILE, [$origin])(Request::create('https://tt.example.com/'));
@@ -140,6 +154,40 @@ final class GetTicketTimeSummaryJsActionTest extends AbstractWebTestCase
         yield 'other scheme' => ['javascript://tt.example.com'];
     }
 
+    /** The .env of the repository lists http://localhost, which is no address for other computers. */
+    #[DataProvider('localOrigins')]
+    public function testRefusesALocalAddressForAnotherRequest(string $origin, string $requested): void
+    {
+        $this->expectException(UserscriptUnavailableException::class);
+        $this->expectExceptionMessageIsOrContains('WEBAUTHN_ALLOWED_ORIGINS');
+
+        new GetTicketTimeSummaryJsAction(dirname(__DIR__, 2) . self::SCRIPT_FILE, [$origin])(Request::create($requested));
+    }
+
+    /** @return iterable<string, array{string, string}> */
+    public static function localOrigins(): iterable
+    {
+        yield 'another host' => ['http://localhost', 'https://tt.example.com/'];
+        yield 'another port' => ['http://localhost', 'http://localhost:8765/'];
+        yield 'name below localhost' => ['http://tt.localhost', 'https://tt.example.com/'];
+        yield 'IPv4' => ['http://127.0.0.1:8765', 'https://tt.example.com/'];
+        yield 'IPv6' => ['http://[::1]:8765', 'https://tt.example.com/'];
+    }
+
+    public function testServesALocalAddressToARequestForIt(): void
+    {
+        $action = new GetTicketTimeSummaryJsAction(dirname(__DIR__, 2) . self::SCRIPT_FILE, ['http://localhost:8765']);
+
+        self::assertStringContainsString('"http://localhost:8765/"', (string) $action(Request::create('http://localhost:8765/'))->getContent());
+    }
+
+    public function testSkipsALocalAddressForAnotherRequest(): void
+    {
+        $action = new GetTicketTimeSummaryJsAction(dirname(__DIR__, 2) . self::SCRIPT_FILE, ['http://localhost', 'https://tt.example.com']);
+
+        self::assertStringContainsString('"https://tt.example.com/"', (string) $action(Request::create('https://attacker.example/'))->getContent());
+    }
+
     /** An outdated volume with public/ keeps the script of an older version. */
     #[DataProvider('unusableScripts')]
     public function testRefusesAScriptWithoutTheLinesToReplace(string $script): void
@@ -148,7 +196,7 @@ final class GetTicketTimeSummaryJsActionTest extends AbstractWebTestCase
         file_put_contents($file, $script);
 
         try {
-            $this->expectException(RuntimeException::class);
+            $this->expectException(UserscriptUnavailableException::class);
             $this->expectExceptionMessageIsOrContains('does not belong to this version');
             new GetTicketTimeSummaryJsAction($file, ['https://tt.example.com'])(Request::create('/'));
         } finally {
@@ -168,7 +216,7 @@ final class GetTicketTimeSummaryJsActionTest extends AbstractWebTestCase
 
     public function testRefusesAMissingScript(): void
     {
-        $this->expectException(RuntimeException::class);
+        $this->expectException(UserscriptUnavailableException::class);
         $this->expectExceptionMessageIsOrContains('is missing');
 
         new GetTicketTimeSummaryJsAction(__DIR__ . '/no-such-file.js', ['https://tt.example.com'])(Request::create('/'));

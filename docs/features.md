@@ -141,9 +141,11 @@ German in a German browser and English in any other.
 ![Panel of the userscript with the times of a ticket](images/jira-cloud-userscript.png)
 
 For operators: the address in the script comes from `WEBAUTHN_ALLOWED_ORIGINS`
-([configuration.md](configuration.md#passkeys-webauthn)). The script manager sends
-the request with your TimeTracker session, so the API needs no CORS header. The
-source is [`public/scripts/timeSummaryForJira.js`](../public/scripts/timeSummaryForJira.js).
+([configuration.md](configuration.md#passkeys-webauthn)). Replace the default
+`http://localhost` by the address that people open, with the port if it is not the
+default one; until then, step 3 shows an error page. The script manager sends the
+request with your TimeTracker session, so the API needs no CORS header. The source
+is [`public/scripts/timeSummaryForJira.js`](../public/scripts/timeSummaryForJira.js).
 
 ## API & operations
 
