@@ -196,8 +196,8 @@ final class GetTicketTimeSummaryJsActionTest extends AbstractWebTestCase
         yield 'no slashes' => ['https:tt.example.com'];
         yield 'empty label' => ['https://tt..example.com'];
         yield 'port out of range' => ['https://tt.example.com:99999'];
-        yield 'short IPv4 address' => ['http://127.1'];
-        yield 'incomplete IPv6 address' => ['http://[1:2]'];
+        yield 'short IPv4 address' => ['https://127.1'];
+        yield 'incomplete IPv6 address' => ['https://[1:2]'];
         yield 'line break' => ["https://tt.example.com\n// @require https://attacker.example/x.js"];
     }
 
