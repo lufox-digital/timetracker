@@ -16,6 +16,7 @@ use App\Service\FrozenClock;
 use App\Service\Integration\Jira\JiraCloudApiService;
 use App\Service\Integration\Jira\JiraOAuthApiFactory;
 use App\Service\Integration\Jira\JiraOAuthApiService;
+use App\Service\Integration\Jira\JiraRequestDeadline;
 use App\Service\Sync\WorklogCreateAttempts;
 use Doctrine\Persistence\ManagerRegistry;
 use PHPUnit\Framework\Attributes\CoversClass;
@@ -103,6 +104,22 @@ final class JiraOAuthApiFactoryTest extends TestCase
         $service = $factory->create(self::createStub(User::class), $ticketSystem);
 
         self::assertSame($attempts, new ReflectionProperty(JiraOAuthApiService::class, 'worklogCreateAttempts')->getValue($service));
+    }
+
+    /** #1251: the clients of one save share its time. */
+    #[DataProvider('deploymentTypeProvider')]
+    public function testEveryApiCreatedSharesTheTimeOfASave(DeploymentType $deploymentType): void
+    {
+        $factory = $this->createFactory();
+        $deadline = new JiraRequestDeadline(new FrozenClock('2026-07-02 12:00:00'));
+        $factory->setJiraRequestDeadline($deadline);
+        $ticketSystem = self::createStub(TicketSystem::class);
+        $ticketSystem->method('getUrl')->willReturn('https://jira.example.com');
+        $ticketSystem->method('getDeploymentType')->willReturn($deploymentType);
+
+        $service = $factory->create(self::createStub(User::class), $ticketSystem);
+
+        self::assertSame($deadline, new ReflectionProperty(JiraOAuthApiService::class, 'jiraRequestDeadline')->getValue($service));
     }
 
     private function createFactory(): JiraOAuthApiFactory

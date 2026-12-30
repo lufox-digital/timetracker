@@ -35,6 +35,7 @@ use App\Service\AgentBooking\AgentUnits;
 use App\Service\AgentBooking\BookingRule;
 use App\Service\AgentBooking\BookingTransaction;
 use App\Service\AgentBooking\TokenLimits;
+use App\Service\Integration\Jira\JiraRequestDeadline;
 use App\Service\Tracking\DeferredEntryEvents;
 use App\Service\Tracking\EntryContent;
 use App\Service\Util\TicketService;
@@ -69,12 +70,17 @@ use function sprintf;
 
 final class SaveEntryAction extends BaseTrackingController
 {
+    /** Seconds that a save waits for all its requests to Jira (docs/worklog-create-outbox.md, "Time limits of a save"). */
+    public const int JIRA_SECONDS = 20;
+
     /** The fields the remap of a mirrored project rewrites. */
     private const array REMAPPED_TICKET = ['ticket', 'internalJiraTicketOriginalKey'];
 
     private ?EventDispatcherInterface $eventDispatcher = null;
 
     private ?DeferredEntryEvents $deferredEntryEvents = null;
+
+    private JiraRequestDeadline $jiraRequestDeadline;
 
     private BookingTransaction $bookingTransaction;
 
@@ -100,6 +106,12 @@ final class SaveEntryAction extends BaseTrackingController
     public function setDeferredEntryEvents(DeferredEntryEvents $deferredEntryEvents): void
     {
         $this->deferredEntryEvents = $deferredEntryEvents;
+    }
+
+    #[Required]
+    public function setJiraRequestDeadline(JiraRequestDeadline $jiraRequestDeadline): void
+    {
+        $this->jiraRequestDeadline = $jiraRequestDeadline;
     }
 
     #[Required]
@@ -158,6 +170,8 @@ final class SaveEntryAction extends BaseTrackingController
         #[CurrentUser]
         User $user,
     ): Response|JsonResponse|Error {
+        $this->jiraRequestDeadline->start(self::JIRA_SECONDS);
+
         // #[MapRequestPayload] validates only during HTTP argument resolution;
         // direct invocations (MCP LogTimeTool, EntryUpdateService) bypass it, so
         // the constraints must be enforced here too — otherwise an invalid value

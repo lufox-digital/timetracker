@@ -21,6 +21,7 @@ use App\Exception\Integration\Jira\JiraTicketNotFoundException;
 use App\Repository\EntryRepository;
 use App\Repository\UserTicketsystemRepository;
 use App\Service\Integration\Jira\JiraOAuthApiService;
+use App\Service\Integration\Jira\JiraRequestDeadline;
 use App\Service\Security\TokenEncryptionService;
 use App\Service\Sync\WorklogCreateAttempts;
 use ArrayObject;
@@ -45,6 +46,7 @@ use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\ResponseInterface;
 use ReflectionClass;
 use Symfony\Component\Routing\RouterInterface;
+use Tests\Service\TestClock;
 use Tests\Traits\TokenEncryptionTestTrait;
 use Throwable;
 
@@ -715,6 +717,53 @@ final class JiraOAuthApiServiceTest extends TestCase
         ], $requests->getArrayCopy());
     }
 
+    /** While an entry is saved, all bounded requests share its time; one of another kind keeps no limit. */
+    public function testDuringASaveABoundedRequestGetsTheTimeThatIsLeft(): void
+    {
+        /** @var ArrayObject<int, mixed> $timeouts */
+        $timeouts = new ArrayObject();
+        $client = self::createStub(Client::class);
+        $client->method('request')->willReturnCallback(static function (string $method, string $url, array $options) use ($timeouts): ResponseInterface {
+            $timeouts[] = $options['timeout'] ?? null;
+
+            return new Response(200, [], 'worklog/list' === $url ? '[]' : '{}');
+        });
+        $clock = new TestClock();
+        $deadline = new JiraRequestDeadline($clock);
+        $deadline->start(20);
+        $service = $this->createServiceWithClient($client);
+        $service->setJiraRequestDeadline($deadline);
+
+        $service->getIssueWorklog('TEST-1', 77);
+        $service->boundRequests();
+        $service->getIssueWorklog('TEST-1', 77);
+        $clock->setTestNow($clock->now()->modify('+13 seconds'));
+        $service->findEntryWorklog(new Entry()->setTicket('TEST-1')->setWorklogId(77));
+
+        self::assertSame([null, 10, 7], $timeouts->getArrayCopy());
+    }
+
+    /** Without time left the create is not sent, so nothing is left to resolve in the outbox. */
+    public function testACreateASaveHasNoTimeForOpensNoRowInTheOutbox(): void
+    {
+        $clock = new TestClock();
+        $deadline = new JiraRequestDeadline($clock);
+        $deadline->start(20);
+        $clock->setTestNow($clock->now()->modify('+18 seconds'));
+        $attempts = $this->createMock(WorklogCreateAttempts::class);
+        $attempts->expects(self::never())->method('open');
+        $log = [];
+
+        try {
+            $this->createThroughTheOutbox($this->pendingEntry(2, 'TEST-2'), $attempts, new Response(201, [], '{"id":"777"}'), $log, $deadline);
+            self::fail('The create must not be sent.');
+        } catch (JiraApiException $jiraApiException) {
+            self::assertStringContainsString('the request was not sent', $jiraApiException->getMessage());
+        }
+
+        self::assertSame(['client', 'GET issue/TEST-2', 'client'], $log);
+    }
+
     /**
      * #1110: a create goes to the outbox before it is sent and is marked answered with the
      * worklog Jira booked. The client is built first: a Jira Cloud token refresh is a request
@@ -862,7 +911,7 @@ final class JiraOAuthApiServiceTest extends TestCase
      *
      * @param list<string> $log
      */
-    private function createThroughTheOutbox(Entry $entry, WorklogCreateAttempts $attempts, ResponseInterface|Throwable $answer, array &$log): void
+    private function createThroughTheOutbox(Entry $entry, WorklogCreateAttempts $attempts, ResponseInterface|Throwable $answer, array &$log, ?JiraRequestDeadline $deadline = null): void
     {
         $this->user->method('getId')->willReturn(7);
         $this->ticketSystem->method('getDeploymentType')->willReturn(DeploymentType::SERVER);
@@ -902,6 +951,7 @@ final class JiraOAuthApiServiceTest extends TestCase
             }
         };
         $service->setWorklogCreateAttempts($attempts);
+        $service->setJiraRequestDeadline($deadline);
 
         $service->updateEntryJiraWorkLog($entry);
     }

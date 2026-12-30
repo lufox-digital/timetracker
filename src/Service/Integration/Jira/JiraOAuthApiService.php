@@ -95,6 +95,9 @@ class JiraOAuthApiService
     /** Outbox of worklog creates (#1110); null for an API not built by JiraOAuthApiFactory. */
     protected ?WorklogCreateAttempts $worklogCreateAttempts = null;
 
+    /** Limits the time-bounded requests of a web request further; null for an API not built by JiraOAuthApiFactory. */
+    private ?JiraRequestDeadline $jiraRequestDeadline = null;
+
     protected string $oAuthCallbackUrl;
 
     protected string $jiraApiUrl = '/rest/api/latest/';
@@ -514,8 +517,10 @@ class JiraOAuthApiService
         }
 
         // The client first: a Jira Cloud token refresh is a request of its own and must not use
-        // up the lease of the create.
+        // up the lease of the create. The time limits too: a create without time left is not sent,
+        // so it opens no row.
         $this->getClient();
+        $this->timeLimits(true);
         [$attemptId, $leaseToken] = $this->worklogCreateAttempts->open($entry, $this->ticketSystemId(), $issueKey, $issueId, $this->user->getId(), $loadedLink);
 
         try {
@@ -597,6 +602,12 @@ class JiraOAuthApiService
     public function setWorklogCreateAttempts(?WorklogCreateAttempts $worklogCreateAttempts): void
     {
         $this->worklogCreateAttempts = $worklogCreateAttempts;
+    }
+
+    /** JiraOAuthApiFactory does it for every API it builds. */
+    public function setJiraRequestDeadline(?JiraRequestDeadline $jiraRequestDeadline): void
+    {
+        $this->jiraRequestDeadline = $jiraRequestDeadline;
     }
 
     /**
@@ -1391,7 +1402,8 @@ class JiraOAuthApiService
      * Puts every later getResponse() and getResponseArray() request of this API (the GET, POST,
      * PUT and DELETE of the REST resources) under CONNECT_TIMEOUT and REQUEST_TIMEOUT, for a
      * caller working under a lease (#1110: the reconciler of lost worklog creates) and for the
-     * save of an entry, whose answer waits for Jira.
+     * save of an entry, whose answer waits for Jira. While a JiraRequestDeadline runs, a request has
+     * less time than REQUEST_TIMEOUT.
      */
     public function boundRequests(): static
     {
@@ -1403,11 +1415,17 @@ class JiraOAuthApiService
     /**
      * The request options limiting its time, when bounded.
      *
+     * @throws JiraApiException when the web request has no time left for one
+     *
      * @return array{connect_timeout?: int, timeout?: int}
      */
-    private function timeLimits(bool $bounded = false): array
+    protected function timeLimits(bool $bounded = false): array
     {
-        return $bounded || $this->boundRequests ? ['connect_timeout' => self::CONNECT_TIMEOUT, 'timeout' => self::REQUEST_TIMEOUT] : [];
+        if (!$bounded && !$this->boundRequests) {
+            return [];
+        }
+
+        return ['connect_timeout' => self::CONNECT_TIMEOUT, 'timeout' => $this->jiraRequestDeadline?->requestSeconds() ?? self::REQUEST_TIMEOUT];
     }
 
     /**
@@ -1471,9 +1489,9 @@ class JiraOAuthApiService
      */
     protected function getResponse(string $method, string $url, array $data = [], bool $bounded = false): object
     {
-        $additionalParameter = $this->timeLimits($bounded);
+        $additionalParameter = [];
         if ([] !== $data) {
-            $additionalParameter += [
+            $additionalParameter = [
                 'headers' => [
                     'Content-Type' => 'application/json',
                 ],
@@ -1482,7 +1500,9 @@ class JiraOAuthApiService
         }
 
         try {
-            $response = $this->getClient()->request($method, $url, $additionalParameter);
+            // The client first: a Jira Cloud token refresh takes from the time of JiraRequestDeadline.
+            $client = $this->getClient();
+            $response = $client->request($method, $url, $this->timeLimits($bounded) + $additionalParameter);
         } catch (GuzzleException $guzzleException) {
             if (401 === $guzzleException->getCode()) {
                 $this->throwUnauthorizedRedirect();
@@ -1524,9 +1544,9 @@ class JiraOAuthApiService
      */
     protected function getResponseArray(string $url, array $data = []): array
     {
-        $additionalParameter = $this->timeLimits();
+        $additionalParameter = [];
         if ([] !== $data) {
-            $additionalParameter += [
+            $additionalParameter = [
                 'headers' => [
                     'Content-Type' => 'application/json',
                 ],
@@ -1535,7 +1555,8 @@ class JiraOAuthApiService
         }
 
         try {
-            $response = $this->getClient()->request('POST', $url, $additionalParameter);
+            $client = $this->getClient();
+            $response = $client->request('POST', $url, $this->timeLimits() + $additionalParameter);
         } catch (GuzzleException $guzzleException) {
             if (401 === $guzzleException->getCode()) {
                 $this->throwUnauthorizedRedirect();

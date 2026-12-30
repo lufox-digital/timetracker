@@ -31,6 +31,8 @@ class JiraOAuthApiFactory
 
     public ?WorklogCreateAttempts $worklogCreateAttempts = null;
 
+    public ?JiraRequestDeadline $jiraRequestDeadline = null;
+
     #[Required]
     public function setDependencies(ManagerRegistry $managerRegistry, RouterInterface $router, TokenEncryptionService $tokenEncryptionService, ClockInterface $clock): void
     {
@@ -49,6 +51,13 @@ class JiraOAuthApiFactory
         $this->worklogCreateAttempts = $worklogCreateAttempts;
     }
 
+    /** The time limit every API built here shares while a web request waits for Jira (#1251). */
+    #[Required]
+    public function setJiraRequestDeadline(JiraRequestDeadline $jiraRequestDeadline): void
+    {
+        $this->jiraRequestDeadline = $jiraRequestDeadline;
+    }
+
     /**
      * Builds the API service matching the ticket system's deployment type:
      * OAuth 2.0 (3LO) against the Atlassian gateway for CLOUD, the classic
@@ -60,6 +69,7 @@ class JiraOAuthApiFactory
             ? new JiraCloudApiService($user, $ticketSystem, $this->managerRegistry, $this->router, $this->tokenEncryptionService, $this->clock)
             : new JiraOAuthApiService($user, $ticketSystem, $this->managerRegistry, $this->router, $this->tokenEncryptionService);
         $api->setWorklogCreateAttempts($this->worklogCreateAttempts);
+        $api->setJiraRequestDeadline($this->jiraRequestDeadline);
 
         return $api;
     }

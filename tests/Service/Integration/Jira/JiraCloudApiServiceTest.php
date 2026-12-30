@@ -19,6 +19,7 @@ use App\Service\FrozenClock;
 use App\Service\Integration\Jira\CloudOAuthStateCodec;
 use App\Service\Integration\Jira\JiraCloudApiService;
 use App\Service\Integration\Jira\JiraOAuthApiFactory;
+use App\Service\Integration\Jira\JiraRequestDeadline;
 use App\Service\Security\TokenEncryptionService;
 use App\Service\SubticketSyncService;
 use DateTimeImmutable;
@@ -267,6 +268,25 @@ final class JiraCloudApiServiceTest extends TestCase
         self::assertCount(1, $auth);
         self::assertSame(JiraCloudApiService::CONNECT_TIMEOUT, $auth[0]['connect_timeout'] ?? null);
         self::assertSame(JiraCloudApiService::REQUEST_TIMEOUT, $auth[0]['timeout'] ?? null);
+    }
+
+    /** The refresh and the search for the site take from the time of a save, like its other requests. */
+    public function testDuringASaveTheTokenAndTheSiteRequestShareItsTime(): void
+    {
+        $this->givenStoredTokens('stale-access', 'refresh-1', '-1 minute');
+        $this->authResponseBody = (string) json_encode(['access_token' => 'fresh-access', 'refresh_token' => 'fresh-refresh', 'expires_in' => 3600]);
+        $this->gatewayResponseBody = (string) json_encode([['id' => 'cloud-id-9', 'url' => 'https://example.atlassian.net']]);
+        $deadline = new JiraRequestDeadline($this->clock);
+        $deadline->start(20);
+        $service = $this->createService();
+        $service->setJiraRequestDeadline($deadline);
+        $service->boundRequests();
+
+        $this->invokeGetClient($service);
+
+        self::assertSame(JiraRequestDeadline::REQUEST_SECONDS, $this->authRequests[0]['options']['timeout'] ?? null);
+        self::assertSame('/oauth/token/accessible-resources', $this->restRequests[0]['url'] ?? null);
+        self::assertSame(JiraRequestDeadline::REQUEST_SECONDS, $this->restRequests[0]['options']['timeout'] ?? null);
     }
 
     public function testRejectedRefreshClearsTokensAndRestartsAuthorization(): void
