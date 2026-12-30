@@ -10,12 +10,18 @@ declare(strict_types=1);
 namespace Tests\Repository;
 
 use App\Dto\ExportQueryDto;
+use App\Entity\Activity;
+use App\Entity\Customer;
 use App\Entity\Entry;
+use App\Entity\Project;
+use App\Entity\User;
 use App\Repository\EntryRepository;
+use DateTime;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
 use Symfony\Component\HttpFoundation\Request;
 
+use function array_map;
 use function count;
 
 /**
@@ -92,6 +98,107 @@ final class EntryRepositoryExportTest extends KernelTestCase
         // Should return entries (exact count depends on test data)
         // The key is it should NOT filter by project_id=0 or customer_id=0
         self::assertIsArray($entriesWithNullFilters);
+    }
+
+    public function testNullYearFindsTheEntriesOfAllYears(): void
+    {
+        $this->entityManager->beginTransaction();
+
+        try {
+            $user = $this->createEntriesOfTwoYears();
+
+            self::assertSame(['2019-05-02', '2021-07-03'], $this->days($this->repository->findByDate($user, null, null, null, null, ['entry.day' => 'ASC'])));
+            self::assertSame(['2019-05-02', '2021-07-03'], $this->days($this->repository->findByDate($user, null, 5, null, null, ['entry.day' => 'ASC'])), 'a month has no effect next to all years');
+            self::assertSame(['2021-07-03'], $this->days($this->repository->findByDate($user, 2021, 0)));
+        } finally {
+            $this->entityManager->rollback();
+        }
+    }
+
+    /** GetDataAction casts the year of any user's request: an unreadable one must not find everything. */
+    public function testYearZeroFindsNothing(): void
+    {
+        $this->entityManager->beginTransaction();
+
+        try {
+            $user = $this->createEntriesOfTwoYears();
+
+            self::assertSame([], $this->repository->findByDate($user, 0));
+            self::assertSame(0, $this->repository->countByDate($user, 0));
+        } finally {
+            $this->entityManager->rollback();
+        }
+    }
+
+    public function testCountByDateCountsWhatFindByDateFinds(): void
+    {
+        $this->entityManager->beginTransaction();
+
+        try {
+            $user = $this->createEntriesOfTwoYears();
+            $entry = $this->repository->findByDate($user, 2021)[0];
+            $project = (int) $entry->getProject()?->getId();
+            $customer = (int) $entry->getCustomer()?->getId();
+
+            foreach ([
+                [2, [$user, null]],
+                [1, [$user, 2021]],
+                [1, [$user, 2021, 7]],
+                [0, [$user, 2021, 8]],
+                [1, [$user, null, null, $project]],
+                [1, [$user, null, null, null, $customer]],
+                [0, [$user, null, null, $project, $customer + 1]],
+            ] as [$count, $filters]) {
+                self::assertSame($count, $this->repository->countByDate(...$filters));
+                self::assertCount($count, $this->repository->findByDate(...$filters));
+            }
+        } finally {
+            $this->entityManager->rollback();
+        }
+    }
+
+    /**
+     * Books one entry in 2019 and one in 2021, on different projects and customers.
+     *
+     * @return int the id of the new user
+     */
+    private function createEntriesOfTwoYears(): int
+    {
+        $user = new User()->setUsername('export.years')->setAbbr('EXY');
+        $activity = new Activity()->setName('Export Years Activity');
+        $this->entityManager->persist($user);
+        $this->entityManager->persist($activity);
+        foreach (['2019-05-02', '2021-07-03'] as $day) {
+            $customer = new Customer()->setName('Export Years Customer ' . $day);
+            $project = new Project()->setName('Export Years Project ' . $day)->setCustomer($customer);
+            $entry = new Entry()
+                ->setUser($user)
+                ->setCustomer($customer)
+                ->setProject($project)
+                ->setActivity($activity)
+                ->setDay(new DateTime($day))
+                ->setStart(new DateTime($day . ' 09:00:00'))
+                ->setEnd(new DateTime($day . ' 10:00:00'))
+                ->setDuration(60)
+                ->setDescription('Work');
+            foreach ([$customer, $project, $entry] as $entity) {
+                $this->entityManager->persist($entity);
+            }
+        }
+
+        $this->entityManager->flush();
+
+        return (int) $user->getId();
+    }
+
+    /**
+     * @param list<Entry> $entries
+     *
+     * @return list<string>
+     */
+    private function days(array $entries): array
+    {
+        return array_map(static fn (Entry $entry): string => $entry->getDay()->format('Y-m-d'), $entries);
     }
 
     public function testFindByDateWithSpecificProjectFiltersCorrectly(): void

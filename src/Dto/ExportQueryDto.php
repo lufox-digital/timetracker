@@ -14,15 +14,22 @@ use Symfony\Component\HttpFoundation\Exception\BadRequestException;
 use Symfony\Component\HttpFoundation\Request;
 use UnexpectedValueException;
 
+use function ctype_digit;
 use function in_array;
 use function is_bool;
 use function is_scalar;
+use function trim;
 
 final readonly class ExportQueryDto
 {
+    /** A year or month that is no number. It lies outside every accepted range. */
+    private const int NOT_A_NUMBER = -1;
+
     public function __construct(
         public int $userid = 0,
-        public int $year = 0,
+        /** 0 = all years, null = the request names no year. */
+        public ?int $year = null,
+        /** 0 = all months. */
         public int $month = 0,
         public ?int $project = null,
         public ?int $customer = null,
@@ -40,13 +47,40 @@ final readonly class ExportQueryDto
     {
         return new self(
             userid: self::toInt($request->query->get('userid')),
-            year: self::toInt($request->query->get('year')),
-            month: self::toInt($request->query->get('month')),
+            year: self::toPeriodPart($request->query->get('year')),
+            month: self::toPeriodPart($request->query->get('month')) ?? 0,
             project: self::toNullableId($request->query->get('project')),
             customer: self::toNullableId($request->query->get('customer')),
             billable: self::toBool($request->query->get('billable')),
             tickettitles: self::toBool($request->query->get('tickettitles')),
         );
+    }
+
+    public function isAllYears(): bool
+    {
+        return 0 === $this->year;
+    }
+
+    /**
+     * Whether the export may hold more than one month of entries.
+     */
+    public function isLongPeriod(): bool
+    {
+        return $this->isAllYears() || 0 === $this->month;
+    }
+
+    /**
+     * Reads a year or month, null when it is absent. 0 selects everything, so a
+     * text that is no number must not become 0: a typing error would export all.
+     */
+    private static function toPeriodPart(mixed $value): ?int
+    {
+        $text = is_scalar($value) ? trim((string) $value) : '';
+        if ('' === $text) {
+            return null;
+        }
+
+        return ctype_digit($text) ? (int) $text : self::NOT_A_NUMBER;
     }
 
     /**

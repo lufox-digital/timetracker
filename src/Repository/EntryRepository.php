@@ -895,13 +895,15 @@ class EntryRepository extends ServiceEntityRepository
     /**
      * Find entries by date with filter support.
      *
+     * @param int|null                   $year   null for the entries of all years; the month then has no effect. 0 is the year 0 and finds
+     *                                           nothing: a caller that casts an unreadable year to int must not get every entry
      * @param array<string, string>|null $arSort
      *
      * @return list<Entry>
      */
     public function findByDate(
         int $user,
-        int $year,
+        ?int $year,
         ?int $month = null,
         ?int $project = null,
         ?int $customer = null,
@@ -927,30 +929,43 @@ class EntryRepository extends ServiceEntityRepository
     }
 
     /**
+     * Counts the entries findByDate() returns for the same period and filters.
+     */
+    public function countByDate(int $user, ?int $year, ?int $month = null, ?int $project = null, ?int $customer = null): int
+    {
+        $queryBuilder = $this->createQueryBuilder('e')->select('COUNT(e.id)');
+        $this->applyDateRangeCriteria($queryBuilder, $user, $year, $month, $project, $customer);
+
+        return (int) $queryBuilder->getQuery()->getSingleScalarResult();
+    }
+
+    /**
      * Restricts the query to the given year/month and optional user/project/customer.
      */
     private function applyDateRangeCriteria(
         QueryBuilder $queryBuilder,
         int $user,
-        int $year,
+        ?int $year,
         ?int $month,
         ?int $project,
         ?int $customer,
     ): void {
-        // Use date range instead of YEAR function for DQL compatibility
-        $startOfYear = sprintf('%04d-01-01', $year);
-        $endOfYear = sprintf('%04d-12-31', $year);
-        $queryBuilder->andWhere('e.day >= :startOfYear')
-            ->andWhere('e.day <= :endOfYear')
-            ->setParameter('startOfYear', $startOfYear)
-            ->setParameter('endOfYear', $endOfYear);
+        if (null !== $year) {
+            // Use date range instead of YEAR function for DQL compatibility
+            $startOfYear = sprintf('%04d-01-01', $year);
+            $endOfYear = sprintf('%04d-12-31', $year);
+            $queryBuilder->andWhere('e.day >= :startOfYear')
+                ->andWhere('e.day <= :endOfYear')
+                ->setParameter('startOfYear', $startOfYear)
+                ->setParameter('endOfYear', $endOfYear);
+        }
 
         if (0 !== $user) {
             $queryBuilder->andWhere(self::WHERE_USER)
                 ->setParameter('user', $user);
         }
 
-        if (null !== $month && $month > 0) {
+        if (null !== $year && null !== $month && $month > 0) {
             // Use date range instead of MONTH function for DQL compatibility
             $startOfMonth = sprintf('%04d-%02d-01', $year, $month);
             $lastDay = (int) (new DateTime(sprintf('%d-%d-01', $year, $month))->format('t'));

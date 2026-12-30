@@ -21,12 +21,14 @@ use App\Exception\Integration\Jira\JiraApiUnauthorizedException;
 use App\Model\Response;
 use App\Response\Error;
 use App\Security\ApiToken\RequireScope;
+use App\Service\ExportCapacity;
 use App\Service\ExportService as Export;
 use App\Service\Integration\Jira\JiraRequestDeadline;
 use App\Util\AttachmentHeader;
 use App\Util\PhpSpreadsheet\LOReadFilter;
 use DateTimeInterface;
 use InvalidArgumentException;
+use PhpOffice\PhpSpreadsheet\Calculation\Calculation;
 use PhpOffice\PhpSpreadsheet\IOFactory;
 use PhpOffice\PhpSpreadsheet\Shared\Date;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
@@ -39,7 +41,11 @@ use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Component\Security\Http\Attribute\IsGranted;
 use Symfony\Contracts\Service\Attribute\Required;
 
+use function array_sum;
 use function is_scalar;
+use function max;
+use function mb_strtolower;
+use function preg_match;
 
 use const STR_PAD_LEFT;
 
@@ -51,7 +57,16 @@ final class ExportAction extends BaseController
     /** Number of tickets that have no title in the file because Jira did not answer in time or could not be reached. Missing when there is none. */
     public const string HEADER_TICKETS_WITHOUT_TITLE = 'X-Tickets-Without-Title';
 
+    private const int FIRST_ENTRY_LINE = 3;
+
+    private const int MIN_LAST_TOTALLED_LINE = 5000;
+
+    /** An abbreviation SUMIF takes literally: no comparison, no number, no wildcard. The library calculates the others. */
+    private const string PLAIN_CRITERION = '/^\p{L}[^*?~]*$/u';
+
     private Export $export;
+
+    private ExportCapacity $exportCapacity;
 
     private JiraRequestDeadline $jiraRequestDeadline;
 
@@ -65,6 +80,12 @@ final class ExportAction extends BaseController
     public function setJiraRequestDeadline(JiraRequestDeadline $jiraRequestDeadline): void
     {
         $this->jiraRequestDeadline = $jiraRequestDeadline;
+    }
+
+    #[Required]
+    public function setExportCapacity(ExportCapacity $exportCapacity): void
+    {
+        $this->exportCapacity = $exportCapacity;
     }
 
     /**
@@ -93,9 +114,10 @@ final class ExportAction extends BaseController
             return new Response('Month must be between 0 and 12 (0 means all months)', \Symfony\Component\HttpFoundation\Response::HTTP_UNPROCESSABLE_ENTITY);
         }
 
-        // Validate year parameter (reasonable range)
-        if ($exportQueryDto->year < 1900 || $exportQueryDto->year > 2100) {
-            return new Response('Year must be between 1900 and 2100', \Symfony\Component\HttpFoundation\Response::HTTP_UNPROCESSABLE_ENTITY);
+        // Validate year parameter (reasonable range). A missing year is refused as
+        // well: a misspelt parameter name must not export everything.
+        if (null === $exportQueryDto->year || (!$exportQueryDto->isAllYears() && ($exportQueryDto->year < 1900 || $exportQueryDto->year > 2100))) {
+            return new Response('Year must be 0 (all years) or between 1900 and 2100', \Symfony\Component\HttpFoundation\Response::HTTP_UNPROCESSABLE_ENTITY);
         }
 
         $showBillableField = $this->params->has('app_show_billable_field_in_export')
@@ -107,12 +129,27 @@ final class ExportAction extends BaseController
             return new Error($this->translate('This instance does not read the billable label of tickets (APP_SHOW_BILLABLE_FIELD_IN_EXPORT is off), so the export cannot be limited to billable entries.'), \Symfony\Component\HttpFoundation\Response::HTTP_UNPROCESSABLE_ENTITY);
         }
 
+        // All years: a month has no effect, so that the file is what its name says.
+        $year = $exportQueryDto->isAllYears() ? null : $exportQueryDto->year;
+        $month = null === $year ? 0 : $exportQueryDto->month;
+
         $service = $this->export;
+        $maxEntries = $this->exportCapacity->reserve();
+        if (null !== $maxEntries && $exportQueryDto->isLongPeriod()) {
+            $entryCount = $service->countEntries($exportQueryDto->userid, $year, $month, $exportQueryDto->project, $exportQueryDto->customer);
+            if ($entryCount > $maxEntries) {
+                return new Error(
+                    $this->translate('The export has %entries% entries, at most %limit% are possible. Please choose a shorter period, a project, a customer or a user.', ['%entries%' => $entryCount, '%limit%' => $maxEntries]),
+                    \Symfony\Component\HttpFoundation\Response::HTTP_UNPROCESSABLE_ENTITY,
+                );
+            }
+        }
+
         /** @var array<int, Entry> $entries */
         $entries = $service->exportEntries(
             $exportQueryDto->userid,
-            $exportQueryDto->year,
-            $exportQueryDto->month,
+            $year,
+            $month,
             $exportQueryDto->project,
             $exportQueryDto->customer,
             [
@@ -147,14 +184,7 @@ final class ExportAction extends BaseController
             );
         }
 
-        $username = (string) $service->getUsername($exportQueryDto->userid);
-
-        $filename = strtolower(
-            $exportQueryDto->year . '_'
-            . str_pad((string) $exportQueryDto->month, 2, '0', STR_PAD_LEFT)
-            . '_'
-            . str_replace(' ', '-', $username),
-        );
+        $filename = $this->buildFilename($year, $month, $exportQueryDto->userid);
 
         $reader = IOFactory::createReader('Xlsx');
         // Apply LibreOffice column limit filter (prevents >1024 column errors)
@@ -168,18 +198,28 @@ final class ExportAction extends BaseController
 
         $this->writeHeadings($sheet, $showBillableField, $exportQueryDto->tickettitles);
 
-        $lineNumber = 3;
+        $lineNumber = self::FIRST_ENTRY_LINE;
         $stats = [];
+        $hours = [];
         foreach ($ticketResult->entries as $entry) {
             $abbr = null !== $entry->getUser() ? (string) $entry->getUser()->getAbbr() : '';
             $activityName = $this->collectEntryStats($stats, $abbr, $entry->getActivity());
 
-            $this->writeEntryRow($sheet, $lineNumber, $entry, $abbr, $activityName, $showBillableField, $exportQueryDto->tickettitles);
+            $entryHours = $this->writeEntryRow($sheet, $lineNumber, $entry, $abbr, $activityName, $showBillableField, $exportQueryDto->tickettitles);
+            // SUMIF compares without regard to case.
+            $hoursKey = mb_strtolower($abbr);
+            $hours[$hoursKey] = ($hours[$hoursKey] ?? 0.0) + $entryHours;
 
             ++$lineNumber;
         }
 
-        $this->writeStatsSheet($spreadsheet->getSheet(2), $stats, $exportQueryDto->month);
+        $lastEntryLine = max(self::FIRST_ENTRY_LINE, $lineNumber - 1);
+        $this->formatEntryColumns($sheet, $lastEntryLine);
+
+        // The totals go beyond the last entry, for lines somebody adds by hand.
+        $lastTotalledLine = max(self::MIN_LAST_TOTALLED_LINE, $lastEntryLine);
+        $this->setFormula($sheet, 'I1', '=SUBTOTAL(9,I' . self::FIRST_ENTRY_LINE . ':I' . $lastTotalledLine . ')', array_sum($hours));
+        $this->writeStatsSheet($spreadsheet->getSheet(2), $stats, $hours, $month, $lastTotalledLine);
 
         $response = $this->buildXlsxResponse($spreadsheet, $filename);
         if ($ticketOptions->ticketTitles && $ticketResult->unansweredTickets > 0) {
@@ -199,6 +239,17 @@ final class ExportAction extends BaseController
                 $request->query->set($attributeKeyToMap, $stringValue);
             }
         }
+    }
+
+    /**
+     * Period and user of the file, "all-years" and "all" where they are not limited.
+     */
+    private function buildFilename(?int $year, int $month, int $userId): string
+    {
+        $period = null === $year ? 'all-years' : $year . '_' . str_pad((string) $month, 2, '0', STR_PAD_LEFT);
+        $username = 0 === $userId ? 'all' : ($this->export->getUsername($userId) ?? 'user-' . $userId);
+
+        return strtolower($period . '_' . str_replace(' ', '-', $username));
     }
 
     private function writeHeadings(Worksheet $worksheet, bool $showBillableField, bool $showTicketTitles): void
@@ -246,6 +297,9 @@ final class ExportAction extends BaseController
         return $activity->getName();
     }
 
+    /**
+     * @return float the time of the entry as the spreadsheet counts it, in days
+     */
     private function writeEntryRow(
         Worksheet $worksheet,
         int $lineNumber,
@@ -254,17 +308,19 @@ final class ExportAction extends BaseController
         string $activityName,
         bool $showBillableField,
         bool $showTicketTitles,
-    ): void {
-        self::setCellDate($worksheet, 'A', $lineNumber, $entry->getDay());
-        self::setCellHours($worksheet, 'B', $lineNumber, $entry->getStart());
-        self::setCellHours($worksheet, 'C', $lineNumber, $entry->getEnd());
+    ): float {
+        $start = self::excelTime($entry->getStart());
+        $end = self::excelTime($entry->getEnd());
+        $worksheet->setCellValue('A' . $lineNumber, Date::PHPToExcel($entry->getDay()));
+        $worksheet->setCellValue('B' . $lineNumber, $start);
+        $worksheet->setCellValue('C' . $lineNumber, $end);
 
         $worksheet->setCellValue('D' . $lineNumber, $this->resolveCustomerName($entry));
         $worksheet->setCellValue('E' . $lineNumber, $this->resolveProjectName($entry));
         $worksheet->setCellValue('F' . $lineNumber, $activityName);
         $worksheet->setCellValue('G' . $lineNumber, $entry->getDescription());
         $worksheet->setCellValue('H' . $lineNumber, $entry->getTicket());
-        $worksheet->setCellValue('I' . $lineNumber, '=C' . $lineNumber . '-B' . $lineNumber);
+        $this->setFormula($worksheet, 'I' . $lineNumber, '=C' . $lineNumber . '-B' . $lineNumber, $end - $start);
         $worksheet->setCellValue('J' . $lineNumber, $abbr);
         $worksheet->setCellValue('K' . $lineNumber, $entry->getExternalReporter());
         $worksheet->setCellValue('L' . $lineNumber, $entry->getExternalSummary());
@@ -277,6 +333,33 @@ final class ExportAction extends BaseController
         if ($showTicketTitles) {
             $worksheet->setCellValue('O' . $lineNumber, $entry->getTicketTitle());
         }
+
+        return $end - $start;
+    }
+
+    /**
+     * Sets the number formats once per column: a call per cell takes most of the
+     * time of a large export.
+     */
+    private function formatEntryColumns(Worksheet $worksheet, int $lastLine): void
+    {
+        $worksheet->getStyle('A' . self::FIRST_ENTRY_LINE . ':A' . $lastLine)
+            ->getNumberFormat()
+            ->setFormatCode(NumberFormat::FORMAT_DATE_YYYYMMDD);
+        $worksheet->getStyle('B' . self::FIRST_ENTRY_LINE . ':C' . $lastLine)
+            ->getNumberFormat()
+            ->setFormatCode('HH:MM');
+    }
+
+    /**
+     * Writes a formula together with its result. The library would calculate the
+     * result on saving, which for the overview takes users x lines steps.
+     */
+    private function setFormula(Worksheet $worksheet, string $coordinate, string $formula, float $result): void
+    {
+        $worksheet->setCellValue($coordinate, $formula);
+        Calculation::getInstance($worksheet->getParentOrThrow())
+            ->saveValueToCache($worksheet->getTitle() . '!' . $coordinate, $result);
     }
 
     private function resolveCustomerName(Entry $entry): string
@@ -303,15 +386,27 @@ final class ExportAction extends BaseController
 
     /**
      * @param array<string, array{holidays: int, sickdays: int}> $stats
+     * @param array<string, float>                               $hours time per lower-case abbreviation, in days
      */
-    private function writeStatsSheet(Worksheet $worksheet, array $stats, int $month): void
+    private function writeStatsSheet(Worksheet $worksheet, array $stats, array $hours, int $month, int $lastTotalledLine): void
     {
         $lineNumber = 2;
         ksort($stats);
         foreach ($stats as $user => $userStats) {
             $worksheet->setCellValue('A' . $lineNumber, $user);
             $worksheet->setCellValue('B' . $lineNumber, $month);
-            $worksheet->setCellValue('D' . $lineNumber, '=SUMIF(ZE!$J$1:$J$5000,A' . $lineNumber . ',ZE!$I$1:$I$5000)');
+            $formula = '=SUMIF(ZE!$J$' . self::FIRST_ENTRY_LINE . ':$J$' . $lastTotalledLine . ',A' . $lineNumber . ',ZE!$I$' . self::FIRST_ENTRY_LINE . ':$I$' . $lastTotalledLine . ')';
+            $abbr = (string) $user;
+            $userHours = $hours[mb_strtolower($abbr)] ?? 0.0;
+            if ('' === $abbr) {
+                // SUMIF finds no empty text.
+                $worksheet->setCellValue('D' . $lineNumber, $userHours);
+            } elseif (1 === preg_match(self::PLAIN_CRITERION, $abbr)) {
+                $this->setFormula($worksheet, 'D' . $lineNumber, $formula, $userHours);
+            } else {
+                $worksheet->setCellValue('D' . $lineNumber, $formula);
+            }
+
             $worksheet->getStyle('D' . $lineNumber)
                 ->getNumberFormat()
                 ->setFormatCode('[HH]:MM');
@@ -348,24 +443,11 @@ final class ExportAction extends BaseController
         return $response;
     }
 
-    protected static function setCellDate(Worksheet $worksheet, string $column, int $row, DateTimeInterface $date, string $format = NumberFormat::FORMAT_DATE_YYYYMMDD): void
+    /**
+     * The time of day as a fraction of a day.
+     */
+    private static function excelTime(DateTimeInterface $time): float
     {
-        $worksheet->setCellValue(
-            $column . $row,
-            Date::PHPToExcel($date),
-        );
-        $worksheet->getStyle($column . $row)
-            ->getNumberFormat()
-            ->setFormatCode($format);
-    }
-
-    protected static function setCellHours(Worksheet $worksheet, string $column, int $row, DateTimeInterface $date): void
-    {
-        $dateValue = (float) Date::PHPToExcel($date);
-        $hourValue = $dateValue - floor($dateValue);
-        $worksheet->setCellValue($column . $row, $hourValue);
-        $worksheet->getStyle($column . $row)
-            ->getNumberFormat()
-            ->setFormatCode('HH:MM');
+        return ((int) $time->format('G') * 3600 + (int) $time->format('i') * 60 + (int) $time->format('s')) / 86400;
     }
 }

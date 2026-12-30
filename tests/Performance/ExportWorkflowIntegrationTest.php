@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace Tests\Performance;
 
+use App\Service\ExportCapacity;
 use App\Service\Integration\Jira\JiraOAuthApiFactory;
 use App\Service\Integration\Jira\JiraOAuthApiService;
 use DateTime;
@@ -19,8 +20,15 @@ use function array_map;
 use function assert;
 use function count;
 use function explode;
+use function gc_collect_cycles;
+use function getrusage;
+use function implode;
 use function in_array;
+use function intdiv;
 use function is_array;
+use function memory_get_peak_usage;
+use function memory_reset_peak_usage;
+use function range;
 use function sprintf;
 use function strlen;
 use function substr;
@@ -385,6 +393,95 @@ final class ExportWorkflowIntegrationTest extends AbstractWebTestCase
             $peakMemoryIncrease,
             2000,
         );
+    }
+
+    /**
+     * The largest export over all years that ExportCapacity accepts, with every
+     * entry of 50 users: it must fit into the memory and the 30 seconds of CPU
+     * time PHP allows a request where nothing is configured.
+     *
+     * @covers \App\Service\ExportCapacity::reserve
+     */
+    public function testAllYearsExportAtTheEntryLimit(): void
+    {
+        $this->insertEntriesOfManyUsers(ExportCapacity::MAX_ENTRIES, 50);
+        gc_collect_cycles();
+        memory_reset_peak_usage();
+        $cpuBefore = $this->cpuSeconds();
+
+        $this->client->request('GET', '/controlling/export', ['year' => 0]);
+
+        $cpu = $this->cpuSeconds() - $cpuBefore;
+        $peak = memory_get_peak_usage(true);
+        self::assertSame(200, $this->client->getResponse()->getStatusCode());
+        self::assertLessThan(ExportCapacity::MEMORY, $peak, 'Peak memory: ' . number_format($peak / 1024 / 1024, 1) . ' MB');
+        self::assertLessThan(30, $cpu, 'CPU time: ' . number_format($cpu, 1) . ' s');
+
+        $this->logPerformanceMetric('All Years at the Entry Limit', $cpu * 1000, $peak, ExportCapacity::MAX_ENTRIES);
+    }
+
+    private function cpuSeconds(): float
+    {
+        $usage = getrusage();
+        self::assertIsArray($usage);
+
+        $seconds = 0.0;
+        foreach (['ru_utime', 'ru_stime'] as $part) {
+            self::assertIsInt($usage[$part . '.tv_sec']);
+            self::assertIsInt($usage[$part . '.tv_usec']);
+            $seconds += $usage[$part . '.tv_sec'] + $usage[$part . '.tv_usec'] / 1e6;
+        }
+
+        return $seconds;
+    }
+
+    /**
+     * Replaces all entries by $entryCount entries of $userCount users in 100
+     * projects over four years. The transaction of the test takes them back.
+     */
+    private function insertEntriesOfManyUsers(int $entryCount, int $userCount): void
+    {
+        $connection = $this->connection;
+        self::assertNotNull($connection);
+        $connection->executeStatement('DELETE FROM entries');
+        $connection->insert('activities', ['name' => 'Export Limit Activity', 'factor' => 1]);
+        $activity = (int) $connection->lastInsertId();
+        $connection->insert('customers', ['name' => 'Export Limit Customer', 'active' => 1, 'global' => 1]);
+        $customer = (int) $connection->lastInsertId();
+        $projects = [];
+        for ($i = 0; $i < 100; ++$i) {
+            $connection->insert('projects', ['name' => 'Export Limit Project ' . $i, 'customer_id' => $customer, 'active' => 1, 'global' => 0, 'additional_information_from_external' => 0]);
+            $projects[] = (int) $connection->lastInsertId();
+        }
+
+        $letters = range('A', 'Z');
+        $users = [];
+        for ($i = 0; $i < $userCount; ++$i) {
+            $connection->insert('users', ['username' => 'export.limit.' . $i, 'abbr' => 'L' . $letters[intdiv($i, 26)] . $letters[$i % 26], 'type' => 'USER']);
+            $users[] = (int) $connection->lastInsertId();
+        }
+
+        $rows = [];
+        for ($i = 0; $i < $entryCount; ++$i) {
+            $rows[] = sprintf(
+                "('%04d-%02d-%02d', '%02d:00:00', '%02d:30:00', %d, %d, %d, 'LIMIT-%d', 'Work on the export with a description of usual length, no. %d', 30, %d)",
+                2020 + $i % 4,
+                1 + $i % 12,
+                1 + $i % 28,
+                8 + $i % 10,
+                8 + $i % 10,
+                $customer,
+                $projects[$i % 100],
+                $activity,
+                $i % 5000,
+                $i,
+                $users[$i % $userCount],
+            );
+            if (1000 === count($rows) || $i === $entryCount - 1) {
+                $connection->executeStatement('INSERT INTO entries (day, start, end, customer_id, project_id, activity_id, ticket, description, duration, user_id) VALUES ' . implode(',', $rows));
+                $rows = [];
+            }
+        }
     }
 
     /**
