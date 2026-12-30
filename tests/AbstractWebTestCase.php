@@ -60,10 +60,21 @@ abstract class AbstractWebTestCase extends SymfonyWebTestCase
         $this->initializeDatabase();
 
         // Authenticate user in session (from AuthenticationTestTrait)
-        $this->logInSession();
+        if ($this->startsLoggedIn()) {
+            $this->logInSession();
+        }
 
         // Avoid repeatedly setting translator/request locale to reduce overhead
         // Keep defaults from framework config; individual tests can override if needed
+    }
+
+    /**
+     * Whether setUp() logs the default user in. A test class that controls
+     * the authentication itself returns false.
+     */
+    protected function startsLoggedIn(): bool
+    {
+        return true;
     }
 
     /**

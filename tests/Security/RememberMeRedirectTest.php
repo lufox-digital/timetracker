@@ -40,29 +40,23 @@ final class RememberMeRedirectTest extends AbstractWebTestCase
 
     private EntityManagerInterface $entityManager;
 
-    /**
-     * Skip auto-login from parent - we control authentication in each test.
-     *
-     * @phpstan-ignore phpunit.callParent (parent::setUp intentionally skipped to control auth)
-     */
     protected function setUp(): void
     {
-        // Call grandparent setUp to boot kernel (skip AbstractWebTestCase::setUp which auto-logs in)
-        \Symfony\Bundle\FrameworkBundle\Test\WebTestCase::setUp();
-
-        // Initialize HTTP client (from HttpClientTrait)
-        $this->initializeHttpClient();
-
-        // Initialize database (from DatabaseTestTrait)
-        $this->initializeDatabase();
+        parent::setUp();
 
         // Initialize entity manager
         assert(null !== $this->serviceContainer, self::MSG_NO_CONTAINER);
         $em = $this->serviceContainer->get('doctrine.orm.entity_manager');
         assert($em instanceof EntityManagerInterface);
         $this->entityManager = $em;
+    }
 
-        // Don't call logInSession() - we control auth per test
+    /**
+     * Each test of this class sets up its own authentication.
+     */
+    protected function startsLoggedIn(): bool
+    {
+        return false;
     }
 
     /**
