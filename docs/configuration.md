@@ -181,7 +181,7 @@ A personal access token still works, for clients that send a fixed
 | Variable | Default ([.env](../.env); production image: see below) | Purpose |
 |----------|---------------------------|---------|
 | `WEBAUTHN_RP_ID` | `localhost` | Relying party ID: a domain without scheme and port. New passkeys are registered for it. Every passkey is bound to the RP ID it was registered for, so changing this value makes the registered passkeys unusable unless the old value goes into `WEBAUTHN_LEGACY_RP_ID` |
-| `WEBAUTHN_ALLOWED_ORIGINS` | `http://localhost` | Comma-separated list of the full origins (scheme, host and, if not the default, port; no path) a passkey may be registered or used on. Whitespace around entries and empty entries are ignored. Subdomains and wildcards are not matched; an empty list rejects every passkey |
+| `WEBAUTHN_ALLOWED_ORIGINS` | `http://localhost` | Comma-separated list of the full origins (scheme, host and, if not the default, port; no path) a passkey may be registered or used on. Whitespace around entries and empty entries are ignored. Subdomains and wildcards are not matched; an empty list rejects every passkey. The [userscript for Jira Cloud](features.md#jira-cloud-time-display-userscript) takes its address from this list as well: the origin it is requested from, if it is listed, otherwise the first one |
 | `WEBAUTHN_LEGACY_RP_ID` | empty | RP ID of passkeys registered before a move to a new host name. They keep signing in, and a sign-in with one shows a notice asking for a new passkey. Empty, or equal to `WEBAUTHN_RP_ID`, turns this off. See [Moving passkeys to a new RP ID](#moving-passkeys-to-a-new-rp-id) |
 | `WEBAUTHN_LEGACY_RP_ID_DEADLINE` | empty | Last day the old passkeys work, as `YYYY-MM-DD`; the notice names it. From the next day (PHP's default timezone, `date.timezone`, UTC unless set) `WEBAUTHN_LEGACY_RP_ID` is off: pages loaded from then on show no second button (an open page keeps it until reloaded) and old passkeys are refused; see [Moving passkeys to a new RP ID](#moving-passkeys-to-a-new-rp-id) for users left without a factor. Empty or malformed: the notice names no date and old passkeys keep working |
 
@@ -191,7 +191,7 @@ old environment. The
 bundled `compose.yml` does not forward them; see
 [Variables compose.yml does not forward](#variables-composeyml-does-not-forward).
 Without them the production image uses the RP ID `localhost` and no origin, so
-every passkey is rejected. An entry that is not a valid URL,
+every passkey is rejected and the userscript for Jira Cloud is not served. An entry that is not a valid URL,
 such as `https://` without a host, fails every request, not only passkeys.
 
 When upgrading from a release that took a single origin, remove a persisted

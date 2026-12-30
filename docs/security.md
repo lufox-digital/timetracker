@@ -157,6 +157,7 @@ access_control:
     - { path: ^/status/page, roles: PUBLIC_ACCESS }
     - { path: ^/\.well-known/, roles: PUBLIC_ACCESS }
     - { path: ^/llms\.txt$, roles: PUBLIC_ACCESS }
+    - { path: '^/scripts/timeSummaryForJira(\.user\.js)?$', roles: PUBLIC_ACCESS }
     - { path: ^/oauth/token$, roles: PUBLIC_ACCESS }
     - { path: ^/admin, roles: ROLE_ADMIN }
     - { path: ^/_(profiler|wdt), roles: ROLE_ADMIN }

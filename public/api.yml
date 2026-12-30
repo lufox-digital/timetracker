@@ -1298,6 +1298,34 @@ paths:
                         properties:
                         $ref: '#/components/schemas/Time'
 
+  /scripts/timeSummaryForJira:
+    get:
+      security: []   # public: a script manager downloads it without a session
+      summary: Userscript for Jira Cloud, with the address of this installation
+      tags:
+        - Data
+      responses:
+        '200':
+          description: OK
+          content:
+            text/javascript:
+              schema:
+                type: string
+
+  /scripts/timeSummaryForJira.user.js:
+    get:
+      security: []   # public: a script manager downloads it without a session
+      summary: The same userscript, under an address that script managers recognise
+      tags:
+        - Data
+      responses:
+        '200':
+          description: OK
+          content:
+            text/javascript:
+              schema:
+                type: string
+
   /getUsers:
     get:
       summary: Returns a list of users

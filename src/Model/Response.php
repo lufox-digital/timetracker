@@ -31,11 +31,11 @@ namespace App\Model;
  *
  * Marker type for the JSON/AJAX replies of the controller actions.
  *
- * Until 2026-09 this overrode send() to add `Access-Control-Allow-Origin: *`
- * (php:S5122). The SPA is served from the same origin as the API and no
- * cross-origin client is documented, so the wildcard only widened the reach of
- * every unauthenticated response. Cross-origin access, if it is ever needed,
- * belongs in a CORS configuration with an explicit origin list, not here.
+ * The replies carry no `Access-Control-Allow-Origin` header (php:S5122). The
+ * SPA is served from the same origin as the API, and the userscript for Jira
+ * Cloud leaves its request to the script manager, which needs no such header.
+ * Cross-origin access, if it is ever needed, belongs in a CORS configuration
+ * with an explicit origin list, not here.
  *
  * @category   Netresearch
  *

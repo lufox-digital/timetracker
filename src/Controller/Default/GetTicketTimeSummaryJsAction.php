@@ -10,20 +10,77 @@ declare(strict_types=1);
 namespace App\Controller\Default;
 
 use App\Controller\BaseController;
-use App\Model\JsonResponse;
+use RuntimeException;
+use Symfony\Component\DependencyInjection\Attribute\Autowire;
+use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\Routing\Attribute\Route;
-use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
 
+use function in_array;
+use function json_encode;
+use function preg_match;
 use function sprintf;
 
+use const JSON_HEX_AMP;
+use const JSON_HEX_APOS;
+use const JSON_HEX_QUOT;
+use const JSON_HEX_TAG;
+use const JSON_THROW_ON_ERROR;
+use const JSON_UNESCAPED_SLASHES;
+
+/**
+ * Serves the userscript for Jira Cloud with the address of this installation.
+ *
+ * Script managers offer to install a script whose address ends in `.user.js`.
+ * They download it without the session cookie, so both paths are public.
+ *
+ * The address comes from WEBAUTHN_ALLOWED_ORIGINS, the list of the origins of this
+ * installation, and never from the Host header: the script sends its requests there.
+ */
 final class GetTicketTimeSummaryJsAction extends BaseController
 {
-    #[Route(path: '/scripts/timeSummaryForJira', name: '_getTicketTimeSummaryJs_attr', methods: ['GET'])]
-    public function __invoke(): JsonResponse
-    {
-        $ttUrl = $this->generateUrl('_start', [], UrlGeneratorInterface::ABSOLUTE_URL);
-        $inline = sprintf('%s%s', $ttUrl, 'getTicketTimeSummary/');
+    /** Stands in the script for the address of the installation. */
+    private const string ADDRESS_PLACEHOLDER = "'https://timetracker/'";
 
-        return new JsonResponse($inline);
+    /** Stands in the script for the host that the script manager may contact. */
+    private const string CONNECT_PLACEHOLDER = '// @connect  timetracker';
+
+    /** @param list<string> $origins */
+    public function __construct(
+        #[Autowire('%kernel.project_dir%/public/scripts/timeSummaryForJira.js')]
+        private readonly string $scriptFile,
+        #[Autowire('%env(origins:WEBAUTHN_ALLOWED_ORIGINS)%')]
+        private readonly array $origins,
+    ) {
+    }
+
+    #[Route(path: '/scripts/timeSummaryForJira', name: '_getTicketTimeSummaryJs_attr', methods: ['GET'])]
+    #[Route(path: '/scripts/timeSummaryForJira.user.js', name: '_getTicketTimeSummaryUserJs_attr', methods: ['GET'])]
+    public function __invoke(Request $request): Response
+    {
+        $requested = $request->getSchemeAndHttpHost();
+        $origin = in_array($requested, $this->origins, true) ? $requested : $this->origins[0] ?? '';
+        if (1 !== preg_match('~^https?://([a-z0-9._-]+|\[[0-9a-f:.]+])(?::\d+)?$~iD', $origin, $matches)) {
+            throw new RuntimeException('The userscript for Jira Cloud needs the address of this installation, for example https://tt.example.com, as the first entry of WEBAUTHN_ALLOWED_ORIGINS.');
+        }
+
+        $address = json_encode($origin . '/', JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+        $script = is_readable($this->scriptFile) ? (string) file_get_contents($this->scriptFile) : '';
+        $script = $this->replace(self::ADDRESS_PLACEHOLDER, $address, $script);
+        $script = $this->replace(self::CONNECT_PLACEHOLDER, '// @connect  ' . $matches[1], $script);
+
+        return new Response($script, Response::HTTP_OK, ['Content-Type' => 'text/javascript; charset=UTF-8']);
+    }
+
+    /**
+     * @throws RuntimeException When the script does not contain the placeholder
+     */
+    private function replace(string $placeholder, string $value, string $script): string
+    {
+        if (!str_contains($script, $placeholder)) {
+            throw new RuntimeException(sprintf('%s is missing or does not belong to this version: it has no "%s". Recreate the volume that holds public/ after an update.', $this->scriptFile, $placeholder));
+        }
+
+        return str_replace($placeholder, $value, $script);
     }
 }

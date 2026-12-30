@@ -12,6 +12,21 @@ The published images are unaffected; they run PHP 8.6. An installation without t
 
 Install PHP 8.6 with the extensions listed in the [README](../README.md#requirements), then run `composer install --ignore-platform-req=php+`. With the older flag `--ignore-platform-req=php` the generated check accepts PHP 8.3 and newer, although only 8.6 is tested.
 
+## 2026-12-30 — next release: `/scripts/timeSummaryForJira` returns the userscript (#1254)
+
+Before, `GET /scripts/timeSummaryForJira` required a login and returned the address of `/getTicketTimeSummary/` as a JSON string. Now it returns the complete userscript for Jira Cloud as JavaScript, without a login and with the address of the installation filled in; `/scripts/timeSummaryForJira.user.js` returns the same.
+
+### Impact
+
+- A client that reads the JSON string gets JavaScript instead.
+- The address comes from `WEBAUTHN_ALLOWED_ORIGINS`, not from the request. While that list is empty, both paths answer 500 and the log names the setting.
+
+### Migration
+
+- Set `WEBAUTHN_ALLOWED_ORIGINS` to the public address of the installation, see [configuration.md](configuration.md#passkeys-webauthn).
+- Recreate the `app-pub` volume with the update, see [Upgrades](DEPLOYMENT_GUIDE.md#upgrades). With the script of an older version in it, both paths answer 500 and the log names the file.
+- Everybody who uses the userscript removes the old one in the script manager first and then installs it as described in [features.md](features.md#jira-cloud-time-display-userscript). Otherwise both scripts can run.
+
 ## 2026-12-12 — v7.0.0: admin saves carry a version (#1134)
 
 The ten admin entities (activities, contracts, customers, holidays, Personio configurations, presets, projects, teams, ticket systems, users) have a `version`. A save that names an older version than the stored one is refused with `409 Conflict` instead of overwriting another admin's change. See [Saving a record another admin changed](api.md#saving-a-record-another-admin-changed-1134).
@@ -60,7 +75,7 @@ Add `nonce="{{ csp_nonce() }}"` to each inline `<script>` and `<style>` you intr
 
 ## 2026-09-20 — v6.4.0: the API no longer sends wildcard CORS headers
 
-`App\Model\Response::send()` set `Access-Control-Allow-Origin: *` on roughly every API response. The header arrived in an unlabelled commit with no rationale, and let any page read whatever the API answers. The **override** of `send()` that added them is gone; `App\Model\Response` still extends Symfony's `Response` and still has an inherited `send()`, and the class remains as the marker type its call sites use.
+`App\Model\Response::send()` set `Access-Control-Allow-Origin: *` on roughly every API response. The header was added in 2018 to let pages of other origins read from TimeTracker, and it let any page read whatever the API answers. The **override** of `send()` that added them is gone; `App\Model\Response` still extends Symfony's `Response` and still has an inherited `send()`, and the class remains as the marker type its call sites use.
 
 ### Impact
 
@@ -68,7 +83,7 @@ None for the shipped SPA, which is served from the same origin as the API. A **c
 
 ### Migration
 
-Cross-origin access belongs in a CORS configuration with an explicit origin list, not a wildcard. Nothing in the repository documented such a client, which is why none is configured; open an issue if your deployment has one.
+Cross-origin access belongs in a CORS configuration with an explicit origin list, not a wildcard. The one documented client of another origin is the [userscript for Jira Cloud](features.md#jira-cloud-time-display-userscript). A CORS header does not help it: the session cookie is `SameSite=Lax`, so a request of the Jira page carries no session. The script leaves the request to the script manager instead, which needs no CORS header. Open an issue if your deployment has another such client.
 
 ## 2026-09-20 — v6.4.0: security response headers
 

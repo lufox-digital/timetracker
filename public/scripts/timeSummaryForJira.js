@@ -3,7 +3,7 @@
 // @version  2
 // @description Display tracked times on the JIRA Cloud ticket details page
 // @include /https:\/\/.*\.atlassian\.net\/browse\/.*/
-// @icon     https://timetracker/favicon.ico
+// @connect  timetracker
 // @grant    none
 // ==/UserScript==
 
@@ -13,7 +13,8 @@
  */
 
 const ticket = globalThis.location.href.split('/').at(-1);
-const timetrackerUrl = 'https://timetracker/getTicketTimeSummary/' + ticket;
+const baseUrl = 'https://timetracker/';
+const timetrackerUrl = baseUrl + 'getTicketTimeSummary/' + ticket;
 
 window.addEventListener('load', function () {
 
