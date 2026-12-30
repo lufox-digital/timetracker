@@ -19,13 +19,17 @@ use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LogLevel;
+use ReflectionMethod;
 use Symfony\Component\DependencyInjection\ParameterBag\ParameterBag;
 use Symfony\Component\ErrorHandler\BufferingLogger;
 use Tests\Fixtures\Ldap\TlsDirectory;
 
+use function array_filter;
 use function dirname;
 use function file_put_contents;
 use function getenv;
+use function is_array;
+use function json_encode;
 use function sprintf;
 use function stream_get_contents;
 use function var_export;
@@ -47,6 +51,8 @@ final class LdapTlsIntegrationTest extends TestCase
     private const string REFUSED = 'LDAP: The certificate of the LDAP server was refused.';
 
     private const string UNCHECKED = 'LDAP: The certificate of the LDAP server is not checked.';
+
+    private const string BROKEN_PEM = "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n";
 
     private TlsDirectory $directory;
 
@@ -137,6 +143,39 @@ final class LdapTlsIntegrationTest extends TestCase
         $this->assertRefused($this->client($port, $this->directory->caFile()), 'certificate has expired');
     }
 
+    /** The search runs between the two binds, so the password was not checked yet. */
+    public function testAConnectionLostDuringTheSearchIsNoWrongPassword(): void
+    {
+        $port = $this->directory->serveOneRequestPerConnection($this->directory->certificate());
+
+        try {
+            $this->client($port, $this->directory->caFile())->login();
+            self::fail('The search must fail.');
+        } catch (LdapConnectionException $exception) {
+            self::assertSame(81, $exception->getCode());
+        }
+
+        self::assertSame([[LogLevel::ERROR, 'LDAP: User search failed.']], $this->problems());
+    }
+
+    public function testASearchTheDirectoryRefusesIsNoWrongPassword(): void
+    {
+        $client = $this->client(389)->setHost('ldap-dev')->setUseSSL(false)->setBaseDn('dc=missing,dc=local');
+
+        try {
+            $client->login();
+            self::fail('The search must fail.');
+        } catch (LdapConnectionException $exception) {
+            self::assertStringContainsString('No such object', $exception->getMessage());
+            // The filter carries what was typed as the username.
+            self::assertStringNotContainsString('uid=', $exception->getMessage());
+        }
+
+        $errors = array_filter($this->logger->cleanLogs(), static fn (mixed $log): bool => is_array($log) && LogLevel::ERROR === $log[0]);
+        self::assertCount(1, $errors);
+        self::assertStringNotContainsString('uid=', (string) json_encode($errors));
+    }
+
     public function testTheCheckCanBeSwitchedOffWithAWarning(): void
     {
         $port = $this->directory->serve($this->directory->expiredCertificate());
@@ -207,7 +246,19 @@ final class LdapTlsIntegrationTest extends TestCase
     {
         yield 'missing' => [null, 'LDAP_TLS_CA_FILE cannot be read'];
         yield 'not PEM' => ['DER data', 'LDAP_TLS_CA_FILE holds no certificate in PEM format'];
-        yield 'broken PEM' => ["-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n", 'No connection to LDAP'];
+        yield 'broken PEM' => [self::BROKEN_PEM, 'check LDAP_TLS_CA_FILE'];
+    }
+
+    public function testAnUnusableCaFileAtTheUserBindIsNoWrongPassword(): void
+    {
+        $file = $this->directory->caFile() . '.unusable';
+        file_put_contents($file, self::BROKEN_PEM);
+        $client = $this->client(636, $file);
+
+        $this->expectException(LdapConnectionException::class);
+        $this->expectExceptionMessageIsOrContains('check LDAP_TLS_CA_FILE');
+
+        new ReflectionMethod($client, 'verifyPassword')->invoke($client, ['dn' => ['uid=unittest,ou=users,dc=dev,dc=local']]);
     }
 
     #[TestWith(['/nonexistent.pem', false])]

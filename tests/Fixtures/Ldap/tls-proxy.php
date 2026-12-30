@@ -11,7 +11,8 @@ declare(strict_types=1);
  * Accepts TLS connections and passes the decrypted bytes on to a plain LDAP
  * server, so a test meets a real directory behind a certificate of its choice.
  *
- * Usage: php tls-proxy.php <upstream host:port> <certificate file>...
+ * Usage: php tls-proxy.php <upstream host:port> <requests> <certificate file>...
+ * After that number of requests on a connection the next one ends it; 0 never does.
  * The key is in a file of the same name with ".key" at the end.
  * The first line of the output is the port. The first connection gets the first
  * file, the second one the second file; the last file serves all further ones.
@@ -19,8 +20,8 @@ declare(strict_types=1);
  */
 
 /** @var list<string> $argv */
-[, $upstream] = $argv;
-$certificates = array_slice($argv, 2);
+[, $upstream, $requests] = $argv;
+$certificates = array_slice($argv, 3);
 
 $server = stream_socket_server('tcp://0.0.0.0:0', $errorCode, $errorMessage);
 if (false === $server) {
@@ -34,6 +35,8 @@ echo substr((string) strrchr((string) stream_socket_get_name($server, false), ':
 $peers = [];
 /** @var array<int, resource> $streams */
 $streams = [];
+/** @var array<int, int> $requestsLeft by client stream */
+$requestsLeft = [];
 while (true) {
     $read = [$server, ...array_values($streams)];
     $write = null;
@@ -72,6 +75,9 @@ while (true) {
             $streams[(int) $directory] = $directory;
             $peers[(int) $client] = $directory;
             $peers[(int) $directory] = $client;
+            if ((int) $requests > 0) {
+                $requestsLeft[(int) $client] = (int) $requests;
+            }
 
             continue;
         }
@@ -82,13 +88,23 @@ while (true) {
         }
 
         $data = (string) stream_get_contents($stream);
+        $isOver = feof($stream);
         if ('' !== $data) {
-            fwrite($peer, $data);
+            $left = $requestsLeft[(int) $stream] ?? null;
+            if (0 === $left) {
+                $isOver = true;
+            } else {
+                fwrite($peer, $data);
+            }
+
+            if (null !== $left) {
+                $requestsLeft[(int) $stream] = $left - 1;
+            }
         }
 
-        if (feof($stream)) {
+        if ($isOver) {
             foreach ([$stream, $peer] as $end) {
-                unset($streams[(int) $end], $peers[(int) $end]);
+                unset($streams[(int) $end], $peers[(int) $end], $requestsLeft[(int) $end]);
                 fclose($end);
             }
         }

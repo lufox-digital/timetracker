@@ -62,7 +62,7 @@ parameters:
     ldap_usessl: '%env(bool:LDAP_USESSL)%'
     # PEM file with the CA certificates to trust; empty for the CA list of the system
     ldap_tls_ca_file: '%env(LDAP_TLS_CA_FILE)%'
-    # Accept every certificate. A value that is no boolean keeps the check on
+    # Accept every certificate: true, yes, on or a number except 0. Any other text keeps the check on
     ldap_tls_skip_verify: '%env(bool:LDAP_TLS_SKIP_VERIFY)%'
     ldap_create_user: '%env(bool:LDAP_CREATE_USER)%'
 

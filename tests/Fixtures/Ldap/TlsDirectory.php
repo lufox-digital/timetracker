@@ -105,8 +105,19 @@ final class TlsDirectory
      */
     public function serve(string ...$certificates): int
     {
+        return $this->start(0, ...$certificates);
+    }
+
+    /** Like serve(), but a connection ends when a request follows the first one. */
+    public function serveOneRequestPerConnection(string $certificate): int
+    {
+        return $this->start(1, $certificate);
+    }
+
+    private function start(int $requests, string ...$certificates): int
+    {
         $process = proc_open(
-            [PHP_BINARY, __DIR__ . '/tls-proxy.php', 'ldap-dev:389', ...array_values($certificates)],
+            [PHP_BINARY, __DIR__ . '/tls-proxy.php', 'ldap-dev:389', (string) $requests, ...array_values($certificates)],
             [1 => ['pipe', 'w'], 2 => ['file', $this->directory . '/proxy.log', 'a']],
             $pipes,
         );

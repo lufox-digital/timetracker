@@ -23,6 +23,7 @@ use Symfony\Component\Yaml\Yaml;
 use UnitEnum;
 
 use function array_slice;
+use function in_array;
 use function is_array;
 use function is_bool;
 use function is_float;
@@ -31,10 +32,14 @@ use function is_object;
 use function is_string;
 use function sprintf;
 use function str_contains;
+use function str_replace;
 use function strlen;
 
 class LdapClientService
 {
+    /** Code of Laminas when ldap_connect() fails, which is before any contact with the server. */
+    private const int NOT_CONNECTED = -1;
+
     /** @var string LDAP host name or IP (always set from the ldap_host env via setHost() before use). */
     protected $host = '';
 
@@ -144,9 +149,8 @@ class LdapClientService
                 'bindDn' => $this->readUser,
                 'baseDn' => $this->baseDn,
             ]);
-            $this->logRefusedCertificate($ldapException);
 
-            throw new LdapConnectionException('No connection to LDAP: ' . $ldapOptions['host'] . ': ' . $ldapException->getMessage(), $ldapException->getCode(), $ldapException);
+            throw $this->connectionFailure($ldapException);
         }
 
         $searchFilter = '(' . $this->userNameField . '=' . ldap_escape($this->userName) . ')';
@@ -156,12 +160,28 @@ class LdapClientService
             'scope' => 'sub',
         ]);
 
-        $collection = $ldap->search(
-            $searchFilter,
-            $this->baseDn,
-            Ldap::SEARCH_SCOPE_SUB,
-            ['cn', 'distinguishedName', 'dn'],
-        );
+        try {
+            $collection = $ldap->search(
+                $searchFilter,
+                $this->baseDn,
+                Ldap::SEARCH_SCOPE_SUB,
+                ['cn', 'distinguishedName', 'dn'],
+            );
+        } catch (LdapException $ldapException) {
+            // Laminas appends the filter, which carries whatever was typed into the
+            // username field.
+            $error = str_replace($searchFilter, '(filter)', $ldapException->getMessage());
+            $this->logger->error('LDAP: User search failed.', [
+                'error' => $error,
+                'code' => $ldapException->getCode(),
+                'host' => $this->host,
+                'port' => $this->port,
+                'useSSL' => $this->useSSL,
+                'baseDn' => $this->baseDn,
+            ]);
+
+            throw new LdapConnectionException('No answer to the LDAP search: ' . $this->host . ': ' . $error, $ldapException->getCode(), $ldapException);
+        }
 
         if (!is_object($collection) || (0 === $collection->count())) {
             // Without the filter: it carries whatever was typed into the username
@@ -272,10 +292,8 @@ class LdapClientService
             ]);
 
             // Nobody answered whether the password is right.
-            if (LdapException::LDAP_SERVER_DOWN === $ldapException->getCode()) {
-                $this->logRefusedCertificate($ldapException);
-
-                throw new LdapConnectionException('No connection to LDAP: ' . $this->host . ': ' . $ldapException->getMessage(), $ldapException->getCode(), $ldapException);
+            if (in_array($ldapException->getCode(), [LdapException::LDAP_SERVER_DOWN, self::NOT_CONNECTED], true)) {
+                throw $this->connectionFailure($ldapException);
             }
 
             throw new LdapAuthenticationException('Login data could not be validated: ' . $ldapException->getMessage(), $ldapException->getCode(), $ldapException);
@@ -299,6 +317,22 @@ class LdapClientService
         }
 
         return new Ldap($ldapOptions);
+    }
+
+    /**
+     * The error for a bind that got no answer. It names the CA file when no TLS
+     * context could be built with it: PEM markers do not prove a usable content.
+     */
+    private function connectionFailure(LdapException $ldapException): LdapConnectionException
+    {
+        $this->logRefusedCertificate($ldapException);
+
+        $reason = $ldapException->getMessage();
+        if (self::NOT_CONNECTED === $ldapException->getCode() && $this->useSSL && !$this->tlsSkipVerify && '' !== $this->tlsCaFile) {
+            $reason .= sprintf(' (no TLS context, check LDAP_TLS_CA_FILE: %s)', $this->tlsCaFile);
+        }
+
+        return new LdapConnectionException('No connection to LDAP: ' . $this->host . ': ' . $reason, $ldapException->getCode(), $ldapException);
     }
 
     /**

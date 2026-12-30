@@ -215,8 +215,8 @@ class LoginFormAuthenticator extends AbstractLoginFormAuthenticator
             // Don't expose LDAP-specific errors to the user
             throw new CustomUserMessageAuthenticationException('Authentication failed. Please check your credentials.', [], $ldapException->getCode(), $ldapException);
         } catch (LdapConnectionException $connectionException) {
-            // Unreachable, a refused certificate or a refused read-only account:
-            // nothing the user typed was checked.
+            // Unreachable, a refused certificate, or a refused read-only account or
+            // search: the password was not checked.
             $this->logger->error('LDAP connection failed', [
                 'username' => substr($userIdentifier, 0, 3) . '***',
                 'error' => $connectionException->getMessage(),
