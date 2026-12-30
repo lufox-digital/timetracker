@@ -110,7 +110,7 @@ or set them in a compose override. The relevant ones:
 | `SENTRY_DSN` | empty | Optional error tracking |
 | `APP_LOCALE` | `en` | Instance default locale (users pick their own in Settings) |
 | `APP_TITLE`, `APP_LOGO_URL`, `APP_HEADER_URL` | see `.env` | Branding |
-| `APP_SHOW_BILLABLE_FIELD_IN_EXPORT` | `false` | Adds the billable column to exports |
+| `APP_SHOW_BILLABLE_FIELD_IN_EXPORT` | `false` | Adds the billable column to exports and offers the "billable entries only" filter |
 
 `REQUIRE_TWO_FACTOR`, `WEBAUTHN_RP_ID`, `WEBAUTHN_ALLOWED_ORIGINS`,
 `WEBAUTHN_LEGACY_RP_ID`, `WEBAUTHN_LEGACY_RP_ID_DEADLINE`, `MCP_ALLOWED_HOSTS`,

@@ -327,7 +327,19 @@ workbook for controlling/invoicing:
    title and label; the other tickets keep theirs. On Jira Server, a ticket
    that does not exist in Jira does not make its search fail; it only gets no
    title. How Jira Cloud answers a search with such a ticket is not measured.
-4. **Export** downloads the file.
+4. **Export** downloads the file. If the server cannot create it, the page shows
+   the reason.
+
+When the instance enables the billable field, the workbook has a *billable*
+column: `1` for a ticket with the `billable` label, `0` for a ticket without it
+and for an entry without a Jira ticket. The cell is empty when Jira did not say,
+for example because the ticket was deleted or you may not see it.
+
+The export limited to billable entries leaves out the entries with `0`. Entries
+with an empty cell stay in the file: check them before you send an invoice. If
+the labels cannot be read at all, there is no file but an error message, because
+billable entries could be missing. If you have not connected Jira yet, the
+message says so; connect it under *Settings*.
 
 The workbook is based on a template and includes a per-user statistics sheet
 (holidays, sickness).

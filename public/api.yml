@@ -318,13 +318,26 @@ paths:
           type: integer
           enum: [0,1]
           example: 1
+        description: Leave out the entries known to be not billable. Needs APP_SHOW_BILLABLE_FIELD_IN_EXPORT.
+      - in: query
+        name: tickettitles
+        required: false
+        schema:
+          type: integer
+          enum: [0,1]
+          default: 0
+        description: Include the ticket titles from Jira.
       responses:
         '401':
-          description: Error Unauthorized
+          description: Not logged in, or (with redirect_url) billable is 1 and the user has not authorized TimeTracker in Jira.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/UnauthorizedResponse'
+        '422':
+          description: Year or month out of range, or billable is 1 while APP_SHOW_BILLABLE_FIELD_IN_EXPORT is off.
+        '502':
+          description: Billable is 1 and the labels could not be read from Jira, so billable entries could be missing.
         '200':
           description: Download file
 
