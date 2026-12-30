@@ -91,11 +91,12 @@ For longer stretches of work you can define your own suite locally:
 <!-- Local development configuration — not committed -->
 <phpunit
     xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-    xsi:noNamespaceSchemaLocation="https://schema.phpunit.de/13.1/phpunit.xsd"
+    xsi:noNamespaceSchemaLocation="https://schema.phpunit.de/13.5/phpunit.xsd"
     bootstrap="tests/bootstrap.php"
     colors="true"
     stopOnFailure="true"
-    executionOrder="depends,defects"
+    executionOrder="defects"
+    resolveDependencies="true"
     cacheDirectory=".phpunit.cache"
     displayDetailsOnTestsThatTriggerErrors="true"
     displayDetailsOnTestsThatTriggerWarnings="true"

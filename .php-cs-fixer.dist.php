@@ -37,11 +37,8 @@ return (new PhpCsFixer\Config())
         // Presets
         '@PER-CS' => true,
         '@PER-CS:risky' => true,
-        '@PHP85Migration' => true,
-        // PHP-CS-Fixer 3.95 has no @PHP83Migration:risky / @PHP84Migration:risky /
-        // @PHP85Migration:risky; @PHP82Migration:risky is the latest extant risky
-        // migration set and a strict superset of @PHP80Migration:risky.
-        '@PHP82Migration:risky' => true,
+        '@PHP8x5Migration' => true,
+        '@PHP8x5Migration:risky' => true,
         '@Symfony' => true,
         '@Symfony:risky' => true,
 
