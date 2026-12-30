@@ -24,9 +24,8 @@ use Symfony\Component\Security\Core\Authorization\AuthorizationCheckerInterface;
 use Symfony\Component\Security\Http\Attribute\CurrentUser;
 
 use function array_map;
+use function clamp;
 use function count;
-use function max;
-use function min;
 
 /**
  * The latest worklog sync runs, newest first, without their per-worklog items
@@ -59,7 +58,7 @@ final readonly class ListWorklogSyncRunsAction
             }
         }
 
-        $limit = max(1, min(100, $request->query->getInt('limit', 20)));
+        $limit = clamp($request->query->getInt('limit', 20), 1, 100);
 
         // Non-admins are filtered to their own runs in the query, so the limit
         // bounds their own runs (post-limit filtering could return zero).

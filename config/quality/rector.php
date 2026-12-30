@@ -19,7 +19,7 @@ return RectorConfig::configure()
     ->withPaths([
         __DIR__ . '/../../src',
     ])
-    ->withPhpSets(php85: true)
+    ->withPhpSets(php86: true)
     ->withSets([
         SetList::CODE_QUALITY,
         SetList::DEAD_CODE,

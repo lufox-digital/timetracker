@@ -15,6 +15,7 @@ use App\Entity\User;
 use App\Entity\UserTicketsystem;
 use App\Enum\UserType;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use ReflectionProperty;
 
@@ -30,6 +31,16 @@ use const PASSWORD_DEFAULT;
 #[CoversClass(User::class)]
 final class UserTest extends TestCase
 {
+    #[TestWith([-1, 0])]
+    #[TestWith([0, 0])]
+    #[TestWith([15, 15])]
+    #[TestWith([1440, 1440])]
+    #[TestWith([1441, 1440])]
+    public function testMinEntryDurationStaysWithinADay(int $given, int $stored): void
+    {
+        self::assertSame($stored, new User()->setMinEntryDuration($given)->getMinEntryDuration());
+    }
+
     // ==================== Constructor tests ====================
 
     public function testConstructorInitializesCollections(): void

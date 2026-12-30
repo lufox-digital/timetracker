@@ -324,7 +324,7 @@ class User implements UserInterface, PasswordAuthenticatedUserInterface, TotpTwo
     public function setMinEntryDuration(int $minEntryDuration): static
     {
         // Clamp to a sane range; 0 disables the end pre-fill, default is 5.
-        $this->minEntryDuration = max(0, min(1440, $minEntryDuration));
+        $this->minEntryDuration = clamp($minEntryDuration, 0, 1440);
 
         return $this;
     }
