@@ -38,7 +38,7 @@ test.describe('Session expiry — in-place re-login overlay', () => {
     // Drop the session (and remember-me) — a data request now has no session.
     await context.clearCookies();
 
-    // The Refresh button forces a refetch → the firewall 302s it to /login → the
+    // The Refresh button forces a refetch → the firewall answers 401 → the
     // app raises the overlay in place (it does NOT navigate the whole page away).
     await page.getByRole('button', { name: /^(Refresh|Aktualisieren)$/ }).click();
 
