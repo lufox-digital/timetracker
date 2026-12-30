@@ -108,7 +108,7 @@ security:
             # two-factor, so it is not sent through the TOTP challenge (scheb keys
             # its trigger on token class; WebauthnToken is not listed).
             webauthn:
-                user_provider: app_user_provider
+                provider: app_user_provider
                 success_handler: App\Security\Webauthn\PasskeyLoginSuccessHandler
                 failure_handler: App\Security\Webauthn\PasskeyLoginFailureHandler
                 authentication:

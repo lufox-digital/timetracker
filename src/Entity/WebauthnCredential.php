@@ -17,13 +17,15 @@ use Webauthn\CredentialRecord;
  * A registered passkey / WebAuthn credential (ADR-018 D3).
  *
  * All ceremony fields (credential id, public key, sign counter, transports,
- * AAGUID, trust path, backup/UV flags) are inherited from {@see CredentialRecord},
- * a Doctrine mapped-superclass the bundle registers automatically; this subclass
- * only adds the local surrogate id so the rows are addressable. The `userHandle`
- * column ties the credential to a {@see User} via that user's non-enumerable
- * webauthn_user_handle (never the integer PK). `rp_id` is the relying party ID
- * the passkey was registered for; null on rows that predate the column
- * ({@see \App\Service\Security\PasskeyRpIds::of()}).
+ * AAGUID, trust path, backup/UV flags, RP ID) are inherited from
+ * {@see CredentialRecord}, a Doctrine mapped-superclass the bundle registers
+ * automatically; this subclass only adds the local surrogate id so the rows are
+ * addressable. The `userHandle` column ties the credential to a {@see User} via
+ * that user's non-enumerable webauthn_user_handle (never the integer PK).
+ * `rp_id` is the relying party ID the passkey was registered for; null on rows
+ * that predate the column ({@see \App\Service\Security\PasskeyRpIds::of()}). The
+ * library stores it and never checks it: a ceremony is verified against the RP ID
+ * of its options.
  */
 #[ORM\Entity(repositoryClass: WebauthnCredentialRepository::class)]
 #[ORM\Table(name: 'webauthn_credentials')]
@@ -33,9 +35,6 @@ class WebauthnCredential extends CredentialRecord
     #[ORM\GeneratedValue]
     #[ORM\Column(type: 'integer')]
     private ?int $id = null;
-
-    #[ORM\Column(name: 'rp_id', type: 'string', length: 255, nullable: true)]
-    private ?string $rpId = null;
 
     public function getId(): ?int
     {
