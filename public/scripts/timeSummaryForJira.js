@@ -65,6 +65,7 @@
     // Jira changes from one ticket to the next without loading the page, so the
     // panel follows the address: it shows nothing about a ticket that is gone.
     let shownTicket;
+    let lastRequest = 0;
     followAddress();
     setInterval(followAddress, 1000);
     document.body.append(panel);
@@ -77,9 +78,10 @@
             return;
         }
 
+        const number = ++lastRequest;
         const show = (...nodes) => {
-            // The answer can arrive after the change to another ticket.
-            if (ticketKey() === ticket) {
+            // The answer can arrive after the change to another ticket or after a newer one.
+            if (number === lastRequest && ticketKey() === ticket) {
                 output.replaceChildren(heading(ticket), ...nodes);
             }
         };

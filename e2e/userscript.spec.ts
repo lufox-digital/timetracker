@@ -49,7 +49,8 @@ declare global {
     sendAsScriptManager: (url: string, withCookies: boolean) => Promise<Answer | Failure>;
     GM_xmlhttpRequest?: (details: RequestDetails) => void;
     GM?: { xmlHttpRequest: (details: RequestDetails) => void };
-    answers: number;
+    /** What the panel shows right after each answer, before the script looks at the address again. */
+    shown: (string | null | undefined)[];
   }
 }
 
@@ -78,7 +79,7 @@ async function openJira(page: Page, path: string, { answer, manager = 'other' }:
 
   await page.goto(JIRA + path);
   await page.evaluate((isGreasemonkey) => {
-    window.answers = 0;
+    window.shown = [];
     const send = (details: RequestDetails): void => {
       const withCookies = !isGreasemonkey || details.withCredentials === true;
       void window.sendAsScriptManager(details.url, withCookies).then((result) => {
@@ -89,7 +90,7 @@ async function openJira(page: Page, path: string, { answer, manager = 'other' }:
         } else {
           details.onload(result);
         }
-        window.answers += 1;
+        window.shown.push(document.querySelector('[role=status]')?.textContent);
       });
     };
     if (isGreasemonkey) {
@@ -227,10 +228,25 @@ test.describe('Userscript for Jira Cloud', () => {
 
     await changeAddress(page, '/browse/TIM-3');
     release(times('a.beispiel'));
-    await page.waitForFunction(() => window.answers === 1);
 
-    // Read once: a later look at the address would empty the output as well.
-    expect(await output(page).textContent()).toBe('');
+    await expect.poll(() => page.evaluate(() => window.shown)).toEqual(['']);
+  });
+
+  test('keeps the newer result when an older request ends later', async ({ page }) => {
+    let release: (answer: Answer) => void = () => {};
+    const held = new Promise<Answer>((resolve) => {
+      release = resolve;
+    });
+    let count = 0;
+    const requested = await openJira(page, '/browse/TIM-1', { answer: () => (++count === 1 ? held : times('b.newer')) });
+    await loadButton(page).click();
+    await expect.poll(() => requested.length).toBe(1);
+    await loadButton(page).click();
+    await expect(output(page)).toContainText('b.newer');
+
+    release({ status: 500, responseText: 'Internal Server Error' });
+    await expect.poll(() => page.evaluate(() => window.shown.length)).toBe(2);
+    await expect(output(page)).toContainText('b.newer');
   });
 
   test('is visible only on a ticket', async ({ page }) => {
