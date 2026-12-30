@@ -481,6 +481,20 @@ class WorklogWriteService
     }
 
     /**
+     * Stores that the entry's worklog is deleted, before a new one is booked. When that booking fails,
+     * the row then names no worklog, so the next save books the entry instead of parking the deleted
+     * worklog as orphaned. An entry linked to another worklog meanwhile takes that link.
+     *
+     * @param Entry $entry without the id of the deleted worklog
+     */
+    public function storeWithdrawal(Entry $entry, int $deletedWorklogId): void
+    {
+        $synced = $entry->getSyncedToTicketsystem();
+        $entry->setSyncedToTicketsystem(false);
+        $this->storeLink($entry, $deletedWorklogId, $synced);
+    }
+
+    /**
      * @throws JiraApiException
      * @throws JsonException    when a response body is not JSON
      *

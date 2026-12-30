@@ -98,6 +98,27 @@ final class SaveEntryWorklogNotBookedTest extends AbstractWebTestCase
         self::assertSame(['SA-404', null, 0], $this->linkOf($saved['id']));
     }
 
+    /**
+     * The worklog of the first ticket is deleted, then the booking on the second one fails. The row must
+     * not name the deleted worklog, or the next save parks it as missing in Jira, books nothing, and has
+     * nothing to tell.
+     */
+    public function testTheSaveAfterAFailedTicketChangeBooksTheWorklog(): void
+    {
+        $saved = $this->saved(['ticket' => 'SA-1']);
+        $this->jira->refuse('GET issue/SA-2');
+        $answer = $this->save($saved + ['ticket' => 'SA-2']);
+        self::assertSame([$this->notBooked($saved['id'], 'failed', 'SA-2')], $answer['worklogNotBooked'] ?? null);
+        self::assertSame(['SA-2', null, 0], $this->linkOf($saved['id']));
+        self::assertSame([], $this->jira->worklogs());
+
+        $this->jira->refuse();
+        $answer = $this->save(['id' => $saved['id'], 'ticket' => 'SA-2']);
+
+        self::assertArrayNotHasKey('worklogNotBooked', $answer);
+        self::assertSame(['SA-2'], array_values(array_column($this->jira->worklogs(), 'issue')));
+    }
+
     public function testACorrectedTicketIsBookedAndNamedNoMore(): void
     {
         $this->jira->lacks('SA-404');

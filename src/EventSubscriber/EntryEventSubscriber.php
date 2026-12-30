@@ -557,6 +557,11 @@ class EntryEventSubscriber implements EventSubscriberInterface
         return InternalTicketRemapper::booksWorklogs($ticketSystem);
     }
 
+    private function namesWorklog(Entry $entry): bool
+    {
+        return null !== $entry->getWorklogId();
+    }
+
     private function bookWorklog(EntryEvent $entryEvent, Entry $entry, ?Entry $previousEntry, User $user, TicketSystem $ticketSystem): void
     {
         if (in_array($entry->getTicket(), ['', '0'], true)) {
@@ -580,6 +585,11 @@ class EntryEventSubscriber implements EventSubscriberInterface
             $withdrawn = $previousEntry->getWorklogId();
             if ($this->worklogWriteService->delete($api, $previousEntry) && $entry->getWorklogId() === $withdrawn) {
                 $entry->setWorklogId(null);
+                // Deleted for certain: a worklog that this Jira does not have keeps its id in the
+                // snapshot, as it can be on another ticket system.
+                if (!$this->namesWorklog($previousEntry)) {
+                    $this->worklogWriteService->storeWithdrawal($entry, $withdrawn);
+                }
             }
         }
 
