@@ -8,7 +8,7 @@ import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Sh
 import { Portal } from 'solid-js/web'
 
 import { ApiError, apiErrorMessage, getFile, getJson, postForm, postJson, SessionExpiredError, ValidationError } from '../api/client'
-import { activitiesQuery, ENTRIES_KEY, trackingCustomersQuery, trackingEntriesQuery, trackingProjectsQuery, trackingTicketSystemsQuery, upsertSavedEntry, type EntrySummaryResponse, type NamedOption, type JiraAuthorizationNotice as JiraNotice, type SavedEntryResult, type SummaryScope, type TrackingEntry } from '../api/queries'
+import { activitiesQuery, deletedEntryIds, ENTRIES_KEY, trackingCustomersQuery, trackingEntriesQuery, trackingProjectsQuery, trackingTicketSystemsQuery, upsertSavedEntry, type EntrySummaryResponse, type NamedOption, type JiraAuthorizationNotice as JiraNotice, type SavedEntryResult, type SummaryScope, type TrackingEntry } from '../api/queries'
 import { appConfig, canBulkEnter, hasRole } from '../config'
 import type { FieldDef, OptionLookup, OptionSource } from '../admin/types'
 import { num, str } from '../lib/coerce'
@@ -25,7 +25,7 @@ import { getWorklogView, setWorklogView, type WorklogView } from '../lib/worklog
 import { getWorklogSort, setWorklogSort, WORKLOG_SORTS, type WorklogSort } from '../lib/worklogSortPref'
 import SegmentedSwitch from '../components/SegmentedSwitch'
 import WorklogViewSwitch from '../components/WorklogViewSwitch'
-import { CalendarIcon, ContinueIcon, DiskIcon, DownloadIcon, InfoIcon, KebabIcon, PlusIcon, ProlongIcon, RefreshIcon, ResetIcon, ToolsIcon, TrashIcon } from '../lib/icons'
+import { CalendarIcon, ChevronDownIcon, ContinueIcon, DiskIcon, DownloadIcon, InfoIcon, KebabIcon, PlusIcon, ProlongIcon, RefreshIcon, ResetIcon, ToolsIcon, TrashIcon } from '../lib/icons'
 import { BulkEntryForm } from '../components/BulkEntryForm'
 import { EntrySourceBadge } from '../components/EntrySourceBadge'
 import { JiraAuthorizationNotice, jiraNoticeAnnouncement, mergeJiraNotices } from '../components/JiraAuthorizationNotice'
@@ -801,10 +801,9 @@ export default function Tracking() {
   // of an open inline editor. The day keys are stable by value and the entry
   // objects inside are the same references, so unchanged rows are reused.
   // Befund 5 / the design canvas: a human entry and the agent walltime it was
-  // logged with are one unit, and since #693 the link is a real field
-  // (pairedEntry). In the grouped view the pair renders as ONE row carrying two
-  // bars; an agent entry whose partner is outside the range still stands alone,
-  // so nothing is ever hidden.
+  // logged with are one unit, linked by pairedEntry. In the grouped view the unit
+  // renders as ONE row carrying two bars; an agent entry whose human entry is
+  // outside the range still stands alone, so nothing is ever hidden.
   const entryById = createMemo<Map<number, TrackingEntry>>(() => {
     const map = new Map<number, TrackingEntry>()
     for (const entry of rows()) {
@@ -813,23 +812,44 @@ export default function Tracking() {
 
     return map
   })
-  const pairedAgentOf = (entry: TrackingEntry): TrackingEntry | undefined => {
-    if (entry.source === 'agent' || entry.pairedEntry === null || entry.pairedEntry === undefined) {
-      return undefined
+  // The agent entries of each loaded human entry, earliest first. Every agent entry
+  // names its human entry; the human one names only its first agent entry (ADR-031).
+  const sessionsByHuman = createMemo<Map<number, TrackingEntry[]>>(() => {
+    const sessions = new Map<number, TrackingEntry[]>()
+    for (const entry of rows()) {
+      const human = entry.source === 'agent' ? entryById().get(num(entry.pairedEntry)) : undefined
+      if (human !== undefined && human.source !== 'agent') {
+        // rows() is newest first.
+        sessions.set(num(human.id), [entry, ...(sessions.get(num(human.id)) ?? [])])
+      }
     }
 
-    const partner = entryById().get(entry.pairedEntry)
-
-    return partner?.source === 'agent' ? partner : undefined
+    return sessions
+  })
+  const sessionsOf = (entry: TrackingEntry): TrackingEntry[] => sessionsByHuman().get(num(entry.id)) ?? []
+  const sessionMinutes = (entry: TrackingEntry): number =>
+    sessionsOf(entry).reduce((sum, session) => sum + session.durationMinutes, 0)
+  // The human entries whose list of sessions is open. Kept by id, because a refetch
+  // renders the rows anew.
+  const [openSessions, setOpenSessions] = createSignal<ReadonlySet<number>>(new Set())
+  const sessionsListId = (id: number): string => `worklog-sessions-${id}`
+  const sessionsShown = (entry: TrackingEntry): boolean =>
+    view() === 'grouped' && openSessions().has(num(entry.id)) && sessionsOf(entry).length > 1
+  const toggleSessions = (id: number): void => {
+    const next = new Set(openSessions())
+    if (!next.delete(id)) {
+      next.add(id)
+    }
+    setOpenSessions(next)
+    // The list opens below its row, which can be the last one in view.
+    document.getElementById(sessionsListId(id))?.scrollIntoView({ block: 'nearest' })
   }
-  // The longest entry currently loaded sets the bar scale (see the constants):
-  // agent rows count too, because their bar shares the same track.
+  // The longest time currently loaded sets the bar scale (see the constants): agent
+  // rows and the sum of a row's sessions count too, their bars share the same track.
   const barScaleMinutes = createMemo<number>(() => {
     let longest = DURATION_BAR_FLOOR_MINUTES
     for (const entry of rows()) {
-      if (entry.durationMinutes > longest) {
-        longest = entry.durationMinutes
-      }
+      longest = Math.max(longest, entry.durationMinutes, sessionMinutes(entry))
     }
     return longest
   })
@@ -839,10 +859,9 @@ export default function Tracking() {
     }
 
     const foldedAway = new Set<number>()
-    for (const entry of rows()) {
-      const agent = pairedAgentOf(entry)
-      if (agent !== undefined) {
-        foldedAway.add(num(agent.id))
+    for (const sessions of sessionsByHuman().values()) {
+      for (const session of sessions) {
+        foldedAway.add(num(session.id))
       }
     }
 
@@ -1424,12 +1443,11 @@ export default function Tracking() {
       // /tracking/delete reads form params ($request->request), so it must be
       // posted as a form — not a JSON body.
       // After every write of the entry still running (lib/entryWrites).
-      await queueEntryWrite(queryClient, num(entry.id), () => postForm('/tracking/delete', { id: num(entry.id) }))
-      // Drop any pending inline draft for the now-deleted entry — and for its
-      // ADR-025 pair partner, which the server deletes together with it.
-      editor.takeDraft(num(entry.id))
-      if ((entry.pairedEntry ?? null) !== null) {
-        editor.takeDraft(num(entry.pairedEntry))
+      const answer = await queueEntryWrite(queryClient, num(entry.id), () => postForm('/tracking/delete', { id: num(entry.id) }))
+      // Drop any pending inline draft for the now-deleted entry — and for every
+      // other entry the server names as deleted together with it.
+      for (const id of [num(entry.id), ...deletedEntryIds(answer)]) {
+        editor.takeDraft(id)
       }
       await refreshWorklog()
       announce(m.tracking_deleted())
@@ -1439,6 +1457,26 @@ export default function Tracking() {
     } catch (caught) {
       setPageError(apiErrorMessage(caught, m.app_load_error()))
     }
+  }
+
+  // What the confirmation says goes: the entry with its agent sessions, one session
+  // of several (its human entry stays), both halves of a pair, or the entry alone.
+  const deleteBody = (): string => {
+    const entry = pendingDelete()
+    if (entry === null) {
+      return m.tracking_delete_body()
+    }
+    const sessions = sessionsOf(entry).length
+    if (sessions > 1) {
+      return m.tracking_delete_body_sessions({ count: sessions })
+    }
+    if ((entry.pairedEntry ?? null) === null) {
+      return m.tracking_delete_body()
+    }
+    const isOneOfSeveral = entry.source === 'agent'
+      && rows().filter((row) => row.source === 'agent' && row.pairedEntry === entry.pairedEntry).length > 1
+
+    return isOneOfSeveral ? m.tracking_delete_body_session() : m.tracking_delete_body_paired()
   }
 
   // Reset (discard): throw away a row's unsaved edits and restore the saved
@@ -1903,10 +1941,7 @@ export default function Tracking() {
     let estimated = 0
     let humanRows = 0
     for (const entry of entriesByGroup().get(key) ?? []) {
-      const partner = pairedAgentOf(entry)
-      if (partner !== undefined) {
-        agent += partner.durationMinutes
-      }
+      agent += sessionMinutes(entry)
 
       if (entry.source === 'agent') {
         agent += entry.durationMinutes
@@ -2125,11 +2160,21 @@ export default function Tracking() {
     }
 
     if (colKey === 'duration') {
-      const scale = barScaleMinutes()
       // Floored at 3 px so a six-minute entry still draws something (the canvas's
       // own `px()` does the same).
-      const barWidth = (minutes: number): string => `${Math.max(3, Math.round((minutes / scale) * DURATION_BAR_TRACK_PX))}px`
-      const agentHalf = pairedAgentOf(entry)
+      const barWidth = (minutes: number): string => `${Math.max(3, Math.round((minutes / barScaleMinutes()) * DURATION_BAR_TRACK_PX))}px`
+      const sessions = (): TrackingEntry[] => sessionsOf(entry)
+      const listId = (): string | undefined => (sessionsShown(entry) ? sessionsListId(id) : undefined)
+      // The agent half of the unit: its own hatched bar and its own figure, never
+      // added to the human one (ADR-025 §7). Several sessions show their sum.
+      const agentLine = (): JSX.Element => (
+        <span class="worklog-duration-line is-agent-line">
+          <span class="duration-bar is-agent" aria-hidden="true" style={{ '--duration-width': barWidth(sessionMinutes(entry)) }} />
+          <span class="num worklog-duration-agent">
+            {m.worklog_agent_duration({ duration: sessions().length === 1 ? sessions()[0]!.duration : formatMinutes(sessionMinutes(entry)) })}
+          </span>
+        </span>
+      )
 
       return (
         <span class="worklog-duration">
@@ -2147,13 +2192,21 @@ export default function Tracking() {
               {entry.duration}
             </span>
           </span>
-          {/* The agent half of the pair: its own hatched bar and its own figure,
-              never added to the human one (ADR-025 §7). */}
-          <Show when={agentHalf !== undefined}>
-            <span class="worklog-duration-line is-agent-line">
-              <span class="duration-bar is-agent" aria-hidden="true" style={{ '--duration-width': barWidth(agentHalf!.durationMinutes) }} />
-              <span class="num worklog-duration-agent">{m.worklog_agent_duration({ duration: agentHalf!.duration })}</span>
-            </span>
+          <Show when={sessions().length === 1}>{agentLine()}</Show>
+          {/* Agent line and label are ONE button, which makes the target tall enough.
+              Enter on the cell leads to it, as to every control of the grid. */}
+          <Show when={sessions().length > 1}>
+            <button
+              type="button"
+              class="worklog-sessions-toggle"
+              aria-expanded={sessionsShown(entry)}
+              aria-controls={listId()}
+              aria-describedby={listId()}
+              onClick={() => toggleSessions(id)}
+            >
+              {agentLine()}{' '}
+              <span class="worklog-sessions-label"><ChevronDownIcon /> {m.worklog_agent_sessions({ count: sessions().length })}</span>
+            </button>
           </Show>
         </span>
       )
@@ -2201,7 +2254,7 @@ export default function Tracking() {
                         <td colspan={visibleColumns().length + 1}>{m.tracking_future_divider()}</td>
                       </tr>
                     </Show>
-                    <tr class={`tracking-row ${id <= 0 ? 'is-new' : rowCues().get(id) ?? ''}`.trimEnd()} classList={{ 'is-dirty': editor.isDirty(id), 'is-future': rowIsFuture(entry), 'is-block-end': view() === 'grouped' && endsBlock() }} aria-busy={editor.savingRows[id] ? 'true' : undefined}>
+                    <tr class={`tracking-row ${id <= 0 ? 'is-new' : rowCues().get(id) ?? ''}`.trimEnd()} classList={{ 'is-dirty': editor.isDirty(id), 'is-future': rowIsFuture(entry), 'is-block-end': view() === 'grouped' && endsBlock(), 'has-open-sessions': sessionsShown(entry) }} aria-busy={editor.savingRows[id] ? 'true' : undefined}>
                       <For each={visibleColumns()}>
                         {(col) => {
                           // In the grouped view a composite cell is editable through its
@@ -2363,6 +2416,11 @@ export default function Tracking() {
                                       })
                                     }}><ProlongIcon /> {m.tracking_prolong()}</button>
                                   </Show>
+                                  {/* A narrow screen hides the duration column, and with it
+                                      the button for the sessions. */}
+                                  <Show when={view() === 'grouped' && sessionsOf(entry).length > 1}>
+                                    <button type="button" role="menuitem" onClick={() => { closeActionsMenu(); toggleSessions(id) }}><ChevronDownIcon /> {sessionsShown(entry) ? m.worklog_agent_sessions_hide() : m.worklog_agent_sessions_show()}</button>
+                                  </Show>
                                 </Show>
                                 <button type="button" role="menuitem" class="is-danger" onClick={() => { menuReturnRow = id; closeActionsMenu(); setPendingDelete(entry) }}><TrashIcon /> {m.admin_delete()}</button>
                               </div>
@@ -2389,6 +2447,36 @@ export default function Tracking() {
                       <tr class="row-error">
                         <td colspan={visibleColumns().length + 1}>
                           <span role="alert" class="form-status is-error">{editor.rowErrors[id]}</span>
+                        </td>
+                      </tr>
+                    </Show>
+                    {/* The sessions, read-only. A grid-divider, so the arrow keys step over
+                        it; it takes over the line that closes the row (cue or block end). */}
+                    <Show when={sessionsShown(entry)}>
+                      <tr class={`worklog-sessions-row grid-divider ${rowCues().get(id) ?? ''}`.trimEnd()} classList={{ 'is-block-end': endsBlock() }}>
+                        <td colspan={visibleColumns().length + 1} data-row-id={String(id)}>
+                          {/* Named by a caption, not by aria-label: the button describes
+                              itself with this list, and a label would replace its text. */}
+                          <span id={`${sessionsListId(id)}-caption`} class="visually-hidden">
+                            {m.worklog_agent_sessions_of({ time: `${str(entry.start)}–${str(entry.end)}` })}
+                          </span>
+                          <ol id={sessionsListId(id)} class="worklog-sessions" role="list" aria-labelledby={`${sessionsListId(id)}-caption`}>
+                            <For each={sessionsOf(entry)}>
+                              {(session) => (
+                                <li class="worklog-session">
+                                  <span class="num">
+                                    {session.date === entry.date ? '' : `${displayDate(str(session.date))} `}
+                                    {str(session.start)}–{str(session.end)}
+                                  </span>{' '}
+                                  <span class="num">
+                                    <span class="visually-hidden">{m.tracking_col_duration()}:</span>{' '}
+                                    {session.duration}
+                                  </span>{' '}
+                                  <span class="worklog-session-text">{session.description}</span>
+                                </li>
+                              )}
+                            </For>
+                          </ol>
                         </td>
                       </tr>
                     </Show>
@@ -2608,7 +2696,9 @@ export default function Tracking() {
             onFocusIn={editor.onTableFocusIn}
             onFocusOut={editor.onTableFocusOut}
             use:gridNav={{
-              items: rows,
+              // The view, the order and an opened list of sessions render rows anew
+              // while the entries stay the same.
+              items: () => { view(); sort(); openSessions(); return rows() },
               // ArrowUp off the top row hands focus to the #main-content pivot
               // (NOT the days <select>, whose own arrow keys change its value and
               // trap the cursor). From the pivot the header handles ArrowUp→nav /
@@ -2730,7 +2820,7 @@ export default function Tracking() {
 
       {/* Accessible delete confirmation (replaces native window.confirm). */}
       <PageDialog open={pendingDelete() !== null} onClose={cancelDelete} title={m.tracking_delete_title()}>
-        <p class="dialog-body">{(pendingDelete()?.pairedEntry ?? null) !== null ? m.tracking_delete_body_paired() : m.tracking_delete_body()}</p>
+        <p class="dialog-body">{deleteBody()}</p>
         <div class="form-actions">
           <button type="button" class="primary-button is-danger" onClick={() => void confirmDelete()}>{m.tracking_delete_confirm()}</button>
           <button type="button" class="action-button" onClick={cancelDelete}>{m.admin_cancel()}</button>

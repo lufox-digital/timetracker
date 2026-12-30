@@ -282,6 +282,17 @@
   "tracking_delete_title": "Supprimer la saisie ?",
   "tracking_delete_body": "Cette action supprime définitivement la saisie sélectionnée du journal.",
   "tracking_delete_body_paired": "La saisie sélectionnée fait partie d’une paire humain/agent. Cette action supprime définitivement les deux saisies.",
+  "tracking_delete_body_sessions": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Cette action supprime définitivement la saisie sélectionnée et sa {count} session d’agent.",
+        "countPlural=other": "Cette action supprime définitivement la saisie sélectionnée et ses {count} sessions d’agent."
+      }
+    }
+  ],
+  "tracking_delete_body_session": "Cette action supprime définitivement uniquement cette session d’agent. Le temps humain est ensuite recalculé, si la règle de saisie peut encore modifier cette saisie.",
   "tracking_delete_confirm": "Supprimer",
   "tracking_date_format_hint": "Format de date : AAAA-MM-JJ",
   "tracking_edit_hint": "Double-cliquez sur une cellule — ou placez le focus dessus et appuyez sur Entrée — pour la modifier. Tab dans une ligne atteint ses actions ; Alt+C / Alt+P / Alt+I agissent sur la ligne courante. Une ligne complète s'enregistre automatiquement ; l'icône disquette force l'enregistrement d'une ligne non enregistrée et l'icône de réinitialisation annule ses modifications.",
@@ -916,6 +927,19 @@
   "worklog_overlap_until": "occupé jusqu'à {time}",
   "worklog_agent_until": "Agent {duration} · jusqu'à {time}",
   "worklog_agent_duration": "Agent {duration}",
+  "worklog_agent_sessions": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} session d’agent",
+        "countPlural=other": "{count} sessions d’agent"
+      }
+    }
+  ],
+  "worklog_agent_sessions_of": "Sessions d’agent de la saisie {time}",
+  "worklog_agent_sessions_show": "Afficher les sessions d’agent",
+  "worklog_agent_sessions_hide": "Masquer les sessions d’agent",
   "worklog_col_time": "Heure",
   "tracking_edit_hint_part": "Double-cliquer pour modifier : {field}",
   "worklog_key_estimated": "estimé",

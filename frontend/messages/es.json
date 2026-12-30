@@ -282,6 +282,17 @@
   "tracking_delete_title": "¿Eliminar la entrada?",
   "tracking_delete_body": "Esto elimina definitivamente la entrada de registro seleccionada.",
   "tracking_delete_body_paired": "La entrada seleccionada forma parte de un par persona/agente. Esto elimina definitivamente ambas entradas.",
+  "tracking_delete_body_sessions": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Esto elimina definitivamente la entrada seleccionada y su {count} sesión de agente.",
+        "countPlural=other": "Esto elimina definitivamente la entrada seleccionada y sus {count} sesiones de agente."
+      }
+    }
+  ],
+  "tracking_delete_body_session": "Esto elimina definitivamente solo esta sesión de agente. Después se vuelve a calcular el tiempo humano, si la regla de registro todavía puede cambiar esa entrada.",
   "tracking_delete_confirm": "Eliminar",
   "tracking_date_format_hint": "Formato de fecha: AAAA-MM-DD",
   "tracking_edit_hint": "Haga doble clic en una celda — o enfóquela y pulse Enter — para editar. Tab dentro de una fila llega a sus acciones; Alt+C / Alt+P / Alt+I actúan sobre la fila actual. Una fila completa se guarda automáticamente; el icono del disquete fuerza el guardado de una fila sin guardar y el icono de restablecer la descarta.",
@@ -916,6 +927,19 @@
   "worklog_overlap_until": "ocupado hasta {time}",
   "worklog_agent_until": "Agente {duration} · hasta {time}",
   "worklog_agent_duration": "Agente {duration}",
+  "worklog_agent_sessions": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} sesión de agente",
+        "countPlural=other": "{count} sesiones de agente"
+      }
+    }
+  ],
+  "worklog_agent_sessions_of": "Sesiones de agente de la entrada {time}",
+  "worklog_agent_sessions_show": "Mostrar sesiones de agente",
+  "worklog_agent_sessions_hide": "Ocultar sesiones de agente",
   "worklog_col_time": "Hora",
   "tracking_edit_hint_part": "Doble clic para editar: {field}",
   "worklog_key_estimated": "estimado",

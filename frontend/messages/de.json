@@ -282,6 +282,17 @@
   "tracking_delete_title": "Eintrag löschen?",
   "tracking_delete_body": "Der ausgewählte Worklog-Eintrag wird endgültig gelöscht.",
   "tracking_delete_body_paired": "Der ausgewählte Eintrag gehört zu einem Mensch/Agent-Paar. Beide Einträge werden endgültig gelöscht.",
+  "tracking_delete_body_sessions": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Der ausgewählte Eintrag und die {count} zugehörige Agenten-Sitzung werden endgültig gelöscht.",
+        "countPlural=other": "Der ausgewählte Eintrag und die {count} zugehörigen Agenten-Sitzungen werden endgültig gelöscht."
+      }
+    }
+  ],
+  "tracking_delete_body_session": "Nur diese Agenten-Sitzung wird endgültig gelöscht. Danach wird die menschliche Zeit neu berechnet, sofern die Buchungsregel den Eintrag noch ändern darf.",
   "tracking_delete_confirm": "Löschen",
   "tracking_date_format_hint": "Datumsformat: JJJJ-MM-TT",
   "tracking_edit_hint": "Zum Bearbeiten eine Zelle doppelklicken — oder fokussieren und Enter drücken. Tab innerhalb einer Zeile erreicht deren Aktionen; Alt+C / Alt+P / Alt+I wirken auf die aktuelle Zeile. Eine vollständige Zeile wird automatisch gespeichert; das Disketten-Symbol erzwingt das Speichern, das Zurücksetzen-Symbol verwirft die Änderungen.",
@@ -916,6 +927,19 @@
   "worklog_overlap_until": "bis {time} belegt",
   "worklog_agent_until": "Agent {duration} · bis {time}",
   "worklog_agent_duration": "Agent {duration}",
+  "worklog_agent_sessions": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} Agenten-Sitzung",
+        "countPlural=other": "{count} Agenten-Sitzungen"
+      }
+    }
+  ],
+  "worklog_agent_sessions_of": "Agenten-Sitzungen zum Eintrag {time}",
+  "worklog_agent_sessions_show": "Agenten-Sitzungen anzeigen",
+  "worklog_agent_sessions_hide": "Agenten-Sitzungen ausblenden",
   "worklog_col_time": "Zeit",
   "tracking_edit_hint_part": "Zum Bearbeiten doppelklicken: {field}",
   "worklog_key_estimated": "geschätzt",

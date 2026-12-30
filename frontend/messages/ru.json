@@ -284,6 +284,19 @@
   "tracking_delete_title": "Удалить запись?",
   "tracking_delete_body": "Выбранная запись журнала будет удалена безвозвратно.",
   "tracking_delete_body_paired": "Выбранная запись входит в пару «человек/агент». Обе записи будут удалены безвозвратно.",
+  "tracking_delete_body_sessions": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Выбранная запись и {count} связанная с ней сессия агента будут удалены безвозвратно.",
+        "countPlural=few": "Выбранная запись и {count} связанные с ней сессии агента будут удалены безвозвратно.",
+        "countPlural=many": "Выбранная запись и {count} связанных с ней сессий агента будут удалены безвозвратно.",
+        "countPlural=other": "Выбранная запись и {count} связанной с ней сессии агента будут удалены безвозвратно."
+      }
+    }
+  ],
+  "tracking_delete_body_session": "Безвозвратно будет удалена только эта сессия агента. После этого человеческое время рассчитывается заново, если правило учёта ещё может изменить эту запись.",
   "tracking_delete_confirm": "Удалить",
   "tracking_date_format_hint": "Формат даты: ГГГГ-ММ-ДД",
   "tracking_edit_hint": "Дважды щёлкните ячейку — или установите фокус и нажмите Enter — чтобы редактировать. Tab внутри строки ведёт к её действиям; Alt+C / Alt+P / Alt+I действуют на текущую строку. Заполненная строка сохраняется автоматически; значок дискеты принудительно сохраняет несохранённую строку, значок сброса отменяет изменения.",
@@ -918,6 +931,21 @@
   "worklog_overlap_until": "занято до {time}",
   "worklog_agent_until": "Агент {duration} · до {time}",
   "worklog_agent_duration": "Агент {duration}",
+  "worklog_agent_sessions": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} сессия агента",
+        "countPlural=few": "{count} сессии агента",
+        "countPlural=many": "{count} сессий агента",
+        "countPlural=other": "{count} сессии агента"
+      }
+    }
+  ],
+  "worklog_agent_sessions_of": "Сессии агента к записи {time}",
+  "worklog_agent_sessions_show": "Показать сессии агента",
+  "worklog_agent_sessions_hide": "Скрыть сессии агента",
   "worklog_col_time": "Время",
   "tracking_edit_hint_part": "Двойной щелчок для правки: {field}",
   "worklog_key_estimated": "оценка",
