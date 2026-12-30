@@ -1,10 +1,12 @@
 // ==UserScript==
 // @name     Timetracker times in JIRA Cloud
-// @version  2
+// @version  3
 // @description Display tracked times on the JIRA Cloud ticket details page
-// @include /https:\/\/.*\.atlassian\.net\/browse\/.*/
+// @match    https://*.atlassian.net/*
 // @connect  timetracker
-// @grant    none
+// @grant    GM.xmlHttpRequest
+// @grant    GM_xmlhttpRequest
+// @noframes
 // ==/UserScript==
 
 /*
@@ -12,200 +14,166 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  */
 
-const ticket = globalThis.location.href.split('/').at(-1);
-const baseUrl = 'https://timetracker/';
-const timetrackerUrl = baseUrl + 'getTicketTimeSummary/' + ticket;
+// TimeTracker serves this file under /scripts/timeSummaryForJira.user.js and puts
+// its own address into the @connect line and into baseUrl. Script managers
+// recognise an installed script by its @name: under another name, a new version
+// runs beside the installed one instead of replacing it.
 
-window.addEventListener('load', function () {
+(function () {
+    'use strict';
 
-    let list = document.getElementById('viewissuesidebar');
-    let labJira = true;
+    const baseUrl = 'https://timetracker/';
 
-    if (list === null) {
-        labJira = false;
-        list = document.querySelector(
-            "[data-test-id='issue.views.issue-base.context.context-items.primary-items']"
-        );
-    }
+    const texts = {
+        en: {
+            load: 'Load times from TimeTracker',
+            none: 'No times are booked on this ticket.',
+            login: 'Log in to TimeTracker, then try again.',
+            error: 'TimeTracker did not answer. Try again later.',
+            total: 'Total',
+            activities: 'Activities',
+            people: 'People',
+        },
+        de: {
+            load: 'Zeiten aus TimeTracker laden',
+            none: 'Auf dieses Ticket sind keine Zeiten gebucht.',
+            login: 'Bitte in TimeTracker anmelden und erneut versuchen.',
+            error: 'TimeTracker hat nicht geantwortet. Bitte später erneut versuchen.',
+            total: 'Gesamtzeit',
+            activities: 'Tätigkeiten',
+            people: 'Personen',
+        },
+    };
+    const t = navigator.language.startsWith('de') ? texts.de : texts.en;
 
-    createButton(labJira, list);
+    const panel = document.createElement('section');
+    panel.setAttribute('aria-label', 'TimeTracker');
+    panel.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:400;max-width:320px;max-height:50vh;'
+        + 'overflow:auto;padding:12px;border-radius:4px;background:#fff;color:#172b4d;'
+        + 'box-shadow:0 2px 8px rgba(9,30,66,.35);font:14px/1.5 sans-serif';
 
-}, false);
+    const button = element('button', t.load);
+    button.type = 'button';
+    button.style.cssText = 'padding:6px 12px;border:0;border-radius:4px;background:#0052cc;color:#fff;font:inherit;cursor:pointer';
 
-function createButton(labJira, list) {
+    const output = document.createElement('div');
+    output.setAttribute('role', 'status');
+    panel.append(button, output);
 
-    const button = document.createElement('button');
-    button.innerText = 'Zeiten aus Timetracker laden';
-    button.style.marginBottom = '35px';
-    button.style.background = "rgb(0, 82, 204)";
-    button.style.color = "rgb(255, 255, 255)";
-    button.style.height = '30px';
+    // Jira changes from one ticket to the next without loading the page, so the
+    // panel follows the address: it shows nothing about a ticket that is gone.
+    let shownTicket;
+    followAddress();
+    setInterval(followAddress, 1000);
+    document.body.append(panel);
 
-    if (labJira) {
-        button.style.marginTop = '15px';
-    }
+    button.addEventListener('click', (event) => {
+        followAddress();
+        const ticket = shownTicket;
+        // Only a click of the person loads data, not a click that the page simulates.
+        if (!event.isTrusted || ticket === null) {
+            return;
+        }
 
-    button.addEventListener('click', function () {
-        getTimeSummary.bind({
-            list: list,
-            url: timetrackerUrl,
-            labJira: labJira,
-            button: button,
-        })();
+        const show = (...nodes) => {
+            // The answer can arrive after the change to another ticket.
+            if (ticketKey() === ticket) {
+                output.replaceChildren(heading(ticket), ...nodes);
+            }
+        };
+        const showError = () => show(element('div', t.error));
+
+        request({
+            method: 'GET',
+            url: baseUrl + 'getTicketTimeSummary/' + encodeURIComponent(ticket),
+            headers: { Accept: 'application/json' },
+            withCredentials: true, // Greasemonkey sends the cookies only with this option.
+            timeout: 15000,
+            onload: (response) => show(...result(response)),
+            onerror: showError,
+            ontimeout: showError,
+        });
     });
-    list.appendChild(button);
-}
 
-
-function getNewDiv(content, div, list = false) {
-    const divElement = document.createElement('div');
-
-    if (list) {
-        divElement.style.paddingLeft = '10px';
+    /** The script manager sends the request, so the page needs no access to TimeTracker. */
+    function request(details) {
+        if (typeof GM_xmlhttpRequest === 'function') {
+            GM_xmlhttpRequest(details);
+        } else {
+            GM.xmlHttpRequest(details);
+        }
     }
 
-    divElement.style.marginTop = '5px';
-    const nodeContent = document.createTextNode(content);
-    divElement.appendChild(nodeContent);
-    div.appendChild(divElement);
-}
-
-function createTimeSummary(list, data) {
-
-    const headline = ['Gesamtzeit:\xa0\xa0', 'T\u00e4tigkeiten:', 'Personen:'];
-    const title = document.querySelector(
-        "[data-test-id='issue.views.issue-base.context.context-items.primary-items']"
-    ).childNodes[0].childNodes[0].childNodes[0];
-    const cloneTitle = title.cloneNode(true);
-    cloneTitle.childNodes[0].textContent = 'Aufgewendete Zeit';
-
-    const divTitle = document.createElement('div');
-    divTitle.appendChild(cloneTitle);
-    list.appendChild(divTitle);
-
-    const newDiv = document.createElement('div');
-    newDiv.style.marginBottom = '20px';
-    newDiv.style.display = 'flex';
-    newDiv.style.flexDirection = 'row';
-    newDiv.style.flexWrap = 'wrap';
-    newDiv.style.width = '100%';
-
-    const rowOne = document.createElement('div');
-    rowOne.className = 'one';
-    rowOne.style.display = 'flex';
-    rowOne.style.flexDirection = 'column';
-    rowOne.style.flexBasis = '100%';
-    rowOne.style.flex = 'inherit';
-
-    const rowtwo = rowOne.cloneNode(true);
-    rowtwo.className = 'two';
-
-    let i = 0;
-    Object.entries(data).forEach((value) => {
-        const time = value[1].time;
-
-        if (time) {
-            getNewDiv(headline[i++], rowOne);
-            getNewDiv(value[1].time, rowtwo, true);
-        } else {
-            getNewDiv(headline[i++], rowOne);
-            getNewDiv('\xa0', rowtwo, true);
-
-            Object.keys(value[1]).forEach((key) => {
-                const content = value[1][key].time;
-                getNewDiv(key + ": ", rowOne, true);
-                getNewDiv(content, rowtwo, true);
-            })
-        }
-    })
-    newDiv.appendChild(rowOne);
-    newDiv.appendChild(rowtwo);
-    return newDiv;
-}
-
-function createLabJiraTimeSummay(list, data) {
-    const headline = ["<b>Gesamtzeit:\xa0\xa0</b>", "<b>T\u00e4tigkeiten:</b>", "<b>Personen:</b>"];
-
-    const title = document.getElementById('datesmodule');
-    const cloneTitle = title.cloneNode(true);
-    cloneTitle.childNodes[0].childNodes[1].textContent = 'Aufgewendete Zeit';
-    let i = 0;
-
-    const liEl = cloneTitle.childNodes[1].childNodes[1].childNodes[1];
-    // snapshot the template's own entries before appending replacements
-    const templateEntries = [...liEl.children];
-
-    Object.entries(data).forEach((value) => {
-        const time = value[1].time;
-
-        if (time) {
-
-            const total = createNewContent(headline[i++], value[1].time, cloneTitle);
-            liEl.appendChild(total);
-        } else {
-
-            const newHeadline = createNewContent(headline[i++], '\xa0', cloneTitle);
-            liEl.appendChild(newHeadline);
-
-            Object.keys(value[1]).forEach((key) => {
-                const content = value[1][key].time;
-                const newContent = createNewContent(key + ": ", content, cloneTitle);
-                newContent.style.marginTop = '0px';
-                liEl.appendChild(newContent);
-            })
-
-        }
-    })
-
-    // remove the template's own entries (snapshotted above)
-    for (const node of templateEntries) {
-        node.remove();
+    function ticketKey() {
+        return location.pathname.match(/^\/browse\/([A-Z][A-Z0-9_]*-\d+)/)?.[1] ?? null;
     }
 
-    return cloneTitle;
-}
-
-function createNewContent(headline, text, clone) {
-
-    const content = clone.childNodes[1].childNodes[1].childNodes[1].childNodes[1];
-    content.getElementsByTagName("dt")[0].innerHTML = headline;
-    content.getElementsByTagName("dd")[0].innerText = text;
-    clone.getElementsByTagName("dd")[0].title = text;
-
-    return content.cloneNode(true);
-}
-
-
-function getTimeSummary() {
-
-    const list = this.list;
-
-    fetch(this.url)
-        .then(function (response) {
-            if (!response.ok) {
-                throw new Error(response.statusText);
-            }
-            return response.json();
-        })
-        .then(data => {
-
-            if (list.lastChild.textContent == 'Es liegen keine Informationen vor.') {
-
-                list.lastChild.remove();
-            }
-
-            const newDiv = this.labJira
-                ? createLabJiraTimeSummay(list, data)
-                : createTimeSummary(list, data);
-            list.appendChild(newDiv);
-            this.button.style.display = 'none';
-        })
-        .catch(e => {
-
-            if (list.lastChild.textContent != 'Es liegen keine Informationen vor.') {
-                getNewDiv('Es liegen keine Informationen vor.', list);
-            }
-            console.log("Request failed: ", e);
+    function followAddress() {
+        const ticket = ticketKey();
+        if (ticket !== shownTicket) {
+            shownTicket = ticket;
+            output.replaceChildren();
+            panel.style.display = ticket === null ? 'none' : '';
         }
-    );
-}
+    }
+
+    function result(response) {
+        if (response.status === 404) {
+            return [element('div', t.none)];
+        }
+
+        const data = parse(response.responseText);
+        if (response.status === 200 && data?.total_time) {
+            return [
+                heading(t.total + ': ' + data.total_time.time),
+                ...group(t.activities, data.activities),
+                ...group(t.people, data.users),
+            ];
+        }
+
+        // Without a session, the answer is the login page or a refusal.
+        if ([200, 401, 403].includes(response.status)) {
+            return [loginLink()];
+        }
+
+        return [element('div', t.error)];
+    }
+
+    function parse(text) {
+        try {
+            return JSON.parse(text);
+        } catch {
+            return null;
+        }
+    }
+
+    function group(title, times) {
+        return [
+            heading(title),
+            ...Object.entries(times ?? {}).map(([name, value]) => element('div', name + ': ' + value.time)),
+        ];
+    }
+
+    function loginLink() {
+        const link = element('a', t.login);
+        link.href = baseUrl;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+
+        return link;
+    }
+
+    function heading(text) {
+        const node = element('div', text);
+        node.style.cssText = 'margin-top:8px;font-weight:bold';
+
+        return node;
+    }
+
+    function element(tag, text) {
+        const node = document.createElement(tag);
+        node.textContent = text;
+
+        return node;
+    }
+})();

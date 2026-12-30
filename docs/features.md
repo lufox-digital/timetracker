@@ -122,21 +122,28 @@ Worklog entries are always personal — users only manage their own entries.
 ## Jira Cloud Time Display (Userscript)
 
 Tracked times can be shown on Jira Cloud ticket pages even when worklogs are
-not synced to that instance, using the bundled userscript
-[`public/scripts/timeSummaryForJira.js`](../public/scripts/timeSummaryForJira.js):
+not synced to that instance, using the userscript that your installation serves:
 
-1. Install the [Greasemonkey browser extension](https://addons.mozilla.org/de/firefox/addon/greasemonkey/)
-   (or a compatible userscript manager).
-2. Import `public/scripts/timeSummaryForJira.js` and adjust the `timetracker`
-   hostname in the script to your installation's URL.
-3. Open a ticket detail page on a `*.atlassian.net` Jira Cloud instance. The
-   sidebar shows a "Zeiten aus Timetracker laden" button; clicking it fetches
-   the time summary from the TimeTracker API
-   (`/getTicketTimeSummary/<ticket>`) and displays it.
+1. Install a userscript manager: [Greasemonkey](https://addons.mozilla.org/firefox/addon/greasemonkey/),
+   Tampermonkey or Violentmonkey.
+2. Remove an older version of the script from the manager. Otherwise both can run.
+3. Open `https://<your-timetracker>/scripts/timeSummaryForJira.user.js`. The
+   manager offers to install the script. The address of your installation is
+   already in it.
+4. Stay logged in to TimeTracker in the same browser.
+5. Open a ticket on a `*.atlassian.net` Jira Cloud instance. A panel at the lower
+   right offers "Load times from TimeTracker". The script manager may ask you once
+   to allow requests to your TimeTracker.
 
-![Jira Cloud: "Zeiten aus Timetracker laden" button](images/jira-cloud-1.png)
+The panel shows the total and the times per activity and per person. It speaks
+German in a German browser and English in any other.
 
-![Jira Cloud displaying TimeTracker times](images/jira-cloud-2.png)
+![Panel of the userscript with the times of a ticket](images/jira-cloud-userscript.png)
+
+For operators: the address in the script comes from `WEBAUTHN_ALLOWED_ORIGINS`
+([configuration.md](configuration.md#passkeys-webauthn)). The script manager sends
+the request with your TimeTracker session, so the API needs no CORS header. The
+source is [`public/scripts/timeSummaryForJira.js`](../public/scripts/timeSummaryForJira.js).
 
 ## API & operations
 
