@@ -24,6 +24,7 @@ use Doctrine\ORM\Events;
 use Doctrine\ORM\OptimisticLockException;
 use Exception;
 use Mcp\Exception\ToolCallException;
+use Override;
 use PHPUnit\Framework\Attributes\CoversClass;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 use Symfony\Component\Process\Process;
@@ -84,6 +85,7 @@ final class LogTimeToolLostRaceTest extends AbstractWebTestCase
         echo 'done';
         PHP;
 
+    #[Override]
     protected bool $useTransactions = false;
 
     private int $attempts = 0;

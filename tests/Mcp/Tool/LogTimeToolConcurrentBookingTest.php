@@ -11,6 +11,7 @@ namespace Tests\Mcp\Tool;
 
 use App\Mcp\Tool\LogTimeTool;
 use Doctrine\DBAL\Connection;
+use Override;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\Process\Process;
@@ -56,6 +57,7 @@ final class LogTimeToolConcurrentBookingTest extends AbstractWebTestCase
 
     private const string USERNAME = 'noContract';
 
+    #[Override]
     protected bool $useTransactions = false;
 
     private string $directory = '';
