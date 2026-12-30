@@ -27,22 +27,11 @@ use function assert;
 final class SecurityControllerTest extends AbstractWebTestCase
 {
     /**
-     * Override setUp to not automatically log in for this test class.
-     *
-     * @phpstan-ignore phpunit.callParent (Intentionally bypassing parent to avoid auto-login)
+     * Each test of this class sets up its own authentication; most run without a login.
      */
-    protected function setUp(): void
+    protected function startsLoggedIn(): bool
     {
-        // Call grandparent setUp to skip the automatic login in AbstractWebTestCase
-        \Symfony\Bundle\FrameworkBundle\Test\WebTestCase::setUp();
-
-        // Initialize HTTP client (from HttpClientTrait)
-        $this->initializeHttpClient();
-
-        // Initialize database and transactions (from DatabaseTestTrait)
-        $this->initializeDatabase();
-
-        // DO NOT call logInSession() - we want to test unauthenticated access
+        return false;
     }
 
     public function testAccessToProtectedRouteReturnsForbidden(): void

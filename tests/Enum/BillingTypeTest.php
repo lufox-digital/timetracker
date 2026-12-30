@@ -11,6 +11,7 @@ namespace Tests\Enum;
 
 use App\Enum\BillingType;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -21,28 +22,6 @@ use PHPUnit\Framework\TestCase;
 #[CoversClass(BillingType::class)]
 final class BillingTypeTest extends TestCase
 {
-    // ==================== Case value tests ====================
-
-    public function testNoneHasValue0(): void
-    {
-        self::assertSame(0, BillingType::NONE->value);
-    }
-
-    public function testTimeAndMaterialHasValue1(): void
-    {
-        self::assertSame(1, BillingType::TIME_AND_MATERIAL->value);
-    }
-
-    public function testFixedPriceHasValue2(): void
-    {
-        self::assertSame(2, BillingType::FIXED_PRICE->value);
-    }
-
-    public function testMixedHasValue3(): void
-    {
-        self::assertSame(3, BillingType::MIXED->value);
-    }
-
     // ==================== getDisplayName tests ====================
 
     public function testGetDisplayNameForNone(): void
@@ -203,12 +182,21 @@ final class BillingTypeTest extends TestCase
 
     // ==================== Type casting tests ====================
 
-    public function testCanCreateFromInt(): void
+    #[DataProvider('storedValueProvider')]
+    public function testStoredValueMapsToCase(int $storedValue, BillingType $expected): void
     {
-        self::assertSame(BillingType::NONE, BillingType::from(0));
-        self::assertSame(BillingType::TIME_AND_MATERIAL, BillingType::from(1));
-        self::assertSame(BillingType::FIXED_PRICE, BillingType::from(2));
-        self::assertSame(BillingType::MIXED, BillingType::from(3));
+        self::assertSame($expected, BillingType::from($storedValue));
+    }
+
+    /**
+     * @return iterable<string, array{int, BillingType}>
+     */
+    public static function storedValueProvider(): iterable
+    {
+        yield 'NONE' => [0, BillingType::NONE];
+        yield 'TIME_AND_MATERIAL' => [1, BillingType::TIME_AND_MATERIAL];
+        yield 'FIXED_PRICE' => [2, BillingType::FIXED_PRICE];
+        yield 'MIXED' => [3, BillingType::MIXED];
     }
 
     public function testTryFromReturnsNullForInvalidValue(): void

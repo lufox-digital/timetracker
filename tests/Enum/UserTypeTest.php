@@ -11,6 +11,7 @@ namespace Tests\Enum;
 
 use App\Enum\UserType;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -21,33 +22,6 @@ use PHPUnit\Framework\TestCase;
 #[CoversClass(UserType::class)]
 final class UserTypeTest extends TestCase
 {
-    // ==================== Case value tests ====================
-
-    public function testUnknownHasEmptyValue(): void
-    {
-        self::assertSame('', UserType::UNKNOWN->value);
-    }
-
-    public function testUserHasCorrectValue(): void
-    {
-        self::assertSame('USER', UserType::USER->value);
-    }
-
-    public function testDevHasCorrectValue(): void
-    {
-        self::assertSame('DEV', UserType::DEV->value);
-    }
-
-    public function testPlHasCorrectValue(): void
-    {
-        self::assertSame('PL', UserType::PL->value);
-    }
-
-    public function testAdminHasCorrectValue(): void
-    {
-        self::assertSame('ADMIN', UserType::ADMIN->value);
-    }
-
     // ==================== getRoles tests ====================
 
     public function testGetRolesForUnknown(): void
@@ -244,13 +218,22 @@ final class UserTypeTest extends TestCase
 
     // ==================== Type casting tests ====================
 
-    public function testCanCreateFromString(): void
+    #[DataProvider('storedValueProvider')]
+    public function testStoredValueMapsToCase(string $storedValue, UserType $expected): void
     {
-        self::assertSame(UserType::USER, UserType::from('USER'));
-        self::assertSame(UserType::DEV, UserType::from('DEV'));
-        self::assertSame(UserType::PL, UserType::from('PL'));
-        self::assertSame(UserType::ADMIN, UserType::from('ADMIN'));
-        self::assertSame(UserType::UNKNOWN, UserType::from(''));
+        self::assertSame($expected, UserType::from($storedValue));
+    }
+
+    /**
+     * @return iterable<string, array{string, UserType}>
+     */
+    public static function storedValueProvider(): iterable
+    {
+        yield 'UNKNOWN' => ['', UserType::UNKNOWN];
+        yield 'USER' => ['USER', UserType::USER];
+        yield 'DEV' => ['DEV', UserType::DEV];
+        yield 'PL' => ['PL', UserType::PL];
+        yield 'ADMIN' => ['ADMIN', UserType::ADMIN];
     }
 
     public function testTryFromReturnsNullForInvalidValue(): void

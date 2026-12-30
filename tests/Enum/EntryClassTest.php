@@ -11,6 +11,7 @@ namespace Tests\Enum;
 
 use App\Enum\EntryClass;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -21,33 +22,6 @@ use PHPUnit\Framework\TestCase;
 #[CoversClass(EntryClass::class)]
 final class EntryClassTest extends TestCase
 {
-    // ==================== Case value tests ====================
-
-    public function testDefaultHasValue0(): void
-    {
-        self::assertSame(0, EntryClass::DEFAULT->value);
-    }
-
-    public function testPlainHasValue1(): void
-    {
-        self::assertSame(1, EntryClass::PLAIN->value);
-    }
-
-    public function testDaybreakHasValue2(): void
-    {
-        self::assertSame(2, EntryClass::DAYBREAK->value);
-    }
-
-    public function testPauseHasValue4(): void
-    {
-        self::assertSame(4, EntryClass::PAUSE->value);
-    }
-
-    public function testOverlapHasValue8(): void
-    {
-        self::assertSame(8, EntryClass::OVERLAP->value);
-    }
-
     // ==================== getDisplayName tests ====================
 
     public function testGetDisplayNameForDefault(): void
@@ -227,13 +201,22 @@ final class EntryClassTest extends TestCase
 
     // ==================== Type casting tests ====================
 
-    public function testCanCreateFromInt(): void
+    #[DataProvider('storedValueProvider')]
+    public function testStoredValueMapsToCase(int $storedValue, EntryClass $expected): void
     {
-        self::assertSame(EntryClass::DEFAULT, EntryClass::from(0));
-        self::assertSame(EntryClass::PLAIN, EntryClass::from(1));
-        self::assertSame(EntryClass::DAYBREAK, EntryClass::from(2));
-        self::assertSame(EntryClass::PAUSE, EntryClass::from(4));
-        self::assertSame(EntryClass::OVERLAP, EntryClass::from(8));
+        self::assertSame($expected, EntryClass::from($storedValue));
+    }
+
+    /**
+     * @return iterable<string, array{int, EntryClass}>
+     */
+    public static function storedValueProvider(): iterable
+    {
+        yield 'DEFAULT' => [0, EntryClass::DEFAULT];
+        yield 'PLAIN' => [1, EntryClass::PLAIN];
+        yield 'DAYBREAK' => [2, EntryClass::DAYBREAK];
+        yield 'PAUSE' => [4, EntryClass::PAUSE];
+        yield 'OVERLAP' => [8, EntryClass::OVERLAP];
     }
 
     public function testTryFromReturnsNullForInvalidValue(): void

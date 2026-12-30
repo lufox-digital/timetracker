@@ -189,7 +189,7 @@ class VerifyWorklogsService extends AbstractSyncRunService
                 entry: $entry,
                 reason: $decision->reason,
                 payload: [
-                    'fields' => array_map(static fn (WorklogField $field) => $field->value, $decision->fields),
+                    'fields' => array_map(static fn (WorklogField $field): string => $field->value, $decision->fields),
                     'local' => $local->toArray(),
                     'remote' => $remote?->toArray(),
                 ],
