@@ -1,5 +1,18 @@
 # Breaking Changes
 
+## 2026-12-31 — v8.0.0: the text columns of the billing export are always text
+
+- **Before**: a customer, project, activity, description, ticket, abbreviation, external ticket field or ticket title that looks like a number was a number in the file of `GET /controlling/export`: `1.50` became `1.5`, and `1E5` became `100000`.
+- **Now**: these columns (D to H, J to M and O, and the abbreviation in the overview) hold the text as it was entered. Dates, times, hours and the billable column stay numbers.
+
+### Impact
+
+Only somebody who calculates with one of these columns, or a script that expects a number there, is affected.
+
+### Migration
+
+Convert the text where you calculate with it, for example with `=VALUE(G3)` in the spreadsheet.
+
 ## 2026-12-31 — v8.0.0: only project leads and admins see the entries of other people
 
 - **Before**: the limit to the own entries did not cover every account type.

@@ -84,6 +84,9 @@ final class TwigCsvEscapingExtensionTest extends TestCase
             'tab' => ["\t=1+2", "'\t=1+2"],
             'carriage return' => ["\r=1+2", "'\r=1+2"],
             'line feed' => ["\n=1+2", "'\n=1+2"],
+            'spaces before the equals sign' => ['  =1+2', "'  =1+2"],
+            'no-break space before the equals sign' => ["\u{A0}=1+2", "'\u{A0}=1+2"],
+            'byte order mark before the equals sign' => ["\u{FEFF}=1+2", "'\u{FEFF}=1+2"],
         ];
     }
 
@@ -102,5 +105,6 @@ final class TwigCsvEscapingExtensionTest extends TestCase
     {
         self::assertSame('a=b', $this->extension->csvEscape('a=b'));
         self::assertSame('1 + 2', $this->extension->csvEscape('1 + 2'));
+        self::assertSame('  a=b', $this->extension->csvEscape('  a=b'));
     }
 }

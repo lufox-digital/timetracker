@@ -15,7 +15,7 @@ namespace App\Extension;
 
 use Twig\Attribute\AsTwigFilter;
 
-use function in_array;
+use function preg_match;
 
 /**
  * Class TwigCsvEscapingExtension.
@@ -28,20 +28,21 @@ class TwigCsvEscapingExtension
     }
 
     /**
-     * Characters that spreadsheet applications interpret as a formula trigger
-     * when they appear at the start of a cell (OWASP CSV injection).
+     * A text that spreadsheet applications can read as a formula (OWASP CSV
+     * injection): one of =, +, -, @ at its start, also behind white space (with
+     * the no-break space and the byte order mark), or a tab or line break there.
      */
-    private const array FORMULA_TRIGGER_CHARACTERS = ['=', '+', '-', '@', "\t", "\r", "\n"];
+    private const string FORMULA_START = '/^(?:(?:\s|\xC2\xA0|\xEF\xBB\xBF)*[=+\-@]|[\t\r\n])/';
 
     #[AsTwigFilter(name: 'csv_escape')]
     public function csvEscape(string $string): string
     {
         $escaped = str_replace('"', '""', $string);
 
-        // Neutralize formula injection: prefix dangerous leading characters
-        // with a single quote so Excel/LibreOffice treat the cell as text.
+        // Neutralize formula injection: prefix such a text with a single quote
+        // so Excel/LibreOffice treat the cell as text.
         // See https://owasp.org/www-community/attacks/CSV_Injection
-        if ('' !== $escaped && in_array($escaped[0], self::FORMULA_TRIGGER_CHARACTERS, true)) {
+        if (1 === preg_match(self::FORMULA_START, $escaped)) {
             return "'" . $escaped;
         }
 

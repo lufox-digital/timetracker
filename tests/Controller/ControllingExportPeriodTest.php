@@ -222,7 +222,7 @@ final class ControllingExportPeriodTest extends AbstractWebTestCase
 
         $overview = $workbook->getSheet(2);
         self::assertSame(['XYZ', 'abc'], [$overview->getCell('A2')->getValue(), $overview->getCell('A3')->getValue()]);
-        self::assertSame('=SUMIF(ZE!$J$3:$J$5102,A2,ZE!$I$3:$I$5102)', $overview->getCell('D2')->getValue());
+        self::assertSame('=SUMIF(ZE!$J$3:$J$5102,"="&A2,ZE!$I$3:$I$5102)', $overview->getCell('D2')->getValue());
         self::assertEqualsWithDelta(60 / 24, $overview->getCell('D2')->getOldCalculatedValue(), 1e-6);
         self::assertEqualsWithDelta(5040 / 24, $overview->getCell('D3')->getOldCalculatedValue(), 1e-6);
     }
@@ -236,7 +236,7 @@ final class ControllingExportPeriodTest extends AbstractWebTestCase
 
         $workbook = $this->exportedWorkbook();
         self::assertSame('=SUBTOTAL(9,I3:I5000)', $workbook->getSheet(0)->getCell('I1')->getValue());
-        self::assertSame('=SUMIF(ZE!$J$3:$J$5000,A2,ZE!$I$3:$I$5000)', $workbook->getSheet(2)->getCell('D2')->getValue());
+        self::assertSame('=SUMIF(ZE!$J$3:$J$5000,"="&A2,ZE!$I$3:$I$5000)', $workbook->getSheet(2)->getCell('D2')->getValue());
     }
 
     /**
