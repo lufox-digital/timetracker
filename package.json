@@ -2,7 +2,8 @@
   "name": "timetracker",
   "devDependencies": {
     "@axe-core/playwright": "^4.13.0",
-    "@playwright/test": "^1.63.0"
+    "@playwright/test": "^1.63.0",
+    "fflate": "^0.8.4"
   },
   "engines": {
     "node": ">=26.0.0"
