@@ -103,9 +103,7 @@ class TtRecalculateAgentBookingsCommand extends Command
                 $file->write(['user' => $username, 'date' => $date, 'entries' => $this->dayRecalculation->storedRows($userId, $date)]);
             }
 
-            if ($apply) {
-                $day = $this->dayRecalculation->apply($userId, $day);
-            }
+            $day = $apply ? $this->dayRecalculation->apply($userId, $day) : $day;
         } catch (InvalidBookingRuleException $invalidBookingRuleException) {
             return $this->refuse($symfonyStyle, $invalidBookingRuleException->getMessage());
         } catch (RuntimeException $runtimeException) {
@@ -115,11 +113,10 @@ class TtRecalculateAgentBookingsCommand extends Command
         }
 
         $head = ['user' => $username, 'date' => $date, 'rule' => $rule, 'rule_is_on' => $isOn, 'applied' => $apply, 'old_values' => $isStored ? $oldValues : null];
-        if ('json' === $format) {
-            $output->writeln(json_encode($head + $this->document($day), JSON_INVALID_UTF8_SUBSTITUTE | JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), OutputInterface::OUTPUT_RAW);
-        } else {
-            $this->render($symfonyStyle, $head, $day);
-        }
+        match ($format) {
+            'json' => $output->writeln(json_encode($head + $this->document($day), JSON_INVALID_UTF8_SUBSTITUTE | JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), OutputInterface::OUTPUT_RAW),
+            default => $this->render($symfonyStyle, $head, $day),
+        };
 
         return array_any($day->allSkipped(), static fn (SkippedEntry $skipped): bool => $skipped->reason->isError()) ? Command::FAILURE : Command::SUCCESS;
     }

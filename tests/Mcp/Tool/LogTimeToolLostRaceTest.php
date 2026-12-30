@@ -17,9 +17,12 @@ use App\Mcp\Tool\UpdateEntryTool;
 use App\Service\AgentBooking\BookingTransaction;
 use App\Service\AgentBooking\HumanShareCalculator;
 use Closure;
+use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\Event\PostLoadEventArgs;
 use Doctrine\ORM\Event\PrePersistEventArgs;
 use Doctrine\ORM\Events;
+use Doctrine\ORM\OptimisticLockException;
+use Exception;
 use Mcp\Exception\ToolCallException;
 use PHPUnit\Framework\Attributes\CoversClass;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
@@ -287,6 +290,28 @@ final class LogTimeToolLostRaceTest extends AbstractWebTestCase
         self::assertSame(0, $this->database()->getTransactionNestingLevel());
         self::assertSame($first['human'], $second['human']);
         self::assertSame(['one', 'one; two', 'two'], array_column($this->storedEntries(), 'description'));
+    }
+
+    /** The caller can go on with other bookings, so the connection must not count a transaction that is gone. */
+    public function testTheLastDeadlockLeavesNoTransactionBehind(): void
+    {
+        $runs = 0;
+        try {
+            $this->transaction()->run(self::USER, function () use (&$runs): void {
+                ++$runs;
+                $this->entityManager()->wrapInTransaction(static function (EntityManagerInterface $entityManager): never {
+                    // The server ends the whole transaction of the victim, not only the savepoint.
+                    $entityManager->getConnection()->executeStatement('ROLLBACK');
+
+                    throw new OptimisticLockException('Another writer was faster.', null);
+                });
+            });
+        } catch (Exception $exception) {
+            self::assertTrue(BookingTransaction::isLostRace($exception), $exception->getMessage());
+        }
+
+        self::assertSame(3, $runs);
+        self::assertSame(0, $this->database()->getTransactionNestingLevel());
     }
 
     /**

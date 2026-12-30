@@ -9,7 +9,7 @@ declare(strict_types=1);
 
 namespace App\Service\AgentBooking;
 
-use RuntimeException;
+use App\Exception\OldValuesFileException;
 
 use function chmod;
 use function dirname;
@@ -61,7 +61,7 @@ final readonly class OldValuesFile
      *
      * @param array<string, mixed> $content
      *
-     * @throws RuntimeException when the file is not complete on the disk
+     * @throws OldValuesFileException when the file is not complete on the disk
      */
     public function write(array $content): void
     {
@@ -70,14 +70,14 @@ final readonly class OldValuesFile
         $handle = @fopen($this->path, 'x');
         umask($mask);
         if (false === $handle) {
-            throw new RuntimeException(sprintf('The file %s cannot be created.', $this->path));
+            throw new OldValuesFileException(sprintf('The file %s cannot be created.', $this->path));
         }
 
         $isStored = chmod($this->path, 0o600) && strlen($json) === fwrite($handle, $json) && fflush($handle) && fsync($handle);
         if (!fclose($handle) || !$isStored) {
             unlink($this->path);
 
-            throw new RuntimeException(sprintf('The file %s cannot be written.', $this->path));
+            throw new OldValuesFileException(sprintf('The file %s cannot be written.', $this->path));
         }
     }
 }

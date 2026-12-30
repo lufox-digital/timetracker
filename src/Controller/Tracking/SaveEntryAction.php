@@ -850,8 +850,14 @@ final class SaveEntryAction extends BaseTrackingController
         assert($entityManager instanceof EntityManagerInterface);
         $changed = $inUnit ? EntryContent::changedFields($entityManager, $entry) : [];
         $unauthorizedTicketSystems = $this->persistEntry($entry, !$previousEntry instanceof Entry, $previousEntry, $expectedVersion);
-        if ($inUnit && $previousEntry instanceof Entry && !$unauthorizedTicketSystems instanceof Error) {
+        if (!$previousEntry instanceof Entry || $unauthorizedTicketSystems instanceof Error) {
+            return $unauthorizedTicketSystems;
+        }
+
+        if ($inUnit) {
             $this->agentUnits->follow($entry, $previousEntry, $changed);
+        } else {
+            $this->agentUnits->release($entry, $previousEntry);
         }
 
         return $unauthorizedTicketSystems;

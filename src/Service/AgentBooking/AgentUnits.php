@@ -132,6 +132,28 @@ final readonly class AgentUnits
     }
 
     /**
+     * Takes an entry whose source changed out of its unit. Only a client with a token changes the
+     * source of such an entry, and only while the rule is off, so nothing is calculated again.
+     */
+    public function release(Entry $entry, Entry $previous): void
+    {
+        $human = $previous->getUnitEntry();
+        if (!$human instanceof Entry || $previous->getSource() === $entry->getSource()) {
+            return;
+        }
+
+        if (EntrySource::AGENT === $previous->getSource()) {
+            $entry->leaveUnit($this->humanShareCalculator->agentEntriesOf($human)[0] ?? null);
+        } else {
+            foreach ($this->humanShareCalculator->agentEntriesOf($entry) as $agentEntry) {
+                $agentEntry->leaveUnit(null);
+            }
+        }
+
+        $this->entityManager->flush();
+    }
+
+    /**
      * Stores the share as an entry of the rule, without an entry event.
      *
      * @return bool false when the share is the stored one, so the ticket system has it too
@@ -210,7 +232,8 @@ final readonly class AgentUnits
 
         $agentEntry->leaveUnit($others[0] ?? null);
         $this->entityManager->flush();
-        $share = $this->humanShareCalculator->forAgentEntry($agentEntry, null);
+        // The touchpoints are on the human entry only, so they move with its last agent entry.
+        $share = $this->humanShareCalculator->forAgentEntry($agentEntry, [] === $others ? $human->getTouchpoints() : null);
         $joined = null === $share->joinedWith ? null : $this->entityManager->find(Entry::class, $share->joinedWith);
         if ([] !== $others) {
             $this->write($human, $this->humanShareCalculator->forUnit($human, $others, $human, $this->text($human, $others, $previous->getDescription(), '')));
@@ -240,7 +263,10 @@ final readonly class AgentUnits
         return $user instanceof User ? $human->setUser($user) : $human;
     }
 
-    /** No booking joins the entry from now on; its worklog is deleted outside the transaction. */
+    /**
+     * No booking joins the entry from now on; its worklog is deleted outside the transaction. The
+     * entry stays when the ticket system keeps the worklog, so that a person can delete both.
+     */
     private function removeAfterCommit(Entry $human): void
     {
         $human->setRuleVersion(null);
@@ -248,6 +274,10 @@ final readonly class AgentUnits
         $this->deferredEntryEvents->defer(function () use ($human): array {
             $entryEvent = new EntryEvent($human);
             $this->eventDispatcher->dispatch($entryEvent, EntryEvent::DELETED);
+            if (null !== $entryEvent->getWorklogFailure()) {
+                return $entryEvent->getTicketSystemsNeedingAuthorization();
+            }
+
             [$userId, $day] = [(int) $human->getUserId(), $human->getDay()->format('Y-m-d')];
             $this->entityManager->remove($human);
             $this->entityManager->flush();

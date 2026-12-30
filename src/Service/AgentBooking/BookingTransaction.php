@@ -69,14 +69,14 @@ class BookingTransaction
             try {
                 return $this->deferredEntryEvents->collect(fn (): mixed => $this->attempt($userId, $book));
             } catch (Throwable $throwable) {
+                // A deadlock ends the whole transaction in the server and leaves DBAL counting its savepoints.
+                if ($connection->getTransactionNestingLevel() !== $outerLevel) {
+                    $connection->close();
+                }
+
                 if (self::MAX_ATTEMPTS === $attempt || !self::isLostRace($throwable)) {
                     throw $throwable;
                 }
-            }
-
-            // A deadlock ends the whole transaction in the server and leaves DBAL counting its savepoints.
-            if ($connection->getTransactionNestingLevel() !== $outerLevel) {
-                $connection->close();
             }
 
             $this->managerRegistry->resetManager();

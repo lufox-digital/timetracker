@@ -505,6 +505,29 @@ final class TtRecalculateAgentBookingsCommandTest extends AbstractWebTestCase
         $this->assertNothingIsLeftToDo($jira);
     }
 
+    /**
+     * @return iterable<string, array{string, string}>
+     */
+    public static function commentProvider(): iterable
+    {
+        yield 'no text' => ['', 'Entwicklung'];
+        yield 'an activity with a colon' => ['one', 'Dev: Backend'];
+    }
+
+    /** The comment of a worklog does not give back every text and activity as they are. */
+    #[DataProvider('commentProvider')]
+    public function testAWorklogWithTheseValuesCountsAsSent(string $text, string $activity): void
+    {
+        $jira = $this->useFileJira();
+        $this->bookProjectOneOnJira();
+        $this->database()->executeStatement('UPDATE activities SET name = ? WHERE id = 1', [$activity]);
+        $this->sendWorklogsOf($this->storePair('10:05', 60, ['description' => $text]), $this->storePair('10:10', 60, ['description' => $text]));
+
+        $this->apply();
+
+        $this->assertNothingIsLeftToDo($jira);
+    }
+
     /** A pair from before the rule that has the right values stays as it is, without the mark of the rule. */
     public function testAUnitWithTheRightValuesIsNotWritten(): void
     {

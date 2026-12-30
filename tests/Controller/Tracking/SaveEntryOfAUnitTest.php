@@ -11,8 +11,10 @@ namespace Tests\Controller\Tracking;
 
 use App\Controller\Tracking\SaveEntryAction;
 use App\Dto\EntrySaveDto;
+use App\Entity\Entry;
 use App\Entity\User;
 use App\Enum\EntryClass;
+use App\Enum\EntrySource;
 use App\Exception\Integration\Jira\JiraApiUnauthorizedException;
 use App\Mcp\Tool\UpdateEntryTool;
 use App\Repository\UserRepository;
@@ -33,6 +35,7 @@ use function array_map;
 use function array_values;
 use function is_numeric;
 use function json_decode;
+use function sprintf;
 
 /**
  * Changing an entry of a unit (ADR-031): what the other entries of the unit hold after it.
@@ -253,6 +256,48 @@ final class SaveEntryOfAUnitTest extends AbstractWebTestCase
         self::assertSame([12, 'two; one'], array_values($this->valuesOf($other['human'], ['duration', 'description'])));
         self::assertSame([12 * 60], array_values(array_column($jira->worklogs(), 'timeSpentSeconds')));
         self::assertSame(EntryClass::DAYBREAK->value, $this->storedRow($other['human'])['class'], 'it is the first of the day now');
+    }
+
+    /** Without this the worklog stays in the ticket system, and nobody sees the entry it belongs to. */
+    public function testAHumanEntryWithoutAgentEntriesStaysWhenItsWorklogCannotBeDeleted(): void
+    {
+        $jira = $this->useFileJira();
+        $this->bookProjectOneOnJira();
+        $alone = $this->book(['start' => '10:05', 'ticket' => 'SA-1', 'description' => 'one']);
+        $other = $this->book(['start' => '10:10', 'ticket' => 'SA-2', 'description' => 'two']);
+        $worklogId = $this->storedRow($alone['human'])['worklog_id'];
+        self::assertIsInt($worklogId);
+        $jira->refuse(sprintf('DELETE issue/SA-1/worklog/%d', $worklogId));
+
+        $this->update($alone['agent'], ['ticket' => 'SA-2']);
+
+        self::assertSame($other['human'], $this->storedRow($alone['agent'])['paired_entry_id']);
+        self::assertSame([$worklogId, null], array_values($this->valuesOf($alone['human'], ['worklog_id', 'paired_entry_id'])));
+        self::assertCount(2, $jira->worklogs());
+    }
+
+    public function testTheTouchpointsMoveWithTheLastAgentEntry(): void
+    {
+        $alone = $this->book(['start' => '10:05', 'ticket' => 'SA-1', 'touchpoints' => ['prompts' => 3]]);
+        $other = $this->book(['start' => '10:10', 'ticket' => 'SA-2', 'touchpoints' => ['prompts' => 4]]);
+
+        $this->update($alone['agent'], ['ticket' => 'SA-2']);
+
+        self::assertFalse($this->database()->fetchOne('SELECT id FROM entries WHERE id = ?', [$alone['human']]));
+        self::assertSame('{"prompts":7}', $this->storedRow($other['human'])['touchpoints']);
+    }
+
+    /** The rule refuses such a change by a token while it is on. */
+    public function testAnEntryWithAnotherSourceLeavesItsUnitWhileTheRuleIsOff(): void
+    {
+        $unit = $this->storeUnit();
+        $this->setBookingRule([]);
+
+        $this->saveByToken($unit['second'], EntrySource::HUMAN);
+        self::assertSame([$unit['human'], null, $unit['first']], $this->linksOf($unit['first'], $unit['second'], $unit['human']));
+
+        $this->saveByToken($unit['human'], EntrySource::AGENT);
+        self::assertSame([null, null, null], $this->linksOf($unit['first'], $unit['second'], $unit['human']));
     }
 
     /**
@@ -503,6 +548,39 @@ final class SaveEntryOfAUnitTest extends AbstractWebTestCase
         $tool = self::getContainer()->get(UpdateEntryTool::class);
         self::assertInstanceOf(UpdateEntryTool::class, $tool);
         $tool->updateEntry($id, ...$changes);
+    }
+
+    /** Saves the stored values of an entry with another source, as a client with a token can. */
+    private function saveByToken(int $id, EntrySource $source): void
+    {
+        $this->entityManager()->clear();
+        $this->useToken(['entries:write']);
+        $action = self::getContainer()->get(SaveEntryAction::class);
+        self::assertInstanceOf(SaveEntryAction::class, $action);
+        $entry = $this->entityManager()->find(Entry::class, $id);
+        self::assertInstanceOf(Entry::class, $entry);
+        $response = $action(new EntrySaveDto(
+            id: $id,
+            date: $entry->getDay()->format('Y-m-d'),
+            start: $entry->getStart()->format('H:i'),
+            end: $entry->getEnd()->format('H:i'),
+            ticket: $entry->getTicket(),
+            description: $entry->getDescription(),
+            project_id: $entry->getProjectId(),
+            customer_id: $entry->getCustomerId(),
+            activity_id: $entry->getActivityId(),
+            source: $source->value,
+            estimated: false,
+        ), $this->tokenUser());
+        self::assertSame(200, $response->getStatusCode(), (string) $response->getContent());
+    }
+
+    /**
+     * @return list<mixed> the entry that each of these points to
+     */
+    private function linksOf(int ...$ids): array
+    {
+        return array_map(fn (int $id): mixed => $this->storedRow($id)['paired_entry_id'], array_values($ids));
     }
 
     /**

@@ -84,6 +84,23 @@ final class AgentBookingRuleMigrationTest extends TestCase
         self::assertSame([1 => 2, 2 => 1, 3 => 5, 4 => null, 5 => 3], $this->links());
     }
 
+    /** A token can give an agent entry another source while the rule is off. */
+    public function testDownUnlinksAlsoASecondEntryThatIsNoAgentEntry(): void
+    {
+        $this->migrate('up');
+        $this->storeEntry(3, 'agent');
+        $this->storeEntry(4, 'human');
+        $this->storeEntry(5, 'human');
+        $this->link(3, 5);
+        $this->link(4, 5);
+        $this->link(5, 3);
+
+        $this->migrate('down');
+
+        self::assertSame(['UNIQ_entries_paired_entry' => 0], $this->pairIndexes());
+        self::assertSame([3 => 5, 4 => null, 5 => 3], $this->links());
+    }
+
     /** A run that stopped half-way can be repeated in both directions. */
     public function testBothDirectionsCanRunTwice(): void
     {

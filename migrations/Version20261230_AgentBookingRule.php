@@ -29,13 +29,12 @@ final class Version20261230_AgentBookingRule extends AbstractMigration
 
     public function down(Schema $schema): void
     {
-        // The unique index allows one agent entry per human entry: the one that entry points to.
+        // The unique index allows one entry per human entry: the one that entry points to.
         $this->addSql(<<<'SQL'
             UPDATE entries a
             JOIN entries h ON h.id = a.paired_entry_id
             SET a.paired_entry_id = NULL
-            WHERE a.source = 'agent'
-              AND NOT (h.paired_entry_id <=> a.id)
+            WHERE NOT (h.paired_entry_id <=> a.id)
             SQL);
         $this->addSql('CREATE UNIQUE INDEX IF NOT EXISTS UNIQ_entries_paired_entry ON entries (paired_entry_id)');
         $this->addSql('DROP INDEX IF EXISTS IDX_entries_paired_entry ON entries');

@@ -17,8 +17,10 @@ use App\Entity\WorklogSyncState;
 use App\Service\Integration\Jira\JiraOAuthApiFactory;
 use App\Service\Sync\EntryWorklogProjector;
 use App\Service\Sync\InternalTicketRemapper;
+use App\Service\Sync\WorklogCommentCodec;
 use Doctrine\ORM\EntityManagerInterface;
 
+use function array_replace;
 use function in_array;
 
 /**
@@ -32,6 +34,7 @@ final readonly class SentWorklogs
         private InternalTicketRemapper $internalTicketRemapper,
         private JiraOAuthApiFactory $jiraOAuthApiFactory,
         private EntryWorklogProjector $entryWorklogProjector,
+        private WorklogCommentCodec $worklogCommentCodec,
     ) {
     }
 
@@ -49,7 +52,20 @@ final readonly class SentWorklogs
 
         return null === $entry->getWorklogId()
             || !$state instanceof WorklogSyncState
-            || $state->getBasePayload() !== $this->entryWorklogProjector->project($entry)->toArray();
+            || $state->getBasePayload() !== $this->sentValues($entry);
+    }
+
+    /**
+     * The values that the ticket system gives back for the entry. The comment of a worklog has other
+     * words for an empty text, and gives a part of an activity with a colon back as text.
+     *
+     * @return array<string, mixed>
+     */
+    private function sentValues(Entry $entry): array
+    {
+        $comment = $this->worklogCommentCodec->encode($entry->getId(), $entry->getActivity()?->getName(), $entry->getDescription());
+
+        return array_replace($this->entryWorklogProjector->project($entry)->toArray(), ['comment' => WorklogCommentCodec::decode($comment)]);
     }
 
     /** Whether a save of the entry books a worklog for its person. */
