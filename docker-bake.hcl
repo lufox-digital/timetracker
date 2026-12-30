@@ -32,13 +32,13 @@
 # build time while a digest sits still.
 
 variable "PHP_BASE_IMAGE" {
-  default = "php:8.6-fpm@sha256:a38260cd07f22cf7e1b1bc52c467913fc7b1a54c5d9c6f83334e773b5d1c1713"
+  default = "php:8.6-fpm@sha256:cc26e15a96c62e9851b836c8f4ebf275092f6c0ae7205b0b768dbb281396b7e7"
 }
 
 # Node is copied out of the official image rather than installed from
 # NodeSource. Keep the Debian release in step with PHP_BASE_IMAGE's (trixie).
 variable "NODE_BASE_IMAGE" {
-  default = "node:26-trixie-slim@sha256:65f816afd401c1c4de3293acc46dce115398152af4bdcd73c103b096988922d7"
+  default = "node:26-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e"
 }
 
 variable "SYMFONY_CLI_IMAGE" {
@@ -50,7 +50,7 @@ variable "BUN_IMAGE" {
 }
 
 variable "COMPOSER_IMAGE" {
-  default = "composer:2.10@sha256:a5f59b9fd2faf31218632be4809dc6491761085e8064c31dc3b84378c48c248b"
+  default = "composer:2.10@sha256:2cf275428757e5435a667bfc0d038b14520ca02be2b1b70d44a05c8c19e2de48"
 }
 
 # 3.6.0alpha1 is the first Xdebug release that allows PHP 8.6 (3.5.3 requires
