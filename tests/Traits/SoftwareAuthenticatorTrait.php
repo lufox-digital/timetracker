@@ -94,13 +94,15 @@ trait SoftwareAuthenticatorTrait
     /**
      * Runs the login ceremony. `$optionsBody` goes to /login/options; `$rpId` is
      * the RP ID the authenticator signs, as a browser would for the passkey.
-     * `$afterOptions` runs between the options and the assertion.
+     * `$afterOptions` runs between the options and the assertion. The default
+     * `$flags` are user present and user verified.
      *
      * @param array<string, mixed> $optionsBody
+     * @param int<0, 255>          $flags
      *
      * @return array<mixed> the response of /login/passkey
      */
-    private function login(OpenSSLAsymmetricKey $key, string $origin, string $userHandle, string $rpId, string $credentialId, array $optionsBody = [], ?Closure $afterOptions = null): array
+    private function login(OpenSSLAsymmetricKey $key, string $origin, string $userHandle, string $rpId, string $credentialId, array $optionsBody = [], ?Closure $afterOptions = null, int $counter = 1, int $flags = 0x05): array
     {
         $this->client->getCookieJar()->clear();
         $options = $this->post('/login/options', $optionsBody);
@@ -108,8 +110,7 @@ trait SoftwareAuthenticatorTrait
             $afterOptions();
         }
 
-        // Flags: user present, user verified.
-        $authData = $this->authData(0x05, 1, $rpId);
+        $authData = $this->authData($flags, $counter, $rpId);
         $clientData = $this->clientData('webauthn.get', $options['challenge'] ?? null, $origin);
         $signature = '';
         self::assertTrue(openssl_sign($authData . hash('sha256', $clientData, true), $signature, $key, OPENSSL_ALGO_SHA256));
