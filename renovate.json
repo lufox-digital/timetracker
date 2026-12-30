@@ -8,6 +8,44 @@
     "description": "The org preset enables lock-file maintenance only for uv.lock. Without it, transitive composer and bun pins (for example the Symfony components that symfony/dependency-injection 8.1.12 needed) stay behind until someone re-locks by hand (#996).",
     "enabled": true
   },
+  "customManagers": [
+    {
+      "description": "The image pins of docker-bake.hcl, and the copies in the build arguments of compose.yml. Renovate has no manager for HCL, and its docker-compose manager reads image: lines only.",
+      "customType": "regex",
+      "managerFilePatterns": ["/^docker-bake\\.hcl$/", "/^compose\\.yml$/"],
+      "matchStrings": [
+        "variable \"[A-Z0-9_]+_IMAGE\" \\{\\s*default\\s*=\\s*\"(?<depName>[^:@\"\\s]+):(?<currentValue>[^@\"\\s]+)@(?<currentDigest>sha256:[a-f0-9]{64})\"",
+        "\\s[A-Z0-9_]+_IMAGE:\\s*\"(?<depName>[^:@\"\\s]+):(?<currentValue>[^@\"\\s]+)@(?<currentDigest>sha256:[a-f0-9]{64})\""
+      ],
+      "datasourceTemplate": "docker"
+    },
+    {
+      "description": "The Xdebug release that PIE installs into the dev and e2e images, in docker-bake.hcl and in the build arguments of compose.yml. Xdebug writes a pre-release without a hyphen (3.6.0alpha1), which Renovate's composer versioning rejects as invalid.",
+      "customType": "regex",
+      "managerFilePatterns": ["/^docker-bake\\.hcl$/", "/^compose\\.yml$/"],
+      "matchStrings": [
+        "variable \"XDEBUG_VERSION\" \\{\\s*default\\s*=\\s*\"(?<currentValue>[^\"\\s]+)\"",
+        "\\sXDEBUG_VERSION:\\s*\"(?<currentValue>[^\"\\s]+)\""
+      ],
+      "depNameTemplate": "xdebug/xdebug",
+      "datasourceTemplate": "packagist",
+      "versioningTemplate": "regex:^(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)(?<prerelease>(?:alpha|beta|RC)\\d+)?$"
+    },
+    {
+      "description": "The bun version CI installs, tracked as the oven/bun image and not as the npm package: with the same dependency in ci.yml, docker-bake.hcl and compose.yml, one pull request raises all of them, and only once the image exists. BunVersionTest and LocalImageTest fail when they differ (#1226).",
+      "customType": "regex",
+      "managerFilePatterns": ["/^\\.github/workflows/ci\\.yml$/"],
+      "matchStrings": ["\\sbun-version:\\s*(?<currentValue>\\d+\\.\\d+\\.\\d+)"],
+      "depNameTemplate": "oven/bun",
+      "datasourceTemplate": "docker"
+    },
+    {
+      "description": "The semgrep version inside the run: line of semgrep.yml, named by the renovate: comment above it.",
+      "customType": "regex",
+      "managerFilePatterns": ["/^\\.github/workflows/semgrep\\.yml$/"],
+      "matchStrings": ["# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\s[\\s\\S]*?\\ssemgrep==(?<currentValue>[\\d.]+)"]
+    }
+  ],
   "packageRules": [
     {
       "description": "Lock-file maintenance carries no release timestamp, so with stabilityDays from the org preset renovate/stability-days would stay pending and the PR would never automerge. The org preset exempts pep621 the same way. The rule matches every manager, because lock-file maintenance also covers the npm manager (root package.json and package-lock.json): while the rule named only composer and bun, #1018 kept renovate/stability-days pending on every head.",
@@ -42,6 +80,27 @@
       "matchUpdateTypes": ["major", "minor"],
       "automerge": false,
       "addLabels": ["deps-no-automerge"]
+    },
+    {
+      "description": "The github-actions manager reads bun-version as the npm package bun. The customManager above tracks the same line as the oven/bun image, so the npm view is off: two dependencies on one line would open two pull requests.",
+      "matchManagers": ["github-actions"],
+      "matchDepNames": ["bun"],
+      "enabled": false
+    },
+    {
+      "description": "A new PHP minor is a support decision: composer.json, the documentation and the extensions (Xdebug, laminas-ldap) name PHP 8.6. The org preset would automerge it as a minor update. Digest updates of php:8.6-fpm still automerge.",
+      "matchDatasources": ["docker"],
+      "matchDepNames": ["php"],
+      "matchUpdateTypes": ["major", "minor"],
+      "automerge": false,
+      "addLabels": ["deps-no-automerge"]
+    },
+    {
+      "description": "The Node.js major of the image build and the one .nvmrc names move together; RenovateCoverageTest fails when they differ.",
+      "matchDatasources": ["docker", "node-version"],
+      "matchDepNames": ["node"],
+      "matchUpdateTypes": ["major"],
+      "groupName": "Node.js"
     },
     {
       "description": "Hold Solid at 1.x until its ecosystem supports Solid 2 (measured on npm 2026-11-30). solid-js 2 no longer exports the solid-js/web and solid-js/store subpaths; @ark-ui/solid has no Solid 2 release (latest 5.40.1, and 6.0.0-next.0 still imports solid-js/web); @tanstack/solid-query for Solid 2 exists only as 6.0.0-rc.6; @solidjs/testing-library only as 1.0.0-rc.2. Lift once a stable Ark UI release for Solid 2, a stable TanStack Query 6 and a stable @solidjs/testing-library 1.0 are out, and migrate all of them together (#950, #951).",
