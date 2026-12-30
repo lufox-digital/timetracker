@@ -5,6 +5,34 @@
 
 import { defineConfig, devices } from '@playwright/test';
 
+const appUrl = process.env.E2E_BASE_URL || 'http://localhost:8766';
+
+/**
+ * Browsers offer WebAuthn in a secure context only: over https, or on localhost.
+ * The passkey project therefore opens http://localhost, which is the allowed
+ * origin of the default configuration and whose host is the RP ID. Chromium
+ * connects that name to the host and port of the app.
+ */
+const passkeyOrigin = 'http://localhost';
+const { hostname, port } = new URL(appUrl);
+const passkeySpec = /passkeys\.spec\.ts$/;
+
+/** The initial localStorage of a context; see `storageState` in the config. */
+const seededStorage = (origin: string) => ({
+  cookies: [],
+  origins: [
+    {
+      origin,
+      localStorage: [
+        { name: 'tt-worklog-view', value: 'flat' },
+        // The one-time shortcut hint is a fixed overlay that can cover a click
+        // target on the first /ui load.
+        { name: 'tt-kbd-hint-seen', value: '1' },
+      ],
+    },
+  ],
+});
+
 /**
  * Playwright E2E Test Configuration
  *
@@ -33,27 +61,14 @@ export default defineConfig({
   ],
   use: {
     // E2E stack runs on port 8766 by default
-    baseURL: process.env.E2E_BASE_URL || 'http://localhost:8766',
+    baseURL: appUrl,
     // Every context starts in the worklog's FLAT view. The app defaults to the
     // grouped one, which packs several fields into a single cell and therefore has
     // no td[data-col-key="start"] — the columns nearly every spec addresses. A spec
     // that wants the grouped view sets the key itself (it survives, this only seeds
     // the initial state). Set here rather than in the login helper because several
     // specs log in through their own.
-    storageState: {
-      cookies: [],
-      origins: [
-        {
-          origin: process.env.E2E_BASE_URL || 'http://localhost:8766',
-          localStorage: [
-            { name: 'tt-worklog-view', value: 'flat' },
-            // The one-time shortcut hint is a fixed overlay that can cover a click
-            // target on the first /ui load.
-            { name: 'tt-kbd-hint-seen', value: '1' },
-          ],
-        },
-      ],
-    },
+    storageState: seededStorage(appUrl),
     trace: 'on-first-retry',
     screenshot: 'only-on-failure',
     // Record only during a retry (#624 QW9): the happy path captures no video,
@@ -63,7 +78,20 @@ export default defineConfig({
   projects: [
     {
       name: 'chromium',
+      testIgnore: passkeySpec,
       use: { ...devices['Desktop Chrome'] },
+    },
+    {
+      name: 'passkeys',
+      testMatch: passkeySpec,
+      use: {
+        ...devices['Desktop Chrome'],
+        baseURL: passkeyOrigin,
+        storageState: seededStorage(passkeyOrigin),
+        launchOptions: {
+          args: [`--host-resolver-rules=MAP localhost:80 ${hostname}:${port || '80'}`],
+        },
+      },
     },
   ],
   // Web server is managed by Makefile (make e2e-up)

@@ -65,6 +65,31 @@ so specs meet the flat grid unless they say otherwise. Set the key yourself to
 test the grouped view (`worklog-grouped-editing.spec.ts` does); the seed only
 provides the initial value, so your setting survives reloads.
 
+## Passkeys
+
+- `passkeys.spec.ts` runs in the Playwright project `passkeys`, not in `chromium`.
+  `playwright.config.ts` selects it by the file name ending `passkeys.spec.ts`; a
+  file with another name runs in `chromium`, where CI opens `http://httpd-e2e` and
+  the browser offers no WebAuthn (it needs https or localhost)
+- Run only these specs, against a running stack:
+  `npx playwright test e2e/passkeys.spec.ts`
+- Add a passkey test inside the `describe` block of `passkeys.spec.ts`: its hooks
+  attach the virtual authenticator and remove every passkey of the user
+  `developer`, and its tests run one after the other because they share that user
+- The project opens `http://localhost`, the value of `WEBAUTHN_ALLOWED_ORIGINS` in
+  `.env`; the RP ID (`WEBAUTHN_RP_ID`) is the host alone, `localhost`.
+  `http://localhost:8766` is another origin, and the server refuses passkeys from
+  it. Chromium's `--host-resolver-rules` connects `localhost` to the host and port
+  of `E2E_BASE_URL` (an `http://` URL; port 80 if it names none)
+- Only the browser knows that mapping. `page.request`, and with it
+  `helpers/api.ts` and `helpers/admin-fixtures.ts`, does not reach the app in this
+  project, and an absolute `E2E_BASE_URL` has no session cookie in CI. Use the
+  page, or `page.evaluate(() => fetch('/path'))`
+- The virtual authenticator (`helpers/passkeys.ts`) answers the autofill request of
+  the login page and of the session-expired overlay without a click. A test of
+  either button calls `withoutPasskeyAutofill(page)` before its first
+  `login(page)`; the call has no effect on a page that is already open
+
 ## Test data & clock
 
 - Server time is FROZEN via `APP_FROZEN_TIME="2024-01-15 12:00:00"`
