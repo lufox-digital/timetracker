@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace Tests\Config;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
 use Sentry\ClientBuilder;
@@ -56,14 +57,35 @@ final class SentryDataCollectionTest extends TestCase
         self::assertArrayNotHasKey('cookies', $request);
         self::assertIsArray($request['headers'] ?? null);
         self::assertArrayNotHasKey('cookie', $request['headers']);
-        self::assertSame(['[Filtered]'], $request['headers']['x-forwarded-for'] ?? null);
-        self::assertSame(['[Filtered]'], $request['headers']['x-real-ip'] ?? null);
         self::assertSame(['[Filtered]'], $request['headers']['authorization'] ?? null);
         self::assertSame(['a-browser'], $request['headers']['user-agent'] ?? null);
     }
 
+    #[DataProvider('headersWithTheClientAddress')]
+    public function testAnErrorReportHidesTheClientAddressInProxyHeaders(string $header): void
+    {
+        $headers = $this->reportedEvent()->getRequest()['headers'] ?? null;
+
+        self::assertIsArray($headers);
+        self::assertSame(['[Filtered]'], $headers[$header] ?? null);
+    }
+
     /**
-     * Error reports do not use these categories. They matter as soon as tracing is turned on.
+     * @return iterable<string, array{string}>
+     */
+    public static function headersWithTheClientAddress(): iterable
+    {
+        yield 'Forwarded' => ['forwarded'];
+        yield 'X-Forwarded-For' => ['x-forwarded-for'];
+        yield 'X-Real-IP' => ['x-real-ip'];
+        yield 'X-Client-IP' => ['x-client-ip'];
+        yield 'True-Client-IP' => ['true-client-ip'];
+        yield 'CF-Connecting-IP' => ['cf-connecting-ip'];
+    }
+
+    /**
+     * The body of the incoming request is a part of error reports; max_request_body_size keeps
+     * it out as well. The other categories matter as soon as tracing is turned on.
      */
     public function testBodiesResponseHeadersAndQueryParametersAreNotCollected(): void
     {
@@ -101,8 +123,12 @@ final class SentryDataCollectionTest extends TestCase
             'HTTP_AUTHORIZATION' => 'Bearer a-token',
             'HTTP_COOKIE' => 'PHPSESSID=a-session; theme=dark',
             'HTTP_USER_AGENT' => 'a-browser',
+            'HTTP_FORWARDED' => 'for=203.0.113.9',
             'HTTP_X_FORWARDED_FOR' => '203.0.113.9',
             'HTTP_X_REAL_IP' => '203.0.113.9',
+            'HTTP_X_CLIENT_IP' => '203.0.113.9',
+            'HTTP_TRUE_CLIENT_IP' => '203.0.113.9',
+            'HTTP_CF_CONNECTING_IP' => '203.0.113.9',
         ]);
         $requestStack = new RequestStack();
         $requestStack->push($request);

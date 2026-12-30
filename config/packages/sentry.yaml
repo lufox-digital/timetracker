@@ -6,8 +6,9 @@ sentry:
         max_request_body_size: never
         # The SDK sends strings of any length by default.
         max_value_length: 1024
-        # The SDK collects all of this by default. An error report must not say who sent
-        # the request: no user name, no IP address, no cookies.
+        # The SDK collects all of this by default. The report of a failed web request must
+        # not say who sent it: no signed-in user, no cookies, no client address. A term hides
+        # every header that contains it; "forwarded" covers X-Forwarded-For.
         data_collection:
             user_info: false
             cookies:
@@ -15,7 +16,7 @@ sentry:
             http_headers:
                 request:
                     mode: denyList
-                    terms: [x-forwarded-for, x-real-ip]
+                    terms: [forwarded, real-ip, client-ip, connecting-ip]
                 response:
                     mode: 'off'
             http_bodies: []

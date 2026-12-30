@@ -245,10 +245,29 @@ The new container applies any pending migrations on start (see above).
 
 ### Rollback
 
-Deploy a version-pinned tag (e.g. `ghcr.io/lufox-digital/timetracker:1.2.3`) via
-image override and `docker compose up -d`. Migrations are not reverted
-automatically — if the newer version migrated the schema, restore the database
-backup taken before the upgrade.
+Set a version-pinned tag (e.g. `ghcr.io/lufox-digital/timetracker:1.2.3`) as
+image override and recreate both volumes, as after an upgrade: they hold the
+assets and the compiled container of the newer version.
+
+```bash
+docker compose --profile prod down
+docker volume rm <project>_app-pub <project>_app-cache   # e.g. timetracker_app-pub
+docker compose --profile prod up -d
+```
+
+Migrations are not reverted automatically — if the newer version migrated the
+schema, restore the database backup taken before the upgrade.
+
+### The container stops with "database not reachable after 60s"
+
+The entrypoint prints this message when `bin/console` fails for any reason, also
+when the database runs and `app-cache` holds the compiled container of another
+version. This command shows the real error. When it cannot load a class, recreate
+both volumes as described in [Rollback](#rollback):
+
+```bash
+docker compose --profile prod run --rm --entrypoint php app bin/console about
+```
 
 ## Console commands
 
