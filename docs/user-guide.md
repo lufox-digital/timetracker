@@ -190,7 +190,8 @@ worklog.
   same ticket get an entry of their own.
 - **Delete:** your entry takes its agent sessions along. When you delete one of
   several sessions, your entry stays, and the server calculates your share
-  again if you did not change it.
+  again. It does not when you changed your entry, when the day is before
+  yesterday, or when the Jira worklog of your entry waits for a decision.
 
 ### Row colors
 
