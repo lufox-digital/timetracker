@@ -37,7 +37,7 @@ final class GetTicketTimeSummaryJsActionTest extends AbstractWebTestCase
     protected function setUp(): void
     {
         $this->envBackup = $_ENV;
-        $_ENV['WEBAUTHN_ALLOWED_ORIGINS'] = 'https://tt.example.com, https://tt.example.org:8443, https://tt.example.net, https://both.example.com, http://both.example.com';
+        $_ENV['WEBAUTHN_ALLOWED_ORIGINS'] = 'https://tt.example.com, https://tt.example.org:8443, https://tt.example.net, http://both.example.com, https://both.example.com, https://port.example.com:443';
         parent::setUp();
     }
 
@@ -112,7 +112,8 @@ final class GetTicketTimeSummaryJsActionTest extends AbstractWebTestCase
         yield 'http behind a proxy that is not trusted' => ['http://tt.example.net', 'https://tt.example.net/', 'tt.example.net'];
         yield 'http behind a proxy that is not trusted, with a port' => ['http://tt.example.org:8443', 'https://tt.example.org:8443/', 'tt.example.org'];
         yield 'listed host with another port' => ['https://tt.example.org', 'https://tt.example.com/', 'tt.example.com'];
-        yield 'host listed with both schemes' => ['http://both.example.com', 'http://both.example.com/', 'both.example.com'];
+        yield 'host listed with both schemes' => ['http://both.example.com', 'https://both.example.com/', 'both.example.com'];
+        yield 'host listed with the default port' => ['https://port.example.com', 'https://port.example.com/', 'port.example.com'];
     }
 
     /** A script manager downloads the script without the session cookie. */
@@ -172,6 +173,7 @@ final class GetTicketTimeSummaryJsActionTest extends AbstractWebTestCase
         yield 'name below localhost' => ['http://tt.localhost', 'https://tt.example.com/'];
         yield 'IPv4' => ['http://127.0.0.1:8765', 'https://tt.example.com/'];
         yield 'IPv6' => ['http://[::1]:8765', 'https://tt.example.com/'];
+        yield 'IPv6, written in full' => ['http://[0:0:0:0:0:0:0:1]:8765', 'https://tt.example.com/'];
     }
 
     public function testServesALocalAddressToARequestForIt(): void
