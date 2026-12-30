@@ -50,7 +50,7 @@ variable "BUN_IMAGE" {
 }
 
 variable "COMPOSER_IMAGE" {
-  default = "composer:2.10@sha256:a5f59b9fd2faf31218632be4809dc6491761085e8064c31dc3b84378c48c248b"
+  default = "composer:2.11@sha256:e9b7acaf51666397cca0df2e570b7e1bf01a3bb8154737244025b6e215baaa0e"
 }
 
 # 3.6.0alpha1 is the first Xdebug release that allows PHP 8.6 (3.5.3 requires
