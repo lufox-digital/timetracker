@@ -60,9 +60,11 @@ final readonly class EntryUpdateService
      * @param int|null    $durationMinutes recompute end from start + duration
      * @param string|null $start           new start H:i, or null to keep
      * @param string|null $end             new end H:i, or null to keep
+     * @param bool        $durationMustFit refuse a duration that does not fit the start and end beside it
      *
-     * @throws InvalidArgumentException on a malformed time, an overrun day or
-     *                                  a new time that leaves less than a minute
+     * @throws InvalidArgumentException on a malformed time, an overrun day, a new
+     *                                  time that leaves less than a minute, or a
+     *                                  duration that does not fit
      */
     public function mergedDto(
         int $entryId,
@@ -75,10 +77,20 @@ final readonly class EntryUpdateService
         ?int $durationMinutes = null,
         ?string $start = null,
         ?string $end = null,
+        bool $durationMustFit = false,
     ): ?EntrySaveDto {
         $entry = $this->entryRepository->find($entryId);
         if (!$entry instanceof Entry || $entry->getUserId() !== $userId) {
             return null;
+        }
+
+        if ($durationMustFit && null !== $durationMinutes && null !== $start && null !== $end) {
+            if ($durationMinutes === $entry->getDuration() && $this->isShown($start, $entry->getStart()) && $this->isShown($end, $entry->getEnd())) {
+                // The client sends back what it read, so none of the three has changed.
+                [$start, $end, $durationMinutes] = [null, null, null];
+            } elseif (!$this->fits($durationMinutes, $start, $end)) {
+                throw new InvalidArgumentException('duration_minutes does not fit start and end. Leave out duration_minutes to set the times, or leave out end to set the duration.');
+            }
         }
 
         // A client reads the times without their seconds, so one time that it
@@ -123,11 +135,35 @@ final readonly class EntryUpdateService
     }
 
     /**
-     * The time, or null when it is the stored one as the API shows it, also with one digit for the hour.
+     * Whether the save would count this duration for the two times. Times that are
+     * no times or in the wrong order pass, because the save reports them.
+     */
+    private function fits(int $durationMinutes, string $start, string $end): bool
+    {
+        $times = new EntrySaveDto(start: trim($start), end: trim($end));
+        $startTime = $times->getStartAsDateTime();
+        $endTime = $times->getEndAsDateTime();
+        if (!$startTime instanceof DateTimeInterface || !$endTime instanceof DateTimeInterface || $startTime >= $endTime) {
+            return true;
+        }
+
+        return Entry::minutesBetween($startTime, $endTime) === $durationMinutes;
+    }
+
+    /**
+     * The time, or null when it is the stored one as the API shows it.
      */
     private function unlessShown(?string $time, DateTimeInterface $stored): ?string
     {
-        return null !== $time && in_array(trim($time), [$stored->format('H:i'), $stored->format('G:i')], true) ? null : $time;
+        return null !== $time && $this->isShown($time, $stored) ? null : $time;
+    }
+
+    /**
+     * Whether the time is the stored one as the API shows it, also with one digit for the hour.
+     */
+    private function isShown(string $time, DateTimeInterface $stored): bool
+    {
+        return in_array(trim($time), [$stored->format('H:i'), $stored->format('G:i')], true);
     }
 
     /**
@@ -142,9 +178,7 @@ final readonly class EntryUpdateService
             return false;
         }
 
-        $interval = $start->diff($end);
-
-        return 0 === $interval->h && 0 === $interval->i;
+        return 0 === Entry::minutesBetween($start, $end);
     }
 
     /**

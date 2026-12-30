@@ -21,6 +21,7 @@ use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Attribute\MapRequestPayload;
 use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Component\Security\Http\Attribute\CurrentUser;
+use Symfony\Contracts\Translation\TranslatorInterface;
 
 use function is_array;
 use function is_string;
@@ -37,6 +38,7 @@ final readonly class UpdateEntryAction
     public function __construct(
         private EntryUpdateService $entryUpdateService,
         private SaveEntryAction $saveEntryAction,
+        private TranslatorInterface $translator,
     ) {
     }
 
@@ -60,9 +62,10 @@ final readonly class UpdateEntryAction
                 durationMinutes: $entryPatchDto->duration_minutes ?? $entryPatchDto->durationMinutes,
                 start: $entryPatchDto->start,
                 end: $entryPatchDto->end,
+                durationMustFit: null !== $entryPatchDto->duration_minutes,
             );
         } catch (InvalidArgumentException $invalidArgumentException) {
-            return new JsonResponse(['message' => $invalidArgumentException->getMessage()], Response::HTTP_UNPROCESSABLE_ENTITY);
+            return new JsonResponse(['message' => $this->translator->trans($invalidArgumentException->getMessage())], Response::HTTP_UNPROCESSABLE_ENTITY);
         }
 
         if (!$dto instanceof EntrySaveDto) {

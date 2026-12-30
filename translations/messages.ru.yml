@@ -175,3 +175,4 @@
 "This connection is not possible. The program that sent you here is unknown, not allowed, cannot be reached, or sent an invalid request.": "Это подключение невозможно. Программа, которая вас сюда направила, неизвестна, не разрешена, недоступна или отправила неверный запрос."
 "This page was open for too long. Please start the connection again in the program that sent you here.": "Эта страница была открыта слишком долго. Начните подключение заново в программе, которая вас сюда направила."
 "If this happens again, ask your administrator.": "Если это повторится, обратитесь к администратору."
+"duration_minutes does not fit start and end. Leave out duration_minutes to set the times, or leave out end to set the duration.": "duration_minutes не соответствует start и end. Уберите duration_minutes, чтобы задать время, или end, чтобы задать длительность."

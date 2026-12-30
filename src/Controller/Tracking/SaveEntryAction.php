@@ -716,13 +716,7 @@ final class SaveEntryAction extends BaseTrackingController
             return new Error($this->translate('Start time cannot be after end time.'), Response::HTTP_BAD_REQUEST);
         }
 
-        $interval = $start->diff($end);
-        $hours = $interval->h;
-        $minutes = $interval->i;
-
-        // Convert to decimal hours with minutes as fractional part, then to minutes as integer
-        $duration = (float) $hours + ((float) $minutes / 60.0);
-        $entry->setDuration((int) round($duration * 60));
+        $entry->setDuration(Entry::minutesBetween($start, $end));
 
         return null;
     }

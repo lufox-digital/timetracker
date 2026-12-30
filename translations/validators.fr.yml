@@ -26,4 +26,3 @@
 "Authentication source must be either local or LDAP.": "La source d'authentification doit être locale ou LDAP."
 "An LDAP account has no local password — choose local authentication to set one.": "Un compte LDAP n'a pas de mot de passe local — choisissez l'authentification locale pour en définir un."
 "duration_minutes and durationMinutes are two names of one value. Send one of them.": "duration_minutes et durationMinutes sont deux noms de la même valeur. Envoyez un seul des deux."
-"duration_minutes does not fit start and end. Leave out duration_minutes to set the times, or leave out end to set the duration.": "duration_minutes ne correspond pas à start et end. Omettez duration_minutes pour définir les heures, ou end pour définir la durée."

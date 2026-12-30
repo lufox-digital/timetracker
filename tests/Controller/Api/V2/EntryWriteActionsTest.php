@@ -109,7 +109,7 @@ final class EntryWriteActionsTest extends AbstractWebTestCase
      * @param array<string, int|string> $times
      */
     #[DataProvider('timesAndDurationProvider')]
-    public function testPatchRefusesADurationThatDoesNotFitTheTimes(array $times, int $status, string $end): void
+    public function testPatchRefusesADurationThatDoesNotFitTheTimes(array $times, int $status, string $end, int $duration): void
     {
         $path = sprintf('/api/v2/entries/%d', (int) $this->createEntryFor('unittest')->getId());
 
@@ -123,19 +123,21 @@ final class EntryWriteActionsTest extends AbstractWebTestCase
         $this->client->request(Request::METHOD_GET, $path);
         $data = $this->getJsonResponse($this->client->getResponse());
         self::assertSame($end, $data['end'] ?? null);
+        self::assertSame($duration, $data['duration_minutes'] ?? null);
     }
 
     /**
-     * @return iterable<string, array{array<string, int|string>, int, string}>
+     * @return iterable<string, array{array<string, int|string>, int, string, int}>
      */
     public static function timesAndDurationProvider(): iterable
     {
-        yield 'a changed duration beside the old times' => [['start' => '09:00', 'end' => '10:00', 'duration_minutes' => 30], 422, '10:00'];
-        yield 'changed times beside the old duration' => [['start' => '09:00', 'end' => '11:00', 'duration_minutes' => 60], 422, '10:00'];
-        yield 'all three fit' => [['start' => '09:00', 'end' => '11:00', 'duration_minutes' => 120], 200, '11:00'];
-        yield 'seconds do not count' => [['start' => '09:00:59', 'end' => '11:00:00', 'duration_minutes' => 120], 200, '11:00'];
-        yield 'only the start' => [['start' => '09:00', 'duration_minutes' => 30], 200, '09:30'];
-        yield 'the older name has no effect beside the times' => [['start' => '09:00', 'end' => '11:00', 'durationMinutes' => 30], 200, '11:00'];
+        yield 'a changed duration beside the old times' => [['start' => '09:00', 'end' => '10:00', 'duration_minutes' => 30], 422, '10:00', 60];
+        yield 'changed times beside the old duration' => [['start' => '09:00', 'end' => '11:00', 'duration_minutes' => 60], 422, '10:00', 60];
+        yield 'all three fit' => [['start' => '09:00', 'end' => '11:00', 'duration_minutes' => 120], 200, '11:00', 120];
+        yield 'only full minutes count, as in the save' => [['start' => '09:00:59', 'end' => '11:00:00', 'duration_minutes' => 119], 200, '11:00', 119];
+        yield 'a minute that is not full' => [['start' => '09:00:59', 'end' => '11:00:00', 'duration_minutes' => 120], 422, '10:00', 60];
+        yield 'only the start' => [['start' => '09:00', 'duration_minutes' => 30], 200, '09:30', 30];
+        yield 'the older name has no effect beside the times' => [['start' => '09:00', 'end' => '11:00', 'durationMinutes' => 30], 200, '11:00', 120];
     }
 
     /**

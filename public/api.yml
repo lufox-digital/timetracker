@@ -1043,7 +1043,7 @@ paths:
                   format: date
                 duration_minutes:
                   type: integer
-                  description: Re-derives the end from the start. When start and end are sent too, all three must fit, otherwise the answer is 422; leave out duration_minutes to set the times, or end to set the duration.
+                  description: Re-derives the end from the start. When start and end are sent too and all three equal the answer of GET, they count as not sent. Otherwise all three must fit, counted in full minutes, or the answer is 422; leave out duration_minutes to set the times, or end to set the duration.
                 durationMinutes:
                   type: integer
                   deprecated: true

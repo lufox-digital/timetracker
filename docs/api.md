@@ -891,10 +891,11 @@ Each entry has the key `ruleOwned` ([ADR-031](adr/ADR-031-booking-rule-for-agent
 
 **Body** (JSON): `{project_id?, activity_id?, ticket?, description?, date?, start?, end?, duration_minutes?}`. `durationMinutes` is the older name of `duration_minutes`; two different values answer `422`. PATCH reads no other field. It ignores the rest of the `GET` answer without an error, for example `customer_id` (the customer follows from the project) and `version` (it is not compared, so the last save wins).
 
-**Send only the fields that change.** An entry that is read, changed and sent back as a whole can change in more places than you meant:
+**Send only the fields that change.** The object that `GET` answered can go back as a whole, for example with another `description`. These rules hold then:
 
-- `start`, `end` and `duration_minutes` together must fit, otherwise the answer is `422`. Leave out `duration_minutes` to set the times, or `end` to set the duration. `durationMinutes` has no effect beside `start` and `end`.
-- `start` and `end` together are stored as sent, so an entry loses the seconds that an imported worklog can have, and its duration is counted again.
+- `start`, `end` and `duration_minutes` that all equal the answer of `GET` count as not sent: the times keep their seconds, and the duration stays.
+- When one of the three differs, all three must fit, otherwise the answer is `422`. Only full minutes count: from `09:00:59` to `11:00:00` it is 119. Leave out `duration_minutes` to set the times, or `end` to set the duration.
+- `start` and `end` without `duration_minutes` are stored as sent, so an entry loses the seconds that an imported worklog can have, and its duration is counted again. `durationMinutes` has no effect beside them.
 - `project_id` sets the customer of the project (not for a global project), also when it is the project that the entry already has.
 
 An admin or project lead can read a foreign entry with `GET`, but not change it here: `PATCH` answers `404` for it.

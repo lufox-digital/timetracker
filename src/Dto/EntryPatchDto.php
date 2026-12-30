@@ -9,11 +9,8 @@ declare(strict_types=1);
 
 namespace App\Dto;
 
-use DateTimeInterface;
 use Symfony\Component\Validator\Constraints as Assert;
 use Symfony\Component\Validator\Context\ExecutionContextInterface;
-
-use function trim;
 
 /**
  * Request body of PATCH /api/v2/entries/{id} (ADR-022 Phase 4): a partial
@@ -22,7 +19,8 @@ use function trim;
  *
  * duration_minutes is the name that GET /api/v2/entries/{id} answers with,
  * durationMinutes the older one. Both set the duration. Beside start and end the
- * older name has no effect, and duration_minutes must fit the two times.
+ * older name has no effect, and duration_minutes must fit the two times
+ * (EntryUpdateService::mergedDto()).
  */
 final readonly class EntryPatchDto
 {
@@ -51,33 +49,5 @@ final readonly class EntryPatchDto
                 ->atPath('duration_minutes')
                 ->addViolation();
         }
-    }
-
-    #[Assert\Callback]
-    public function validateDurationFitsTimes(ExecutionContextInterface $executionContext): void
-    {
-        if (null === $this->duration_minutes || null === $this->start || null === $this->end) {
-            return;
-        }
-
-        $times = new EntrySaveDto(start: trim($this->start), end: trim($this->end));
-        $start = $times->getStartAsDateTime();
-        $end = $times->getEndAsDateTime();
-        // The save reports times that are no times or in the wrong order.
-        if (!$start instanceof DateTimeInterface || !$end instanceof DateTimeInterface || $start >= $end) {
-            return;
-        }
-
-        if ($this->minuteOfDay($end) - $this->minuteOfDay($start) !== $this->duration_minutes) {
-            $executionContext->buildViolation('duration_minutes does not fit start and end. Leave out duration_minutes to set the times, or leave out end to set the duration.')
-                ->atPath('duration_minutes')
-                ->addViolation();
-        }
-    }
-
-    /** Entry::calcDuration() counts without the seconds as well. */
-    private function minuteOfDay(DateTimeInterface $time): int
-    {
-        return (int) $time->format('G') * 60 + (int) $time->format('i');
     }
 }
