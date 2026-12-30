@@ -39,18 +39,54 @@ defaults in [.env](../.env):
 | `MCP_ALLOWED_HOSTS` | `localhost,127.0.0.1,[::1]` when missing | Comma-separated host names (no port, no spaces) the MCP endpoint `/mcp` accepts; list the public domain to use MCP there. See [Variables compose.yml does not forward](#variables-composeyml-does-not-forward) |
 | `OAUTH_CLIENT_HOSTS` | `claude.ai` when missing | Comma-separated host names (no port, no spaces) whose OAuth clients may ask a user for access to `/mcp`. The application reads the client's metadata document from that host over https, so the server needs outgoing access to it. Empty refuses every client; connections that exist already keep working until they are revoked or expire. See [Connecting Claude to the MCP endpoint](#connecting-claude-to-the-mcp-endpoint) and [Variables compose.yml does not forward](#variables-composeyml-does-not-forward) |
 
+### Booking rule for agent work
+
+While the rule is on, the server calculates the human minutes of an agent session
+that is booked with the MCP tool `log_time`, and it joins the sessions of one
+person on one ticket and window into one human entry
+([ADR-031](adr/ADR-031-booking-rule-for-agent-work.md)).
+
+| Variable | Default when missing | Purpose |
+|----------|---------|---------|
+| `AGENT_BOOKING_RULE` | `off` | `on` or `off`. While it is off, the agent sends the human minutes and each session gets a human entry of its own |
+| `AGENT_BOOKING_PERCENT` | `10` | Human share of the agent minutes in percent, 1 to 100; the result is rounded down |
+| `AGENT_BOOKING_MINIMUM` | `5` | Smallest human entry in minutes, 1 to 1440. An entry ends on its own day, so it never gets more than 1439 minutes |
+| `AGENT_BOOKING_WINDOW` | `60` | Length of a window in minutes, 1 to 1440, counted from midnight. A session belongs to the window it starts in |
+
+A change applies to the next booking, and to an entry when one of its agent
+entries is booked, changed or deleted; stored entries are not calculated again
+by themselves. Switching the rule off changes no entry. A deletion follows the
+links between the entries and calculates with the present values, also while the
+rule is off.
+
+A value outside its range, or anything but `on` and `off` for the first
+variable, stops no other part of the application. These requests are refused with
+a message that names the variable, and nothing of them is stored:
+
+- `log_time` with `agentWalltimeMinutes`,
+- a save of an entry that the rule wrote, or of one of its agent entries, in the
+  web UI or with a token,
+- a save with a token that marks a human entry as estimated,
+- the deletion of one of several agent entries of a human entry that the rule
+  still calculates (`AGENT_BOOKING_PERCENT` and `AGENT_BOOKING_MINIMUM` only).
+
+The other three variables are not checked while `AGENT_BOOKING_RULE` is `off`,
+except for that deletion. The instructions of the MCP server name the present
+values, or the wrong variable. See
+[Variables compose.yml does not forward](#variables-composeyml-does-not-forward).
+
 ### Variables compose.yml does not forward
 
 The bundled `compose.yml` does not forward `REQUIRE_TWO_FACTOR`,
 `WEBAUTHN_RP_ID`, `WEBAUTHN_ALLOWED_ORIGINS`, `WEBAUTHN_LEGACY_RP_ID`,
 `WEBAUTHN_LEGACY_RP_ID_DEADLINE`, `MCP_ALLOWED_HOSTS`, `OAUTH_CLIENT_HOSTS`,
-`APP_THEME_STYLESHEET_URL` and `APP_LOGIN_NOTICE` to the
-production `app` service. Setting one of them in the Compose `.env` or in the
+`APP_THEME_STYLESHEET_URL`, `APP_LOGIN_NOTICE` and the four `AGENT_BOOKING_*`
+variables to the production `app` service. Setting one of them in the Compose `.env` or in the
 shell has no effect there. When they are missing from the container, the
 defaults in [config/services.yaml](../config/services.yaml) apply: no mandatory
 2FA, RP ID `localhost`, no passkey origin (every passkey is rejected), no legacy
 RP ID, MCP on
-local host names only, and OAuth clients of `claude.ai` only.
+local host names only, OAuth clients of `claude.ai` only, and no booking rule.
 
 Set them on the `app` service in `compose.override.yml`:
 

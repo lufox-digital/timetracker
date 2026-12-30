@@ -53,6 +53,32 @@ final class JoinedTextTest extends TestCase
         self::assertLessThanOrEqual($limit, mb_strlen($joined->text));
     }
 
+    /**
+     * @return iterable<string, array{string, string, string, int, string}>
+     */
+    public static function replacementProvider(): iterable
+    {
+        yield 'the first text' => ['one; two; three', 'one', 'ONE', 40, 'ONE; two; three'];
+        yield 'a text in the middle' => ['one; two; three', 'two', 'TWO', 40, 'one; TWO; three'];
+        yield 'the last text' => ['one; two; three', 'three', 'THREE', 40, 'one; two; THREE'];
+        yield 'the only text' => ['one', 'one', 'ONE', 40, 'ONE'];
+        yield 'the first text goes' => ['one; two; three', 'one', '', 40, 'two; three'];
+        yield 'a text in the middle goes' => ['one; two; three', 'two', '', 40, 'one; three'];
+        yield 'the last text goes' => ['one; two; three', 'three', '', 40, 'one; two'];
+        yield 'the only text goes' => ['one', 'one', '', 40, ''];
+        yield 'a text somebody wrote stays' => ['all of it', 'one', 'ONE', 40, 'all of it'];
+        yield 'a part of another text is no text' => ['one two', 'two', 'TWO', 40, 'one two'];
+        yield 'a new text that stands there already is not added again' => ['one; two', 'one', 'two', 40, 'two'];
+        yield 'an entry that had no text adds its new one' => ['two', '', 'one', 40, 'two; one'];
+        yield 'above the limit' => ['one; alpha beta gamma delta', 'one', 'one two three four five', 26, 'alpha beta…; one two…'];
+    }
+
+    #[DataProvider('replacementProvider')]
+    public function testReplace(string $present, string $old, string $new, int $limit, string $expected): void
+    {
+        self::assertSame($expected, JoinedText::replace($present, $old, $new, $limit)->text);
+    }
+
     public function testCountsCharactersAndNotBytes(): void
     {
         $joined = JoinedText::of(str_repeat('ä', 200), str_repeat('ö', 200), 255);

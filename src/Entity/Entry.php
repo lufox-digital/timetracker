@@ -502,7 +502,7 @@ class Entry extends Base
      *
      * @return (bool|int|string|null)[]
      *
-     * @psalm-return array{id: int|null, date: null|string, start: null|string, end: null|string, user: int|null, customer: int|null, project: int|null, activity: int|null, description: string, ticket: string, duration: string, durationMinutes: int, class: int, worklog: int|null, extTicket: string|null, source: string, estimated: bool, pairedEntry: int|null, version: int}
+     * @psalm-return array{id: int|null, date: null|string, start: null|string, end: null|string, user: int|null, customer: int|null, project: int|null, activity: int|null, description: string, ticket: string, duration: string, durationMinutes: int, class: int, worklog: int|null, extTicket: string|null, source: string, estimated: bool, pairedEntry: int|null, version: int, ruleOwned: bool|null}
      */
     #[Override]
     public function toArray(): array
@@ -541,6 +541,7 @@ class Entry extends Base
             'estimated' => $this->estimated,
             'pairedEntry' => $this->getPairedEntryId(),
             'version' => $this->version,
+            'ruleOwned' => null === $this->ruleVersion ? null : $this->isOwnedByRule(),
         ];
     }
 
@@ -718,6 +719,32 @@ class Entry extends Base
         $human->pairedEntry ??= $this;
 
         return $this;
+    }
+
+    /**
+     * Takes this agent entry out of its unit (ADR-031). A human entry that pointed to it points to
+     * $next then, the first agent entry that is left.
+     */
+    public function leaveUnit(?self $next): static
+    {
+        if ($this->pairedEntry instanceof self && $this->pairedEntry->pairedEntry === $this) {
+            $this->pairedEntry->pairedEntry = $next;
+        }
+
+        $this->pairedEntry = null;
+
+        return $this;
+    }
+
+    /**
+     * The human entry of the unit this entry belongs to (ADR-031): itself, or the one an agent entry
+     * points to. Null for an ordinary pair and for an entry on its own.
+     */
+    public function getUnitEntry(): ?self
+    {
+        $human = EntrySource::AGENT === $this->source ? $this->pairedEntry : $this;
+
+        return null !== $human?->getRuleVersion() ? $human : null;
     }
 
     /**

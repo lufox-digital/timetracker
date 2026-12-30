@@ -72,7 +72,7 @@ final class LogTimeToolRuleOffTest extends AbstractWebTestCase
         self::assertSame([
             'id' => $human, 'date' => '24/10/2023', 'start' => '10:05', 'end' => '10:17', 'user' => 1, 'customer' => 1, 'project' => 1, 'activity' => 1,
             'description' => 'one', 'ticket' => 'SA-1', 'duration' => '00:12', 'durationMinutes' => 12, 'class' => 2, 'worklog' => null, 'extTicket' => null,
-            'source' => 'human', 'estimated' => true, 'pairedEntry' => $agent, 'version' => 1,
+            'source' => 'human', 'estimated' => true, 'pairedEntry' => $agent, 'version' => 1, 'ruleOwned' => null,
         ], $first['day']['entries'][0]);
         self::assertSame([
             $this->row($agent, ['end' => '10:45:00', 'duration' => 40, 'class' => 1, 'source' => 'agent', 'estimated' => 0, 'touchpoints' => null, 'paired_entry_id' => $human]),

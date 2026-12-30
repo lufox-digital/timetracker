@@ -14,7 +14,7 @@ use App\Repository\UserRepository;
 use App\Service\ApiToken\ApiTokenService;
 use Symfony\Component\Security\Core\Authentication\Token\Storage\TokenStorageInterface;
 use Tests\AbstractWebTestCase;
-use Tests\Traits\RemovesEnvironmentVariablesTrait;
+use Tests\Traits\SetsTheBookingRule;
 
 use function basename;
 use function glob;
@@ -34,7 +34,7 @@ use const JSON_THROW_ON_ERROR;
  */
 final class McpHttpEndpointTest extends AbstractWebTestCase
 {
-    use RemovesEnvironmentVariablesTrait;
+    use SetsTheBookingRule;
 
     /** The stateless revision the SDK serves next to the handshake era since mcp/sdk 0.8. */
     private const string MODERN_REVISION = '2026-07-28';
@@ -101,13 +101,64 @@ final class McpHttpEndpointTest extends AbstractWebTestCase
 
     public function testInitializeSendsAgentInstructions(): void
     {
-        $this->client->request('POST', '/mcp', server: $this->mcpServer('localhost'), content: self::INITIALIZE);
-        self::assertSame(200, $this->client->getResponse()->getStatusCode());
+        $this->setBookingRule([]);
 
+        self::assertSame(<<<'TEXT'
+            TimeTracker records working time. Book for the person behind the token; never guess project or activity ids.
+
+            Before booking a day, call get_day for it: it shows what is already booked, so you neither overlap nor double-book.
+            Prefer explicit start and end (HH:MM, 24h). A duration without start begins at 09:00, which often collides with existing entries.
+            Resolve project and activity names with list_projects and list_activities, or copy them from list_recent_entries. Pass source "human" to list_recent_entries to see each booking once; without it every agent booking appears twice, once per side.
+            Descriptions are limited to 255 characters.
+            For an agent session, pass agentWalltimeMinutes and humanMinutes to log_time: it writes the agent entry and the delegated human entry together, and delete_entry removes both halves.
+            log_time returns the booked day, the ticket totals and the time balance. Tell the user about any balance warnings it contains.
+            Tools marked "admin only" need an administrator account and a token with the matching scope; a missing scope is reported by name.
+
+            TEXT, $this->instructions());
+    }
+
+    /** ADR-031: the agent reads the values of the installation, not the defaults. */
+    public function testInitializeNamesTheBookingRuleWhileItIsOn(): void
+    {
+        $this->setBookingRule(['AGENT_BOOKING_RULE' => 'on', 'AGENT_BOOKING_PERCENT' => '20', 'AGENT_BOOKING_MINIMUM' => '3', 'AGENT_BOOKING_WINDOW' => '45']);
+
+        $instructions = $this->instructions();
+
+        self::assertStringContainsString('20 percent, at least 3 minutes, per ticket and 45 minutes', $instructions);
+        self::assertStringContainsString('Pass agentWalltimeMinutes and start (HH:MM, when the agent began) to log_time.', $instructions);
+        self::assertStringContainsString('humanMinutes is not needed', $instructions);
+        self::assertStringContainsString('A plain booking without agentWalltimeMinutes is only for work that a person reports.', $instructions);
+        self::assertStringNotContainsString('removes both halves', $instructions);
+        self::assertStringNotContainsString('once per side', $instructions);
+        self::assertStringContainsString("Descriptions are limited to 255 characters.\n", $instructions, 'the rest is the same text');
+        self::assertDoesNotMatchRegularExpression('/[{}]/', $instructions, 'every placeholder is filled');
+    }
+
+    /** A wrong setting refuses agent bookings only: the endpoint still answers, and says why. */
+    public function testInitializeNamesAWrongSettingOfTheBookingRule(): void
+    {
+        $this->setBookingRule(['AGENT_BOOKING_RULE' => 'on', 'AGENT_BOOKING_WINDOW' => '0']);
+
+        $instructions = $this->instructions();
+
+        self::assertStringContainsString('log_time refuses agent sessions now: AGENT_BOOKING_WINDOW must be a whole number from 1 to 1440, not "0".', $instructions);
+        self::assertStringNotContainsString('agentWalltimeMinutes', $instructions);
+        self::assertDoesNotMatchRegularExpression('/[{}]/', $instructions);
+    }
+
+    private function instructions(): string
+    {
+        try {
+            $this->client->request('POST', '/mcp', server: $this->mcpServer('localhost'), content: self::INITIALIZE);
+        } finally {
+            $this->restoreEnvironmentVariables();
+        }
+
+        self::assertSame(200, $this->client->getResponse()->getStatusCode());
         /** @var array{result: array{instructions?: string}} $payload */
         $payload = json_decode((string) $this->client->getResponse()->getContent(), true, flags: JSON_THROW_ON_ERROR);
 
-        self::assertStringContainsString('get_day', $payload['result']['instructions'] ?? '');
+        return $payload['result']['instructions'] ?? '';
     }
 
     public function testEveryListedToolCarriesConsistentAnnotations(): void

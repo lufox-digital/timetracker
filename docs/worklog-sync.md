@@ -34,6 +34,8 @@ A pull or merge changes an entry only when nobody changed it in TimeTracker sinc
 
 Agent walltime entries (ADR-025 §7) are never pushed or reconciled — a Jira worklog is the human labour line. A worklog still linked to an agent entry (booked before that rule) counts as `agent_worklogs` (and in `errors`) and is reported as an `error` item naming the entry, so it can be removed in Jira. Re-attributing a synced entry to the agent removes its worklog on save and drops the entry's sync state. Resolving a parked state of an agent entry, with either winner, only drops the state (action `dropped_agent_state`): nothing is pushed and the entry is not deleted.
 
+While the booking rule is on, several agent entries can share one human entry and so one worklog ([ADR-031](adr/ADR-031-booking-rule-for-agent-work.md)). The human entry is the one that is pushed and reconciled, like any other. A pull that changes it takes it from the rule: later bookings of the same ticket and window start a second entry with its own worklog. A pull that moves it to another issue does not move its agent entries. When a run deletes it, because its worklog is gone in Jira, the agent entries stay without a link and count for no later booking. An entry that is parked as a conflict or as orphaned is not calculated again. Only one request at a time sends the worklog of an entry that the rule wrote, and it sends again until Jira has the stored version.
+
 There is **no cursor**. Each run rescans a bounded date window; identity matching by worklog id makes re-runs idempotent, so overlapping windows are free and a failed run simply re-reads the same window.
 
 ## Opt in — via Settings

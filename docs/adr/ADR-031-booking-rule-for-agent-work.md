@@ -1,6 +1,6 @@
 # ADR-031: One Booking Rule for the Human Share of Agent Work
 
-**Status:** Proposed — 2026-12-30
+**Status:** Accepted — 2026-12-30
 **Relates to:** [ADR-025](ADR-025-agent-vs-human-time.md) (this record changes its §3 while the rule is on, and its pair link), [ADR-023](ADR-023-jira-worklog-bidirectional-sync.md) (worklog sync), [ADR-024](ADR-024-personio-attendance-absence-sync.md) (attendance)
 
 ## Context
@@ -20,9 +20,9 @@ ADR-025 refused a flat share as a number that an *agent* invents. A flat share t
 | `AGENT_BOOKING_MINIMUM` | `5` | Smallest human entry, in minutes |
 | `AGENT_BOOKING_WINDOW` | `60` | Length of a window in minutes, counted from midnight |
 
-**2. The unit is person, customer, project, ticket and window.** A booking belongs to the window in which its agent time starts, so `start` is required while the rule is on. A session over several windows is not divided. Nothing limits the sum of several tickets in one window.
+**2. The unit is person, customer, project, ticket and window.** A booking belongs to the window in which its agent time starts, so `start` is required while the rule is on. The window of a unit is that of its first agent entry, because a human entry that would pass midnight starts earlier than its agent did. A session over several windows is not divided. Nothing limits the sum of several tickets in one window.
 
-**3. One human entry, several agent entries.** Each call of `log_time` keeps its own agent entry with its time, text and activity: these are facts. All agent entries of a unit point to one human entry. Its minutes are the larger of the minimum and the percentage of the agent minutes that point to *it*, rounded down. It starts with the earliest of them, takes the activity with the most agent minutes, and adds up the touchpoints. The human entry keeps pointing to its first agent entry, as in a pair today; every agent entry points to the human one. So the unique index on `paired_entry_id` becomes a plain one, and a pair looks the same as before.
+**3. One human entry, several agent entries.** Each call of `log_time` keeps its own agent entry with its time, text and activity: these are facts. All agent entries of a unit point to one human entry. Its minutes are the larger of the minimum and the percentage of the agent minutes that point to *it*, rounded down. It starts with the earliest of them, and takes the activity with the most agent minutes. The touchpoints are added up on the human entry only; no agent entry keeps its own, so they do not shrink when an agent entry is deleted or leaves the unit. The human entry keeps pointing to its first agent entry, as in a pair today; every agent entry points to the human one. So the unique index on `paired_entry_id` becomes a plain one, and a pair looks the same as before.
 
 **4. The rule changes only what the rule wrote.** The human entry stores the content version that the rule wrote last. `EntryVersionListener` counts the version up for every other writer already: web UI, API, a pull from the ticket system, a changed ticket. When the two numbers differ, somebody else changed the entry, and the rule never touches it again. The mark `estimated` is not enough for this, because a pull leaves it set. The rule also leaves an entry alone when its day is before yesterday, or when its worklog is parked (`conflict`, `orphaned`). TimeTracker stores no state "billed" or "locked", so the age is the only safeguard for these.
 
@@ -32,7 +32,7 @@ ADR-025 refused a flat share as a number that an *agent* invents. A flat share t
 
 ## Data flow of one booking
 
-1. `log_time` opens a transaction in READ COMMITTED and locks the row of the person first. A second booking of the same person waits here. Every other write that recalculates a unit takes the same lock first.
+1. `log_time` takes a named database lock for the person first, then opens a transaction in READ COMMITTED, and releases the lock after the commit or the rollback. A second booking of the same person waits here for up to 10 seconds; after that nothing is booked and the answer says so. Every other write that recalculates a unit takes the same lock first. It is no lock on the row of the person: an insert that names the person locks that row through the foreign key, so every other write for the person would wait too.
 2. It writes the agent entry.
 3. It reads the human entry of the unit fresh from the database. For a mirrored ticket it compares the original key.
 4. It creates that entry, or gives it the new minutes and text, and stores the version. An entry that would pass midnight moves back to end at 23:59. When another writer was faster, the version check refuses the write, and the whole step runs again.
@@ -50,7 +50,7 @@ ADR-025 refused a flat share as a number that an *agent* invents. A flat share t
 | Somebody changed or deleted an agent entry | The share is calculated again. With the last agent entry the human entry goes too, if the rule still owns it |
 | The human entry is deleted | All its agent entries go, as with a pair today |
 | A sync removes the human entry, because its worklog was deleted | The agent entries stay without a link and count for no later booking |
-| The ticket of the human entry changes | Its agent entries move with it; it is not joined with an entry that the new ticket already has |
+| The ticket, project or customer of the human entry changes here | Its agent entries move with it; it is not joined with an entry that the new ticket already has. A change pulled from the ticket system moves only the human entry |
 | Booking for a day before yesterday | An old entry stays; a new one starts, and the answer says why |
 | The ticket system refuses the worklog | The entry is saved, and the known message to reconnect or the next sync run follows |
 | The rule is switched off again | Entries stay as they are, and deletion follows the links that exist |

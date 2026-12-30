@@ -116,7 +116,7 @@ final readonly class LogTimeTool
         string $ticket = '',
         #[Schema(description: 'Duration in minutes. Provide this or start+end.', minimum: 1)]
         ?int $durationMinutes = null,
-        #[Schema(description: 'Start time HH:MM (24h). Defaults to 09:00 when only a duration is given.')]
+        #[Schema(description: 'Start time HH:MM (24h). Defaults to 09:00 when only a duration is given. Required with agentWalltimeMinutes while the booking rule of the server is on.')]
         ?string $start = null,
         #[Schema(description: 'End time HH:MM (24h). Required if start is given without a duration.')]
         ?string $end = null,
@@ -124,9 +124,9 @@ final readonly class LogTimeTool
         ?string $date = null,
         #[Schema(description: 'What was done.')]
         string $description = '',
-        #[Schema(description: 'Agent wall-clock minutes. Pass with humanMinutes to dual-write an agent + delegated human entry (ADR-025).', minimum: 1)]
+        #[Schema(description: 'Agent wall-clock minutes: writes an agent entry with a delegated human entry (ADR-025). While the booking rule of the server is on, several agent entries can share one human entry (ADR-031).', minimum: 1)]
         ?int $agentWalltimeMinutes = null,
-        #[Schema(description: 'Delegated human-effort minutes. Required when agentWalltimeMinutes is given.', minimum: 1)]
+        #[Schema(description: 'Delegated human-effort minutes. Required with agentWalltimeMinutes while the booking rule of the server is off; while it is on, the server calculates them and ignores this value.', minimum: 1)]
         ?int $humanMinutes = null,
         #[Schema(description: 'Agent interaction counts, e.g. {"prompts":7,"reviews":2,"interventions":1}.')]
         ?array $touchpoints = null,
@@ -346,7 +346,8 @@ final readonly class LogTimeTool
             'joined_with' => $share->joinedWith,
             ...(null !== $ignoredHumanMinutes ? ['ignored_human_minutes' => $ignoredHumanMinutes] : []),
             'text_shortened' => $share->textShortened,
-            'message' => sprintf('%s, human share %d minutes, rule: %s', $entry, $share->humanMinutes, $rule),
+            'message' => sprintf('%s, human share %d minutes, rule: %s', $entry, $share->humanMinutes, $rule)
+                . ($share->textShortened ? sprintf('. The texts did not fit: write one text of at most %d characters for entry %d with update_entry', Entry::DESCRIPTION_MAX_LENGTH, (int) $humanEntryId) : ''),
         ];
     }
 

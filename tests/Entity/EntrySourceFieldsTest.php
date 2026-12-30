@@ -138,16 +138,53 @@ final class EntrySourceFieldsTest extends TestCase
         $agent->joinUnitOf(new Entry());
     }
 
+    public function testAnAgentEntryThatLeavesHandsTheLinkOfTheHumanEntryOn(): void
+    {
+        $human = new Entry();
+        [$first, $second, $third] = [new Entry(), new Entry(), new Entry()];
+        foreach ([$first, $second, $third] as $agent) {
+            $agent->setSource(EntrySource::AGENT)->joinUnitOf($human);
+        }
+
+        $second->leaveUnit($first);
+        self::assertNull($second->getPairedEntry());
+        self::assertSame($first, $human->getPairedEntry());
+
+        $first->leaveUnit($third);
+        self::assertSame($third, $human->getPairedEntry());
+
+        $third->leaveUnit(null);
+        self::assertNull($human->getPairedEntry());
+    }
+
+    public function testAUnitIsAHumanEntryOfTheRuleAndItsAgentEntries(): void
+    {
+        $human = new Entry();
+        $agent = new Entry()->setSource(EntrySource::AGENT);
+        $agent->joinUnitOf($human);
+        self::assertNull($human->getUnitEntry(), 'an ordinary pair');
+        self::assertNull($agent->getUnitEntry(), 'an ordinary pair');
+
+        $human->setRuleVersion(1);
+        $human->bumpVersion();
+        self::assertSame($human, $human->getUnitEntry(), 'also after somebody changed it');
+        self::assertSame($human, $agent->getUnitEntry());
+        self::assertNull(new Entry()->setSource(EntrySource::AGENT)->getUnitEntry());
+    }
+
     public function testTheRuleOwnsAnEntryOnlyAtTheVersionItWrote(): void
     {
         $entry = new Entry();
         self::assertFalse($entry->isOwnedByRule());
+        self::assertNull($entry->toArray()['ruleOwned'], 'the rule never wrote it');
 
         $entry->setRuleVersion($entry->getVersion());
         self::assertTrue($entry->isOwnedByRule());
+        self::assertTrue($entry->toArray()['ruleOwned']);
 
         $entry->bumpVersion();
         self::assertFalse($entry->isOwnedByRule());
+        self::assertFalse($entry->toArray()['ruleOwned'], 'somebody changed it');
     }
 
     public function testRefusesToPairAnEntryWithItself(): void

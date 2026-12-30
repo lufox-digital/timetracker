@@ -14,35 +14,23 @@ use App\Entity\TicketSystem;
 use App\Enum\WorklogField;
 use App\Mcp\Tool\LogTimeTool;
 use App\Service\AgentBooking\HumanShareCalculator;
-use App\Service\Integration\Jira\JiraOAuthApiFactory;
 use App\Service\Sync\EntryPullApplier;
 use App\ValueObject\Sync\WorklogSnapshot;
-use Doctrine\DBAL\Connection;
-use Doctrine\ORM\EntityManagerInterface;
 use Mcp\Exception\ToolCallException;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\AbstractWebTestCase;
-use Tests\Fixtures\Jira\FileJira;
-use Tests\Fixtures\Jira\FileJiraApiFactory;
-use Tests\Traits\ActsAsApiTokenUser;
+use Tests\Traits\BooksAgentWork;
 use Tests\Traits\SavesTrackingEntries;
-use Tests\Traits\SetsTheBookingRule;
 
 use function array_column;
-use function array_diff_key;
 use function array_values;
 use function count;
-use function file_exists;
-use function is_int;
 use function json_decode;
 use function mb_strlen;
 use function sprintf;
 use function str_repeat;
 use function strtotime;
-use function sys_get_temp_dir;
-use function tempnam;
-use function unlink;
 
 /**
  * log_time while the booking rule is on (ADR-031): what the human entry of a unit holds, which
@@ -54,16 +42,10 @@ use function unlink;
 #[CoversClass(HumanShareCalculator::class)]
 final class LogTimeToolBookingRuleTest extends AbstractWebTestCase
 {
-    use ActsAsApiTokenUser;
+    use BooksAgentWork;
     use SavesTrackingEntries;
-    use SetsTheBookingRule;
-
-    /** Today for the clock of the application. */
-    private const string TODAY = '2023-10-24';
 
     private const string RULE = '10 percent, at least 5 minutes, per ticket and 60 minutes';
-
-    private ?string $jiraFile = null;
 
     protected function setUp(): void
     {
@@ -74,10 +56,7 @@ final class LogTimeToolBookingRuleTest extends AbstractWebTestCase
 
     protected function tearDown(): void
     {
-        $this->restoreEnvironmentVariables();
-        if (null !== $this->jiraFile && file_exists($this->jiraFile)) {
-            unlink($this->jiraFile);
-        }
+        $this->forgetAgentWork();
 
         parent::tearDown();
     }
@@ -229,7 +208,13 @@ final class LogTimeToolBookingRuleTest extends AbstractWebTestCase
 
         self::assertFalse($first['rule']['text_shortened']);
         self::assertTrue($second['rule']['text_shortened']);
+        self::assertSame(
+            sprintf('joined with entry %1$d, human share 6 minutes, rule: %2$s. The texts did not fit: write one text of at most 255 characters for entry %1$d with update_entry', $first['human'], self::RULE),
+            $second['rule']['message'],
+        );
         self::assertFalse($third['rule']['text_shortened'], 'a text the entry holds already is not added again');
+        self::assertIsString($third['rule']['message']);
+        self::assertStringNotContainsString('update_entry', $third['rule']['message']);
         $text = $this->storedRow($first['human'])['description'];
         self::assertIsString($text);
         self::assertLessThanOrEqual(255, mb_strlen($text));
@@ -427,83 +412,9 @@ final class LogTimeToolBookingRuleTest extends AbstractWebTestCase
 
         self::assertSame($before, $this->countEntries());
         $this->useToken(['entries:write', 'reporting:read']);
-        $plain = $this->tool()->logTime(project: '1', activity: '1', ticket: 'SA-1', durationMinutes: 30, date: self::TODAY);
+        $plain = $this->logTimeTool()->logTime(project: '1', activity: '1', ticket: 'SA-1', durationMinutes: 30, date: self::TODAY);
         self::assertArrayHasKey('result', $plain);
         self::assertArrayNotHasKey('booking_rule', $plain);
-    }
-
-    /**
-     * Books as a request of its own: no entity of an earlier booking is loaded.
-     *
-     * @param array<string, mixed> $arguments
-     *
-     * @return array{agent: int, human: int, rule: array<mixed>}
-     */
-    private function book(array $arguments, string $username = 'unittest'): array
-    {
-        $this->entityManager()->clear();
-        $this->useToken(['entries:write', 'reporting:read'], $username);
-        /** @var array{project: string, activity: string} $named */
-        $named = $arguments + ['project' => '1', 'activity' => '1', 'ticket' => 'SA-1', 'start' => '10:00', 'date' => self::TODAY, 'description' => 'work', 'agentWalltimeMinutes' => 30];
-        $answer = $this->tool()->logTime(...$named);
-
-        self::assertIsArray($answer['booking_rule'] ?? null);
-
-        return ['agent' => $this->idIn($answer['agent'] ?? null), 'human' => $this->idIn($answer['human'] ?? null), 'rule' => $answer['booking_rule']];
-    }
-
-    private function idIn(mixed $body): int
-    {
-        self::assertIsArray($body);
-        self::assertIsArray($body['result'] ?? null);
-        $id = $body['result']['id'] ?? null;
-        self::assertTrue(is_int($id));
-
-        return $id;
-    }
-
-    private function tool(): LogTimeTool
-    {
-        $tool = self::getContainer()->get(LogTimeTool::class);
-        self::assertInstanceOf(LogTimeTool::class, $tool);
-
-        return $tool;
-    }
-
-    private function useFileJira(): FileJira
-    {
-        $this->jiraFile = (string) tempnam(sys_get_temp_dir(), 'jira');
-        $jira = new FileJira($this->jiraFile);
-        self::getContainer()->set(JiraOAuthApiFactory::class, FileJiraApiFactory::in(self::getContainer(), $jira));
-
-        return $jira;
-    }
-
-    /** From now on, project 1 books on the internal Jira (ticket system 1) only. */
-    private function mirrorProjectOne(): void
-    {
-        $this->database()->executeStatement("UPDATE ticket_systems SET type = 'JIRA', book_time = 1 WHERE id = 1");
-        $this->database()->executeStatement("UPDATE projects SET internal_jira_project_key = 'INT', internal_jira_ticket_system = 1, ticket_system = NULL, jira_id = 'EXT' WHERE id = 1");
-        $this->entityManager()->clear();
-    }
-
-    /**
-     * @return array<string, mixed>
-     */
-    private function storedRow(int $id): array
-    {
-        $row = $this->database()->fetchAssociative('SELECT * FROM entries WHERE id = ?', [$id]);
-        self::assertIsArray($row);
-
-        return $row;
-    }
-
-    /**
-     * @return array<string, mixed> the row without the day class, which follows the neighbours
-     */
-    private function contentOf(int $id): array
-    {
-        return array_diff_key($this->storedRow($id), ['class' => true]);
     }
 
     private function countEntries(): int
@@ -511,20 +422,5 @@ final class LogTimeToolBookingRuleTest extends AbstractWebTestCase
         $ids = $this->database()->fetchAllAssociative('SELECT id FROM entries');
 
         return count(array_column($ids, 'id'));
-    }
-
-    private function database(): Connection
-    {
-        self::assertInstanceOf(Connection::class, $this->connection);
-
-        return $this->connection;
-    }
-
-    private function entityManager(): EntityManagerInterface
-    {
-        $manager = self::getContainer()->get('doctrine.orm.entity_manager');
-        self::assertInstanceOf(EntityManagerInterface::class, $manager);
-
-        return $manager;
     }
 }

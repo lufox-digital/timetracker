@@ -9,6 +9,10 @@ declare(strict_types=1);
 
 namespace App\Service\AgentBooking;
 
+use function array_filter;
+use function count;
+use function explode;
+use function implode;
 use function intdiv;
 use function max;
 use function mb_strlen;
@@ -52,6 +56,35 @@ final readonly class JoinedText
         $addedRoom = $room - min($presentRoom, mb_strlen($present));
 
         return new self(self::shorten($present, $presentRoom) . self::SEPARATOR . self::shorten($added, $addedRoom), true);
+    }
+
+    /**
+     * Puts a new text in the place of an old one, or takes the old one out for an empty new one. A
+     * present text that does not hold the old one, because somebody wrote or shortened it, stays.
+     */
+    public static function replace(string $present, string $old, string $new, int $limit): self
+    {
+        if ('' === $old) {
+            return self::of($present, $new, $limit);
+        }
+
+        $texts = explode(self::SEPARATOR . $old . self::SEPARATOR, self::SEPARATOR . $present . self::SEPARATOR, 2);
+        if (1 === count($texts)) {
+            return new self($present, false);
+        }
+
+        $before = mb_substr($texts[0], mb_strlen(self::SEPARATOR));
+        $after = mb_substr($texts[1], 0, -mb_strlen(self::SEPARATOR));
+        $rest = self::join($before, $after);
+        $added = self::of($rest, $new, $limit);
+        $inPlace = self::join($before, $new, $after);
+
+        return $added->text === $rest || mb_strlen($inPlace) > $limit ? $added : new self($inPlace, false);
+    }
+
+    private static function join(string ...$texts): string
+    {
+        return implode(self::SEPARATOR, array_filter($texts, static fn (string $text): bool => '' !== $text));
     }
 
     private static function shorten(string $text, int $room): string

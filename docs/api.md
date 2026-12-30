@@ -106,6 +106,12 @@ A static OpenAPI 3.0 specification ships at `public/api.yml` (title "Time Tracke
 - The project must be global or belong to the given customer, otherwise `422` with a message naming both. An existing entry that keeps its stored customer and project is not checked, so it stays editable
 - A user of type `DEV` must give a ticket when the activity has *needs ticket* set, otherwise `422`. An existing entry without a ticket that keeps its activity is not checked
 
+**Agent work while the booking rule is on** ([ADR-031](adr/ADR-031-booking-rule-for-agent-work.md)). A human entry that the rule wrote and the agent entries that point to it form a unit. A save of one of them can change the others, in the same transaction:
+- A changed agent entry: the human entry is calculated again, if the rule still owns it. An agent entry whose new day, window, project, customer or ticket does not fit any more gets the human entry that a new booking would get
+- A changed ticket, project or customer of the human entry: its agent entries take the same values
+- A token cannot change the source, estimate, day, start or end of an entry of a unit, and cannot write an estimated human entry outside `log_time`: `422`. It can write the description of the human entry; the rule keeps the entry then
+- A session can change everything; the human entry then belongs to the person, and the rule leaves it alone
+
 **Response (200 OK)**:
 ```json
 {
@@ -129,13 +135,16 @@ A static OpenAPI 3.0 specification ships at `public/api.yml` (title "Time Tracke
 **Errors**:
 - `400 Bad Request`: Invalid data, missing required fields, time validation errors
 - `401 Unauthorized`: Not authenticated
-- `422 Unprocessable Entity`: The project belongs to another customer and is not global, or the activity needs a ticket
-- `500 Internal Server Error`: Database operation failed
+- `422 Unprocessable Entity`: The project belongs to another customer and is not global, the activity needs a ticket, the booking rule does not allow a token this change, or a setting of the rule is wrong
+- `500 Internal Server Error`: Database operation failed, or another booking of the same person did not end within 10 seconds
 
 ---
 
 ### POST /tracking/delete
-**Purpose**: Delete a time entry. If the entry is one half of an agent/human pair written by `log_time` (ADR-025), its partner is deleted too.
+**Purpose**: Delete a time entry. Entries that `log_time` wrote for agent work (ADR-025, ADR-031) are linked, and the deletion follows the links:
+- A human entry takes all agent entries along that point to it
+- An agent entry goes alone while others point to the same human entry. That one stays and is calculated again, if the booking rule still owns it, its day is not before yesterday and its worklog is not parked
+- The last agent entry takes its human entry along, except one of the booking rule that somebody changed: it stays and loses its link
 
 **Authentication**: Required (own entries; admins and project leads may delete any)
 
@@ -146,11 +155,12 @@ A static OpenAPI 3.0 specification ships at `public/api.yml` (title "Time Tracke
 }
 ```
 
-**Response (200 OK)** — `deleted` lists every removed id (two for a pair):
+**Response (200 OK)** — `deleted` lists every removed id, the requested one first. `recalculated` is there only when a human entry stays with a new calculation:
 ```json
 {
   "success": true,
-  "deleted": [123, 124]
+  "deleted": [123],
+  "recalculated": { "id": 124, "human_minutes": 7 }
 }
 ```
 
@@ -159,6 +169,8 @@ A static OpenAPI 3.0 specification ships at `public/api.yml` (title "Time Tracke
 - `401 Unauthorized`: Not authenticated
 - `403 Forbidden`: Not allowed to delete this entry, or it is paired with an entry the caller may not delete (nothing is deleted then)
 - `404 Not Found`: No entry for that id
+- `409 Conflict`: Another booking of the same person did not end within 10 seconds, or other changes were faster; nothing is deleted
+- `422 Unprocessable Entity`: The human entry cannot be calculated again because a setting of the booking rule is wrong; nothing is deleted
 
 ---
 
@@ -639,6 +651,8 @@ An edit names the holiday by its `id`, which stays the same when the holiday mov
 **Parameters**:
 - `days`: Number of days to retrieve
 
+Each entry has the key `ruleOwned` ([ADR-031](adr/ADR-031-booking-rule-for-agent-work.md)): `true` while the booking rule for agent work owns the human entry, `false` when the rule wrote it and somebody changed it, `null` when the rule never wrote it. `true` says nothing about the age of the day or a parked worklog, which also stop the rule.
+
 ### GET /getCustomers
 **Purpose**: Retrieve customers accessible to current user
 
@@ -810,7 +824,7 @@ An edit names the holiday by its `id`, which stays the same when the holiday mov
 
 **Purpose**: Partial edit of one of the caller's own entries (ADR-022 Phase 4; MCP mirror: `update_entry`). Omitted fields keep their value; a duration re-derives the end from the start; a new `project_id` also sets the entry's customer to that project's customer, except for a global project (offered under every customer), which keeps the entry's current customer. An entry without a customer takes the customer of its new project, or of its current one when the edit keeps the project.
 
-**Authentication**: Session, or Bearer PAT with `entries:write`. Owner-scoped — foreign/unknown ids answer `404`; invalid times `422 {message}`.
+**Authentication**: Session, or Bearer PAT with `entries:write`. Owner-scoped — foreign/unknown ids answer `404`; invalid times `422 {message}`. While the booking rule is on, the rules for agent work of [POST /tracking/save](#post-trackingsave) apply, and a refusal answers `422 {message}`.
 
 ### POST /api/v2/bulk-entries
 

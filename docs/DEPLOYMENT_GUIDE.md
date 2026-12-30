@@ -113,11 +113,11 @@ or set them in a compose override. The relevant ones:
 | `APP_SHOW_BILLABLE_FIELD_IN_EXPORT` | `false` | Adds the billable column to exports |
 
 `REQUIRE_TWO_FACTOR`, `WEBAUTHN_RP_ID`, `WEBAUTHN_ALLOWED_ORIGINS`,
-`WEBAUTHN_LEGACY_RP_ID`, `WEBAUTHN_LEGACY_RP_ID_DEADLINE`, `MCP_ALLOWED_HOSTS`
-and `OAUTH_CLIENT_HOSTS` are **not** passed through; set them on the `app`
-service in an override file. Without them the app starts with 2FA optional, every
-passkey rejected, MCP limited to local host names and OAuth clients of
-`claude.ai` accepted. See
+`WEBAUTHN_LEGACY_RP_ID`, `WEBAUTHN_LEGACY_RP_ID_DEADLINE`, `MCP_ALLOWED_HOSTS`,
+`OAUTH_CLIENT_HOSTS` and the four `AGENT_BOOKING_*` variables are **not** passed
+through; set them on the `app` service in an override file. Without them the app
+starts with 2FA optional, every passkey rejected, MCP limited to local host
+names, OAuth clients of `claude.ai` accepted and no booking rule. See
 [configuration.md](configuration.md#variables-composeyml-does-not-forward).
 
 ### LDAP authentication

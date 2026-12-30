@@ -22,6 +22,7 @@ use function array_any;
 use function array_map;
 use function array_search;
 use function array_sum;
+use function array_values;
 use function explode;
 use function in_array;
 use function intdiv;
@@ -56,36 +57,101 @@ final readonly class HumanShareCalculator
      */
     public function forAgentEntry(Entry $agentEntry, ?array $touchpoints): HumanShare
     {
-        $dayIsClosed = $agentEntry->getDay()->format('Y-m-d') < $this->clock->today()->modify('-1 day')->format('Y-m-d');
+        $dayIsClosed = $this->isClosed($agentEntry);
         $human = $dayIsClosed ? null : $this->humanEntryOf($agentEntry);
         $earlier = $human instanceof Entry ? $this->agentEntriesOf($human) : [];
-        $agentEntries = [...$earlier, $agentEntry];
-        usort($agentEntries, static fn (Entry $a, Entry $b): int => self::minuteOfDay($a->getStart()) <=> self::minuteOfDay($b->getStart()));
-
-        $agentMinutes = array_sum(array_map(static fn (Entry $entry): int => $entry->getDuration(), $agentEntries));
-        $humanMinutes = min($this->bookingRule->humanMinutes($agentMinutes), self::LAST_MINUTE_OF_DAY);
-        // An entry ends on its own day, so a late one starts earlier than its agent did.
-        $start = min(self::minuteOfDay($agentEntries[0]->getStart()), self::LAST_MINUTE_OF_DAY - $humanMinutes);
 
         // The agent entries keep the full texts, so a text that was shortened here is still known.
         $isKnownText = array_any($earlier, static fn (Entry $entry): bool => $entry->getDescription() === $agentEntry->getDescription());
         $text = JoinedText::of($human?->getDescription() ?? '', $isKnownText ? '' : $agentEntry->getDescription(), Entry::DESCRIPTION_MAX_LENGTH);
 
+        return $this->share($human, [...$earlier, $agentEntry], $agentEntry, $text, self::sum($human?->getTouchpoints(), $touchpoints), $dayIsClosed);
+    }
+
+    /**
+     * What the human entry of a unit has to hold after a change of its agent entries. It is on the
+     * day, customer, project and ticket of $place: its own, or those of the agent entry it follows.
+     *
+     * @param non-empty-list<Entry> $agentEntries all agent entries of the unit now
+     *
+     * @throws InvalidBookingRuleException
+     */
+    public function forUnit(Entry $human, array $agentEntries, Entry $place, JoinedText $text): HumanShare
+    {
+        return $this->share($human, $agentEntries, $place, $text, $human->getTouchpoints(), $this->isClosed($place));
+    }
+
+    /**
+     * Whether the rule may still change a human entry: nobody else changed it, its day is not
+     * before yesterday, and its worklog is not parked.
+     */
+    public function mayChange(Entry $human): bool
+    {
+        return $human->isOwnedByRule() && !$this->isClosed($human) && false === $this->entityManager->getConnection()->fetchOne(
+            'SELECT 1 FROM worklog_sync_state WHERE entry_id = ? AND status IN (?, ?)',
+            [$human->getId(), WorklogSyncStatus::CONFLICT->value, WorklogSyncStatus::ORPHANED->value],
+        );
+    }
+
+    /**
+     * Whether an agent entry belongs to the unit that the other agent entries form.
+     *
+     * @param list<Entry> $others the other agent entries of the human entry
+     *
+     * @throws InvalidBookingRuleException
+     */
+    public function fits(Entry $agentEntry, Entry $human, array $others): bool
+    {
+        return [] !== $others
+            && $agentEntry->getDay()->format('Y-m-d') === $human->getDay()->format('Y-m-d')
+            && $agentEntry->getCustomerId() === $human->getCustomerId()
+            && $agentEntry->getProjectId() === $human->getProjectId()
+            && self::isOnTicketOf($agentEntry, $human)
+            && $this->bookingRule->windowOf(self::minuteOfDay($agentEntry->getStart())) === $this->bookingRule->windowOf(min(array_map(static fn (Entry $entry): int => self::minuteOfDay($entry->getStart()), $others)));
+    }
+
+    /**
+     * The agent entries that point to a human entry, in the order they were booked.
+     *
+     * @return list<Entry>
+     */
+    public function agentEntriesOf(Entry $human): array
+    {
+        return array_values($this->entityManager->getRepository(Entry::class)->findBy(['pairedEntry' => $human, 'source' => EntrySource::AGENT], ['id' => 'ASC']));
+    }
+
+    /**
+     * @param non-empty-list<Entry>                                         $agentEntries
+     * @param Entry                                                         $place        names the day, customer, project and ticket
+     * @param array{prompts?: int, reviews?: int, interventions?: int}|null $touchpoints
+     *
+     * @throws InvalidBookingRuleException
+     */
+    private function share(?Entry $human, array $agentEntries, Entry $place, JoinedText $text, ?array $touchpoints, bool $dayIsClosed): HumanShare
+    {
+        usort($agentEntries, static fn (Entry $a, Entry $b): int => self::minuteOfDay($a->getStart()) <=> self::minuteOfDay($b->getStart()));
+        $agentMinutes = array_sum(array_map(static fn (Entry $entry): int => $entry->getDuration(), $agentEntries));
+        $humanMinutes = min($this->bookingRule->humanMinutes($agentMinutes), self::LAST_MINUTE_OF_DAY);
+        // An entry ends on its own day, so a late one starts earlier than its agent did.
+        $start = min(self::minuteOfDay($agentEntries[0]->getStart()), self::LAST_MINUTE_OF_DAY - $humanMinutes);
+        // A mirrored entry carries the ticket of the mirror issue while its agent entries name the own one.
+        $ticketOf = $human instanceof Entry && self::isOnTicketOf($place, $human) ? $human : $place;
+
         return new HumanShare(
             new EntrySaveDto(
                 id: $human?->getId(),
-                date: $agentEntry->getDay()->format('Y-m-d'),
+                date: $place->getDay()->format('Y-m-d'),
                 start: self::clockTime($start),
                 end: self::clockTime($start + $humanMinutes),
-                ticket: $human?->getTicket() ?? $agentEntry->getTicket(),
+                ticket: $ticketOf->getTicket(),
                 description: $text->text,
-                project_id: $agentEntry->getProjectId(),
-                customer_id: $agentEntry->getCustomerId(),
+                project_id: $place->getProjectId(),
+                customer_id: $place->getCustomerId(),
                 activity_id: self::mainActivity($agentEntries),
-                extTicket: $human?->getInternalJiraTicketOriginalKey() ?? '',
+                extTicket: $ticketOf === $human ? (string) $human->getInternalJiraTicketOriginalKey() : '',
                 source: EntrySource::HUMAN->value,
                 estimated: true,
-                touchpoints: self::sum($human?->getTouchpoints(), $touchpoints),
+                touchpoints: $touchpoints,
                 version: $human?->getVersion(),
             ),
             $humanMinutes,
@@ -96,6 +162,27 @@ final readonly class HumanShareCalculator
         );
     }
 
+    private function isClosed(Entry $entry): bool
+    {
+        return $entry->getDay()->format('Y-m-d') < $this->clock->today()->modify('-1 day')->format('Y-m-d');
+    }
+
+    /** Whether an agent entry names the ticket of the human entry, or the one that it mirrors. */
+    private static function isOnTicketOf(Entry $agentEntry, Entry $human): bool
+    {
+        $ticket = $agentEntry->getTicket();
+        if (self::isNoTicket($ticket)) {
+            return self::isNoTicket($human->getTicket());
+        }
+
+        return in_array($ticket, [$human->getTicket(), $human->getInternalJiraTicketOriginalKey()], true);
+    }
+
+    private static function isNoTicket(string $ticket): bool
+    {
+        return in_array($ticket, ['', '0'], true);
+    }
+
     /**
      * The human entry of the unit as it is stored now, if the rule may still change it.
      *
@@ -104,7 +191,7 @@ final readonly class HumanShareCalculator
     private function humanEntryOf(Entry $agentEntry): ?Entry
     {
         $ticket = $agentEntry->getTicket();
-        $hasTicket = !in_array($ticket, ['', '0'], true);
+        $hasTicket = !self::isNoTicket($ticket);
         // The start of the human entry can lie before its window (see LAST_MINUTE_OF_DAY), so the
         // window is that of its first agent entry.
         $rows = $this->entityManager->getConnection()->fetchAllAssociative(
@@ -157,17 +244,9 @@ final readonly class HumanShareCalculator
     }
 
     /**
-     * @return array<int, Entry>
-     */
-    private function agentEntriesOf(Entry $human): array
-    {
-        return $this->entityManager->getRepository(Entry::class)->findBy(['pairedEntry' => $human, 'source' => EntrySource::AGENT], ['id' => 'ASC']);
-    }
-
-    /**
      * The activity with the most agent minutes; of two equal ones the one that started earlier.
      *
-     * @param non-empty-array<int, Entry> $agentEntries in the order of their start
+     * @param non-empty-list<Entry> $agentEntries in the order of their start
      */
     private static function mainActivity(array $agentEntries): int
     {

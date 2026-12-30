@@ -13,13 +13,10 @@ use App\Entity\Entry;
 use App\Enum\EntrySource;
 use App\Event\EntryEvent;
 use App\Mcp\Tool\LogTimeTool;
+use App\Mcp\Tool\UpdateEntryTool;
 use App\Service\AgentBooking\BookingTransaction;
 use App\Service\AgentBooking\HumanShareCalculator;
 use Closure;
-use Doctrine\DBAL\Connection;
-use Doctrine\DBAL\DriverManager;
-use Doctrine\DBAL\Tools\DsnParser;
-use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\Event\PostLoadEventArgs;
 use Doctrine\ORM\Event\PrePersistEventArgs;
 use Doctrine\ORM\Events;
@@ -28,13 +25,11 @@ use PHPUnit\Framework\Attributes\CoversClass;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 use Symfony\Component\Process\Process;
 use Tests\AbstractWebTestCase;
-use Tests\Traits\ActsAsApiTokenUser;
-use Tests\Traits\SetsTheBookingRule;
+use Tests\Traits\BooksAgentWork;
 
 use function array_column;
 use function count;
 use function dirname;
-use function is_int;
 use function spl_object_id;
 use function str_contains;
 use function trim;
@@ -52,8 +47,7 @@ use const PHP_BINARY;
 #[CoversClass(LogTimeTool::class)]
 final class LogTimeToolLostRaceTest extends AbstractWebTestCase
 {
-    use ActsAsApiTokenUser;
-    use SetsTheBookingRule;
+    use BooksAgentWork;
 
     /** A fixture user without entries. */
     private const int USER = 5;
@@ -124,7 +118,7 @@ final class LogTimeToolLostRaceTest extends AbstractWebTestCase
 
     protected function tearDown(): void
     {
-        $this->restoreEnvironmentVariables();
+        $this->forgetAgentWork();
         $this->database()->executeStatement('DELETE FROM entries WHERE user_id = ?', [self::USER]);
 
         parent::tearDown();
@@ -133,10 +127,10 @@ final class LogTimeToolLostRaceTest extends AbstractWebTestCase
     /** A person changes the entry between the read and the write of the booking. */
     public function testAnEntryChangedDuringTheBookingStaysAndTheBookingIsWrittenOnce(): void
     {
-        $first = $this->book('10:05', 'one');
+        $first = $this->bookNow('10:05', 'one');
         $this->changeWhenRead($first['human'], "UPDATE entries SET description = 'written by a person', version = version + 1 WHERE id = ?", 1);
 
-        $second = $this->book('10:15', 'two');
+        $second = $this->bookNow('10:15', 'two');
 
         self::assertSame(2, $this->attempts, 'the transaction ran twice');
         self::assertSame(2, $this->events, 'only the entries of the second run are announced');
@@ -149,14 +143,38 @@ final class LogTimeToolLostRaceTest extends AbstractWebTestCase
         ], $this->storedEntries());
     }
 
+    /** A person takes the human entry over while the save of an agent entry calculates it again. */
+    public function testAChangeOfTheHumanEntryDuringTheSaveOfAnAgentEntryStays(): void
+    {
+        $booking = $this->bookNow('10:05', 'one');
+        $this->entityManager()->clear();
+        $other = $this->otherConnection();
+        $reads = 0;
+        $this->onRead($booking['human'], function () use ($other, $booking, &$reads): void {
+            if ($this->database()->isTransactionActive() && 1 === ++$reads) {
+                $other->executeStatement("UPDATE entries SET description = 'written by a person', version = version + 1 WHERE id = ?", [$booking['human']]);
+            }
+        });
+        $tool = self::getContainer()->get(UpdateEntryTool::class);
+        self::assertInstanceOf(UpdateEntryTool::class, $tool);
+
+        $tool->updateEntry($booking['agent'], description: 'two');
+
+        self::assertGreaterThan(1, $reads, 'the transaction ran twice');
+        self::assertSame([
+            ['id' => $booking['agent'], 'source' => 'agent', 'description' => 'two', 'paired_entry_id' => $booking['human']],
+            ['id' => $booking['human'], 'source' => 'human', 'description' => 'written by a person', 'paired_entry_id' => $booking['agent']],
+        ], $this->storedEntries());
+    }
+
     /** Another writer is faster each time: the booking ends, and nothing of it is stored. */
     public function testABookingGivesUpAfterThreeRunsAndStoresNothing(): void
     {
-        $first = $this->book('10:05', 'one');
+        $first = $this->bookNow('10:05', 'one');
         $this->changeWhenRead($first['human'], 'UPDATE entries SET version = version + 1, rule_version = rule_version + 1 WHERE id = ?', 5);
 
         try {
-            $this->book('10:15', 'two');
+            $this->bookNow('10:15', 'two');
             self::fail('expected a ToolCallException');
         } catch (ToolCallException $toolCallException) {
             self::assertStringStartsWith('Nothing was booked', $toolCallException->getMessage());
@@ -170,12 +188,10 @@ final class LogTimeToolLostRaceTest extends AbstractWebTestCase
     /** READ COMMITTED: after its wait for the person a booking must not read an older state. */
     public function testEachReadOfABookingSeesWhatIsStoredByThen(): void
     {
-        $human = $this->book('10:05', 'one')['human'];
-        $transaction = self::getContainer()->get(BookingTransaction::class);
-        self::assertInstanceOf(BookingTransaction::class, $transaction);
+        $human = $this->bookNow('10:05', 'one')['human'];
         $other = $this->otherConnection();
 
-        $texts = $transaction->run(self::USER, function () use ($human, $other): array {
+        $texts = $this->transaction()->run(self::USER, function () use ($human, $other): array {
             $before = $this->database()->fetchOne('SELECT description FROM entries WHERE id = ?', [$human]);
             $other->executeStatement("UPDATE entries SET description = 'two' WHERE id = ?", [$human]);
 
@@ -185,10 +201,57 @@ final class LogTimeToolLostRaceTest extends AbstractWebTestCase
         self::assertSame(['one', 'two'], $texts);
     }
 
+    /** What the request loaded before it waited for the lock is not what a booking works with. */
+    public function testABookingLoadsTheEntriesAnew(): void
+    {
+        $human = $this->bookNow('10:05', 'one')['human'];
+        self::assertSame('one', $this->entityManager()->find(Entry::class, $human)?->getDescription());
+        $this->otherConnection()->executeStatement("UPDATE entries SET description = 'two' WHERE id = ?", [$human]);
+
+        $text = $this->transaction()->run(self::USER, function () use ($human): string {
+            $entry = $this->entityManager()->find(Entry::class, $human);
+            self::assertInstanceOf(Entry::class, $entry);
+
+            return $entry->getDescription();
+        });
+
+        self::assertSame('two', $text);
+    }
+
+    /** Only the bookings of a person wait for each other: a write that names the person does not. */
+    public function testAnotherWriteForThePersonDoesNotWaitForABooking(): void
+    {
+        $other = $this->otherConnection();
+        $other->executeStatement('SET SESSION innodb_lock_wait_timeout = 1');
+
+        $written = $this->transaction()->run(self::USER, static fn (): int|string => $other->insert('entries', [
+            'user_id' => self::USER, 'customer_id' => 1, 'project_id' => 1, 'activity_id' => 1, 'day' => '2023-10-24',
+            'start' => '08:00:00', 'end' => '08:30:00', 'duration' => 30, 'ticket' => '', 'description' => 'plain', 'class' => 1,
+        ]));
+
+        self::assertSame(1, $written);
+    }
+
+    public function testABookingThatWaitsTooLongForTheOneBeforeStoresNothing(): void
+    {
+        $this->whileAnotherBookingRuns(self::USER, function (): void {
+            try {
+                $this->bookNow('10:15', 'two');
+                self::fail('expected a ToolCallException');
+            } catch (ToolCallException $toolCallException) {
+                self::assertStringStartsWith('Nothing was booked', $toolCallException->getMessage());
+            }
+        });
+
+        self::assertSame([], $this->storedEntries());
+        $this->bookNow('10:15', 'two');
+        self::assertCount(2, $this->storedEntries(), 'the person is free again after the booking before');
+    }
+
     /** A change between the search for the entry and its fresh read takes the entry from the rule. */
     public function testAnEntryChangedAfterItWasFoundIsNotJoined(): void
     {
-        $first = $this->book('10:05', 'one');
+        $first = $this->bookNow('10:05', 'one');
         $manager = $this->entityManager();
         $manager->clear();
         $agentEntry = $manager->find(Entry::class, $first['agent']);
@@ -205,15 +268,15 @@ final class LogTimeToolLostRaceTest extends AbstractWebTestCase
 
     public function testABookingEndedAsADeadlockRunsAgain(): void
     {
-        $first = $this->book('10:05', 'one');
+        $first = $this->bookNow('10:05', 'one');
         $thread = $this->database()->fetchOne('SELECT CONNECTION_ID()');
         self::assertIsInt($thread);
-        $other = new Process([PHP_BINARY, '-r', self::OTHER_WRITER, '--', dirname(__DIR__, 3) . '/vendor/autoload.php', $this->url(), (string) $first['human'], (string) $thread, (string) self::USER], timeout: 60);
+        $other = new Process([PHP_BINARY, '-r', self::OTHER_WRITER, '--', dirname(__DIR__, 3) . '/vendor/autoload.php', $this->databaseUrl(), (string) $first['human'], (string) $thread, (string) self::USER], timeout: 60);
 
         try {
             $other->start();
             $other->waitUntil(static fn (string $type, string $output): bool => str_contains($output, 'locked'));
-            $second = $this->book('10:15', 'two');
+            $second = $this->bookNow('10:15', 'two');
             $other->wait();
         } finally {
             $other->stop(0);
@@ -236,25 +299,29 @@ final class LogTimeToolLostRaceTest extends AbstractWebTestCase
     {
         $other = $this->otherConnection();
         $reads = [];
-        $this->entityManager()->getEventManager()->addEventListener(Events::postLoad, new readonly class(static function (Entry $entry) use ($other, $id, $sql, $times, $afterRead, &$reads): void {
-            if ($entry->getId() !== $id) {
-                return;
-            }
-
+        $this->onRead($id, static function (Entry $entry) use ($other, $id, $sql, $times, $afterRead, &$reads): void {
             $run = spl_object_id($entry);
             $reads[$run] = ($reads[$run] ?? 0) + 1;
             if ($afterRead === $reads[$run] && count($reads) <= $times) {
                 $other->executeStatement($sql, [$id]);
             }
-        }) {
-            public function __construct(private Closure $read)
+        });
+    }
+
+    /**
+     * @param Closure(Entry): void $read called after each read of the entry
+     */
+    private function onRead(int $id, Closure $read): void
+    {
+        $this->entityManager()->getEventManager()->addEventListener(Events::postLoad, new readonly class($id, $read) {
+            public function __construct(private int $id, private Closure $read)
             {
             }
 
             public function postLoad(PostLoadEventArgs $event): void
             {
                 $entry = $event->getObject();
-                if ($entry instanceof Entry) {
+                if ($entry instanceof Entry && $entry->getId() === $this->id) {
                     ($this->read)($entry);
                 }
             }
@@ -264,26 +331,13 @@ final class LogTimeToolLostRaceTest extends AbstractWebTestCase
     /**
      * @return array{agent: int, human: int}
      */
-    private function book(string $start, string $description): array
+    private function bookNow(string $start, string $description): array
     {
-        $this->entityManager()->clear();
-        $this->useToken(['entries:write', 'reporting:read'], self::USERNAME);
         $this->attempts = 0;
         $this->events = 0;
-        $tool = self::getContainer()->get(LogTimeTool::class);
-        self::assertInstanceOf(LogTimeTool::class, $tool);
-        $answer = $tool->logTime(project: '1', activity: '1', ticket: 'SA-1', start: $start, date: '2023-10-24', description: $description, agentWalltimeMinutes: 30);
+        $booked = $this->book(['start' => $start, 'description' => $description], self::USERNAME);
 
-        return ['agent' => $this->idIn($answer['agent']), 'human' => $this->idIn($answer['human'])];
-    }
-
-    private function idIn(mixed $body): int
-    {
-        self::assertIsArray($body);
-        self::assertIsArray($body['result']);
-        self::assertTrue(is_int($body['result']['id']));
-
-        return $body['result']['id'];
+        return ['agent' => $booked['agent'], 'human' => $booked['human']];
     }
 
     /**
@@ -294,32 +348,11 @@ final class LogTimeToolLostRaceTest extends AbstractWebTestCase
         return $this->database()->fetchAllAssociative('SELECT id, source, description, paired_entry_id FROM entries WHERE user_id = ? ORDER BY id', [self::USER]);
     }
 
-    /** The connection of another writer: its own session, its own transactions. */
-    private function otherConnection(): Connection
+    private function transaction(): BookingTransaction
     {
-        return DriverManager::getConnection(new DsnParser(['mysql' => 'pdo_mysql', 'mariadb' => 'pdo_mysql'])->parse($this->url()));
-    }
+        $transaction = self::getContainer()->get(BookingTransaction::class);
+        self::assertInstanceOf(BookingTransaction::class, $transaction);
 
-    private function url(): string
-    {
-        $url = $_SERVER['DATABASE_URL'] ?? $_ENV['DATABASE_URL'] ?? null;
-        self::assertIsString($url);
-
-        return $url;
-    }
-
-    private function database(): Connection
-    {
-        self::assertInstanceOf(Connection::class, $this->connection);
-
-        return $this->connection;
-    }
-
-    private function entityManager(): EntityManagerInterface
-    {
-        $manager = self::getContainer()->get('doctrine.orm.entity_manager');
-        self::assertInstanceOf(EntityManagerInterface::class, $manager);
-
-        return $manager;
+        return $transaction;
     }
 }

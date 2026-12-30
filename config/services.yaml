@@ -28,6 +28,8 @@ parameters:
     # Seconds a request waits for another one that sends the worklog of the same
     # entry of the booking rule (ADR-031) before it leaves the entry to that one.
     app.agent_booking.send_lock_wait: 5
+    # Seconds a write under the booking rule waits for another one of the same person.
+    app.agent_booking.person_lock_wait: 10
     secret: '%env(APP_SECRET)%'
     # APP_ENCRYPTION_KEY with fallback to APP_SECRET (via the secret parameter)
     app.encryption_key: '%env(default:secret:APP_ENCRYPTION_KEY)%'
