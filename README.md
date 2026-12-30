@@ -137,7 +137,9 @@ symfony server:start
 
 ## Requirements
 
-- **PHP**: 8.6 with extensions: `ldap`, `pdo_mysql`, `intl`, `mbstring`
+- **PHP**: 8.6 with extensions: `ldap`, `pdo_mysql`, `intl`, `mbstring`, `gd`,
+  `zip`. Where the distribution packages them apart from PHP also `curl`, `dom`,
+  `simplexml`, `xml`, `xmlreader` and `xmlwriter`
 - **Database**: MariaDB 12+. **Not MySQL** — the migrations use MariaDB's
   `IF [NOT] EXISTS` clauses on `ADD COLUMN`, `DROP COLUMN`, `CREATE INDEX` and
   `ADD … FOREIGN KEY`, which MySQL 8 rejects, so they cannot even parse there

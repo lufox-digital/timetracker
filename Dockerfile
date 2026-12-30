@@ -127,8 +127,7 @@ RUN bun install --cwd frontend --frozen-lockfile --ignore-scripts
 
 COPY --chown=app:app composer.json composer.lock symfony.lock ./
 
-# laminas-ldap 2.20 does not allow PHP 8.6. php+ ignores upper bounds only, so
-# vendor/composer/platform_check.php still refuses a PHP that is too old.
+# laminas-ldap 2.20 does not allow PHP 8.6. php+ ignores upper bounds only.
 RUN composer install --no-dev --no-scripts --no-autoloader --ignore-platform-req=php+
 
 # Copy application code
