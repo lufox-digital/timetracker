@@ -234,6 +234,8 @@ Nothing is told when no worklog is due: an entry without a ticket, a ticket syst
 
 **Authorization**: Users may fetch their own entries; leads (`ROLE_ADMIN`, which `PL` carries) may fetch any entry, otherwise a `403 Forbidden` is returned.
 
+**Response (200 OK)**: `{"data": {...}}` with the row of the tracking grid: `date` as `DD/MM/YYYY`, `duration` as text (`"00:50"`), `durationMinutes`, and `user`, `customer`, `project`, `activity`, `worklog` without `_id`. For ISO dates, minutes as a number and `*_id` names use [`GET /api/v2/entries/{id}`](#get-apiv2entriesid).
+
 ---
 
 ## Administrative APIs
@@ -840,11 +842,58 @@ Each entry has the key `ruleOwned` ([ADR-031](adr/ADR-031-booking-rule-for-agent
 
 **Responses**: `201` with `{project: {...}}` / `{customer: {...}}` / `{user: {...}}`; toggles answer `200` with the same shape; `422 {message}` on validation failure, `404` on unknown id. MCP mirrors: `onboard_project`, `onboard_customer`, `onboard_user`, `set_project_active`, `set_customer_active`, `set_user_active`. The project responses also carry `ticket_system_id` and `ticket_system_books_time`. The second is necessary but not sufficient: `false` means the entries stay unsynced through this path, while `true` still requires the system to be of type JIRA (`EntryEventSubscriber::canBookOn()`), which `list_ticketsystems` reports. `update_project` (MCP only) changes an existing project — name, customer, ticket prefix, ticket system, active/global — and every field it does not receive is left as it is; it is the way to assign a ticket system to a project that was onboarded without one (#688).
 
+### GET /api/v2/entries/{id}
+
+**Purpose**: One time entry (ADR-022)
+
+**Authentication**: Session, or Bearer PAT with `entries:read`. The owner reads the entry, admins and project leads read every entry. A foreign entry answers `404` to anybody else, like an unknown one.
+
+**Response (200 OK)**:
+```json
+{
+  "id": 4711,
+  "date": "2026-07-06",
+  "start": "09:00",
+  "end": "10:05",
+  "duration_minutes": 65,
+  "description": "Work done",
+  "ticket": "SA-11",
+  "ext_ticket": null,
+  "user_id": 6,
+  "customer_id": 5,
+  "project_id": 10,
+  "activity_id": 2,
+  "worklog_id": null,
+  "source": "human",
+  "estimated": false,
+  "paired_entry_id": null,
+  "rule_owned": null,
+  "version": 1
+}
+```
+
+**Coming from `GET /tracking/entry/{id}` of version 4**: `id`, `date`, `start`, `end`, `description`, `ticket`, `user_id`, `customer_id`, `project_id`, `activity_id` and `worklog_id` have the name and the format of version 4. These parts differ:
+
+| Version 4 | `GET /api/v2/entries/{id}` |
+|-----------|----------------------------|
+| the entry is in `data` | the entry is the answer itself |
+| `duration` (minutes) | `duration_minutes` |
+| `durationString` (`"01:05"`) | not there, calculate it from `duration_minutes` |
+| `extTicket` | `ext_ticket` |
+
+**Other forms of an entry**: only this endpoint answers in this form. [`GET /api/v2/day`](#get-apiv2day), [`GET /tracking/entry/{id}`](#get-trackingentryid) and the answers of a save, `PATCH /api/v2/entries/{id}` included, hold the row of the tracking grid: `date` as `DD/MM/YYYY`, `user`, `customer`, `project` and `activity` without `_id`.
+
 ### PATCH /api/v2/entries/{id}
 
 **Purpose**: Partial edit of one of the caller's own entries (ADR-022 Phase 4; MCP mirror: `update_entry`). Omitted fields keep their value, a time with its seconds; a `start` or `end` that is sent alone and repeats the stored hours and minutes is no change, and one that leaves less than a minute to the kept time answers `422`. A duration re-derives the end from the start; a new `project_id` also sets the entry's customer to that project's customer, except for a global project (offered under every customer), which keeps the entry's current customer. An entry without a customer takes the customer of its new project, or of its current one when the edit keeps the project.
 
 **Authentication**: Session, or Bearer PAT with `entries:write`. Owner-scoped — foreign/unknown ids answer `404`; invalid times `422 {message}`. While the booking rule is on, the rules for agent work of [POST /tracking/save](#post-trackingsave) apply, and a refusal answers `422 {message}`.
+
+**Body** (JSON): `{project_id?, activity_id?, ticket?, description?, date?, start?, end?, duration_minutes?}`. `durationMinutes` is the older name of `duration_minutes`; two different values answer `422`.
+
+**Send only the fields that change.** With `start` and `end` in the body the duration has no effect, so an entry that is read, changed in `duration_minutes` and sent back as a whole does not get the new duration.
+
+An admin or project lead can read a foreign entry with `GET`, but not change it here: `PATCH` answers `404` for it.
 
 ### POST /api/v2/bulk-entries
 
