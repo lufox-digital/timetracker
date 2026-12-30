@@ -40,8 +40,8 @@ subtickets available"; the SolidJS rewrite carried over neither until
    one project and a prefix match of another, the subticket owner is chosen. The frontend
    auto-assign ([`Tracking.tsx`](../../frontend/src/pages/Tracking.tsx)) checks subtickets
    first, then falls back to the `jira_id` prefix. The backend accepts the same on save
-   (`SaveEntryAction::isKnownSubticket`), so the client never maps a ticket the server would
-   reject.
+   (`SaveEntryAction::isKnownSubticket`), so the client maps no ticket that the server would
+   reject, as long as its project list is current (see decision 2).
 
 2. **The subtickets column is refreshed by an explicit sync, not an in-app poller.** Three
    triggers, all calling the one service:
@@ -51,9 +51,25 @@ subtickets available"; the SolidJS rewrite carried over neither until
      [subticket-sync.md](../subticket-sync.md));
    - an implicit sync when a project is saved
      ([`SaveProjectAction`](../../src/Controller/Admin/SaveProjectAction.php)).
-   The legacy 15-minute in-app timer is **not** restored: TanStack Query already refetches
-   reference data, a manual refresh exists, and a periodic client poll would re-run the sync
-   far more often than the data changes. Freshness is a scheduling concern, handled by cron.
+   The legacy 15-minute in-app timer is **not** restored. It read customers and projects from
+   TimeTracker again and never asked Jira, so it was no sync. How fresh the server's list is
+   remains a scheduling concern, handled by cron. How fresh the list of an open page is
+   follows from its use (amendment of 2026-12-30, #1249):
+   - The worklog reads the projects and customers again when somebody **opens the ticket
+     field**, unless they are less than a minute old. Without this, a page that stays visible
+     keeps its list: TanStack Query reads it again only when the page is mounted, its tab
+     becomes visible or the network connection returns, and the refresh button reads the
+     entries alone. A timer would leave the wrong list in use between two reads and send
+     requests from tabs that nobody uses.
+   - Committing the ticket does not wait for the answer, because Tab and Enter need the derived
+     project at once to find the next field. The commit takes the newest list that has arrived.
+   - **Remaining gap:** a ticket that is pasted and committed before the answer arrives, or whose
+     read fails, gets the project of the old list. The save checks only the project that it is
+     sent. It stores a subticket that the old list lacks on the project of its prefix, without
+     a message. It refuses a subticket that a sync has taken away from the project, unless the
+     prefix fits. Correcting the row afterwards was tried and rejected: a late
+     correction and a save that waits for the list compete with what the person types, picks or
+     prolongs in the meantime, and need their own state for each row.
 
 3. **A `projects.subtickets_synced_at` timestamp records the last sync.** Null = never
    synced. It is stamped on every successful sync and surfaced (read-only) in the projects
@@ -68,7 +84,7 @@ subtickets available"; the SolidJS rewrite carried over neither until
 - The subtickets list is only as fresh as the last sync. Without a cron job it drifts as
   epics gain sub-issues; the timestamp column makes that visible rather than silent.
 - Resolution is a two-pass find (subtickets, then prefix) over the in-memory project list —
-  negligible for the project counts here, and the backend validation mirrors it exactly so
-  the two never disagree.
+  negligible for the project counts here. The backend validation applies the same two rules to
+  the chosen project alone. It does not notice that another project lists the key.
 - The sync needs the project's lead user to hold a valid Jira OAuth token; a project without
   a ticket system, lead, or token returns a 400 (surfaced inline in the admin), unchanged.

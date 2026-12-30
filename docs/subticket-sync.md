@@ -19,7 +19,8 @@ Those keys then drive ticket→project resolution when a user types a ticket in 
   to that project even if its prefix is not in the project's `jira_id`.
 - Otherwise the usual **`jira_id` prefix** rule applies.
 
-The backend validates saves the same way, so a ticket the UI auto-assigns is never rejected.
+The backend validates saves the same way, so it accepts every ticket that the UI auto-assigns from
+a current project list.
 
 ## Configure a project
 
@@ -56,6 +57,11 @@ There is **no in-app polling** — the subtickets list is only as current as the
 Schedule the CLI command to keep it fresh. The `subtickets_synced_at` column makes staleness
 visible in the admin.
 
+An open worklog page needs no reload after a sync: it reads the project list again when somebody
+opens a ticket field, unless the list is less than a minute old. A ticket that is entered before the
+answer arrives, or while the server cannot be reached, still gets the project of the old list. Check
+the project of the row in that case.
+
 **Host crontab** (runs the command inside the running `app` container nightly at 03:17):
 
 ```cron
@@ -67,8 +73,10 @@ visible in the admin.
 `tt-subticket-sync.timer` with `OnCalendar=*-*-* 03:17:00`.
 
 Pick a cadence that matches how often your epics gain sub-issues — nightly is usually
-enough. The command is idempotent: it overwrites each project's subtickets with the current
-Jira state, so re-running it is safe.
+enough. Run it more often, for example hourly, where people book on new sub-issues on the day
+they are created: until the next sync, the ticket prefix alone decides the project. The command
+is idempotent: it overwrites each project's subtickets with the current Jira state, so
+re-running it is safe.
 
 ## Troubleshooting
 
@@ -79,3 +87,4 @@ Jira state, so re-running it is safe.
 | `400 Project user has no token for ticket system` | The lead must authorize Jira via OAuth. |
 | Subtickets empty after sync | The project's `jira_ticket` is unset, or the epic has no sub-issues. |
 | A ticket still isn't auto-assigned | It is neither in a project's subtickets nor matches a `jira_id` prefix — sync the owning project, or add the prefix. |
+| A new subticket was booked on the project of its prefix | The project list of the page did not have it yet: no sync had found it, or the ticket was entered before the page had read the list again. Correct the project of the entry. |

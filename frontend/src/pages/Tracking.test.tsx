@@ -943,6 +943,27 @@ describe('Tracking (Worklog grid)', () => {
     unmount()
   })
 
+  it('orders the customer cards by their names, not by their IDs', async () => {
+    localStorage.setItem('tt-worklog-view', 'grouped')
+    localStorage.setItem('tt-worklog-sort', 'context')
+    mockTracking({
+      entries: [
+        { entry: { ...DEFAULT_ENTRY, id: 1, customer: 1, project: 4 } },
+        { entry: { ...DEFAULT_ENTRY, id: 2, customer: 9, project: 5 } },
+        { entry: { ...DEFAULT_ENTRY, id: 3, customer: 1, project: 4 } },
+        { entry: { ...DEFAULT_ENTRY, id: 4, customer: 1, project: 6 } },
+      ],
+      customers: [{ customer: { id: 1, name: 'Zeta' } }, { customer: { id: 9, name: 'Alpha' } }],
+      projects: [{ project: { id: 4, name: 'Shop', customer: 1 } }, { project: { id: 5, name: 'Site', customer: 9 } }, { project: { id: 6, name: 'App', customer: 1 } }],
+    })
+    const { container, unmount } = renderTracking()
+
+    await waitFor(() => expect([...container.querySelectorAll('.worklog-day-date')].map((heading) => heading.textContent)).toEqual(['Alpha · Site', 'Zeta · App', 'Zeta · Shop']))
+    expect([...container.querySelectorAll('tbody.worklog-day')].map((card) => card.querySelectorAll('tr.tracking-row').length)).toEqual([1, 1, 2])
+
+    unmount()
+  })
+
   it('a new row offers customer and project even when the cards are customers', async () => {
     // Ordered by customer, the block column shows the day and the activity — the
     // card names the rest. A row that has never been saved belongs to no card, so
@@ -1609,6 +1630,194 @@ describe('Tracking (Worklog grid)', () => {
     )
 
     unmount()
+  })
+
+  describe('the project list behind the ticket field (#1249)', () => {
+    const customers = [{ customer: { id: 7, name: 'A' } }, { customer: { id: 8, name: 'B' } }]
+    const prefixOwner = { project: { id: 9, name: 'Prefix owner', customer: 7, jiraId: 'FOREIGN' } }
+    const ownerWith = (subtickets: string) => ({ project: { id: 10, name: 'Subticket owner', customer: 8, jiraId: 'SUB', subtickets } })
+    // The list as the page loaded it, and as the server has it after a sync found FOREIGN-9.
+    const before = [prefixOwner, ownerWith('FOREIGN-10')]
+    const after = [prefixOwner, ownerWith('FOREIGN-9, FOREIGN-10')]
+    const ENTRY = { ...DEFAULT_ENTRY, customer: 0, project: 0, ticket: '', class: 0 }
+    const reads = (path: string): number => getJson.mock.calls.filter(([called]) => called === path).length
+
+    // The first read of the project list answers `before`; every later one is settled by the test.
+    function mockLaterList(entry: Record<string, unknown> = ENTRY): { answer: (rows: unknown[]) => void; fail: (error: Error) => void } {
+      mockTracking({ entries: [{ entry }], customers, activities: [{ activity: { id: 5, name: 'Dev' } }] })
+      const rest = getJson.getMockImplementation()!
+      let answer!: (rows: unknown[]) => void
+      let fail!: (error: Error) => void
+      const later = new Promise<unknown[]>((resolve, reject) => { answer = resolve; fail = reject })
+      getJson.mockImplementation((path: string) => {
+        if (path !== '/getAllProjects') {
+          return rest(path)
+        }
+
+        return reads('/getAllProjects') === 1 ? Promise.resolve(before) : later
+      })
+      postJson.mockResolvedValue({})
+
+      return { answer, fail }
+    }
+
+    async function renderAfterAMinute(): Promise<ReturnType<typeof renderTracking>> {
+      const page = renderTracking()
+      await waitFor(() => expect(page.container.querySelector('td[data-col-key="description"]')).toHaveTextContent('Work'))
+      vi.setSystemTime(Date.now() + 61_000)
+
+      return page
+    }
+
+    it('reads the projects again when the ticket field opens, so a new subticket finds its project', async () => {
+      const list = mockLaterList()
+      const { getByRole, container, unmount } = await renderAfterAMinute()
+
+      const editor = editCell(container, 'ticket')
+      expect(reads('/getAllProjects')).toBe(2)
+      expect(reads('/getCustomers')).toBe(2)
+      list.answer(after)
+      await new Promise((resolve) => { setTimeout(resolve) })
+      fireEvent.input(editor, { target: { value: 'foreign-9' } })
+      fireEvent.keyDown(editor, { key: 'Enter' })
+      ;(getByRole('combobox') as HTMLElement).focus()
+
+      await waitFor(() =>
+        expect(postJson).toHaveBeenCalledWith('/tracking/save', expect.objectContaining({ ticket: 'FOREIGN-9', project: 10, customer: 8 })),
+      )
+
+      unmount()
+    })
+
+    it('does not read the projects again within a minute', async () => {
+      mockLaterList()
+      const { container, unmount } = await renderAfterAMinute()
+      vi.setSystemTime(Date.now() - 2_000)
+
+      editCell(container, 'ticket')
+      expect(reads('/getAllProjects')).toBe(1)
+      expect(reads('/getCustomers')).toBe(1)
+
+      unmount()
+    })
+
+    it('does not read the projects again for another field', async () => {
+      mockLaterList()
+      const { container, unmount } = await renderAfterAMinute()
+
+      editCell(container, 'description')
+      expect(reads('/getAllProjects')).toBe(1)
+
+      unmount()
+    })
+
+    it.each([['flat', 'time'], ['grouped', 'time'], ['grouped', 'context']])('keeps the typed ticket when the projects arrive during the edit (%s view, order by %s)', async (view, order) => {
+      localStorage.setItem('tt-worklog-view', view)
+      localStorage.setItem('tt-worklog-sort', order)
+      const list = mockLaterList({ ...ENTRY, customer: 7, project: 9 })
+      const { container, unmount } = await renderAfterAMinute()
+
+      const part = container.querySelector<HTMLElement>(view === 'flat' ? 'td[data-col-key="ticket"]' : '.worklog-ticket')!
+      const cell = part.closest('td')!
+      fireEvent.dblClick(part)
+      const editor = cell.querySelector<HTMLInputElement>('input')!
+      editor.focus()
+      fireEvent.input(editor, { target: { value: 'foreign-9' } })
+      // The projects change their names too, so whatever shows one is rendered anew.
+      list.answer([{ project: { ...prefixOwner.project, name: 'Renamed' } }, ownerWith('FOREIGN-9')])
+      await waitFor(() => expect(container.textContent).toContain('Renamed'))
+
+      const shown = container.querySelector<HTMLInputElement>('td input')!
+      expect(shown.value.toUpperCase()).toBe('FOREIGN-9')
+      expect(document.activeElement).toBe(shown)
+
+      unmount()
+    })
+
+    // Tab after the ticket opens the next empty picker while the list is still on its way.
+    it.each([
+      ['flat', 'time', 'foreign-9', 'activity'], ['grouped', 'time', 'foreign-9', 'activity'], ['grouped', 'context', 'foreign-9', 'activity'],
+      ['flat', 'time', 'other-1', 'customer'], ['grouped', 'time', 'other-1', 'customer'], ['grouped', 'context', 'other-1', 'activity'],
+    ])('keeps the text typed in the next picker when the projects arrive (%s view, order by %s, %s, %s)', async (view, order, ticket, next) => {
+      localStorage.setItem('tt-worklog-view', view)
+      localStorage.setItem('tt-worklog-sort', order)
+      const list = mockLaterList({ ...ENTRY, activity: 0 })
+      const { container, unmount } = await renderAfterAMinute()
+
+      fireEvent.dblClick(container.querySelector(view === 'flat' ? 'td[data-col-key="ticket"]' : '.worklog-ticket')!)
+      const field = container.querySelector<HTMLInputElement>('td input')!
+      fireEvent.input(field, { target: { value: ticket } })
+      fireEvent.keyDown(field, { key: 'Tab' })
+      await waitFor(() => expect(document.querySelector('.combobox-content .combobox-item')).not.toBeNull())
+      const picker = document.querySelector<HTMLInputElement>('.combobox-input')!
+      expect(picker.getAttribute('aria-label')?.toLowerCase()).toContain(next)
+      fireEvent.input(picker, { target: { value: 'D' } })
+      list.answer([...after, { project: { id: 11, name: 'New project', customer: 7, jiraId: 'NEW' } }])
+      await new Promise((resolve) => { setTimeout(resolve, 50) })
+
+      expect(document.querySelector('.combobox-input')).toBe(picker)
+      expect(picker.value).toBe('D')
+
+      unmount()
+    })
+
+    it.each([['flat', 'time'], ['grouped', 'time'], ['grouped', 'context']])('keeps the text typed in the next picker when the project of the row gets a new name (%s view, order by %s)', async (view, order) => {
+      localStorage.setItem('tt-worklog-view', view)
+      localStorage.setItem('tt-worklog-sort', order)
+      const list = mockLaterList({ ...ENTRY, customer: 7, project: 9 })
+      const { container, unmount } = await renderAfterAMinute()
+
+      fireEvent.dblClick(container.querySelector(view === 'flat' ? 'td[data-col-key="ticket"]' : '.worklog-ticket')!)
+      const field = container.querySelector<HTMLInputElement>('td input')!
+      fireEvent.input(field, { target: { value: 'foreign-9' } })
+      fireEvent.keyDown(field, { key: 'Tab' })
+      await waitFor(() => expect(document.querySelector('.combobox-content .combobox-item')).not.toBeNull())
+      const picker = document.querySelector<HTMLInputElement>('.combobox-input')!
+      fireEvent.input(picker, { target: { value: 'D' } })
+      list.answer([{ project: { ...prefixOwner.project, name: 'Renamed' } }, ownerWith('')])
+      await waitFor(() => expect(container.textContent).toContain('Renamed'))
+
+      expect(document.querySelector('.combobox-input')).toBe(picker)
+      expect(picker.value).toBe('D')
+      if (order === 'context') {
+        expect(container.querySelector('.worklog-day-date')).toHaveTextContent('A · Renamed')
+      }
+
+      unmount()
+    })
+
+    it('keeps the known list when the read fails', async () => {
+      const list = mockLaterList({ ...ENTRY, customer: 7, project: 9 })
+      const { container, unmount } = await renderAfterAMinute()
+
+      const editor = editCell(container, 'ticket')
+      list.fail(new Error('offline'))
+      await new Promise((resolve) => { setTimeout(resolve) })
+      expect(container.querySelector('td[data-col-key="project"]')).toHaveTextContent('Prefix owner')
+      fireEvent.input(editor, { target: { value: 'foreign-10' } })
+      fireEvent.keyDown(editor, { key: 'Enter' })
+
+      await waitFor(() =>
+        expect(postJson).toHaveBeenCalledWith('/tracking/save', expect.objectContaining({ ticket: 'FOREIGN-10', project: 10, customer: 8 })),
+      )
+
+      unmount()
+    })
+
+    it('saves a ticket committed before the projects arrive at once, with the known list', async () => {
+      mockLaterList({ ...ENTRY, customer: 7, project: 9 })
+      const { container, unmount } = await renderAfterAMinute()
+
+      const editor = editCell(container, 'ticket')
+      fireEvent.input(editor, { target: { value: 'foreign-10' } })
+      fireEvent.keyDown(editor, { key: 'Enter' })
+
+      await waitFor(() =>
+        expect(postJson).toHaveBeenCalledWith('/tracking/save', expect.objectContaining({ ticket: 'FOREIGN-10', project: 10, customer: 8 })),
+      )
+
+      unmount()
+    })
   })
 
   it('shows the external ticket the backend mirrored, in its own column (#453)', async () => {

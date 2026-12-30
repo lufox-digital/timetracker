@@ -8,7 +8,7 @@ import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Sh
 import { Portal } from 'solid-js/web'
 
 import { ApiError, apiErrorMessage, getFile, getJson, postForm, postJson, SessionExpiredError, ValidationError } from '../api/client'
-import { activitiesQuery, deletedEntryIds, ENTRIES_KEY, trackingCustomersQuery, trackingEntriesQuery, trackingProjectsQuery, trackingTicketSystemsQuery, upsertSavedEntry, type EntrySummaryResponse, type NamedOption, type JiraAuthorizationNotice as JiraNotice, type SavedEntryResult, type SummaryScope, type TrackingEntry } from '../api/queries'
+import { activitiesQuery, deletedEntryIds, ENTRIES_KEY, TICKET_PROJECTS_MAX_AGE, trackingCustomersQuery, trackingEntriesQuery, trackingProjectsQuery, trackingTicketSystemsQuery, upsertSavedEntry, type EntrySummaryResponse, type NamedOption, type JiraAuthorizationNotice as JiraNotice, type SavedEntryResult, type SummaryScope, type TrackingEntry } from '../api/queries'
 import { appConfig, canBulkEnter, hasRole } from '../config'
 import type { FieldDef, OptionLookup, OptionSource } from '../admin/types'
 import { num, str } from '../lib/coerce'
@@ -1250,6 +1250,17 @@ export default function Tracking() {
     },
   })
 
+  // The project of a ticket comes from this list, and a sync can add a subticket to it
+  // at any time, so a page that stays open reads it again when the ticket field opens
+  // (ADR-020, #1249). The commit takes the newest list that has arrived: Tab and Enter
+  // need the project at once to find the next field.
+  createEffect(() => {
+    if (editor.editCell()?.colKey === 'ticket') {
+      void queryClient.prefetchQuery({ ...trackingProjectsQuery(), staleTime: TICKET_PROJECTS_MAX_AGE })
+      void queryClient.prefetchQuery({ ...trackingCustomersQuery(), staleTime: TICKET_PROJECTS_MAX_AGE })
+    }
+  })
+
   // A row counts as "unsaved" — and so shows the disk (force-save) + reset
   // actions — when it has real pending edits OR when it's a brand-new row
   // (id <= 0) that was never persisted. This drives only the visual cue; the
@@ -1861,6 +1872,9 @@ export default function Tracking() {
   // The grouped view's cells, following the design canvas. The context block,
   // the composite time cell and the duration cell exist only here; description
   // keeps the shared renderer so inline editing works unchanged.
+  const relationValues = (entry: TrackingEntry, key: string): (string | number)[] =>
+    chipValues((editor.overlayRow(entry) as unknown as Record<string, unknown>)[key])
+
   // The label a relation shows. The block cell and the context ordering both read
   // it, so what the eye groups and what the sort groups can never disagree.
   const relationLabel = (entry: TrackingEntry, key: string): string => {
@@ -1869,7 +1883,7 @@ export default function Tracking() {
       return ''
     }
 
-    const values = chipValues((editor.overlayRow(entry) as unknown as Record<string, unknown>)[key])
+    const values = relationValues(entry, key)
     const options = fieldSelectOptions(field, readOptionLookup)
 
     return values
@@ -1879,7 +1893,7 @@ export default function Tracking() {
 
   // These memos live BELOW relationLabel on purpose: createMemo evaluates its body
   // at once, and with the rows already in the query cache (coming back to the page)
-  // groupKeyOf would call relationLabel while that const is still in its temporal
+  // groupKeys would call relationLabel while that const is still in its temporal
   // dead zone — "Cannot access 'relationLabel' before initialization", thrown out of
   // the route's render, which left the app unresponsive until a reload.
   // What a card is, and what the block column inside it shows, follow the chosen
@@ -1888,24 +1902,12 @@ export default function Tracking() {
   // header names the thing all its rows share, and the block column names what
   // varies one level down — so the grouping always says something true rather
   // than "these happened to be adjacent".
+  // The key holds the IDs, not the names: a card keeps its open editor when the
+  // customer or project gets a new name.
   const groupKeyOf = (entry: TrackingEntry): string =>
     sort() === 'context'
-      ? `${relationLabel(entry, 'customer')} · ${relationLabel(entry, 'project')}`
+      ? `${relationValues(entry, 'customer').join()}/${relationValues(entry, 'project').join()}`
       : (entry.date ?? '')
-
-  const groupKeys = createMemo<string[]>(() => {
-    const keys: string[] = []
-    for (const entry of visibleRows()) {
-      const key = groupKeyOf(entry)
-      if (!keys.includes(key)) {
-        keys.push(key)
-      }
-    }
-
-    // By time the server's order (newest first) already carries the meaning; by
-    // context the cards are named things, so they read alphabetically.
-    return sort() === 'context' ? [...keys].sort((a, b) => a.localeCompare(b)) : keys
-  })
 
   const entriesByGroup = createMemo<Map<string, TrackingEntry[]>>(() => {
     const map = new Map<string, TrackingEntry[]>()
@@ -1921,6 +1923,25 @@ export default function Tracking() {
     }
 
     return map
+  })
+
+  // The card's own heading. A day card shows the date; a customer card shows
+  // what it is called.
+  const groupLabel = (key: string): string => {
+    if (sort() !== 'context') {
+      return displayDate(key)
+    }
+    const first = entriesByGroup().get(key)?.[0]
+
+    return first === undefined ? '' : `${relationLabel(first, 'customer')} · ${relationLabel(first, 'project')}`
+  }
+
+  // By time the server's order (newest first) already carries the meaning; by
+  // context the cards are named things, so they read alphabetically.
+  const groupKeys = createMemo<string[]>(() => {
+    const keys = [...entriesByGroup().keys()]
+
+    return sort() === 'context' ? keys.sort((a, b) => groupLabel(a).localeCompare(groupLabel(b))) : keys
   })
 
   // Which rows print their block cell. A continuation row shows nothing there, so
@@ -1940,10 +1961,6 @@ export default function Tracking() {
 
     return ids
   })
-
-  // The card's own heading. A day card shows the date; a customer card shows
-  // what it is called.
-  const groupLabel = (key: string): string => (sort() === 'context' ? key : displayDate(key))
 
   const groupFacts = (key: string): { human: number; agent: number; estimated: number; humanRows: number } => {
     let human = 0
