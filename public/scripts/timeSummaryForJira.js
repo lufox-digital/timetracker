@@ -80,6 +80,7 @@
 
         const number = ++lastRequest;
         const show = (...nodes) => {
+            followAddress();
             // The answer can arrive after the change to another ticket or after a newer one.
             if (number === lastRequest && ticketKey() === ticket) {
                 output.replaceChildren(heading(ticket), ...nodes);

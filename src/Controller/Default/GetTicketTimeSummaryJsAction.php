@@ -18,10 +18,12 @@ use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\Routing\Attribute\Route;
 
+use function array_map;
 use function in_array;
 use function is_string;
 use function json_encode;
 use function parse_url;
+use function rtrim;
 use function sprintf;
 use function str_ends_with;
 use function strtolower;
@@ -87,8 +89,8 @@ final class GetTicketTimeSummaryJsAction extends BaseController
     {
         $sameHost = null;
         $first = null;
-        foreach ($this->origins as $entry) {
-            $origin = $this->readEntry($entry);
+        // All entries are read first, so the order of the list does not decide whether a wrong one is found.
+        foreach (array_map($this->readEntry(...), $this->origins) as $origin) {
             if (!$origin instanceof Request) {
                 continue;
             }
@@ -133,7 +135,7 @@ final class GetTicketTimeSummaryJsAction extends BaseController
     /** Whether the host names the computer of the reader itself. */
     private function isLocal(string $host): bool
     {
-        return str_ends_with('.' . $host, '.localhost') || IpUtils::checkIp(trim($host, '[]'), ['127.0.0.0/8', '::1/128']);
+        return str_ends_with('.' . rtrim($host, '.'), '.localhost') || IpUtils::checkIp(trim($host, '[]'), ['127.0.0.0/8', '::1/128']);
     }
 
     /**

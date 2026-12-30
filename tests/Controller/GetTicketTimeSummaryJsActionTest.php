@@ -189,6 +189,14 @@ final class GetTicketTimeSummaryJsActionTest extends AbstractWebTestCase
         new GetTicketTimeSummaryJsAction(dirname(__DIR__, 2) . self::SCRIPT_FILE, [$entry, 'https://old.example.org'])(Request::create('https://tt.example.com/'));
     }
 
+    public function testRefusesAnUnreadableEntryBehindTheRequestedAddress(): void
+    {
+        $this->expectException(UserscriptUnavailableException::class);
+        $this->expectExceptionMessageIsOrContains('WEBAUTHN_ALLOWED_ORIGINS');
+
+        new GetTicketTimeSummaryJsAction(dirname(__DIR__, 2) . self::SCRIPT_FILE, ['https://tt.example.com', 'https://*.example.com'])(Request::create('https://tt.example.com/'));
+    }
+
     /** @return iterable<string, array{string}> */
     public static function unreadableEntries(): iterable
     {
@@ -219,6 +227,7 @@ final class GetTicketTimeSummaryJsActionTest extends AbstractWebTestCase
         yield 'name below localhost' => ['http://tt.localhost', 'https://tt.example.com/'];
         yield 'IPv4' => ['http://127.0.0.1:8765', 'https://tt.example.com/'];
         yield 'IPv6' => ['http://[::1]:8765', 'https://tt.example.com/'];
+        yield 'localhost with a dot at the end' => ['https://localhost.', 'https://tt.example.com/'];
         yield 'IPv6, written in full' => ['http://[0:0:0:0:0:0:0:1]:8765', 'https://tt.example.com/'];
     }
 

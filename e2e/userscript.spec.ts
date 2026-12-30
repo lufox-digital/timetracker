@@ -232,6 +232,27 @@ test.describe('Userscript for Jira Cloud', () => {
     await expect.poll(() => page.evaluate(() => window.shown)).toEqual(['']);
   });
 
+  test('keeps the result when the person came back to the ticket before the answer', async ({ page }) => {
+    await page.clock.install();
+    let release: (answer: Answer) => void = () => {};
+    const held = new Promise<Answer>((resolve) => {
+      release = resolve;
+    });
+    const requested = await openJira(page, '/browse/TIM-1', { answer: () => held });
+    await loadButton(page).click();
+    await expect.poll(() => requested.length).toBe(1);
+
+    // The script looks at the address once a second.
+    await changeAddress(page, '/browse/TIM-2');
+    await page.clock.runFor(1000);
+    await changeAddress(page, '/browse/TIM-1');
+    release(times('a.beispiel'));
+    await expect.poll(() => page.evaluate(() => window.shown.length)).toBe(1);
+
+    await page.clock.runFor(1000);
+    expect(await output(page).textContent()).toContain('Gesamtzeit: 1h 30m');
+  });
+
   test('keeps the newer result when an older request ends later', async ({ page }) => {
     let release: (answer: Answer) => void = () => {};
     const held = new Promise<Answer>((resolve) => {
