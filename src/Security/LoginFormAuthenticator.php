@@ -356,15 +356,14 @@ class LoginFormAuthenticator extends AbstractLoginFormAuthenticator
     public function onAuthenticationFailure(Request $request, AuthenticationException $exception): Response
     {
         if (!ClientExpectation::isPage($request)) {
-            $body = ['ok' => false, 'error' => $exception->getMessageKey()];
+            // A throttled login carries the wait the SPA cannot know.
+            $body = LoginThrottleWait::failureBody($exception);
             if (self::PASSKEY_REQUIRED === $exception->getMessageKey()) {
                 // The SPA shows its own translated hint for this case.
                 $body['passkeyRequired'] = true;
             }
-            // A throttled login carries the wait the SPA cannot know.
-            $body += LoginThrottleWait::forJson($exception);
 
-            return new JsonResponse($body, Response::HTTP_UNAUTHORIZED);
+            return new JsonResponse($body, Response::HTTP_UNAUTHORIZED, ['WWW-Authenticate' => BearerChallenge::LOGIN_REQUIRED]);
         }
 
         return parent::onAuthenticationFailure($request, $exception);

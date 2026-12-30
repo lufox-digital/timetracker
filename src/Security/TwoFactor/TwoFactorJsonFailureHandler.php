@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace App\Security\TwoFactor;
 
+use App\Security\BearerChallenge;
 use App\Security\LoginThrottleWait;
 use App\Util\ClientExpectation;
 use Symfony\Component\HttpFoundation\JsonResponse;
@@ -35,7 +36,7 @@ final readonly class TwoFactorJsonFailureHandler implements AuthenticationFailur
     {
         if (!ClientExpectation::isPage($request)) {
             // The login throttle counts wrong codes too; the SPA words the wait.
-            return new JsonResponse(['ok' => false, 'error' => $exception->getMessageKey()] + LoginThrottleWait::forJson($exception), Response::HTTP_UNAUTHORIZED);
+            return new JsonResponse(LoginThrottleWait::failureBody($exception), Response::HTTP_UNAUTHORIZED, ['WWW-Authenticate' => BearerChallenge::LOGIN_REQUIRED]);
         }
 
         if ($request->hasSession()) {

@@ -20,6 +20,7 @@ use Symfony\Component\HttpKernel\Event\ExceptionEvent;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 use Symfony\Component\HttpKernel\KernelEvents;
 use Symfony\Component\Security\Core\Exception\AccessDeniedException;
+use Symfony\Component\Security\Core\Exception\AuthenticationCredentialsNotFoundException;
 use Throwable;
 
 /**
@@ -50,8 +51,10 @@ class ExceptionSubscriber implements EventSubscriberInterface
         // Security denials are owned by the dedicated chain: AccessDeniedSubscriber
         // (priority 15), scheb's 2FA ExceptionListener (2), or the firewall's own
         // listener (1). Converting them here would turn e.g. the "2FA code
-        // outstanding" state into a misleading 500.
-        if ($throwable instanceof AccessDeniedException) {
+        // outstanding" state into a misleading 500. The second exception is a switch
+        // to another user without a login; where AccessDeniedSubscriber leaves it
+        // alone, the entry point of the firewall answers.
+        if ($throwable instanceof AccessDeniedException || $throwable instanceof AuthenticationCredentialsNotFoundException) {
             return;
         }
 

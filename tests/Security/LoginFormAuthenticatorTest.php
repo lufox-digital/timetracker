@@ -589,6 +589,8 @@ final class LoginFormAuthenticatorTest extends TestCase
         // A number, not a sentence: the SPA words it in the language it shows.
         self::assertSame(3, $payload['retryAfterMinutes']);
         self::assertArrayNotHasKey('message', $payload);
+        // A program that shows the reason needs it without placeholders.
+        self::assertSame('Too many failed login attempts, please try again in 3 minutes.', $payload['error']);
     }
 
     // ==================== getLoginUrl() tests ====================

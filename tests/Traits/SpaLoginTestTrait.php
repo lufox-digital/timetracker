@@ -40,11 +40,21 @@ trait SpaLoginTestTrait
 
     /**
      * POST the password step with an Accept header and without X-Requested-With,
-     * as a program or a form post of the browser does.
+     * as a program or a form post of the browser does. The test client takes a
+     * Referer from its history, which a program does not send. So the history is
+     * cleared, and the stateless CSRF check sees the given Origin only.
      */
-    private function postLoginAccepting(string $accept, string $password, string $username = 'unittest'): void
+    private function postLoginAccepting(string $accept, string $password, ?string $origin = 'http://localhost'): void
     {
-        $this->client->request(Request::METHOD_POST, '/login', $this->loginParameters($password, $username), [], ['HTTP_ACCEPT' => $accept]);
+        $parameters = $this->loginParameters($password, 'unittest');
+        $this->client->getHistory()->clear();
+
+        $server = ['HTTP_ACCEPT' => $accept];
+        if (null !== $origin) {
+            $server['HTTP_ORIGIN'] = $origin;
+        }
+
+        $this->client->request(Request::METHOD_POST, '/login', $parameters, [], $server);
     }
 
     /**

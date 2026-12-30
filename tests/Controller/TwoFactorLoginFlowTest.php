@@ -112,9 +112,17 @@ final class TwoFactorLoginFlowTest extends AbstractWebTestCase
         $secret = $this->enrolInTotp()['secret'];
         $this->client->getCookieJar()->clear();
 
+        // The right password does not help without an Origin or with a foreign one.
+        foreach ([null, 'https://other.example.com'] as $origin) {
+            $this->postLoginAccepting('application/json', self::VALID_LOGIN, $origin);
+            $this->assertStatusCode(401);
+            self::assertSame(['ok' => false, 'error' => 'Invalid CSRF token.'], $this->getJsonResponse($this->client->getResponse()));
+        }
+
         $this->postLoginAccepting('application/json', 'wrong password');
         $this->assertStatusCode(401);
         self::assertFalse($this->getJsonResponse($this->client->getResponse())['ok'] ?? true);
+        self::assertSame('Bearer realm="TimeTracker"', $this->client->getResponse()->headers->get('WWW-Authenticate'));
 
         $this->postLoginAccepting('application/json', self::VALID_LOGIN);
         $this->assertStatusCode(401);
@@ -124,6 +132,7 @@ final class TwoFactorLoginFlowTest extends AbstractWebTestCase
         $this->client->request(Request::METHOD_POST, self::CHECK_PATH, ['_auth_code' => '000000'], [], ['HTTP_ACCEPT' => 'application/json']);
         $this->assertStatusCode(401);
         self::assertFalse($this->getJsonResponse($this->client->getResponse())['ok'] ?? true);
+        self::assertSame('Bearer realm="TimeTracker"', $this->client->getResponse()->headers->get('WWW-Authenticate'));
 
         $this->client->request(Request::METHOD_POST, self::CHECK_PATH, ['_auth_code' => TOTP::createFromSecret($secret, new NativeClock())->now()], [], ['HTTP_ACCEPT' => 'application/json']);
         $this->assertStatusCode(200);

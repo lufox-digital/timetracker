@@ -17,12 +17,14 @@ use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\MockObject\Stub;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Event\ExceptionEvent;
 use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 use Symfony\Component\HttpKernel\Exception\BadRequestHttpException;
@@ -37,6 +39,8 @@ use Symfony\Component\HttpKernel\Exception\UnauthorizedHttpException;
 use Symfony\Component\HttpKernel\Exception\UnprocessableEntityHttpException;
 use Symfony\Component\HttpKernel\HttpKernelInterface;
 use Symfony\Component\HttpKernel\KernelEvents;
+use Symfony\Component\Security\Core\Exception\AccessDeniedException;
+use Symfony\Component\Security\Core\Exception\AuthenticationCredentialsNotFoundException;
 use Throwable;
 
 #[CoversClass(ExceptionSubscriber::class)]
@@ -85,6 +89,24 @@ final class ExceptionSubscriberTest extends TestCase
 
         /** @var array<string, mixed> $decoded */
         return $decoded;
+    }
+
+    /**
+     * The firewall answers these two, so they are no errors of the application.
+     */
+    #[Test]
+    #[TestWith([new AccessDeniedException()])]
+    #[TestWith([new AuthenticationCredentialsNotFoundException()])]
+    public function leavesARefusalOfTheFirewallAlone(Throwable $refusal): void
+    {
+        $this->logger->expects($this->never())->method('error');
+        $request = Request::create('/getUsers');
+        $request->headers->set('Accept', 'application/json');
+        $event = $this->createExceptionEvent($request, $refusal);
+
+        $this->createSubscriber()->onKernelException($event);
+
+        self::assertNotInstanceOf(Response::class, $event->getResponse());
     }
 
     #[Test]

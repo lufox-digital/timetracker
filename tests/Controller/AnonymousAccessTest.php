@@ -137,6 +137,10 @@ final class AnonymousAccessTest extends AbstractWebTestCase
 
         $this->client->request(Request::METHOD_GET, '/getUsers?simulateUserId=2', [], [], ['HTTP_ACCEPT' => 'text/html']);
         self::assertResponseRedirects('/login');
+
+        // This address has an answer of its own, the redirect of the entry point (ADR-030).
+        $this->client->request(Request::METHOD_GET, '/oauth/authorize?simulateUserId=2', [], [], ['HTTP_ACCEPT' => 'application/json']);
+        self::assertTrue($this->client->getResponse()->isRedirect('http://localhost/login'), (string) $this->client->getResponse()->getContent());
     }
 
     public function testTheAnswerMayNotBeStoredByASharedCache(): void
