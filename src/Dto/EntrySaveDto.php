@@ -14,6 +14,7 @@ use DateTime;
 use DateTimeInterface;
 use Exception;
 use Symfony\Component\ObjectMapper\Attribute\Map;
+use Symfony\Component\Serializer\Attribute\Ignore;
 use Symfony\Component\Validator\Constraints as Assert;
 use Symfony\Component\Validator\Context\ExecutionContextInterface;
 
@@ -82,6 +83,10 @@ final readonly class EntrySaveDto
         // existing entry whose version moved on since is refused with a 409; a
         // client that sends none (older SPA tabs, API, MCP) is not checked.
         public ?int $version = null,
+        // Whether the save keeps the stored duration, for a partial update that
+        // names no time. Only EntryUpdateService sets it, a request cannot.
+        #[Ignore]
+        public bool $keepsDuration = false,
     ) {
     }
 

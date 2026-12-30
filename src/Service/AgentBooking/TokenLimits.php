@@ -47,7 +47,8 @@ final readonly class TokenLimits
     }
 
     /**
-     * Without seconds, which a worklog of the ticket system can have and an agent cannot send.
+     * Without seconds: a worklog of the ticket system can have them, and a client that sends back
+     * the hours and minutes it read does not.
      *
      * @return list<bool|string>
      */
@@ -58,7 +59,8 @@ final readonly class TokenLimits
 
     /**
      * Whether the minutes changed though the hours and minutes of both times did not: the sent times
-     * can have an offset or seconds. A stored time with seconds loses them, which is no change.
+     * can have an offset or seconds. Stored times with seconds lose them when a client sends the
+     * hours and minutes of both, which is no change.
      */
     private static function hasOtherMinutes(Entry $previous, Entry $entry): bool
     {

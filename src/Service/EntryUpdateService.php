@@ -15,8 +15,11 @@ use App\Entity\Entry;
 use App\Entity\Project;
 use App\Repository\EntryRepository;
 use App\Repository\ProjectRepository;
+use DateTimeInterface;
 use InvalidArgumentException;
 
+use function explode;
+use function in_array;
 use function intdiv;
 use function preg_match;
 use function sprintf;
@@ -58,7 +61,8 @@ final readonly class EntryUpdateService
      * @param string|null $start           new start H:i, or null to keep
      * @param string|null $end             new end H:i, or null to keep
      *
-     * @throws InvalidArgumentException on a malformed time or an overrun day
+     * @throws InvalidArgumentException on a malformed time, an overrun day or
+     *                                  a new time that leaves less than a minute
      */
     public function mergedDto(
         int $entryId,
@@ -77,13 +81,20 @@ final readonly class EntryUpdateService
             return null;
         }
 
+        // A client reads the times without their seconds, so one time that it
+        // sends back as it read it has not changed. A pair is stored as sent.
+        if (null === $start || null === $end) {
+            $start = $this->unlessShown($start, $entry->getStart());
+            $end = $this->unlessShown($end, $entry->getEnd());
+        }
+
         [$startTime, $endTime] = $this->resolveTimes($entry, $start, $end, $durationMinutes);
 
         $customerId = $this->customerIdFor($projectId, $entry);
 
         $newTicket = null !== $ticket ? strtoupper(trim($ticket)) : $entry->getTicket();
 
-        return new EntrySaveDto(
+        $entrySaveDto = new EntrySaveDto(
             id: $entryId,
             date: $date ?? $entry->getDay()->format('Y-m-d'),
             start: $startTime,
@@ -98,7 +109,42 @@ final readonly class EntryUpdateService
             // ends the mirror relation and drops it (#1033). A caller that
             // repeats the current ticket has not changed it.
             extTicket: $newTicket === $entry->getTicket() ? (string) $entry->getInternalJiraTicketOriginalKey() : '',
+            keepsDuration: null === $start && null === $end && null === $durationMinutes,
         );
+
+        // The seconds of a kept time can leave less than a minute to the new
+        // one. The entry would count 0 minutes, and the sync deletes the
+        // worklog of such an entry.
+        if ((null === $start) !== (null === $end) && $this->isShorterThanAMinute($entrySaveDto)) {
+            throw new InvalidArgumentException(sprintf('The entry would be shorter than one minute, because it keeps its %s of %s; pass explicit start and end.', null === $start ? 'start' : 'end', null === $start ? $startTime : $endTime));
+        }
+
+        return $entrySaveDto;
+    }
+
+    /**
+     * The time, or null when it is the stored one as the API shows it, also with one digit for the hour.
+     */
+    private function unlessShown(?string $time, DateTimeInterface $stored): ?string
+    {
+        return null !== $time && in_array(trim($time), [$stored->format('H:i'), $stored->format('G:i')], true) ? null : $time;
+    }
+
+    /**
+     * Whether SaveEntryAction would count 0 minutes. It refuses a start that is
+     * not before the end itself.
+     */
+    private function isShorterThanAMinute(EntrySaveDto $entrySaveDto): bool
+    {
+        $start = $entrySaveDto->getStartAsDateTime();
+        $end = $entrySaveDto->getEndAsDateTime();
+        if (!$start instanceof DateTimeInterface || !$end instanceof DateTimeInterface || $start >= $end) {
+            return false;
+        }
+
+        $interval = $start->diff($end);
+
+        return 0 === $interval->h && 0 === $interval->i;
     }
 
     /**
@@ -137,16 +183,17 @@ final readonly class EntryUpdateService
      * Resolve the new start/end, keeping the entry's current times unless the
      * caller overrides them. An explicit start+end pair wins (same precedence
      * as log_time); otherwise a duration re-derives the end from the (new or
-     * current) start; otherwise the current times are kept.
+     * current) start; otherwise the current times are kept, with the seconds
+     * that a worklog of the ticket system can have.
      *
      * @throws InvalidArgumentException on a malformed time or a day overrun
      *
-     * @return array{0: string, 1: string} [start "H:i", end "H:i"]
+     * @return array{0: string, 1: string} [start, end], a kept time as "H:i:s"
      */
     private function resolveTimes(Entry $entry, ?string $start, ?string $end, ?int $durationMinutes): array
     {
-        $currentStart = $entry->getStart()->format('H:i');
-        $currentEnd = $entry->getEnd()->format('H:i');
+        $currentStart = $entry->getStart()->format('H:i:s');
+        $currentEnd = $entry->getEnd()->format('H:i:s');
 
         // Guarded here (not only via DTO constraints): the MCP path calls this
         // service without a validated request DTO, and silently ignoring a
@@ -168,7 +215,8 @@ final readonly class EntryUpdateService
                 throw new InvalidArgumentException('The duration runs past midnight from the given start; pass explicit start and end, or split it across days.');
             }
 
-            return [$startTime, sprintf('%02d:%02d', intdiv($endMinutes, 60), $endMinutes % 60)];
+            // The end has the seconds of the start, so the time between them is the duration.
+            return [$startTime, sprintf('%02d:%02d:%s', intdiv($endMinutes, 60), $endMinutes % 60, explode(':', $startTime)[2] ?? '00')];
         }
 
         return [

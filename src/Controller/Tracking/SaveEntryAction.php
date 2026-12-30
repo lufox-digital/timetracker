@@ -277,7 +277,7 @@ final class SaveEntryAction extends BaseTrackingController
             return $missingTicketError;
         }
 
-        $durationError = $this->calculateDuration($entry);
+        $durationError = $entrySaveDto->keepsDuration ? null : $this->calculateDuration($entry);
         if ($durationError instanceof Error) {
             return $durationError;
         }
