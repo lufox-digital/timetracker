@@ -39,7 +39,8 @@ explains each feature in detail, with screenshots.
   and day (with target line), plus a sortable entry list. Date-range presets
   from *Today* to *Last 12 months*.
 - **Billing export** ([guide](user-guide.md#billing--monthly-statement-xlsx)):
-  monthly-statement XLSX for controlling, filtered by user/project/customer,
+  XLSX for controlling over a month, a year or all years, filtered by
+  user/project/customer,
   with optional billable-only mode (enabled via
   `APP_SHOW_BILLABLE_FIELD_IN_EXPORT`) and ticket titles. PL/ADMIN only.
 - **Personal CSV export:** download your own entries for the shown day range

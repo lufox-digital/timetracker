@@ -1223,8 +1223,8 @@ Date,Start,End,Duration,Customer,Project,Activity,Description,Ticket
 
 **Query Parameters** (ExportQueryDto):
 - `userid`: User ID filter (0 = all users)
-- `year`: Year filter
-- `month`: Month filter
+- `year`: Year from 1900 to 2100, or 0 for all years. Required on this route
+- `month`: Month from 1 to 12, or 0 (the default) for all months. Has no effect with `year=0`
 - `project`: Project ID filter
 - `customer`: Customer ID filter
 - `billable`: Only billable entries (0/1), needs `APP_SHOW_BILLABLE_FIELD_IN_EXPORT`. Leaves out every entry that is known to be not billable: its ticket has no `billable` label, or it has no ticket in a Jira ticket system that books time. An entry whose ticket Jira does not return (deleted, moved, not visible to you) stays, with an empty billable column
@@ -1236,10 +1236,12 @@ With `APP_SHOW_BILLABLE_FIELD_IN_EXPORT` the file has a billable column: 1, 0, o
 
 **Errors**:
 - `401` with `redirect_url`: `billable=1`, and the calling user has not authorized TimeTracker in Jira. Open `redirect_url` to do so
-- `422`: `year` or `month` out of range, or `billable=1` while `APP_SHOW_BILLABLE_FIELD_IN_EXPORT` is off
+- `422`: no `year`, or `year` or `month` is no number or out of range; `billable=1` while `APP_SHOW_BILLABLE_FIELD_IN_EXPORT` is off; or an export over all months or all years has more entries than fit into its memory, see [the size of a billing export](configuration.md#size-of-a-billing-export)
 - `502`: `billable=1`, and a search in Jira failed or was not answered in time. There is no file, because billable entries could be missing in it
 
-*A positional legacy route also exists: `GET /controlling/export/{userid}/{year}/{month}/{project}/{customer}/{billable}`.*
+The file name says what the file holds: `2025_12_jane.doe.xlsx`, `2025_00_jane.doe.xlsx` for a whole year, `all-years_jane.doe.xlsx` for all years, and `all` in place of the user name for all users.
+
+*A positional legacy route also exists: `GET /controlling/export/{userid}/{year}/{month}/{project}/{customer}/{billable}`. A part left out at its end is 0, so without a year it exports all years.*
 
 ---
 

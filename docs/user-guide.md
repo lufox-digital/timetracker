@@ -317,8 +317,11 @@ The Billing page (titled *Monthly statement*) exports booked times as an XLSX
 workbook for controlling/invoicing:
 
 1. Filter by **user**, **project** and **customer** (or *All* for each).
-2. Pick **year** (the last five are offered) and **month** — the previous
-   month is preselected.
+2. Pick **year** (the last five or *All years*) and **month** (or *All
+   months*) — the previous month is preselected. *All years* always exports
+   whole years, so the month cannot be chosen then. An export over all months or
+   all years can have too many entries; the page then says how many are possible.
+   Choose a shorter period, a project, a customer or a user.
 3. Optionally **limit the export to billable entries** (only offered when the
    instance enables the billable field via `APP_SHOW_BILLABLE_FIELD_IN_EXPORT`)
    and/or **insert ticket titles** fetched from the ticket system. The titles

@@ -119,6 +119,35 @@ left. When nothing is left, it changes nothing and asks no ticket system.
 everything is done, 1 when an entry was refused or failed, and 2 when the call or
 a setting is wrong.
 
+### Size of a billing export
+
+The billing export builds its workbook in memory. An export raises PHP's
+`memory_limit` to 512 MB for its own request where it is lower. An export over all
+months or all years is refused with a message when it has more than 20,000
+entries. An export of one month is never refused.
+
+PHP ends a request after 30 seconds (`max_execution_time`); the PHP of the image
+counts the time it waits for Jira, too. All requests to Jira of one export
+together therefore get 15 seconds.
+
+Measured in the production image with its own settings, behind nginx, with 50
+users, 5,000 tickets, the billable filter and ticket titles:
+
+| Entries | Jira | Memory | Time |
+|---|---|---|---|
+| 10,000 | 10 searches of 0.3 s | 173 MB | 7 s |
+| 20,000 | 10 searches of 0.3 s | 324 MB | 10 s |
+| 20,000, titles without the filter | uses up its 15 s | 315 MB | 22 s |
+
+To allow larger exports, set `memory_limit` above 512 MB, for example `1G` (or
+`-1` for none), in a file under `/usr/local/etc/php/conf.d/` of the `app`
+container. The application then neither changes the limit nor refuses an export.
+A limit set with `php_admin_value` cannot be raised by the application; below
+512 MB fewer entries are possible. Larger exports, and slower servers, can also
+need a higher `max_execution_time`. nginx and any proxy in front of it then need a
+read timeout of at least the same length (60 seconds in nginx where nothing is
+set).
+
 ### Variables compose.yml does not forward
 
 The bundled `compose.yml` does not forward `REQUIRE_TWO_FACTOR`,
