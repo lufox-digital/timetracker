@@ -67,6 +67,41 @@ describe('Billing', () => {
     unmount()
   })
 
+  it('offers all years and all months, and starts with the previous month', async () => {
+    const { getByRole, link, unmount } = await renderBilling()
+    const year = getByRole('combobox', { name: 'Year' }) as HTMLSelectElement
+    const month = getByRole('combobox', { name: 'Month' }) as HTMLSelectElement
+
+    expect(year.options[0]).toHaveTextContent('All years')
+    expect(month.options[0]).toHaveTextContent('All months')
+    expect(year.value).not.toBe('0')
+    expect(month.value).not.toBe('0')
+
+    fireEvent.input(month, { target: { value: '0' } })
+    expect(new URL(link().href).searchParams.get('month')).toBe('0')
+    expect(new URL(link().href).searchParams.get('year')).toBe(year.value)
+
+    unmount()
+  })
+
+  it('exports whole years once all years are chosen', async () => {
+    const { getByRole, link, unmount } = await renderBilling()
+    const year = getByRole('combobox', { name: 'Year' }) as HTMLSelectElement
+    const month = getByRole('combobox', { name: 'Month' }) as HTMLSelectElement
+    const thisYear = year.value
+
+    fireEvent.input(year, { target: { value: '0' } })
+    expect(new URL(link().href).searchParams.get('year')).toBe('0')
+    expect(new URL(link().href).searchParams.get('month')).toBe('0')
+    expect(month.value).toBe('0')
+    expect(month).toBeDisabled()
+
+    fireEvent.input(year, { target: { value: thisYear } })
+    expect(month).not.toBeDisabled()
+
+    unmount()
+  })
+
   it('saves the file under the name the server gives it', async () => {
     const blob = new Blob(['xlsx'])
     getFile.mockResolvedValue({ blob, filename: '2026_11_developer.xlsx', headers: new Headers() })

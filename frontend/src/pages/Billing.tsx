@@ -50,6 +50,13 @@ export default function Billing() {
 
   const years = Array.from({ length: 5 }, (_, i) => now.getFullYear() - i)
 
+  // 0 is "all" for the server, for the year as for the month.
+  const chooseYear = (value: number): void => {
+    setYear(value)
+    // The server ignores a month next to all years; the page shows what it exports.
+    if (value === 0) setMonth(0)
+  }
+
   // Use the 15th so a timezone offset can't shift the label to another month.
   const monthOptions = createMemo(() => {
     const formatter = new Intl.DateTimeFormat(config.locale, { month: 'long' })
@@ -126,7 +133,8 @@ export default function Billing() {
 
         <label class="field">
           <span>{m.billing_year()}</span>
-          <select value={year()} onInput={(event) => setYear(Number(event.currentTarget.value))}>
+          <select value={year()} onInput={(event) => chooseYear(Number(event.currentTarget.value))}>
+            <option value={0}>{m.billing_all_years()}</option>
             <For each={years}>
               {(value) => <option value={value}>{value}</option>}
             </For>
@@ -135,7 +143,8 @@ export default function Billing() {
 
         <label class="field">
           <span>{m.billing_month()}</span>
-          <select value={month()} onInput={(event) => setMonth(Number(event.currentTarget.value))}>
+          <select value={month()} disabled={year() === 0} onInput={(event) => setMonth(Number(event.currentTarget.value))}>
+            <option value={0}>{m.billing_all_months()}</option>
             <For each={monthOptions()}>
               {(option) => <option value={option.value}>{option.label}</option>}
             </For>

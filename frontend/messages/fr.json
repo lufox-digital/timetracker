@@ -138,6 +138,8 @@
   "billing_year": "Année",
   "billing_month": "Mois",
   "billing_all": "Tous",
+  "billing_all_years": "Toutes les années",
+  "billing_all_months": "Tous les mois",
   "billing_billable_only": "Limiter l'export aux saisies facturables",
   "billing_ticket_titles": "Insérer les titres des tickets",
   "billing_export": "Exporter",

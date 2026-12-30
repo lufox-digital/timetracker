@@ -150,4 +150,22 @@ test.describe('Controlling Export', () => {
     // J1 is the total in hours: the sum of end minus start over all rows.
     expect(Number(cells['J1'])).toBeCloseTo(13, 5);
   });
+
+  test('exports all years, for which a month cannot be chosen', async ({ page }) => {
+    await loginWithFrozenClock(page, 'i.myself', 'myself123');
+    await page.goto('/ui/billing');
+    await page.waitForSelector('form.stack-form', { timeout: 15000 });
+
+    const selects = page.locator('form.stack-form select');
+    await selects.nth(0).selectOption('0'); // all years
+    await expect(selects.nth(1)).toBeDisabled();
+    await expect(selects.nth(1)).toHaveValue('0');
+
+    const exportLink = page.locator('a.primary-button[download]');
+    await expect(exportLink).toHaveAttribute('href', /[?&]year=0&month=0&/);
+
+    const downloadPromise = page.waitForEvent('download', { timeout: 30000 });
+    await exportLink.click();
+    expect((await downloadPromise).suggestedFilename()).toBe('all-years_all.xlsx');
+  });
 });
