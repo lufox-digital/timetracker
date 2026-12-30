@@ -894,7 +894,7 @@ string, for use by the Greasemonkey userscript
 **Authentication**: Session, or Bearer PAT with `reporting:read`. Only for admins and project leads, everybody else gets `403`
 
 **Query Parameters** (a parameter that is missing, empty or `0` does not filter):
-- `datestart`, `dateend`: First and last day (YYYY-MM-DD). A value that is no date has no effect
+- `datestart`, `dateend`: First and last day (YYYY-MM-DD). Another form (`30.09.2024`, `2024-09`) is not refused, and the answer is of no use then: text in `dateend` matches no entry, text in `datestart` does not filter
 - `user`: User ID
 - `customer_id` (or `customer`): Customer ID
 - `project_id` (or `project`): Project ID
@@ -902,9 +902,9 @@ string, for use by the Greasemonkey userscript
 - `maxResults`: Entries on a page (default: 50, no upper limit)
 - `page`: Number of the page, the first one is `0` (default)
 
-Other parameters have no effect.
+Other parameters do not filter. `team` and `start` must be integers when they are sent.
 
-**Order**: Newest first, by day, start and ID. The order is unique, so the pages hold each entry exactly once.
+**Order**: Newest first, by day, start and ID. The order is unique, so the pages hold each entry exactly once as long as nobody adds, moves or deletes an entry of the selection between two requests. For a report, choose a closed period with `datestart` and `dateend`, or drop entries whose `id` you have already read.
 
 **Response (200 OK)**:
 ```json
@@ -946,38 +946,57 @@ Other parameters have no effect.
 
 **Errors**:
 - `400 Bad Request`: A value has the wrong type (`project_id=abc`), or `page` is negative
-- `403 Forbidden`: Not an admin or project lead, or a token without `reporting:read`
+- `403 Forbidden`: Not an admin or project lead (`message` says so), or a token without `reporting:read` (the body is `{"error": "Forbidden"}`)
 
 ### POST /interpretation/allEntries — deprecated
-**Deprecated** (ADR-022): alias of `GET` with the same answer; removal in v9. Responses carry a `Deprecation: true` header.
+**Deprecated** (ADR-022): alias of `GET` with the same answer; removal in v9. A successful response carries a `Deprecation: true` header.
 
 The filters are read from the query string only. A filter in the request body has no effect, and the answer then holds the entries of everybody.
 
 ### GET /interpretation/entries
-**Purpose**: Get recent entries for interpretation
+**Purpose**: Get the newest entries that match, at most 50
 
-**Authentication**: Required (`IS_AUTHENTICATED_FULLY`)
+**Authentication**: Required (`IS_AUTHENTICATED_REMEMBERED`)
 
-**Query Parameters**:
-- `limit`: Number of entries (default: 50)
+**Query Parameters**: `customer`, `project`, `team`, `user`, `activity`, `ticket`, `description` (at least one of these, else `406`), `datestart`, `dateend`, `year`, `month`
 
 **Response (200 OK)**:
 ```json
 [
   {
-    "id": 123,
-    "date": "2024-09-14",
-    "user": "john.doe",
-    "duration": 480,
-    "description": "Recent work"
+    "entry": {
+      "id": 123,
+      "date": "14/09/2024",
+      "start": "09:00",
+      "end": "17:00",
+      "user": 6,
+      "customer": 5,
+      "project": 12,
+      "activity": 2,
+      "description": "Recent work",
+      "ticket": "PROJ-456",
+      "duration": "08:00",
+      "durationMinutes": 480,
+      "class": 2,
+      "worklog": null,
+      "extTicket": null,
+      "source": "human",
+      "estimated": false,
+      "pairedEntry": null,
+      "version": 1,
+      "ruleOwned": null,
+      "quota": "100.00%"
+    }
   }
 ]
 ```
 
+`duration` is text here and `durationMinutes` the number, unlike in `/interpretation/allEntries`. `quota` is the share of the listed entries.
+
 ### GET /interpretation/user
 **Purpose**: Group entries by user
 
-**Authentication**: Required (`IS_AUTHENTICATED_FULLY`)
+**Authentication**: Required (`IS_AUTHENTICATED_REMEMBERED`)
 
 **Query Parameters**: `customer`, `project`, `team`, `user`, `activity`, `ticket`, `description` (at least one of these), `datestart`, `dateend`, `year`, `month`
 
@@ -985,35 +1004,21 @@ The filters are read from the query string only. A filter in the request body ha
 ```json
 [
   {
-    "user": "john.doe",
-    "totalHours": 160.0,
-    "totalMinutes": 9600,
-    "entries": 48,
-    "averageDaily": 8.0
+    "id": 6,
+    "name": "john.doe",
+    "hours": 160,
+    "agentHours": 12.5,
+    "quota": "100.00%"
   }
 ]
 ```
+
+`hours` counts the entries of people and `agentHours` those of agents. `quota` is the share of all `hours` in the answer.
+
+The other group-by addresses take the same parameters and, except for `/interpretation/time`, answer the same fields, with the ID and the name of the group.
 
 ### GET /interpretation/customer
 **Purpose**: Group entries by customer
-
-**Response (200 OK)**:
-```json
-[
-  {
-    "customer": "Customer Name",
-    "totalHours": 240.0,
-    "totalMinutes": 14400,
-    "entries": 72,
-    "projects": [
-      {
-        "project": "Project Name",
-        "hours": 160.0
-      }
-    ]
-  }
-]
-```
 
 ### GET /interpretation/project
 **Purpose**: Group entries by project
@@ -1022,28 +1027,27 @@ The filters are read from the query string only. A filter in the request body ha
 **Purpose**: Group entries by activity
 
 ### GET /interpretation/ticket
-**Purpose**: Group entries by ticket
+**Purpose**: Group entries by ticket (`name` is the ticket, `id` the ID of one of its entries)
 
 ### GET /interpretation/time
-**Purpose**: Group entries by time periods
+**Purpose**: Group entries by day
 
 **Response (200 OK)**:
 ```json
 [
   {
-    "period": "2024-09",
-    "totalHours": 168.0,
-    "workingDays": 21,
-    "averageDaily": 8.0,
-    "users": [
-      {
-        "user": "john.doe",
-        "hours": 168.0
-      }
-    ]
+    "id": null,
+    "name": "24-09-16",
+    "day": "16.09.",
+    "hours": 7.5,
+    "agentHours": 0,
+    "quota": "100.00%",
+    "expected": 8
   }
 ]
 ```
+
+`expected` is the working time of that day by contract. It is `0` on a public holiday, and for an admin or project lead when the request does not name one `user`.
 
 ---
 

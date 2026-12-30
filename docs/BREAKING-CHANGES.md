@@ -14,7 +14,7 @@ More changes at the same address, which break no client that worked:
 - `GET` is the method to use. `POST` works as before, is deprecated, carries the header `Deprecation: true` and goes in v9.0.
 - An API token with the scope `reporting:read` is accepted, for a person who may use the address: an admin or a project lead.
 - A value of the wrong type (`project_id=abc`) answers `400` instead of `404`.
-- Entries that start in the same minute have a fixed order, so a client that reads all pages gets each entry exactly once.
+- Entries that start in the same minute have a fixed order, so a client that reads all pages gets each entry exactly once while nobody changes the selected entries.
 
 ### Migration
 

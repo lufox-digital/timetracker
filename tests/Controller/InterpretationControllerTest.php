@@ -14,6 +14,7 @@ use Tests\AbstractWebTestCase;
 use Tests\Traits\MintsApiTokens;
 
 use function assert;
+use function count;
 use function is_array;
 use function is_string;
 use function rsort;
@@ -416,40 +417,34 @@ final class InterpretationControllerTest extends AbstractWebTestCase
         self::assertSame($expected, $read);
     }
 
-    public function testGetAllEntriesActionIgnoresInvalidDateString(): void
+    /**
+     * A date in another form than YYYY-MM-DD is not refused. The database
+     * compares it as text, and docs/api.md describes the effect.
+     */
+    #[DataProvider('dateInAnotherFormProvider')]
+    public function testGetAllEntriesActionDoesNotRefuseADateInAnotherForm(string $parameter, bool $everyEntryMatches): void
     {
-        $parameter = [
-            'datestart=not a date',
-        ];
-        $this->client->request(\Symfony\Component\HttpFoundation\Request::METHOD_POST, '/interpretation/allEntries?' . implode('&', $parameter));
+        self::assertNotNull($this->connection);
+        $count = count($this->connection->fetchFirstColumn('SELECT id FROM entries'));
+        self::assertGreaterThan(0, $count);
 
-        // Invalid dates are now silently ignored (more robust behavior)
+        $this->client->request(\Symfony\Component\HttpFoundation\Request::METHOD_POST, '/interpretation/allEntries?' . $parameter);
+
         $this->assertStatusCode(200);
-
-        // Verify response has expected JSON structure
-        $response = $this->client->getResponse();
-        $json = json_decode((string) $response->getContent(), true);
-        assert(is_array($json), 'Response should be an array');
+        $json = $this->getJsonResponse($this->client->getResponse());
         self::assertArrayHasKey('links', $json);
-        self::assertArrayHasKey('data', $json);
+        self::assertIsArray($json['data'] ?? null);
+        self::assertCount($everyEntryMatches ? $count : 0, $json['data']);
     }
 
-    public function testGetAllEntriesActionIgnoresInvalidDateInteger(): void
+    /** @return iterable<string, array{string, bool}> */
+    public static function dateInAnotherFormProvider(): iterable
     {
-        $parameter = [
-            'dateend=1',
-        ];
-        $this->client->request(\Symfony\Component\HttpFoundation\Request::METHOD_POST, '/interpretation/allEntries?' . implode('&', $parameter));
-
-        // Invalid dates are now silently ignored (more robust behavior)
-        $this->assertStatusCode(200);
-
-        // Verify response has expected JSON structure
-        $response = $this->client->getResponse();
-        $json = json_decode((string) $response->getContent(), true);
-        assert(is_array($json), 'Response should be an array');
-        self::assertArrayHasKey('links', $json);
-        self::assertArrayHasKey('data', $json);
+        yield 'text as first day does not filter' => ['datestart=not a date', true];
+        yield 'text as last day matches nothing' => ['dateend=not a date', false];
+        yield 'a German last day matches nothing' => ['dateend=31.12.2030', false];
+        yield 'a month as last day matches nothing' => ['dateend=2030-12', false];
+        yield 'a number as last day matches nothing' => ['dateend=1', false];
     }
 
     public function testGetAllEntriesActionReturnDataNoParameter(): void

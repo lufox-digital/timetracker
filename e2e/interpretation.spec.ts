@@ -181,7 +181,7 @@ test.describe('Time Summary', () => {
   test('/getTimeSummary should return correct format', async ({ page }) => {
     const response = await page.request.get('/getTimeSummary');
     expect(response.ok()).toBe(true);
-    // Deprecated v1 endpoint (ADR-022) — signalled per response until removal in v7.
+    // Deprecated v1 endpoint (ADR-022) — signalled per response until removal in v9.
     expect(response.headers()['deprecation']).toBe('true');
 
     const data = await response.json();

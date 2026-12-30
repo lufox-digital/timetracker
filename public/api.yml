@@ -1717,11 +1717,17 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '403':
-          description: Not an admin or project lead, or a token without the scope
+          description: Not an admin or project lead (field `message`), or a token without the scope (field `error`)
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/ForbiddenResponse'
+                oneOf:
+                  - $ref: '#/components/schemas/ForbiddenResponse'
+                  - type: object
+                    properties:
+                      error:
+                        type: string
+                        example: Forbidden
         '401':
           description: Error Unauthorized
           content:
@@ -1729,7 +1735,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/UnauthorizedResponse'
         '400':
-          description: A value has the wrong type, or the page is negative. A date that is no date is no error, the filter has no effect then.
+          description: A value has the wrong type, or the page is negative. A date in another form than YYYY-MM-DD is not refused; text in `dateend` matches no entry then, and text in `datestart` does not filter.
           content:
             application/json:
               schema:
