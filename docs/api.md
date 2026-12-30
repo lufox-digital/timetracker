@@ -75,15 +75,17 @@ A page that is opened in the browser redirects to `/login` (`302 Found`) instead
 | 2 | `Accept` contains `json` | `401` |
 | 3 | `Accept` contains `text/html` (each browser sends it when it opens an address) | `302` |
 | 4 | `Content-Type` contains `json` | `401` |
-| 5 | None of these, and the address is a page: `/`, `/ui/*`, `/2fa`, `/2fa_check`, `/jira/connect/*`, `/jiraoauthcallback` | `302` |
+| 5 | None of these, and the address is a page: `/`, `/login`, `/ui/*`, `/2fa`, `/2fa_check`, `/jira/connect/*`, `/jiraoauthcallback` | `302` |
 | 6 | None of these, and any other address (`curl` without options, for example) | `401` |
 
 Send `Accept: application/json` to be independent of the defaults of your HTTP library; one that sends `text/html` gets the redirect.
 
+The steps of the login itself follow the same rules, see [POST /login](#post-login).
+
 There are other answers with status `401`. Read the body before you sign in again:
-- `"message": "The API token is not valid."`, with `error="invalid_token"` in the header: the `Bearer` token is unknown, expired or revoked
+- `"message": "The API token is not valid."`, with `error="invalid_token"` in the header: the request carried a TimeTracker token (`Bearer tt_pat_…`) that is unknown, expired or revoked. Any other `Bearer` value counts as no login (`You need to login.`)
 - `"twoFactorRequired": true`: the password was accepted, the second factor is missing
-- `"error": "Jira authentication required"` with a `redirect_url`: Jira refused the person's Jira token. The TimeTracker login is valid, and a new one does not help
+- `"error": "Jira authentication required"` with a `redirect_url`: Jira refused the person's Jira token. The TimeTracker login is valid, and a new one does not help. This answer has no `WWW-Authenticate` header
 
 `/mcp` and `/oauth/authorize` have answers of their own ([ADR-030](adr/ADR-030-oauth-server-for-mcp-clients.md)).
 
@@ -1186,18 +1188,30 @@ Date,Start,End,Duration,Customer,Project,Activity,Description,Ticket
 **Response (200 OK)**: HTML login page
 
 ### POST /login
-**Purpose**: Authenticate user (handled by `App\Security\LdapAuthenticator`)
+**Purpose**: Authenticate user (handled by `App\Security\LoginFormAuthenticator`)
 
 **Form Data**:
 - `_username`: Username
 - `_password`: Password
 - `_csrf_token`: Stateless CSRF token (validated against the `authenticate` token id)
 
-**Response**:
-- `302 Found`: Redirect to the start page on success
-- `200 OK`: Login form with error message on failure
+**Response**: the [rules for a page and a program](#requests-without-a-valid-login) decide the form. A form post of the browser is redirected, a program that sends `Accept: application/json` gets JSON; the session cookie comes with both. `curl` without options is answered like the form.
+
+| Result | Program | Form post |
+|--------|---------|-----------|
+| signed in | `200` `{"ok": true, "redirect": "/"}` | `302` to the start page, or to the page that was asked for |
+| password right, second factor missing | `401` `{"ok": false, "twoFactorRequired": true}` | `302` to `/2fa` |
+| refused | `401` `{"ok": false, "error": "…"}` | `302` to `/login`, which shows the error |
 
 *The `_login`/`_logout` routes are defined in `config/routes.yaml` (no `#[Route]` attribute on `SecurityController`).*
+
+### POST /2fa_check
+**Purpose**: Second step of the login, with the session cookie of the first one
+
+**Form Data**:
+- `_auth_code`: Code of the authenticator app, or a backup code
+
+**Response**: as for `POST /login`; a wrong code answers a program with `401` `{"ok": false, "error": "…"}` and sends a form post back to `/2fa`.
 
 ### GET /logout
 **Purpose**: Logout current user (intercepted by the firewall's logout handler; CSRF-protected via the `logout` token id, session invalidated)

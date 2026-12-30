@@ -5,10 +5,11 @@
 - **Before**: every protected address answered a request without a valid login with `302 Found` to `/login`, whoever asked.
 - **Now**: a program gets `401 Unauthorized` with a JSON body and `WWW-Authenticate: Bearer realm="TimeTracker"`; only a page that is opened in the browser still redirects to `/login`.
 
-[Requests without a valid login](api.md#requests-without-a-valid-login) lists how the server tells the two apart. Two more answers change in the same way:
+[Requests without a valid login](api.md#requests-without-a-valid-login) lists how the server tells the two apart. Three more answers change in the same way:
 
 - A session resumed from the "Stay logged in" cookie that calls an address which needs a full login (#619): `401` for a program, the redirect for a page. The session and the cookie stay in both cases.
-- A login that still waits for its second factor: `401` with `{"ok": false, "twoFactorRequired": true}` for every program, no longer only for one that sends `X-Requested-With: XMLHttpRequest`.
+- A login that still waits for its second factor: a protected address answers `401` with `{"ok": false, "twoFactorRequired": true}` to every program, no longer only to one that sends `X-Requested-With: XMLHttpRequest`.
+- The steps of the login, `POST /login` and `POST /2fa_check`: a program that sends `Accept: application/json` gets JSON with `200` or `401` instead of a redirect. A form post and `curl` without options keep the redirect.
 
 The `401` for an API token that is unknown, expired or revoked keeps its status. It gains the `WWW-Authenticate` header with `error="invalid_token"` and a `message`.
 
@@ -16,7 +17,7 @@ This replaces two older statements in this file: the `302` of 2025-08-28 and the
 
 ### Impact
 
-A program that recognises a missing login by the `302` or by the HTML of the login page has to look for the status `401`. The web interface and pages opened in the browser behave as before.
+A program that recognises a missing login by the `302` or by the HTML of the login page has to look for the status `401`. One that signs in with `POST /login` and `Accept: application/json` and waits for the `302` has to look for `200` and `"ok": true`. The web interface and pages opened in the browser behave as before.
 
 ### Migration
 

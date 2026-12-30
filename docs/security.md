@@ -591,7 +591,7 @@ graph TD
     F -->|Yes| G[Execute Request]
     F -->|No| H[Access Denied]
 
-    C -->|Not Authenticated| I[Redirect to Login]
+    C -->|Not Authenticated| I["Page: Redirect to Login<br/>Program: 401 JSON"]
 ```
 
 ### CSRF Protection Flow

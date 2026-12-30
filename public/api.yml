@@ -1894,22 +1894,56 @@ paths:
             schema:
               type: object
               properties:
-                username:
+                _username:
                   type: string
                   example: tinatest
-                password:
+                _password:
                   type: string
                   format: password
                   example: abc1234
-                loginCookie:
-                  type: boolean
-                  example: true
+                _csrf_token:
+                  type: string
+                  description: The value of the field in the login form
+                _remember_me:
+                  type: string
+                  description: "`on` keeps the login for 30 days"
+                  example: "on"
               required:
-                - username
-                - password
+                - _username
+                - _password
+                - _csrf_token
       responses:
         '200':
-          description: OK
+          description: "Signed in, for a program that sends `Accept: application/json`"
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    example: true
+                  redirect:
+                    type: string
+                    example: /
+        '302':
+          description: The answer to a form post, to the start page, to /2fa when the second factor is missing, or back to /login
+        '401':
+          description: Refused, or the second factor is missing, for a program
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    example: false
+                  twoFactorRequired:
+                    type: boolean
+                    description: Only when the password was accepted and the code is missing
+                  error:
+                    type: string
+                    description: Only when the login was refused
 
   /logout:
     get:
@@ -3538,10 +3572,13 @@ components:
     UnauthorizedResponse:
       type: object
       description: >-
-        The body of a 401. The header `WWW-Authenticate: Bearer realm="TimeTracker"`
-        comes with it, with `error="invalid_token"` when the request carried a token.
-        A 401 with `error: Jira authentication required` and a `redirect_url` is not
-        about the login: Jira refused the person's Jira token.
+        The body of a 401. When the login is missing, the header
+        `WWW-Authenticate: Bearer realm="TimeTracker"` comes with it, with
+        `error="invalid_token"` when the request carried a TimeTracker token
+        (`tt_pat_…`) that is unknown, expired or revoked. Any other `Bearer` value
+        counts as no login. A 401 with `error: Jira authentication required` and a
+        `redirect_url` has no such header and is not about the login: Jira refused
+        the person's Jira token.
       properties:
         error:
           type: string

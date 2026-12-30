@@ -3705,7 +3705,7 @@ describe('Tracking (Worklog grid)', () => {
 })
 
 // #1073: /getTicketSystems is ROLE_ADMIN. A developer's work log must not
-// request it: a remembered session gets a 302 to /login for it, which raises
+// request it: a remembered session gets a 401 for it, which raises
 // the re-login overlay over the page.
 describe('Tracking for a non-admin (#1073)', () => {
   const adminRoles = window.APP_CONFIG!.roles
