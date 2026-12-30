@@ -47,6 +47,9 @@ final class ExportAction extends BaseController
     /** Seconds an export waits for all its requests to Jira; PHP ends it after 30, and the file is built after them. */
     public const int JIRA_SECONDS = 15;
 
+    /** Number of tickets that have no title in the file because Jira did not answer in time. Missing when there is none. */
+    public const string HEADER_TICKETS_WITHOUT_TITLE = 'X-Tickets-Without-Title';
+
     private Export $export;
 
     private JiraRequestDeadline $jiraRequestDeadline;
@@ -129,7 +132,7 @@ final class ExportAction extends BaseController
         // Answered here, not by the ExceptionSubscriber: that one leaves a request
         // that does not ask for JSON (a script, a link in a new tab) an error 500.
         try {
-            $entries = $service->enrichEntriesWithTicketInformation($this->getUserId($request), $entries, $ticketOptions);
+            $ticketResult = $service->enrichEntriesWithTicketInformation($this->getUserId($request), $entries, $ticketOptions);
         } catch (JiraApiUnauthorizedException $jiraApiUnauthorizedException) {
             return new JsonResponse([
                 'error' => 'Jira authentication required',
@@ -166,7 +169,7 @@ final class ExportAction extends BaseController
 
         $lineNumber = 3;
         $stats = [];
-        foreach ($entries as $entry) {
+        foreach ($ticketResult->entries as $entry) {
             $abbr = null !== $entry->getUser() ? (string) $entry->getUser()->getAbbr() : '';
             $activityName = $this->collectEntryStats($stats, $abbr, $entry->getActivity());
 
@@ -177,7 +180,12 @@ final class ExportAction extends BaseController
 
         $this->writeStatsSheet($spreadsheet->getSheet(2), $stats, $exportQueryDto->month);
 
-        return $this->buildXlsxResponse($spreadsheet, $filename);
+        $response = $this->buildXlsxResponse($spreadsheet, $filename);
+        if ($ticketOptions->ticketTitles && $ticketResult->unansweredTickets > 0) {
+            $response->headers->set(self::HEADER_TICKETS_WITHOUT_TITLE, (string) $ticketResult->unansweredTickets);
+        }
+
+        return $response;
     }
 
     private function mapLegacyPathParameters(Request $request): void

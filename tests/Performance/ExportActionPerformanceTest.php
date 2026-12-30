@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace Tests\Performance;
 
 use App\Controller\Controlling\ExportAction;
+use App\Dto\ExportTicketResult;
 use App\Entity\Activity;
 use App\Entity\Customer;
 use App\Entity\Entry;
@@ -356,12 +357,11 @@ final class ExportActionPerformanceTest extends TestCase
 
         // Mock export service
         $exportService = $this->createMock(ExportService::class);
+        $entries = $this->generateTestEntries($entryCount, $withTickets, $withStats);
         $exportService->method('exportEntries')
-            ->willReturn($this->generateTestEntries($entryCount, $withTickets, $withStats));
+            ->willReturn($entries);
         $exportService->method('enrichEntriesWithTicketInformation')
-            ->willReturnCallback(static function ($userId, $entries) {
-                return $entries; // Return entries as-is for performance testing
-            });
+            ->willReturn(new ExportTicketResult($entries));
         $exportService->method('getUsername')
             ->willReturn('perftest');
 

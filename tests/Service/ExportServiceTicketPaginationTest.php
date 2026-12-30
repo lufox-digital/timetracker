@@ -190,7 +190,7 @@ final class ExportServiceTicketPaginationTest extends TestCase
 
         $service = null === $logger ? new ExportService($doctrine, $factory) : new ExportService($doctrine, $factory, $logger);
 
-        return $service->enrichEntriesWithTicketInformation(1, $entries, new ExportTicketOptions(ticketTitles: true));
+        return $service->enrichEntriesWithTicketInformation(1, $entries, new ExportTicketOptions(ticketTitles: true))->entries;
     }
 
     /**

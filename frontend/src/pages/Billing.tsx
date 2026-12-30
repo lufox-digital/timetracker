@@ -42,6 +42,7 @@ export default function Billing() {
   const [ticketTitles, setTicketTitles] = createSignal(false)
   const [exporting, setExporting] = createSignal(false)
   const [error, setError] = createSignal('')
+  const [ticketsWithoutTitle, setTicketsWithoutTitle] = createSignal(0)
 
   const users = useQuery(usersQuery)
   const projects = useQuery(projectsQuery)
@@ -77,10 +78,12 @@ export default function Billing() {
   // the reason of a refusal (Jira cannot be read, not authorized) stays unseen.
   async function downloadExport(): Promise<void> {
     setError('')
+    setTicketsWithoutTitle(0)
     setExporting(true)
     try {
-      const { blob, filename } = await getFile(href(), m.billing_export_failed())
+      const { blob, filename, headers } = await getFile(href(), m.billing_export_failed())
       downloadBlob(blob, filename)
+      setTicketsWithoutTitle(Number(headers.get('X-Tickets-Without-Title') ?? 0))
     } catch (caught) {
       if (!(caught instanceof SessionExpiredError)) {
         setError(apiErrorMessage(caught, m.billing_export_failed()))
@@ -179,6 +182,10 @@ export default function Billing() {
           <Show when={error()}>
             <p class="form-status is-error" role="alert">{error()}</p>
           </Show>
+          {/* Always in the page: a screen reader announces a change of a status it knows. */}
+          <p class="form-status is-warning" role="status">
+            <Show when={ticketsWithoutTitle() > 0}>{m.billing_tickets_without_title({ count: ticketsWithoutTitle() })}</Show>
+          </p>
         </div>
       </form>
     </section>

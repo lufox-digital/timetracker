@@ -340,6 +340,12 @@ paths:
           description: Billable is 1 and the labels could not be read from Jira, so billable entries could be missing.
         '200':
           description: Download file
+          headers:
+            X-Tickets-Without-Title:
+              description: Number of tickets without a title in the file because Jira did not answer in time. Missing when there is none.
+              schema:
+                type: integer
+                example: 3000
 
   /customer/delete:
     post:

@@ -143,6 +143,16 @@
   "billing_export": "Exportieren",
   "billing_exporting": "Export läuft…",
   "billing_export_failed": "Der Export ist fehlgeschlagen.",
+  "billing_tickets_without_title": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Jira hat nicht rechtzeitig geantwortet: {count} Ticket hat in dieser Datei keinen Titel. Versuchen Sie es mit einem kürzeren Zeitraum.",
+        "countPlural=other": "Jira hat nicht rechtzeitig geantwortet: {count} Tickets haben in dieser Datei keinen Titel. Versuchen Sie es mit einem kürzeren Zeitraum."
+      }
+    }
+  ],
   "help_title": "Hilfe",
   "help_full": "Vollständige Hilfe",
   "help_popover_label": "Hilfe: {topic}",

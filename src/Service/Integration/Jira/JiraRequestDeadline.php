@@ -9,7 +9,7 @@ declare(strict_types=1);
 
 namespace App\Service\Integration\Jira;
 
-use App\Exception\Integration\Jira\JiraApiException;
+use App\Exception\Integration\Jira\JiraRequestDeadlineException;
 use App\Service\ClockInterface;
 use Symfony\Contracts\Service\ResetInterface;
 
@@ -57,7 +57,7 @@ class JiraRequestDeadline implements ResetInterface
     }
 
     /**
-     * @throws JiraApiException when too little time is left to send a request
+     * @throws JiraRequestDeadlineException when too little time is left to send a request
      *
      * @return int|null the seconds the next request may take, null when no deadline runs
      */
@@ -69,7 +69,7 @@ class JiraRequestDeadline implements ResetInterface
 
         $left = $this->endsAt - $this->clock->now()->getTimestamp();
         if ($left < self::LEAST_SECONDS) {
-            throw new JiraApiException(sprintf('The %d seconds for the requests to Jira are used up; the request was not sent.', $this->seconds));
+            throw new JiraRequestDeadlineException(sprintf('The %d seconds for the requests to Jira are used up; the request was not sent.', $this->seconds));
         }
 
         return min($left, self::REQUEST_SECONDS);

@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace Tests\Controller;
 
 use App\Dto\ExportTicketOptions;
+use App\Dto\ExportTicketResult;
 use App\Service\ExportService as Export;
 use DateTime;
 use Tests\AbstractWebTestCase;
@@ -181,7 +182,7 @@ final class ControllingControllerTest extends AbstractWebTestCase
         $exportServiceMock->expects(self::once())
             ->method('enrichEntriesWithTicketInformation')
             ->with(self::anything(), [$entry1, $entry2], new ExportTicketOptions(billableColumn: true, onlyBillable: true, ticketTitles: true))
-            ->willReturnArgument(1);
+            ->willReturn(new ExportTicketResult([$entry1, $entry2]));
 
         // Mock getUsername method used for filename generation - matches current service interface
         $exportServiceMock->expects(self::once())
@@ -267,7 +268,7 @@ final class ControllingControllerTest extends AbstractWebTestCase
         $exportServiceMock->expects(self::once())
             ->method('enrichEntriesWithTicketInformation')
             ->with(self::anything(), [$entry1], new ExportTicketOptions())
-            ->willReturnArgument(1);
+            ->willReturn(new ExportTicketResult([$entry1]));
 
         // Mock getUsername method used for filename generation
         $exportServiceMock->expects(self::once())

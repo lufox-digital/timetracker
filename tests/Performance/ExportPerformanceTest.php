@@ -222,7 +222,7 @@ final class ExportPerformanceTest extends TestCase
             1,
             $entries,
             new ExportTicketOptions(billableColumn: true, ticketTitles: true),
-        );
+        )->entries;
 
         $memoryAfter = memory_get_usage(true);
         $event = $this->stopwatch->stop('enrichment_small');
@@ -257,7 +257,7 @@ final class ExportPerformanceTest extends TestCase
             1,
             $entries,
             new ExportTicketOptions(billableColumn: true, ticketTitles: true),
-        );
+        )->entries;
 
         $memoryAfter = memory_get_usage(true);
         $event = $this->stopwatch->stop('enrichment_medium');
@@ -292,7 +292,7 @@ final class ExportPerformanceTest extends TestCase
             1,
             $entries,
             new ExportTicketOptions(),
-        );
+        )->entries;
 
         $memoryAfter = memory_get_usage(true);
         $event = $this->stopwatch->stop('no_enrichment');

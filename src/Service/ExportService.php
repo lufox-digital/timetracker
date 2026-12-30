@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace App\Service;
 
 use App\Dto\ExportTicketOptions;
+use App\Dto\ExportTicketResult;
 use App\Entity\Activity;
 use App\Entity\Customer;
 use App\Entity\Entry;
@@ -20,6 +21,7 @@ use App\Enum\TicketSystemType;
 use App\Exception\ExportTicketDataException;
 use App\Exception\Integration\Jira\JiraApiException;
 use App\Exception\Integration\Jira\JiraApiUnauthorizedException;
+use App\Exception\Integration\Jira\JiraRequestDeadlineException;
 use App\Repository\EntryRepository;
 use App\Repository\UserRepository;
 use App\Service\Integration\Jira\JiraOAuthApiFactory;
@@ -29,6 +31,7 @@ use Doctrine\Persistence\ManagerRegistry;
 use Exception;
 use Generator;
 use GuzzleHttp\Exception\GuzzleException;
+use GuzzleHttp\Exception\ResponseTimeoutException;
 use JsonException;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
@@ -272,14 +275,12 @@ class ExportService
      * @throws EntityNotFoundException      When there is no user with this id
      * @throws JiraApiUnauthorizedException With onlyBillable, when the user has not authorized TimeTracker in Jira
      * @throws ExportTicketDataException    With onlyBillable, when a search fails
-     *
-     * @return Entry[]
      */
-    public function enrichEntriesWithTicketInformation(int $userId, array $entries, ExportTicketOptions $options): array
+    public function enrichEntriesWithTicketInformation(int $userId, array $entries, ExportTicketOptions $options): ExportTicketResult
     {
         $fields = $options->jiraFields();
         if ([] === $fields) {
-            return $entries;
+            return new ExportTicketResult($entries);
         }
 
         $objectRepository = $this->managerRegistry->getRepository(User::class);
@@ -297,20 +298,22 @@ class ExportService
             }
         }
 
+        $unansweredTickets = 0;
         foreach ($this->groupEntriesByTicketSystem($entries) as $ticketSystemData) {
             $jiraApi = $this->jiraOAuthApiFactory->create($user, $ticketSystemData['ticketSystem']);
             // The export waits for these searches one after the other.
             $jiraApi->boundRequests();
 
-            $ticketData = $this->fetchTicketData($jiraApi, $ticketSystemData['ticketSystem'], $ticketSystemData['tickets'], $fields, $options->onlyBillable);
+            [$ticketData, $unanswered] = $this->fetchTicketData($jiraApi, $ticketSystemData['ticketSystem'], $ticketSystemData['tickets'], $fields, $options->onlyBillable);
+            $unansweredTickets += $unanswered;
             $this->applyTicketData($ticketSystemData['entries'], $ticketData, $options);
         }
 
-        if (!$options->onlyBillable) {
-            return $entries;
+        if ($options->onlyBillable) {
+            $entries = array_values(array_filter($entries, static fn (Entry $entry): bool => false !== $entry->getBillable()));
         }
 
-        return array_values(array_filter($entries, static fn (Entry $entry): bool => false !== $entry->getBillable()));
+        return new ExportTicketResult($entries, $unansweredTickets);
     }
 
     /**
@@ -370,8 +373,8 @@ class ExportService
      *
      * With $failOnError a failed search throws. Otherwise it is logged and
      * skipped: its tickets keep no Jira data, the other chunks keep theirs. After
-     * a missing authorization or a connection failure the remaining chunks are
-     * not asked for, as they would fail the same way.
+     * a missing authorization or a search without an answer the remaining chunks
+     * are not asked for, as they would fail the same way.
      *
      * @param list<string> $tickets
      * @param list<string> $fields
@@ -379,11 +382,12 @@ class ExportService
      * @throws JiraApiUnauthorizedException
      * @throws ExportTicketDataException
      *
-     * @return array<int|string, mixed>
+     * @return array{0: array<int|string, mixed>, 1: int} the fields objects, and the number of tickets that got no answer
      */
     private function fetchTicketData(JiraOAuthApiService $jiraOAuthApiService, TicketSystem $ticketSystem, array $tickets, array $fields, bool $failOnError): array
     {
         $ticketData = [];
+        $unanswered = 0;
 
         // One text that is no issue key makes Jira refuse the search of its whole chunk.
         $keys = array_filter(array_unique($tickets), static fn (string $ticket): bool => 1 === preg_match(self::ISSUE_KEY_PATTERN, $ticket));
@@ -407,13 +411,19 @@ class ExportService
                     throw $exception instanceof JiraApiUnauthorizedException ? $exception : new ExportTicketDataException($ticketSystem->getName(), $exception);
                 }
 
-                if ($this->failsForEverySearch($exception)) {
+                if ($exception instanceof JiraApiUnauthorizedException) {
+                    break;
+                }
+
+                if ($this->gaveNoAnswer($exception)) {
+                    $unanswered = count($keys) - $index * self::TICKET_SEARCH_CHUNK_SIZE;
+
                     break;
                 }
             }
         }
 
-        return $ticketData;
+        return [$ticketData, $unanswered];
     }
 
     /**
@@ -449,13 +459,16 @@ class ExportService
     }
 
     /**
-     * Whether Jira asks for an authorization or gave no answer at all. A request
-     * that got an answer fails with its HTTP status as code.
+     * Whether Jira gave no complete answer in time. A request that got an answer
+     * fails with its HTTP status as code, also when the answer broke off.
      */
-    private function failsForEverySearch(Exception $exception): bool
+    private function gaveNoAnswer(Exception $exception): bool
     {
-        return $exception instanceof JiraApiUnauthorizedException
-            || ($exception->getPrevious() instanceof GuzzleException && 0 === $exception->getCode());
+        $previous = $exception->getPrevious();
+
+        return $exception instanceof JiraRequestDeadlineException
+            || $previous instanceof ResponseTimeoutException
+            || ($previous instanceof GuzzleException && 0 === $exception->getCode());
     }
 
     /**

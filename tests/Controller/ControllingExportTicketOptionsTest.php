@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace Tests\Controller;
 
+use App\Controller\Controlling\ExportAction;
 use App\Entity\Activity;
 use App\Entity\Customer;
 use App\Entity\Entry;
@@ -18,6 +19,7 @@ use App\Entity\User;
 use App\Enum\TicketSystemType;
 use App\Exception\Integration\Jira\JiraApiException;
 use App\Exception\Integration\Jira\JiraApiUnauthorizedException;
+use App\Exception\Integration\Jira\JiraRequestDeadlineException;
 use App\Service\Integration\Jira\JiraOAuthApiFactory;
 use App\Service\Integration\Jira\JiraOAuthApiService;
 use App\Service\Integration\Jira\JiraRequestDeadline;
@@ -105,6 +107,8 @@ final class ControllingExportTicketOptionsTest extends AbstractWebTestCase
         self::assertSame($headings, [$sheet->getCell('N2')->getValue(), $sheet->getCell('O2')->getValue()]);
         self::assertSame($rows, $this->ticketColumns($sheet));
         self::assertSame($searches, $this->searchedFields);
+        // Jira does not know TT-9: that is no missing answer.
+        self::assertFalse($this->client->getResponse()->headers->has(ExportAction::HEADER_TICKETS_WITHOUT_TITLE));
     }
 
     /**
@@ -236,6 +240,27 @@ final class ControllingExportTicketOptionsTest extends AbstractWebTestCase
 
         $this->assertStatusCode(200);
         self::assertSame([JiraRequestDeadline::REQUEST_SECONDS], $seconds);
+    }
+
+    #[DataProvider('missingAnswers')]
+    public function testAnswerSaysHowManyTicketsHaveNoTitle(bool $titles, Throwable $failure, ?string $header): void
+    {
+        $this->useSetting(true);
+        $userId = $this->createEntries();
+        $this->useJira($this->failingJira($failure));
+
+        $this->requestExport($userId, false, $titles);
+
+        $this->assertStatusCode(200);
+        self::assertSame($header, $this->client->getResponse()->headers->get('X-Tickets-Without-Title'));
+    }
+
+    /** @return iterable<string, array{0: bool, 1: Throwable, 2: string|null}> */
+    public static function missingAnswers(): iterable
+    {
+        yield 'no answer in time' => [true, new JiraRequestDeadlineException('The request was not sent'), '3'];
+        yield 'no answer in time, no titles wanted' => [false, new JiraRequestDeadlineException('The request was not sent'), null];
+        yield 'missing authorization' => [true, new JiraApiUnauthorizedException('401 - Unauthorized', 401, self::CONNECT_URL), null];
     }
 
     /** Without the filter no entry can get lost: the file says what is not known. */

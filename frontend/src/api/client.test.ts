@@ -15,6 +15,7 @@ interface FakeResponse {
   url?: string
   contentType?: string
   disposition?: string
+  ticketsWithoutTitle?: string
   body?: string
 }
 
@@ -30,6 +31,10 @@ function mockFetch(fake: FakeResponse) {
         const name = h.toLowerCase()
         if (name === 'content-disposition') {
           return fake.disposition ?? null
+        }
+
+        if (name === 'x-tickets-without-title') {
+          return fake.ticketsWithoutTitle ?? null
         }
 
         return name === 'content-type' ? (fake.contentType ?? 'application/json') : null
@@ -103,6 +108,12 @@ describe('api/client', () => {
       mockFetch({ contentType: 'text/csv', disposition: 'attachment; filename="developer-2026-12.csv"', body: 'a;b' })
 
       expect((await getFile('/export/3')).filename).toBe('developer-2026-12.csv')
+    })
+
+    it('passes the headers on, for what the server says about the file', async () => {
+      mockFetch({ contentType: 'application/x-xlsx', ticketsWithoutTitle: '12', body: 'xlsx' })
+
+      expect((await getFile('/controlling/export')).headers.get('X-Tickets-Without-Title')).toBe('12')
     })
 
     // A session waiting for its second factor is sent to the challenge page,

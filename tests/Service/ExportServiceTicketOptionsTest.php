@@ -18,6 +18,7 @@ use App\Enum\TicketSystemType;
 use App\Exception\ExportTicketDataException;
 use App\Exception\Integration\Jira\JiraApiException;
 use App\Exception\Integration\Jira\JiraApiUnauthorizedException;
+use App\Exception\Integration\Jira\JiraRequestDeadlineException;
 use App\Repository\UserRepository;
 use App\Service\ExportService;
 use App\Service\Integration\Jira\JiraOAuthApiFactory;
@@ -26,7 +27,9 @@ use Closure;
 use Doctrine\Persistence\ManagerRegistry;
 use Exception;
 use GuzzleHttp\Exception\ConnectException;
+use GuzzleHttp\Exception\ResponseTimeoutException;
 use GuzzleHttp\Psr7\Request;
+use GuzzleHttp\Psr7\Response;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -63,7 +66,7 @@ final class ExportServiceTicketOptionsTest extends TestCase
             (object) ['key' => 'TT-4', 'fields' => (object) []],
         ]);
 
-        $result = $this->service($jira)->enrichEntriesWithTicketInformation(1, $entries, new ExportTicketOptions(billableColumn: true, onlyBillable: true));
+        $result = $this->service($jira)->enrichEntriesWithTicketInformation(1, $entries, new ExportTicketOptions(billableColumn: true, onlyBillable: true))->entries;
 
         self::assertSame([$entries['billable'], $entries['not returned'], $entries['returned without labels']], $result);
         self::assertSame([true, null, null], array_map(static fn (Entry $entry): ?bool => $entry->getBillable(), $result));
@@ -75,7 +78,7 @@ final class ExportServiceTicketOptionsTest extends TestCase
         $entries = [$this->entry('TT-1'), $this->entry('MY_TT-2'), $this->entry('to be done'), $this->entry('TT-3)')];
         $jira = $this->jira(static fn (): array => []);
 
-        $result = $this->service($jira)->enrichEntriesWithTicketInformation(1, $entries, new ExportTicketOptions(billableColumn: true, onlyBillable: true));
+        $result = $this->service($jira)->enrichEntriesWithTicketInformation(1, $entries, new ExportTicketOptions(billableColumn: true, onlyBillable: true))->entries;
 
         self::assertSame($entries, $result);
         self::assertSame(['boundRequests', 'key in (TT-1,MY_TT-2)'], $this->calls);
@@ -89,9 +92,12 @@ final class ExportServiceTicketOptionsTest extends TestCase
         self::assertSame(['boundRequests'], $this->calls);
     }
 
-    /** @param int $searches of three chunks */
+    /**
+     * @param int $searches   of three chunks
+     * @param int $unanswered tickets
+     */
     #[DataProvider('failures')]
-    public function testChunksAfterAFailedSearch(Exception $failure, int $searches): void
+    public function testChunksAfterAFailedSearch(Exception $failure, int $searches, int $unanswered): void
     {
         $entries = array_map(fn (int $i): Entry => $this->entry('TT-' . $i), range(1, 1001));
         $jira = $this->jira(static function (string $jql) use ($failure): array {
@@ -104,20 +110,37 @@ final class ExportServiceTicketOptionsTest extends TestCase
 
         $result = $this->service($jira)->enrichEntriesWithTicketInformation(1, $entries, new ExportTicketOptions(billableColumn: true));
 
-        self::assertSame($entries, $result);
+        self::assertSame($entries, $result->entries);
+        self::assertSame($unanswered, $result->unansweredTickets);
         self::assertNull($entries[0]->getBillable());
         self::assertSame(3 === $searches ? true : null, $entries[1000]->getBillable());
         self::assertCount($searches, array_filter($this->calls, static fn (string $call): bool => 'boundRequests' !== $call));
     }
 
-    /** @return iterable<string, array{0: Exception, 1: int}> */
+    /** @return iterable<string, array{0: Exception, 1: int, 2: int}> */
     public static function failures(): iterable
     {
         $connect = new ConnectException('Connection timed out', new Request('POST', 'search/'));
-        yield 'missing authorization' => [new JiraApiUnauthorizedException('401', 401, 'https://timetracker.example.test/connect'), 1];
-        yield 'no connection' => [new JiraApiException('Unknown Guzzle exception', 0, null, $connect), 1];
-        yield 'refused search' => [new JiraApiException('Bad request', 400), 3];
-        yield 'unreadable answer' => [new JiraApiException('Unexpected non-object response from Jira API', 500), 3];
+        yield 'missing authorization' => [new JiraApiUnauthorizedException('401', 401, 'https://timetracker.example.test/connect'), 1, 0];
+        yield 'no connection' => [new JiraApiException('Unknown Guzzle exception', 0, null, $connect), 1, 1001];
+        yield 'time for all searches used up' => [new JiraRequestDeadlineException('The request was not sent'), 1, 1001];
+        $brokenOff = new ResponseTimeoutException('Operation timed out', new Request('POST', 'search/'), new Response());
+        yield 'answer broke off' => [new JiraApiException('Unknown Guzzle exception', $brokenOff->getCode(), null, $brokenOff), 1, 1001];
+        yield 'refused search' => [new JiraApiException('Bad request', 400), 3, 0];
+        yield 'unreadable answer' => [new JiraApiException('Unexpected non-object response from Jira API', 500), 3, 0];
+    }
+
+    /** The answered first search does not know its tickets: they are not among the ones without an answer. */
+    public function testOnlyTicketsOfUnansweredSearchesCount(): void
+    {
+        // Every ticket is in two entries.
+        $entries = array_map(fn (int $i): Entry => $this->entry('TT-' . $i), [...range(1, 501), ...range(1, 501)]);
+        $entries[] = $this->entry('no issue key');
+        $jira = $this->jira(static fn (string $jql): array => 'key in (TT-501)' === $jql ? throw new JiraRequestDeadlineException('The request was not sent') : []);
+
+        $result = $this->service($jira)->enrichEntriesWithTicketInformation(1, $entries, new ExportTicketOptions(ticketTitles: true));
+
+        self::assertSame(1, $result->unansweredTickets);
     }
 
     public function testFilterNeedsEverySearch(): void

@@ -143,6 +143,16 @@
   "billing_export": "Export",
   "billing_exporting": "Exporting…",
   "billing_export_failed": "The export failed.",
+  "billing_tickets_without_title": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Jira did not answer in time: {count} ticket has no title in this file. Try a shorter period.",
+        "countPlural=other": "Jira did not answer in time: {count} tickets have no title in this file. Try a shorter period."
+      }
+    }
+  ],
   "help_title": "Help",
   "help_full": "Full help",
   "help_popover_label": "Help: {topic}",

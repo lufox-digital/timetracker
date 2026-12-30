@@ -145,6 +145,18 @@
   "billing_export": "Экспортировать",
   "billing_exporting": "Экспорт выполняется…",
   "billing_export_failed": "Не удалось выполнить экспорт.",
+  "billing_tickets_without_title": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Jira не ответила вовремя: у {count} тикета в этом файле нет названия. Попробуйте более короткий период.",
+        "countPlural=few": "Jira не ответила вовремя: у {count} тикетов в этом файле нет названия. Попробуйте более короткий период.",
+        "countPlural=many": "Jira не ответила вовремя: у {count} тикетов в этом файле нет названия. Попробуйте более короткий период.",
+        "countPlural=other": "Jira не ответила вовремя: у {count} тикета в этом файле нет названия. Попробуйте более короткий период."
+      }
+    }
+  ],
   "help_title": "Справка",
   "help_full": "Полная справка",
   "help_popover_label": "Справка: {topic}",

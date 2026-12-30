@@ -135,11 +135,11 @@ export async function getJson<T>(
  * GETs a file the server sends as an attachment (the worklog's CSV export, the
  * billing export). Fetched rather than navigated to, so an expired session
  * raises the in-place re-login like any data call, instead of the browser saving
- * the login page under the file's name. Returns the body and the server's file
- * name. A refusal carries the server's {message}, or failureText where the
+ * the login page under the file's name. Returns the body, the server's file
+ * name and the headers. A refusal carries the server's {message}, or failureText where the
  * answer has none (a gateway's error page).
  */
-export async function getFile(path: string, failureText?: string): Promise<{ blob: Blob; filename: string }> {
+export async function getFile(path: string, failureText?: string): Promise<{ blob: Blob; filename: string; headers: Headers }> {
   const response = await fetch(new URL(path, window.location.origin), {
     // A refusal comes as JSON; the file itself has a type of its own.
     headers: { Accept: 'application/json, */*' },
@@ -158,7 +158,7 @@ export async function getFile(path: string, failureText?: string): Promise<{ blo
   const disposition = response.headers.get('content-disposition') ?? ''
   const filename = /filename="?([^";]+)"?/i.exec(disposition)?.[1] ?? 'export.csv'
 
-  return { blob: await response.blob(), filename }
+  return { blob: await response.blob(), filename, headers: response.headers }
 }
 
 /**

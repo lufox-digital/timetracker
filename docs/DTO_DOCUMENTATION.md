@@ -572,7 +572,7 @@ public bool $tickettitles = false        // Include ticket titles
 
 **Static Factory**: `fromRequest(Request $request)` with safe type conversion and boolean parsing
 
-`ExportAction` turns `billable`, `tickettitles` and the instance setting into an `ExportTicketOptions` object, which tells `ExportService::enrichEntriesWithTicketInformation()` what to read from Jira.
+`ExportAction` turns `billable`, `tickettitles` and the instance setting into an `ExportTicketOptions` object, which tells `ExportService::enrichEntriesWithTicketInformation()` what to read from Jira. The service returns an `ExportTicketResult`: the entries, and the number of tickets for which Jira gave no answer in time.
 
 ---
 
