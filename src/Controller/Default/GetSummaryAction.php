@@ -50,7 +50,7 @@ final class GetSummaryAction extends BaseController
      */
     #[Route(path: '/getSummary', name: '_getSummary_attr', methods: ['POST'])]
     #[IsGranted('IS_AUTHENTICATED_REMEMBERED')]
-    #[Deprecated(message: 'superseded by GET /api/v2/entries/{id}/summary (ADR-022); removal in v7')]
+    #[Deprecated(message: 'superseded by GET /api/v2/entries/{id}/summary (ADR-022); removal in v9')]
     public function __invoke(Request $request, #[CurrentUser] ?User $user = null): RedirectResponse|Response|JsonResponse|Error
     {
         if (!$user instanceof User) {

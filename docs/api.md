@@ -752,7 +752,7 @@ Each entry has the key `ruleOwned` ([ADR-031](adr/ADR-031-booking-rule-for-agent
 **Authentication**: Required (`IS_AUTHENTICATED_FULLY`)
 
 ### POST /getSummary — deprecated
-**Deprecated** (ADR-022): superseded by [`GET /api/v2/entries/{id}/summary`](#get-apiv2entriesidsummary); removal in v7. Responses carry a `Deprecation: true` header.
+**Deprecated** (ADR-022): superseded by [`GET /api/v2/entries/{id}/summary`](#get-apiv2entriesidsummary); removal in v9. Responses carry a `Deprecation: true` header.
 
 **Purpose**: Per-scope booking totals (customer/project/activity/ticket) for one of the caller's own time entries — the tracking UI's "Info" popup
 
@@ -763,7 +763,7 @@ Each entry has the key `ruleOwned` ([ADR-031](adr/ADR-031-booking-rule-for-agent
 **Response (200 OK)**: `customer` / `project` / `activity` / `ticket` objects, each `{scope, name, entries, total, own, estimation}` (minutes); `project.quota` is a formatted percentage string when the project has an estimate
 
 ### GET /getTimeSummary — deprecated
-**Deprecated** (ADR-022): superseded by [`GET /api/v2/time-balance`](#get-apiv2time-balance); removal in v7. Responses carry a `Deprecation: true` header.
+**Deprecated** (ADR-022): superseded by [`GET /api/v2/time-balance`](#get-apiv2time-balance); removal in v9. Responses carry a `Deprecation: true` header.
 
 **Purpose**: Get worked minutes and target for today/week/month
 
@@ -949,7 +949,7 @@ Other parameters have no effect.
 - `403 Forbidden`: Not an admin or project lead, or a token without `reporting:read`
 
 ### POST /interpretation/allEntries — deprecated
-**Deprecated** (ADR-022): alias of `GET` with the same answer; removal in v8.0. Responses carry a `Deprecation: true` header.
+**Deprecated** (ADR-022): alias of `GET` with the same answer; removal in v9. Responses carry a `Deprecation: true` header.
 
 The filters are read from the query string only. A filter in the request body has no effect, and the answer then holds the entries of everybody.
 

@@ -49,7 +49,7 @@ Arguments against (more classes, explicit serialization) are accepted: the v1 "a
 
 ### 5. Deprecate superseded v1 endpoints
 
-When a v2 endpoint fully supersedes a v1 one, the v1 controller gets an `@deprecated` docblock pointing to the v2 route, `deprecated: true` in `public/api.yml`, and a `Deprecation: true` response header (RFC 9745 style) so API consumers see it at call time. Superseded v1 endpoints are **removed in the next major release (v7.0)**. The SPA is migrated to v2 in the same change that introduces the superseding endpoint, so no endpoint is deprecated while still in use by our own frontend.
+When a v2 endpoint fully supersedes a v1 one, the v1 controller gets an `@deprecated` docblock pointing to the v2 route, `deprecated: true` in `public/api.yml`, and a `Deprecation: true` response header (RFC 9745 style) so API consumers see it at call time. Superseded v1 endpoints are **removed in the next major release (v7.0)** (amended for v8.0.0: `/getSummary`, `/getTimeSummary` and the `POST` alias of `/interpretation/allEntries` stay until v9.0). The SPA is migrated to v2 in the same change that introduces the superseding endpoint, so no endpoint is deprecated while still in use by our own frontend.
 
 **Security exception to the v1 freeze:** the v1 freeze protects consumers from *shape* changes; it does not protect vulnerabilities. The `/getSummary` ownership check (IDOR) is backported to v1 in Phase 1 — a foreign entry id answers 404 exactly like v2. This is a deliberate behavior change on a deprecated endpoint.
 

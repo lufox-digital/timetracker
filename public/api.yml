@@ -1167,7 +1167,7 @@ paths:
   /getSummary:
     post:
       deprecated: true
-      summary: Returns a summary about the customer, project, activity and ticket. Deprecated (ADR-022) — superseded by GET /api/v2/entries/{id}/summary; removal in v7. Scoped to the caller's own entries.
+      summary: Returns a summary about the customer, project, activity and ticket. Deprecated (ADR-022) — superseded by GET /api/v2/entries/{id}/summary; removal in v9. Scoped to the caller's own entries.
       tags:
         - Summary
       requestBody:
@@ -1235,7 +1235,7 @@ paths:
   /getTimeSummary:
     get:
       deprecated: true
-      summary: Return a time summary for an entry. Deprecated (ADR-022) — superseded by GET /api/v2/time-balance; removal in v7.
+      summary: Return a time summary for an entry. Deprecated (ADR-022) — superseded by GET /api/v2/time-balance; removal in v9.
       tags:
         - Summary
       responses:
@@ -1692,7 +1692,7 @@ paths:
           example: 0
     post:
       deprecated: true
-      summary: Deprecated alias of GET (ADR-022), removal in v8. It reads the filters from the query string only and ignores the request body, so filters that are sent there have no effect. The answer is the one of GET plus the header `Deprecation`.
+      summary: Deprecated alias of GET (ADR-022), removal in v9. It reads the filters from the query string only and ignores the request body, so filters that are sent there have no effect. The answer is the one of GET plus the header `Deprecation`.
       tags:
         - Entries
       responses:

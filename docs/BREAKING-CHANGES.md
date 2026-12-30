@@ -1,6 +1,6 @@
 # Breaking Changes
 
-## 2026-12-30 — next release: `duration` of `/interpretation/allEntries` is a number again (#1246)
+## 2026-12-30 — v8.0.0: `duration` of `/interpretation/allEntries` is a number again (#1246)
 
 - **Before**: `/interpretation/allEntries` answered `duration` as text (`"00:25"`), since v5.0.0 and against its description in `api.yml`.
 - **Now**: `duration` is the number of minutes (`25`), as described and as in v4, and `durationString` holds the text.
@@ -11,7 +11,7 @@ Only a client that reads the text from `duration` is affected. `durationMinutes`
 
 More changes at the same address, which break no client that worked:
 
-- `GET` is the method to use. `POST` works as before, is deprecated, carries the header `Deprecation: true` and goes in v8.0.
+- `GET` is the method to use. `POST` works as before, is deprecated, carries the header `Deprecation: true` and goes in v9.0.
 - An API token with the scope `reporting:read` is accepted, for a person who may use the address: an admin or a project lead.
 - A value of the wrong type (`project_id=abc`) answers `400` instead of `404`.
 - Entries that start in the same minute have a fixed order, so a client that reads all pages gets each entry exactly once.
