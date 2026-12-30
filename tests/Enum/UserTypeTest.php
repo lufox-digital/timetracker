@@ -216,6 +216,21 @@ final class UserTypeTest extends TestCase
         self::assertTrue(UserType::ADMIN->isConfigured());
     }
 
+    // ==================== maySeeOtherUsers tests ====================
+
+    /**
+     * It names every case, so a new type needs a decision here.
+     */
+    public function testOnlyProjectLeadsAndAdminsMaySeeOtherUsers(): void
+    {
+        $maySee = [];
+        foreach (UserType::cases() as $userType) {
+            $maySee[$userType->name] = $userType->maySeeOtherUsers();
+        }
+
+        self::assertSame(['UNKNOWN' => false, 'USER' => false, 'DEV' => false, 'PL' => true, 'ADMIN' => true], $maySee);
+    }
+
     // ==================== Type casting tests ====================
 
     #[DataProvider('storedValueProvider')]

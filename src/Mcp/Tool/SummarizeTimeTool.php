@@ -11,7 +11,6 @@ namespace App\Mcp\Tool;
 
 use App\Entity\Entry;
 use App\Enum\EntrySource;
-use App\Enum\UserType;
 use App\Mcp\ScopeGuard;
 use App\Repository\EntryRepository;
 use DateTimeImmutable;
@@ -37,8 +36,9 @@ use function usort;
  *
  * By default it covers the caller's own time, whatever the other filters
  * select; `user` or `allUsers` widen it. Visibility then follows the
- * interpretation endpoints (BaseInterpretationController): a DEV account only
- * ever sees its own entries. The result names the user scope it covers.
+ * interpretation endpoints (BaseInterpretationController): only a type that
+ * UserType::maySeeOtherUsers() lists sees the entries of others. The result
+ * names the user scope it covers.
  * Human and agent minutes stay separate (ADR-025 §7); the share is of the human
  * total.
  */
@@ -80,9 +80,9 @@ final readonly class SummarizeTimeTool
         ?int $activity = null,
         #[Schema(description: 'Only members of this team id.', minimum: 1)]
         ?int $team = null,
-        #[Schema(description: 'Only this user id instead of yourself. DEV accounts may only pass their own id.', minimum: 1)]
+        #[Schema(description: 'Only this user id instead of yourself. Only PL and ADMIN accounts may pass another id than their own.', minimum: 1)]
         ?int $user = null,
-        #[Schema(description: 'Include every user the filters select instead of only yourself, e.g. a whole project or team. DEV accounts still see only their own entries.')]
+        #[Schema(description: 'Include every user the filters select instead of only yourself, e.g. a whole project or team. Only PL and ADMIN accounts see entries of others.')]
         bool $allUsers = false,
         #[Schema(description: 'Only this ticket, exact match ignoring case, e.g. "PROJ-123".')]
         ?string $ticket = null,
@@ -108,9 +108,9 @@ final readonly class SummarizeTimeTool
 
         $ticket = null !== $ticket && '' !== trim($ticket) ? trim($ticket) : null;
         $description = null !== $description && '' !== trim($description) ? trim($description) : null;
-        $isDev = UserType::DEV === $caller->getType();
-        if ($isDev && null !== $user && $user !== $caller->getId()) {
-            throw new ToolCallException('A DEV account can only summarize its own time; omit user.');
+        $ownOnly = !$caller->getType()->maySeeOtherUsers();
+        if ($ownOnly && null !== $user && $user !== $caller->getId()) {
+            throw new ToolCallException('This account can only summarize its own time; omit user.');
         }
 
         $scopeUser = $user ?? ($allUsers ? null : $caller->getId());
@@ -125,7 +125,7 @@ final readonly class SummarizeTimeTool
             'description' => $description,
             'datestart' => $fromDay->format('Y-m-d'),
             'dateend' => $toDay->format('Y-m-d'),
-            'visibility_user' => $isDev ? $caller->getId() : null,
+            'visibility_user' => $ownOnly ? $caller->getId() : null,
             'maxResults' => null,
             'page' => null,
             'start' => null,
@@ -141,7 +141,7 @@ final readonly class SummarizeTimeTool
         }
 
         $result = $this->aggregate($entries, $groupBy, $fromDay, $toDay);
-        $result['scope'] = ['user' => $isDev ? $caller->getId() : $scopeUser];
+        $result['scope'] = ['user' => $ownOnly ? $caller->getId() : $scopeUser];
 
         return $result;
     }

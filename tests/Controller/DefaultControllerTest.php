@@ -11,9 +11,11 @@ namespace Tests\Controller;
 
 use DateTime;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use Tests\AbstractWebTestCase;
 use Tests\Traits\MintsApiTokens;
 
+use function array_column;
 use function assert;
 use function count;
 use function is_array;
@@ -405,6 +407,44 @@ final class DefaultControllerTest extends AbstractWebTestCase
         self::assertSame(200, $response->getStatusCode());
         $data = json_decode((string) (false !== $response->getContent() ? $response->getContent() : ''), true);
         self::assertArraySubset(['totalWorkTime' => 330], (array) $data);
+    }
+
+    #[DataProvider('ownNameOnlyProvider')]
+    public function testGetUsersOfAnAccountThatMayNotSeeOthersIsItself(string $type): void
+    {
+        self::assertNotNull($this->connection);
+        $this->connection->executeStatement('UPDATE users SET type = ? WHERE id = 2', [$type]);
+        $this->logInSession('developer');
+
+        $this->client->request(\Symfony\Component\HttpFoundation\Request::METHOD_GET, '/getUsers');
+
+        $this->assertStatusCode(200);
+        $data = $this->getJsonResponse($this->client->getResponse());
+        self::assertSame(['developer'], array_column(array_column($data, 'user'), 'username'));
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function ownNameOnlyProvider(): iterable
+    {
+        yield 'USER' => ['USER'];
+        yield 'DEV' => ['DEV'];
+        yield 'not configured' => [''];
+    }
+
+    #[TestWith(['PL'])]
+    #[TestWith(['ADMIN'])]
+    public function testGetUsersOfAnAccountThatMaySeeOthersIsEverybody(string $type): void
+    {
+        self::assertNotNull($this->connection);
+        $this->connection->executeStatement('UPDATE users SET type = ? WHERE id = 2', [$type]);
+        $this->logInSession('developer');
+
+        $this->client->request(\Symfony\Component\HttpFoundation\Request::METHOD_GET, '/getUsers');
+
+        $this->assertStatusCode(200);
+        self::assertContains('unittest', array_column(array_column($this->getJsonResponse($this->client->getResponse()), 'user'), 'username'));
     }
 
     public function testGetUsersAction(): void

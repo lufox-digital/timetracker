@@ -286,7 +286,8 @@ your targets look wrong.
 
 ![Evaluation page with quick date-range presets and filter fields](images/evaluation.png)
 
-The Evaluation page analyses booked time. The filter bar offers:
+The Evaluation page analyses booked time. PL and ADMIN users see the entries of
+everybody, all other users see their own. The filter bar offers:
 
 - **Quick date ranges** (Today, Yesterday, This/Last week, This/Last month,
   This/Last year, Last 7/30 days, Last 12 months) plus free **From/To** dates,

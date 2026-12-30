@@ -11,7 +11,6 @@ namespace App\Controller\Default;
 
 use App\Controller\BaseController;
 use App\Entity\User;
-use App\Enum\UserType;
 use App\Model\JsonResponse;
 use App\Model\Response;
 use App\Repository\UserRepository;
@@ -35,11 +34,10 @@ final class GetUsersAction extends BaseController
         }
 
         $userId = (int) $user->getId();
-        $isDev = UserType::DEV === $user->getType();
 
         $userRepo = $this->managerRegistry->getRepository(User::class);
         assert($userRepo instanceof UserRepository);
-        $data = $isDev ? $userRepo->getUserById($userId) : $userRepo->getUsers($userId);
+        $data = $user->getType()->maySeeOtherUsers() ? $userRepo->getUsers($userId) : $userRepo->getUserById($userId);
 
         return new JsonResponse($data);
     }

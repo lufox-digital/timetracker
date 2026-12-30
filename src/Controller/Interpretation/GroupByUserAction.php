@@ -41,9 +41,9 @@ final class GroupByUserAction extends BaseInterpretationController
         User $currentUser,
     ): ModelResponse|JsonResponse {
         // Group by whatever the filter selects — not a hardcoded "me". getEntries()
-        // still applies the per-user visibility scope (a DEV only ever sees their
-        // own entries), so a privileged user gets the real per-user breakdown
-        // while a DEV still only sees themselves.
+        // still applies the per-user visibility scope (only PL and ADMIN see
+        // others), so a privileged user gets the real per-user breakdown while
+        // everybody else sees only themselves.
         try {
             $entries = $this->getEntries($request, $currentUser);
         } catch (Exception $exception) {

@@ -13,7 +13,6 @@ use App\Entity\Contract;
 use App\Entity\Entry;
 use App\Entity\User;
 use App\Enum\EntrySource;
-use App\Enum\UserType;
 use App\Model\JsonResponse;
 use App\Model\Response as ModelResponse;
 use App\Repository\ContractRepository;
@@ -155,14 +154,14 @@ final class GroupByWorktimeAction extends BaseInterpretationController
 
     /**
      * The single user whose contract drives the per-day Soll, or null when the
-     * data spans several users (then no Soll is shown). A DEV only ever sees their
-     * own entries (getEntries scopes them via visibility_user), so for a DEV it is
-     * always themselves; a privileged user gets a Soll only when the filter
-     * narrows to exactly one user.
+     * data spans several users (then no Soll is shown). An account that may not see
+     * others gets only its own entries (getEntries scopes them via visibility_user),
+     * so for it this is always the account itself; a privileged user gets a Soll
+     * only when the filter narrows to exactly one user.
      */
     private function resolveSollUser(Request $request, User $currentUser): ?User
     {
-        if (UserType::DEV === $currentUser->getType()) {
+        if (!$currentUser->getType()->maySeeOtherUsers()) {
             return $currentUser;
         }
 

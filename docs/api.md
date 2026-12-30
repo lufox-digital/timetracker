@@ -786,7 +786,7 @@ Each entry has the key `ruleOwned` ([ADR-031](adr/ADR-031-booking-rule-for-agent
 ```
 
 ### GET /getUsers
-**Purpose**: Retrieve all users (username-sorted, current user moved to the top)
+**Purpose**: Retrieve the users that the caller may see: `PL` and `ADMIN` get all users (username-sorted, current user moved to the top), everybody else gets only their own account
 
 **Response (200 OK)**:
 ```json
@@ -975,10 +975,12 @@ An admin or project lead can read a foreign entry with `GET`, but not change it 
 `estimate.status`: `none` (no estimate), `ok`, `near` (≥ 90 %), `over` (at/above the estimate). `total` spans all users; `own` is the caller's share.
 
 ### GET /getTicketTimeSummary/{ticket}
-**Purpose**: Get time summary for specific ticket
+**Purpose**: Get the booked human time of a ticket, by activity and by person. The [userscript for Jira](features.md#jira-cloud-time-display-userscript) shows it.
+
+**Authentication**: Any login, or Bearer PAT with `reporting:read`. The answer names all people on the ticket, whatever the type of the caller
 
 **Parameters**:
-- `ticket`: Ticket identifier (optional)
+- `ticket`: Ticket identifier
 
 **Response (200 OK)**:
 ```json
@@ -992,6 +994,8 @@ An admin or project lead can read a foreign entry with `GET`, but not change it 
   }
 }
 ```
+
+`time` is a text for people with weeks, days, hours and minutes, where a day has 8 hours and a week 5 days. Calculate with `seconds`.
 
 **Response (404 Not Found)**: no times are booked on the ticket.
 
@@ -1019,7 +1023,7 @@ version. The log names the cause.
 
 ## Interpretation & Reporting APIs
 
-*Note: Interpretation endpoints require authentication; only `/interpretation/allEntries` requires a role. The group-by actions use `#[IsGranted('IS_AUTHENTICATED_REMEMBERED')]`. Visibility is scoped in code: in the group-by actions (`BaseInterpretationController::getEntries`) `DEV` users only see their own entries, and `allEntries` answers `403` to users who are neither `ROLE_ADMIN` nor `PL`.*
+*Note: Interpretation endpoints require authentication; only `/interpretation/allEntries` requires a role. The group-by actions use `#[IsGranted('IS_AUTHENTICATED_REMEMBERED')]`. Visibility is scoped in code: in the group-by actions (`BaseInterpretationController::getEntries`) only `PL` and `ADMIN` users see the entries of others, everybody else gets only their own, and `allEntries` answers `403` to everybody else.*
 
 ### GET /interpretation/allEntries
 **Purpose**: Retrieve the entries of all people, page by page
@@ -1180,7 +1184,7 @@ The other group-by addresses take the same parameters and, except for `/interpre
 ]
 ```
 
-`expected` is the working time of that day by contract. It is `0` on a public holiday, and can be `0` when the request does not name one `user`.
+`expected` is the working time of that day by contract. It is `0` on a public holiday, and for `PL` and `ADMIN` when the request does not name one `user`.
 
 ---
 

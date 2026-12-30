@@ -741,8 +741,9 @@ class EntryRepository extends ServiceEntityRepository
     }
 
     /**
-     * A DEV account sees only its own entries, whatever the other filters
-     * select: BaseInterpretationController::getEntries sets visibility_user.
+     * An account that may not see others (UserType::maySeeOtherUsers()) gets only
+     * its own entries, whatever the other filters select: the caller sets
+     * visibility_user.
      *
      * @param array<string, mixed> $arFilter
      */

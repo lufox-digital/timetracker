@@ -1,5 +1,20 @@
 # Breaking Changes
 
+## 2026-12-31 — v8.0.0: only project leads and admins see the entries of other people
+
+- **Before**: the limit to the own entries did not cover every account type.
+- **Now**: accounts of type `PL` and `ADMIN` see the entries of everybody, every other account sees only its own.
+
+This holds for the Evaluation, for the names in its filter and for the interfaces that read the same data. The ticket summary for the [userscript for Jira](features.md#jira-cloud-time-display-userscript) is the exception: it shows every login the time of all people on a ticket.
+
+### Impact
+
+An account that is neither `PL` nor `ADMIN` can get fewer rows than before, with the same status. A report for a team then holds only the entries of the account itself.
+
+### Migration
+
+Give the account of a person or a script that reports on others the type `PL`. This type also opens Billing and Administration.
+
 ## 2026-12-31 — v8.0.0: only project leads and admins get the summed time of other people
 
 - **Before**: the sum did not depend on the type of the account.

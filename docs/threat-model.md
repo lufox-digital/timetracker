@@ -55,7 +55,7 @@ Four boundaries carry untrusted data: the browser, the MCP client, and the two o
 ### 3. Horizontal privilege escalation between users
 
 **Threat** — a `DEV` reading or editing another employee's entries by guessing an entry id.
-**Controls** — ownership is checked in the service layer, not only in the UI; the role hierarchy `DEV < PL < CTL < ADMIN` is enforced on the controller actions; team membership limits which users a `PL` can see.
+**Controls** — ownership is checked in the service layer, not only in the UI; the role hierarchy `DEV < PL < CTL < ADMIN` is enforced on the controller actions; only `PL` and `ADMIN` see the entries of other people (`UserType::maySeeOtherUsers()`), apart from the ticket summary for Jira, which every login may read ([ontology.md](ontology.md)).
 **Residual risk** — this is object-level authorisation, the class of bug that static analysis does not find. It is covered by integration tests per controller, and it is the first thing to check in review of any new endpoint that takes an id.
 
 ### 4. Vertical privilege escalation

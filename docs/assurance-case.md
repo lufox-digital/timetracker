@@ -18,7 +18,7 @@ Every test named below exists in the repository and runs in the `CI Success` gat
 
 ## R2 — A user sees only the entries they are entitled to
 
-**Control.** Ownership is checked in the service layer rather than in the UI, and the role hierarchy `DEV < PL < CTL < ADMIN` is enforced on the controller actions. Team membership limits which users a `PL` can see. See [threat 3](threat-model.md#3-horizontal-privilege-escalation-between-users).
+**Control.** Ownership is checked in the service layer rather than in the UI, and the role hierarchy `DEV < PL < CTL < ADMIN` is enforced on the controller actions. Only `PL` and `ADMIN` see the entries of other people (`UserType::maySeeOtherUsers()`), apart from the ticket summary for Jira, which every login may read. See [threat 3](threat-model.md#3-horizontal-privilege-escalation-between-users).
 
 **Evidence.** `tests/Controller/DeleteEntryActionTest.php::testCannotDeleteAnotherUsersEntry` is the direct one: it asserts the refusal rather than the happy path, and its neighbours (`testDeletesOwnEntryFromJsonBody`, `testAdminCanDeleteAnotherUsersEntry`) pin both directions, so the suite cannot be satisfied by an endpoint that refuses everyone. `tests/Api/Functional/ProjectLastBookedByUserTest.php::testLastBookedByUserIgnoresOtherUsersEntries` covers the read side.
 

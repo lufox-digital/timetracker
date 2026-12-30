@@ -14,7 +14,6 @@ use App\Dto\InterpretationFiltersDto;
 use App\Entity\Entry;
 use App\Entity\User;
 use App\Enum\EntrySource;
-use App\Enum\UserType;
 use App\Exception\InvalidDateFormatException;
 use App\Exception\MissingSearchCriteriaException;
 use App\Repository\EntryRepository;
@@ -76,10 +75,10 @@ abstract class BaseInterpretationController extends BaseController
      *
      * @return list<Entry>
      */
-    protected function getEntries(Request $request, ?User $currentUser = null, ?int $maxResults = null): array
+    protected function getEntries(Request $request, User $currentUser, ?int $maxResults = null): array
     {
         $interpretationFiltersDto = InterpretationFiltersDto::fromRequest($request);
-        $userId = (UserType::DEV === $currentUser?->getType()) ? $currentUser->getId() : null;
+        $userId = $currentUser->getType()->maySeeOtherUsers() ? null : $currentUser->getId();
         $arParams = $interpretationFiltersDto->toFilterArray($userId, $maxResults);
 
         $year = $interpretationFiltersDto->year;

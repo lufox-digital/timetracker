@@ -63,6 +63,20 @@ enum UserType: string
     }
 
     /**
+     * Whether an account of this type sees the entries and names of other people.
+     * A type that is not listed here sees only itself, a new one included. The one
+     * exception is GetTicketTimeSummaryAction: every login reads who booked how
+     * much on a ticket.
+     */
+    public function maySeeOtherUsers(): bool
+    {
+        return match ($this) {
+            self::PL, self::ADMIN => true,
+            default => false,
+        };
+    }
+
+    /**
      * Get display name for this user type.
      */
     public function getDisplayName(): string
