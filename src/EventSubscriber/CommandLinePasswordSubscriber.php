@@ -12,8 +12,8 @@ namespace App\EventSubscriber;
 use Monolog\Attribute\AsMonologProcessor;
 use Monolog\LogRecord;
 use Override;
-use Sentry\State\HubInterface;
-use Sentry\State\Scope;
+use Sentry\SentryBundle\Sentry;
+use Sentry\State\IsolationScope;
 use Symfony\Component\Console\ConsoleEvents;
 use Symfony\Component\Console\Event\ConsoleCommandEvent;
 use Symfony\Component\Console\Event\ConsoleErrorEvent;
@@ -35,7 +35,7 @@ final readonly class CommandLinePasswordSubscriber implements EventSubscriberInt
 {
     private const string HIDDEN = '(hidden, it can hold a password)';
 
-    public function __construct(private HubInterface $hub)
+    public function __construct(private Sentry $sentry)
     {
     }
 
@@ -52,10 +52,10 @@ final readonly class CommandLinePasswordSubscriber implements EventSubscriberInt
     public function onCommand(ConsoleCommandEvent $event): void
     {
         $input = $event->getInput();
-        if ($input instanceof ArgvInput) {
-            $commandLine = $this->mask((string) $input);
-            $this->hub->configureScope(static function (Scope $scope) use ($commandLine): void {
-                $scope->setExtra('Full command', $commandLine);
+        if ($input instanceof ArgvInput && self::HIDDEN === $this->mask((string) $input)) {
+            $this->sentry->configureIsolationScope(static function (IsolationScope $scope): void {
+                // @phpstan-ignore method.internalClass (IsolationScope is public, its base class is marked by mistake: getsentry/sentry-php#2543)
+                $scope->setExtra('Full command', self::HIDDEN);
             });
         }
     }

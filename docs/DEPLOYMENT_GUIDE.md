@@ -233,8 +233,9 @@ The new container applies any pending migrations on start (see above).
 > the volume is empty. Because `app-pub` persists `public/` (incl. the built
 > SPA in `public/build-ui`) across restarts, a **new image version does not
 > refresh it**. `app-cache` likewise keeps the Symfony container compiled by the
-> old image, including its configuration defaults. After pulling a new image,
-> recreate both volumes:
+> old image, including its configuration defaults and the names of library
+> classes; if one of them is gone, the application does not start. After
+> pulling a new image, recreate both volumes:
 >
 > ```bash
 > docker compose --profile prod down

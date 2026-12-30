@@ -375,7 +375,7 @@ books the worklog there
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
-| `SENTRY_DSN` | empty (disabled) | DSN for [sentry/sentry-symfony](https://github.com/getsentry/sentry-symfony); set to enable error reporting. Request bodies are not sent, because they can hold passwords and tokens ([config/packages/sentry.yaml](../config/packages/sentry.yaml)). Disabled in tests via [config/packages/test/sentry.yaml](../config/packages/test/sentry.yaml) |
+| `SENTRY_DSN` | empty (disabled) | DSN for [sentry/sentry-symfony](https://github.com/getsentry/sentry-symfony); set to enable error reporting. Request bodies are not sent, because they can hold passwords and tokens. User names, IP addresses and cookies are not sent either ([config/packages/sentry.yaml](../config/packages/sentry.yaml)). Disabled in tests via [config/packages/test/sentry.yaml](../config/packages/test/sentry.yaml) |
 
 ## Docker Compose level
 
