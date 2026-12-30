@@ -24,21 +24,22 @@ use PHPUnit\Framework\TestCase;
 #[CoversClass(Period::class)]
 final class PeriodTest extends TestCase
 {
-    // ==================== Case value tests ====================
+    // ==================== Stored value tests ====================
 
-    public function testDayHasValue1(): void
+    #[DataProvider('storedValueProvider')]
+    public function testStoredValueMapsToCase(int $storedValue, Period $expected): void
     {
-        self::assertSame(1, Period::DAY->value);
+        self::assertSame($expected, Period::from($storedValue));
     }
 
-    public function testWeekHasValue2(): void
+    /**
+     * @return iterable<string, array{int, Period}>
+     */
+    public static function storedValueProvider(): iterable
     {
-        self::assertSame(2, Period::WEEK->value);
-    }
-
-    public function testMonthHasValue3(): void
-    {
-        self::assertSame(3, Period::MONTH->value);
+        yield 'DAY' => [1, Period::DAY];
+        yield 'WEEK' => [2, Period::WEEK];
+        yield 'MONTH' => [3, Period::MONTH];
     }
 
     // ==================== getDisplayName tests ====================

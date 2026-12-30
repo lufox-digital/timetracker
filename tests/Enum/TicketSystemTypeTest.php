@@ -11,6 +11,7 @@ namespace Tests\Enum;
 
 use App\Enum\TicketSystemType;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -21,28 +22,6 @@ use PHPUnit\Framework\TestCase;
 #[CoversClass(TicketSystemType::class)]
 final class TicketSystemTypeTest extends TestCase
 {
-    // ==================== Case value tests ====================
-
-    public function testUnknownHasEmptyValue(): void
-    {
-        self::assertSame('', TicketSystemType::UNKNOWN->value);
-    }
-
-    public function testJiraHasCorrectValue(): void
-    {
-        self::assertSame('JIRA', TicketSystemType::JIRA->value);
-    }
-
-    public function testOtrsHasCorrectValue(): void
-    {
-        self::assertSame('OTRS', TicketSystemType::OTRS->value);
-    }
-
-    public function testFreshdeskHasCorrectValue(): void
-    {
-        self::assertSame('FRESHDESK', TicketSystemType::FRESHDESK->value);
-    }
-
     // ==================== getDisplayName tests ====================
 
     public function testGetDisplayNameForUnknown(): void
@@ -313,12 +292,21 @@ final class TicketSystemTypeTest extends TestCase
 
     // ==================== Type casting tests ====================
 
-    public function testCanCreateFromString(): void
+    #[DataProvider('storedValueProvider')]
+    public function testStoredValueMapsToCase(string $storedValue, TicketSystemType $expected): void
     {
-        self::assertSame(TicketSystemType::JIRA, TicketSystemType::from('JIRA'));
-        self::assertSame(TicketSystemType::OTRS, TicketSystemType::from('OTRS'));
-        self::assertSame(TicketSystemType::FRESHDESK, TicketSystemType::from('FRESHDESK'));
-        self::assertSame(TicketSystemType::UNKNOWN, TicketSystemType::from(''));
+        self::assertSame($expected, TicketSystemType::from($storedValue));
+    }
+
+    /**
+     * @return iterable<string, array{string, TicketSystemType}>
+     */
+    public static function storedValueProvider(): iterable
+    {
+        yield 'UNKNOWN' => ['', TicketSystemType::UNKNOWN];
+        yield 'JIRA' => ['JIRA', TicketSystemType::JIRA];
+        yield 'OTRS' => ['OTRS', TicketSystemType::OTRS];
+        yield 'FRESHDESK' => ['FRESHDESK', TicketSystemType::FRESHDESK];
     }
 
     public function testTryFromReturnsNullForInvalidValue(): void

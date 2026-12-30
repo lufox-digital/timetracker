@@ -11,6 +11,7 @@ namespace Tests\Enum;
 
 use App\Enum\DeploymentType;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -21,16 +22,6 @@ use PHPUnit\Framework\TestCase;
 #[CoversClass(DeploymentType::class)]
 final class DeploymentTypeTest extends TestCase
 {
-    public function testServerHasCorrectValue(): void
-    {
-        self::assertSame('SERVER', DeploymentType::SERVER->value);
-    }
-
-    public function testCloudHasCorrectValue(): void
-    {
-        self::assertSame('CLOUD', DeploymentType::CLOUD->value);
-    }
-
     public function testGetDisplayNameForServer(): void
     {
         self::assertSame('Server / Data Center', DeploymentType::SERVER->getDisplayName());
@@ -50,10 +41,19 @@ final class DeploymentTypeTest extends TestCase
         self::assertContains(DeploymentType::CLOUD, $all);
     }
 
-    public function testCanCreateFromString(): void
+    #[DataProvider('storedValueProvider')]
+    public function testStoredValueMapsToCase(string $storedValue, DeploymentType $expected): void
     {
-        self::assertSame(DeploymentType::SERVER, DeploymentType::from('SERVER'));
-        self::assertSame(DeploymentType::CLOUD, DeploymentType::from('CLOUD'));
+        self::assertSame($expected, DeploymentType::from($storedValue));
+    }
+
+    /**
+     * @return iterable<string, array{string, DeploymentType}>
+     */
+    public static function storedValueProvider(): iterable
+    {
+        yield 'SERVER' => ['SERVER', DeploymentType::SERVER];
+        yield 'CLOUD' => ['CLOUD', DeploymentType::CLOUD];
     }
 
     public function testTryFromReturnsNullForInvalidValue(): void
