@@ -88,6 +88,56 @@ final class EntryWriteActionsTest extends AbstractWebTestCase
         $this->assertStatusCode(200);
     }
 
+    /** docs/api.md names the fields that PATCH reads; the other fields of GET change nothing. */
+    public function testPatchIgnoresTheOtherFieldsOfGet(): void
+    {
+        $path = sprintf('/api/v2/entries/%d', (int) $this->createEntryFor('unittest')->getId());
+
+        $this->patchJson($path, ['customer_id' => 3, 'user_id' => 2, 'version' => 99, 'description' => 'after']);
+        $this->assertStatusCode(200);
+
+        $this->client->request(Request::METHOD_GET, $path);
+        $data = $this->getJsonResponse($this->client->getResponse());
+        self::assertSame('after', $data['description'] ?? null);
+        self::assertSame(1, $data['customer_id'] ?? null);
+        self::assertSame(1, $data['user_id'] ?? null);
+    }
+
+    /**
+     * The entry goes from 09:00 to 10:00.
+     *
+     * @param array<string, int|string> $times
+     */
+    #[DataProvider('timesAndDurationProvider')]
+    public function testPatchRefusesADurationThatDoesNotFitTheTimes(array $times, int $status, string $end): void
+    {
+        $path = sprintf('/api/v2/entries/%d', (int) $this->createEntryFor('unittest')->getId());
+
+        $this->patchJson($path, $times);
+
+        $this->assertStatusCode($status);
+        if (422 === $status) {
+            self::assertStringContainsString('Lass duration_minutes weg', (string) $this->client->getResponse()->getContent());
+        }
+
+        $this->client->request(Request::METHOD_GET, $path);
+        $data = $this->getJsonResponse($this->client->getResponse());
+        self::assertSame($end, $data['end'] ?? null);
+    }
+
+    /**
+     * @return iterable<string, array{array<string, int|string>, int, string}>
+     */
+    public static function timesAndDurationProvider(): iterable
+    {
+        yield 'a changed duration beside the old times' => [['start' => '09:00', 'end' => '10:00', 'duration_minutes' => 30], 422, '10:00'];
+        yield 'changed times beside the old duration' => [['start' => '09:00', 'end' => '11:00', 'duration_minutes' => 60], 422, '10:00'];
+        yield 'all three fit' => [['start' => '09:00', 'end' => '11:00', 'duration_minutes' => 120], 200, '11:00'];
+        yield 'seconds do not count' => [['start' => '09:00:59', 'end' => '11:00:00', 'duration_minutes' => 120], 200, '11:00'];
+        yield 'only the start' => [['start' => '09:00', 'duration_minutes' => 30], 200, '09:30'];
+        yield 'the older name has no effect beside the times' => [['start' => '09:00', 'end' => '11:00', 'durationMinutes' => 30], 200, '11:00'];
+    }
+
     /**
      * #1084: a changed project brings its own customer. The merged DTO used to
      * send no customer at all once a project was given, and SaveEntryAction

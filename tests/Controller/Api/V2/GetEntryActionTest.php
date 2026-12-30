@@ -67,6 +67,18 @@ final class GetEntryActionTest extends AbstractWebTestCase
         $this->assertStatusCode(200);
     }
 
+    public function testAProjectLeadReadsAForeignEntry(): void
+    {
+        $entry = $this->createEntryFor('unittest');
+        $this->testEntityManager()->getConnection()->executeStatement("UPDATE users SET type = 'PL' WHERE username = 'developer'");
+        $this->testEntityManager()->clear();
+        $this->logInSession('developer');
+
+        $this->client->request(Request::METHOD_GET, sprintf('/api/v2/entries/%d', (int) $entry->getId()));
+
+        $this->assertStatusCode(200);
+    }
+
     public function testAForeignEntryIsNotFoundForADeveloper(): void
     {
         $entry = $this->createEntryFor('unittest');

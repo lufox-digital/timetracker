@@ -54,7 +54,7 @@ final readonly class EntryDto implements JsonSerializable
             durationMinutes: $entry->getDuration(),
             description: $entry->getDescription(),
             ticket: $entry->getTicket(),
-            extTicket: $entry->getInternalJiraTicketOriginalKey(),
+            extTicket: $entry->hasInternalJiraTicketOriginalKey() ? $entry->getInternalJiraTicketOriginalKey() : null,
             userId: $entry->getUser()?->getId(),
             // An imported entry can lack a customer; the grid shows the one of its project then.
             customerId: ($entry->getCustomer() ?? $project?->getCustomer())?->getId(),

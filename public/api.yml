@@ -1013,7 +1013,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Entry'
     patch:
-      summary: Partial edit of one of the caller's own entries (ADR-022 Phase 4; requires entries:write for tokens). Omitted fields keep their value; foreign entries read as 404, also for admins and project leads, who can read them with GET.
+      summary: Partial edit of one of the caller's own entries (ADR-022 Phase 4; requires entries:write for tokens). Omitted fields keep their value; foreign entries read as 404, also for admins and project leads, who can read them with GET. Only the fields listed here are read; the other fields of GET are ignored without an error, for example customer_id (it follows from the project) and version (it is not compared, so the last save wins).
       tags:
         - Worklog
       parameters:
@@ -1043,11 +1043,11 @@ paths:
                   format: date
                 duration_minutes:
                   type: integer
-                  description: Re-derives the end from the start. It has no effect when start and end are sent too, so send only the fields that change.
+                  description: Re-derives the end from the start. When start and end are sent too, all three must fit, otherwise the answer is 422; leave out duration_minutes to set the times, or end to set the duration.
                 durationMinutes:
                   type: integer
                   deprecated: true
-                  description: Older name of duration_minutes. Two different values answer 422.
+                  description: Older name of duration_minutes. Two different values answer 422. It has no effect when start and end are sent too.
                 start:
                   type: string
                   example: "09:00"
@@ -3222,7 +3222,7 @@ components:
         ext_ticket:
           type: string
           nullable: true
-          description: Key of the original ticket when `ticket` is its copy in the internal Jira
+          description: Key of the original ticket when `ticket` is its copy in the internal Jira, otherwise null
         user_id:
           type: integer
           nullable: true
