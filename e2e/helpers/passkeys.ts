@@ -53,6 +53,39 @@ export async function withoutPasskeyAutofill(page: Page): Promise<void> {
   });
 }
 
+/**
+ * Records the `mediation` option of every passkey request the page makes from
+ * its next load on. 'conditional' is the autofill; any other value opens a
+ * dialog. The virtual authenticator answers both alike.
+ */
+export async function recordPasskeyMediations(page: Page): Promise<string[]> {
+  const mediations: string[] = [];
+  await page.exposeFunction('recordPasskeyMediation', (mediation: string) => {
+    mediations.push(mediation);
+  });
+  await page.addInitScript(() => {
+    const { recordPasskeyMediation } = window as unknown as {
+      recordPasskeyMediation: (mediation: string) => Promise<void>;
+    };
+    const get = navigator.credentials.get.bind(navigator.credentials);
+    navigator.credentials.get = async (options) => {
+      await recordPasskeyMediation(String(options?.mediation));
+
+      return get(options);
+    };
+  });
+
+  return mediations;
+}
+
+/** Whether the server knows the page's session, asked with the page's cookies. */
+export const isSignedIn = (page: Page): Promise<boolean> =>
+  page.evaluate(async () => {
+    const { loginStatus } = (await (await fetch('/status/check')).json()) as { loginStatus: boolean };
+
+    return loginStatus;
+  });
+
 export const passkeyRows = (page: Page): Locator => page.locator('.security-passkey-list li');
 
 export const passkeyButton = (scope: Page | Locator): Locator =>

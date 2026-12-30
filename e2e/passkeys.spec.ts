@@ -8,10 +8,12 @@ import { test, expect } from '@playwright/test';
 import { login, logout } from './helpers/auth';
 import { goToWorklogPage } from './helpers/navigation';
 import {
+  isSignedIn,
   openSecuritySettings,
   passkeyButton,
   passkeyRows,
   passkeySignIn,
+  recordPasskeyMediations,
   registerPasskey,
   removeAllPasskeys,
   VirtualAuthenticator,
@@ -49,6 +51,8 @@ test.describe('Passkeys', () => {
     await withoutPasskeyAutofill(page);
     await login(page);
     await openSecuritySettings(page);
+    // A run that was killed before its cleanup can have left passkeys behind.
+    const before = await passkeyRows(page).count();
     await registerPasskey(page);
     expect(await device.passkeyCount()).toBe(1);
     await logout(page);
@@ -59,13 +63,14 @@ test.describe('Passkeys', () => {
     expect((await answer).status()).toBe(200);
     await page.waitForURL(/\/ui\//);
     await openSecuritySettings(page);
-    await expect(passkeyRows(page)).toHaveCount(1);
+    await expect(passkeyRows(page)).toHaveCount(before + 1);
   });
 
   test('a registered passkey signs in through the autofill', async ({ page }) => {
     await login(page);
     await openSecuritySettings(page);
     await registerPasskey(page);
+    const mediations = await recordPasskeyMediations(page);
 
     // No click on the login page: the request it starts on load takes the passkey.
     const answer = passkeySignIn(page);
@@ -73,6 +78,7 @@ test.describe('Passkeys', () => {
 
     expect((await answer).status()).toBe(200);
     await page.waitForURL(/\/ui\//);
+    expect(mediations).toEqual(['conditional']);
   });
 
   test('a removed passkey no longer signs in', async ({ page }) => {
@@ -99,16 +105,28 @@ test.describe('Passkeys', () => {
     await openSecuritySettings(page);
     await registerPasskey(page);
     await goToWorklogPage(page);
+    // Gone after a page load, which would discard unsaved work.
+    await page.evaluate(() => {
+      Object.assign(window, { sameDocument: true });
+    });
     await context.clearCookies();
     await page.getByRole('button', { name: /^(Refresh|Aktualisieren)$/ }).click();
     const overlay = page.locator('.session-card');
     await expect(overlay).toBeVisible();
 
     const answer = passkeySignIn(page);
+    // The overlay closes before the app fetches its data again, and a fetch
+    // without a session (302) opens it again.
+    const refetch = page.waitForResponse(
+      (response) => new URL(response.url()).pathname.startsWith('/getData/') && response.status() === 200
+    );
     await passkeyButton(overlay).click();
 
     expect((await answer).status()).toBe(200);
+    await refetch;
+    expect(await isSignedIn(page)).toBe(true);
     await expect(overlay).toBeHidden();
     expect(new URL(page.url()).pathname).toBe('/ui/tracking');
+    expect(await page.evaluate(() => 'sameDocument' in window)).toBe(true);
   });
 });
