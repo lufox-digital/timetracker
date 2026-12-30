@@ -12,6 +12,7 @@ namespace Tests\Controller\Tracking;
 use App\Controller\Tracking\SaveEntryAction;
 use App\Mcp\Tool\UpdateEntryTool;
 use App\Service\EntryUpdateService;
+use Mcp\Exception\ToolCallException;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\AbstractWebTestCase;
@@ -33,6 +34,13 @@ final class UpdateEntryTimesTest extends AbstractWebTestCase
     use BooksAgentWork;
     use MintsApiTokens;
 
+    protected function tearDown(): void
+    {
+        $this->forgetAgentWork();
+
+        parent::tearDown();
+    }
+
     /**
      * @return iterable<string, array{array{string, string, int}, array{description?: string, date?: string, durationMinutes?: int, start?: string, end?: string}, array{string, string, int}}>
      */
@@ -51,6 +59,16 @@ final class UpdateEntryTimesTest extends AbstractWebTestCase
         yield 'the duration' => [$stored, ['durationMinutes' => 30], ['10:05:59', '10:35:59', 30]];
         yield 'the duration that the stored times have' => [['08:00:30', '09:00:30', 45], ['durationMinutes' => 60], ['08:00:30', '09:00:30', 60]];
         yield 'the start and the duration' => [$stored, ['start' => '11:00', 'durationMinutes' => 30], ['11:00:00', '11:30:00', 30]];
+        yield 'an end one minute after the start' => [['10:05:00', '10:16:00', 11], ['end' => '10:06'], ['10:05:00', '10:06:00', 1]];
+        yield 'an end one hour after the start' => [['10:05:00', '10:16:00', 11], ['end' => '11:05'], ['10:05:00', '11:05:00', 60]];
+
+        // A client reads hours and minutes only, so one time that it sends back is no change.
+        $sameSeconds = ['10:05:20', '10:16:20', 11];
+        yield 'the shown end' => [$sameSeconds, ['description' => 'new', 'end' => '10:16'], $sameSeconds];
+        yield 'the shown start' => [$stored, ['description' => 'new', 'start' => '10:05'], $stored];
+        yield 'the shown end, and the duration is not the time between' => [['08:00:30', '09:00:00', 60], ['end' => '09:00'], ['08:00:30', '09:00:00', 60]];
+        yield 'the shown start and a duration' => [$sameSeconds, ['start' => '10:05', 'durationMinutes' => 30], ['10:05:20', '10:35:20', 30]];
+        yield 'the shown end with other seconds' => [$sameSeconds, ['end' => '10:16:00'], ['10:05:20', '10:16:00', 10]];
     }
 
     /**
@@ -85,6 +103,49 @@ final class UpdateEntryTimesTest extends AbstractWebTestCase
 
         $this->assertStatusCode(200);
         self::assertSame($expected, $this->storedTimes($id));
+    }
+
+    /**
+     * @return iterable<string, array{array{string, string, int}, array{start?: string, end?: string}, string}>
+     */
+    public static function tooShortProvider(): iterable
+    {
+        yield 'the end' => [['10:05:59', '10:16:00', 10], ['end' => '10:06'], '10:05:59'];
+        yield 'the start' => [['10:05:20', '10:16:20', 11], ['start' => '10:16'], '10:16:20'];
+    }
+
+    /**
+     * An entry of 0 minutes has no worklog, so storing one would delete the worklog of the entry.
+     *
+     * @param array{string, string, int}          $stored
+     * @param array{start?: string, end?: string} $changes
+     */
+    #[DataProvider('tooShortProvider')]
+    public function testATimeLessThanAMinuteFromTheKeptOneIsRefused(array $stored, array $changes, string $kept): void
+    {
+        $jira = $this->useFileJira();
+        $this->bookProjectOneOnJira();
+        $id = $this->storeEntry(...$stored);
+        $this->useToken(['entries:write']);
+        $tool = self::getContainer()->get(UpdateEntryTool::class);
+        self::assertInstanceOf(UpdateEntryTool::class, $tool);
+        $tool->updateEntry($id, description: 'new');
+        $before = $this->storedRow($id);
+        self::assertNotNull($before['worklog_id']);
+
+        try {
+            $tool->updateEntry($id, ...$changes);
+            self::fail('expected a ToolCallException');
+        } catch (ToolCallException $toolCallException) {
+            self::assertStringContainsString('shorter than one minute', $toolCallException->getMessage());
+            self::assertStringContainsString($kept, $toolCallException->getMessage());
+        }
+
+        $this->patchJsonWithToken(sprintf('/api/v2/entries/%d', $id), $this->mintToken(['entries:write']), $changes);
+        $this->assertStatusCode(422);
+
+        self::assertSame($before, $this->storedRow($id));
+        self::assertSame(['POST issue/SA-1/worklog'], $jira->requests());
     }
 
     /** Only EntryUpdateService knows that an update names no time; a request cannot claim it. */

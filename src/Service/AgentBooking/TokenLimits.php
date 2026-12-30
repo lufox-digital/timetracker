@@ -59,8 +59,8 @@ final readonly class TokenLimits
 
     /**
      * Whether the minutes changed though the hours and minutes of both times did not: the sent times
-     * can have an offset or seconds. A stored time with seconds loses them when a client sends its
-     * hours and minutes, which is no change.
+     * can have an offset or seconds. Stored times with seconds lose them when a client sends the
+     * hours and minutes of both, which is no change.
      */
     private static function hasOtherMinutes(Entry $previous, Entry $entry): bool
     {

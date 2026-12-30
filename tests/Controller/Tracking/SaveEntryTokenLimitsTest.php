@@ -130,6 +130,17 @@ final class SaveEntryTokenLimitsTest extends AbstractWebTestCase
         self::assertSame(['new', '10:05:59', '10:16:00', 10], $this->textAndTimesOf($unit['human']));
     }
 
+    /** The minutes rounded down would differ from the stored ones, though the client changed no time. */
+    public function testTheShownEndIsNoChangeOfTheTimes(): void
+    {
+        $unit = $this->storeUnit(['start' => '10:05:20', 'end' => '10:16:20', 'version' => 3]);
+        $this->useToken(['entries:write', 'reporting:read']);
+
+        $this->updateEntryTool()->updateEntry($unit['human'], description: 'new', end: '10:16');
+
+        self::assertSame(['new', '10:05:20', '10:16:20', 11], $this->textAndTimesOf($unit['human']));
+    }
+
     /** A save names both times, and a client that sends the hours and minutes it read sends no seconds. */
     public function testASaveWithoutTheStoredSecondsIsNoChangeOfTheTimes(): void
     {

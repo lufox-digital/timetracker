@@ -15,6 +15,7 @@ use App\Entity\Entry;
 use App\Entity\Project;
 use App\Repository\EntryRepository;
 use App\Repository\ProjectRepository;
+use DateTimeInterface;
 use InvalidArgumentException;
 
 use function explode;
@@ -59,7 +60,8 @@ final readonly class EntryUpdateService
      * @param string|null $start           new start H:i, or null to keep
      * @param string|null $end             new end H:i, or null to keep
      *
-     * @throws InvalidArgumentException on a malformed time or an overrun day
+     * @throws InvalidArgumentException on a malformed time, an overrun day or
+     *                                  a new time that leaves less than a minute
      */
     public function mergedDto(
         int $entryId,
@@ -78,13 +80,20 @@ final readonly class EntryUpdateService
             return null;
         }
 
+        // A client reads the times without their seconds, so one time that it
+        // sends back as it read it has not changed. A pair is stored as sent.
+        if (null === $start || null === $end) {
+            $start = $this->unlessShown($start, $entry->getStart());
+            $end = $this->unlessShown($end, $entry->getEnd());
+        }
+
         [$startTime, $endTime] = $this->resolveTimes($entry, $start, $end, $durationMinutes);
 
         $customerId = $this->customerIdFor($projectId, $entry);
 
         $newTicket = null !== $ticket ? strtoupper(trim($ticket)) : $entry->getTicket();
 
-        return new EntrySaveDto(
+        $entrySaveDto = new EntrySaveDto(
             id: $entryId,
             date: $date ?? $entry->getDay()->format('Y-m-d'),
             start: $startTime,
@@ -101,6 +110,40 @@ final readonly class EntryUpdateService
             extTicket: $newTicket === $entry->getTicket() ? (string) $entry->getInternalJiraTicketOriginalKey() : '',
             keepsDuration: null === $start && null === $end && null === $durationMinutes,
         );
+
+        // The seconds of a kept time can leave less than a minute to the new
+        // one. The entry would count 0 minutes, and the sync deletes the
+        // worklog of such an entry.
+        if ((null === $start) !== (null === $end) && $this->isShorterThanAMinute($entrySaveDto)) {
+            throw new InvalidArgumentException(sprintf('The entry would be shorter than one minute, because it keeps its %s of %s; pass explicit start and end.', null === $start ? 'start' : 'end', null === $start ? $startTime : $endTime));
+        }
+
+        return $entrySaveDto;
+    }
+
+    /**
+     * The time, or null when it is the stored one as the API shows it.
+     */
+    private function unlessShown(?string $time, DateTimeInterface $stored): ?string
+    {
+        return null !== $time && trim($time) === $stored->format('H:i') ? null : $time;
+    }
+
+    /**
+     * Whether SaveEntryAction would count 0 minutes. It refuses a start that is
+     * not before the end itself.
+     */
+    private function isShorterThanAMinute(EntrySaveDto $entrySaveDto): bool
+    {
+        $start = $entrySaveDto->getStartAsDateTime();
+        $end = $entrySaveDto->getEndAsDateTime();
+        if (!$start instanceof DateTimeInterface || !$end instanceof DateTimeInterface || $start >= $end) {
+            return false;
+        }
+
+        $interval = $start->diff($end);
+
+        return 0 === $interval->h && 0 === $interval->i;
     }
 
     /**

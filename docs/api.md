@@ -822,7 +822,7 @@ Each entry has the key `ruleOwned` ([ADR-031](adr/ADR-031-booking-rule-for-agent
 
 ### PATCH /api/v2/entries/{id}
 
-**Purpose**: Partial edit of one of the caller's own entries (ADR-022 Phase 4; MCP mirror: `update_entry`). Omitted fields keep their value; a duration re-derives the end from the start; a new `project_id` also sets the entry's customer to that project's customer, except for a global project (offered under every customer), which keeps the entry's current customer. An entry without a customer takes the customer of its new project, or of its current one when the edit keeps the project.
+**Purpose**: Partial edit of one of the caller's own entries (ADR-022 Phase 4; MCP mirror: `update_entry`). Omitted fields keep their value, a time with its seconds; a `start` or `end` that is sent alone and repeats the stored hours and minutes is no change, and one that leaves less than a minute to the kept time answers `422`. A duration re-derives the end from the start; a new `project_id` also sets the entry's customer to that project's customer, except for a global project (offered under every customer), which keeps the entry's current customer. An entry without a customer takes the customer of its new project, or of its current one when the edit keeps the project.
 
 **Authentication**: Session, or Bearer PAT with `entries:write`. Owner-scoped — foreign/unknown ids answer `404`; invalid times `422 {message}`. While the booking rule is on, the rules for agent work of [POST /tracking/save](#post-trackingsave) apply, and a refusal answers `422 {message}`.
 
