@@ -1,5 +1,20 @@
 # Breaking Changes
 
+## 2026-12-31 — v8.0.0: only project leads and admins get the summed time of other people
+
+- **Before**: the sum did not depend on the type of the account.
+- **Now**: accounts of type `PL` and `ADMIN` get the sum of the person that they choose, or of everybody; every other account gets its own sum.
+
+This is about the field `totalWorkTime` in the answer of `/getData`. The web interface does not use it.
+
+### Impact
+
+A script that reads the sum with an account of another type gets the same status and the same field as before, but the number is the time of the account itself. A report on a team or on another person is wrong then, without an error.
+
+### Migration
+
+Use an account of type `PL` or `ADMIN` for a script that sums the time of others.
+
 ## 2026-12-31 — v8.0.0: a save can keep a ticket that it removes (#1279)
 
 - **Before**: `/tracking/save`, `PATCH /api/v2/entries/{id}` and the MCP tool `update_entry` stored an empty ticket, and its worklog stayed in Jira without a word.

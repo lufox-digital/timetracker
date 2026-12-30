@@ -10,7 +10,9 @@ declare(strict_types=1);
 namespace Tests\Controller;
 
 use DateTime;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\AbstractWebTestCase;
+use Tests\Traits\MintsApiTokens;
 
 use function assert;
 use function count;
@@ -23,6 +25,8 @@ use function is_array;
  */
 final class DefaultControllerTest extends AbstractWebTestCase
 {
+    use MintsApiTokens;
+
     public function testIndexRedirectsToSpaWorklog(): void
     {
         // The ExtJS shell was removed; `/` (route _start) now redirects into the SPA.
@@ -199,6 +203,94 @@ final class DefaultControllerTest extends AbstractWebTestCase
         self::assertSame(200, $response->getStatusCode());
         $data = json_decode((string) (false !== $response->getContent() ? $response->getContent() : ''), true);
         self::assertArraySubset(['totalWorkTime' => 330], (array) $data);
+    }
+
+    /**
+     * User 2 is a developer with 330 minutes in February 2020, user 1 has 60.
+     *
+     * @param array<string, string> $parameters
+     */
+    #[DataProvider('foreignTotalProvider')]
+    public function testGetDataTotalOfADeveloperIsTheOwnOne(array $parameters): void
+    {
+        $this->insertEntryOfUserOne();
+        $this->logInSession('developer');
+
+        $this->client->request(\Symfony\Component\HttpFoundation\Request::METHOD_GET, '/getData', ['year' => '2020', 'month' => '02'] + $parameters);
+
+        $this->assertStatusCode(200);
+        self::assertSame(['totalWorkTime' => 330], $this->getJsonResponse($this->client->getResponse()));
+    }
+
+    /**
+     * @return iterable<int, array{array<string, string>}>
+     */
+    public static function foreignTotalProvider(): iterable
+    {
+        yield [[]];
+        yield [['user' => '2']];
+        yield [['user' => '1']];
+        yield [['user' => '0']];
+        yield [['user' => '']];
+        yield [['user' => '1', 'customer' => '1', 'project' => '1']];
+    }
+
+    public function testGetDataTotalOfADeveloperTokenIsTheOwnOne(): void
+    {
+        $this->insertEntryOfUserOne();
+
+        self::assertSame(200, $this->requestWithToken('/getData?year=2020&month=02&user=1', $this->mintToken(['entries:read'], 'developer')));
+        self::assertSame(['totalWorkTime' => 330], $this->getJsonResponse($this->client->getResponse()));
+    }
+
+    public function testGetDataTotalOfAnAdminCoversTheNamedUserOrAll(): void
+    {
+        $this->insertEntryOfUserOne();
+        $this->logInSession('unittest');
+
+        foreach (['&user=1' => 60, '&user=2' => 330, '' => 390] as $user => $total) {
+            $this->client->request(\Symfony\Component\HttpFoundation\Request::METHOD_GET, '/getData?year=2020&month=02' . $user);
+            self::assertSame(['totalWorkTime' => $total], $this->getJsonResponse($this->client->getResponse()), $user);
+        }
+    }
+
+    /**
+     * The same account with each type. User 1 has 60 minutes, both have 390.
+     */
+    #[DataProvider('totalByTypeProvider')]
+    public function testGetDataTotalDependsOnTheTypeOfTheAccount(string $type, string $path, int $total): void
+    {
+        self::assertNotNull($this->connection);
+        $this->connection->executeStatement('UPDATE users SET type = ? WHERE id = 2', [$type]);
+        $this->insertEntryOfUserOne();
+        $this->logInSession('developer');
+
+        $this->client->request(\Symfony\Component\HttpFoundation\Request::METHOD_GET, $path);
+
+        $this->assertStatusCode(200);
+        self::assertSame(['totalWorkTime' => $total], $this->getJsonResponse($this->client->getResponse()));
+    }
+
+    /**
+     * @return iterable<string, array{string, string, int}>
+     */
+    public static function totalByTypeProvider(): iterable
+    {
+        foreach (['USER' => false, 'DEV' => false, '' => false, 'PL' => true, 'ADMIN' => true] as $type => $chooses) {
+            $name = '' === $type ? 'not configured' : $type;
+            yield $name . ', request 1' => [$type, '/getData?year=2020&month=02&user=1', $chooses ? 60 : 330];
+            yield $name . ', request 2' => [$type, '/getData?year=2020&month=02', $chooses ? 390 : 330];
+            yield $name . ', request 3' => [$type, '/getData/days/3?year=2020&month=02&user=1', $chooses ? 60 : 330];
+        }
+    }
+
+    private function insertEntryOfUserOne(): void
+    {
+        self::assertNotNull($this->connection);
+        $this->connection->executeStatement(
+            "INSERT INTO entries (day, start, end, customer_id, project_id, activity_id, description, ticket, duration, user_id, class, synced_to_ticketsystem, internal_jira_ticket_original_key)
+             VALUES ('2020-02-11', '08:00:00', '09:00:00', 1, 1, 1, 'entry of user 1', '', 60, 1, 1, 0, '')",
+        );
     }
 
     public function testGetDataActionTotalExcludesAgentEntries(): void

@@ -687,7 +687,7 @@ A failure answers 400 (the project or the Jira connection of its lead is not set
 - `days`: Number of recent days (default: 3)
 - `year`: Filter by year (triggers summary mode)
 - `month`: Filter by month (requires year)
-- `user`: User ID filter (for PL users, default: 0 = all)
+- `user`: User ID, in summary mode only, for project leads and admins (default: 0 = all). Everybody else gets their own sum
 - `customer`: Customer ID filter
 - `project`: Project ID filter
 
@@ -712,7 +712,7 @@ A failure answers 400 (the project or the Jira connection of its lead is not set
 **Response (200 OK)** - Filtered summary:
 ```json
 {
-  "totalWorkTime": 12600        // Total minutes worked
+  "totalWorkTime": 12600        // Booked human time in minutes
 }
 ```
 
