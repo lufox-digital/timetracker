@@ -13,12 +13,14 @@ use App\Entity\Activity;
 use App\Entity\Customer;
 use App\Entity\Entry;
 use App\Entity\Project;
+use App\Entity\TicketSystem;
 use App\Entity\User;
 use App\Enum\EntrySource;
 use App\Event\EntryEvent;
 use App\Exception\InvalidBookingRuleException;
 use App\Service\Tracking\DayClassService;
 use App\Service\Tracking\DeferredEntryEvents;
+use App\Service\Tracking\EntryVersionGuard;
 use Doctrine\ORM\EntityManagerInterface;
 use LogicException;
 use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
@@ -154,6 +156,18 @@ final readonly class AgentUnits
     }
 
     /**
+     * Sends the worklog of the unit again for an agent entry that is saved a second time: the first
+     * save calculated the human entry, but its worklog can have failed.
+     */
+    public function sendAgain(Entry $entry): void
+    {
+        $human = $entry->getUnitEntry();
+        if ($human instanceof Entry && $human !== $entry) {
+            $this->announce(EntryEvent::UPDATED, $human, clone $human);
+        }
+    }
+
+    /**
      * Stores the share as an entry of the rule, without an entry event.
      *
      * @return bool false when the share is the stored one, so the ticket system has it too
@@ -279,12 +293,35 @@ final readonly class AgentUnits
             }
 
             [$userId, $day] = [(int) $human->getUserId(), $human->getDay()->format('Y-m-d')];
-            $this->entityManager->remove($human);
-            $this->entityManager->flush();
+            $isRemoved = EntryVersionGuard::applyUnlessChanged($this->entityManager, $human, function () use ($human): void {
+                $this->entityManager->remove($human);
+            });
+            if (!$isRemoved) {
+                return $this->bookAgain($human);
+            }
+
             $this->dayClassService->recalculate($userId, $day);
 
             return $entryEvent->getTicketSystemsNeedingAuthorization();
         });
+    }
+
+    /**
+     * Sends an entry that somebody saved while its worklog was deleted.
+     *
+     * @return list<TicketSystem> the ticket systems that need a new authorization
+     */
+    private function bookAgain(Entry $human): array
+    {
+        if (false === $this->entityManager->getConnection()->fetchOne('SELECT 1 FROM entries WHERE id = ?', [$human->getId()])) {
+            return [];
+        }
+
+        $this->entityManager->refresh($human);
+        $entryEvent = new EntryEvent($human);
+        $this->eventDispatcher->dispatch($entryEvent, EntryEvent::UPDATED);
+
+        return $entryEvent->getTicketSystemsNeedingAuthorization();
     }
 
     /**
@@ -295,7 +332,7 @@ final readonly class AgentUnits
      */
     private function text(Entry $human, array $others, string $old, string $new): JoinedText
     {
-        return array_any($others, static fn (Entry $other): bool => $other->getDescription() === $old)
+        return array_any($others, static fn (Entry $other): bool => JoinedText::holds($other->getDescription(), $old))
             ? JoinedText::of($human->getDescription(), $new, Entry::DESCRIPTION_MAX_LENGTH)
             : JoinedText::replace($human->getDescription(), $old, $new, Entry::DESCRIPTION_MAX_LENGTH);
     }

@@ -789,7 +789,7 @@ final class SaveEntryAction extends BaseTrackingController
     private function store(Entry $entry, ?Entry $previousEntry, User $user, ?int $expectedVersion, bool $inUnit): array|Error
     {
         $unauthorizedTicketSystems = $previousEntry instanceof Entry && null !== $expectedVersion && $expectedVersion !== $entry->getVersion()
-            ? $this->sendStoredAgain($entry, $previousEntry)
+            ? $this->sendStoredAgain($entry, $previousEntry, $inUnit)
             : $this->write($entry, $previousEntry, $expectedVersion, $inUnit);
         if ($unauthorizedTicketSystems instanceof Error) {
             return $unauthorizedTicketSystems;
@@ -807,7 +807,7 @@ final class SaveEntryAction extends BaseTrackingController
      *
      * @return list<TicketSystem>|Error as persistEntry()
      */
-    private function sendStoredAgain(Entry $entry, Entry $previousEntry): array|Error
+    private function sendStoredAgain(Entry $entry, Entry $previousEntry, bool $inUnit): array|Error
     {
         if (!$this->isStoredContent($entry)) {
             return $this->conflictError();
@@ -826,11 +826,20 @@ final class SaveEntryAction extends BaseTrackingController
             return $this->conflictError();
         }
 
+        $refused = $this->versionError($stored, $entry->getVersion());
+        if ($refused instanceof Error) {
+            return $refused;
+        }
+
+        if ($inUnit) {
+            $this->agentUnits->sendAgain($entry);
+        }
+
         // A resend of the stored content: its first attempt committed, and
         // may have stopped before the steps after the commit (the Jira
         // sync, the remap, the day classes). They run again; the sync
         // updates a booked worklog instead of booking a second one.
-        return $this->versionError($stored, $entry->getVersion()) ?? $this->dispatchEntryEvent($entry, false, $previousEntry);
+        return $this->dispatchEntryEvent($entry, false, $previousEntry);
     }
 
     /**

@@ -12,6 +12,9 @@ namespace App\Service\AgentBooking;
 use App\Entity\Entry;
 use App\Enum\EntrySource;
 use App\Exception\InvalidBookingRuleException;
+use DateTimeInterface;
+
+use function in_array;
 
 /**
  * What an agent may not do with a token while the booking rule is on (ADR-031): the rule sets the
@@ -35,7 +38,7 @@ final readonly class TokenLimits
     public function refusal(?Entry $previous, Entry $entry): ?string
     {
         $refusal = match (true) {
-            $previous?->getUnitEntry() instanceof Entry && self::ruledValues($previous) !== self::ruledValues($entry) => self::UNIT,
+            $previous?->getUnitEntry() instanceof Entry && (self::ruledValues($previous) !== self::ruledValues($entry) || self::hasOtherMinutes($previous, $entry)) => self::UNIT,
             self::isHumanEstimate($entry) && (!$previous instanceof Entry || !self::isHumanEstimate($previous)) => self::ESTIMATE,
             default => null,
         };
@@ -51,6 +54,17 @@ final readonly class TokenLimits
     private static function ruledValues(Entry $entry): array
     {
         return [$entry->getSource()->value, $entry->isEstimated(), $entry->getDay()->format('Y-m-d'), $entry->getStart()->format('H:i'), $entry->getEnd()->format('H:i')];
+    }
+
+    /**
+     * Whether the minutes changed though the hours and minutes of both times did not: the sent times
+     * can have an offset or seconds. A stored time with seconds loses them, which is no change.
+     */
+    private static function hasOtherMinutes(Entry $previous, Entry $entry): bool
+    {
+        $minutes = static fn (DateTimeInterface $time): int => (int) $time->format('G') * 60 + (int) $time->format('i');
+
+        return !in_array($entry->getDuration(), [$previous->getDuration(), $minutes($previous->getEnd()) - $minutes($previous->getStart())], true);
     }
 
     private static function isHumanEstimate(Entry $entry): bool

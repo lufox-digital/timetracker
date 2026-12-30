@@ -1466,19 +1466,26 @@ export default function Tracking() {
     if (entry === null) {
       return m.tracking_delete_body()
     }
-    const sessions = sessionsOf(entry).length
-    if (sessions > 1) {
-      return m.tracking_delete_body_sessions({ count: sessions })
+    // No number: sessions of another day can be out of the loaded range.
+    if (sessionsOf(entry).length > 1 || ((entry.ruleOwned ?? null) !== null && (entry.pairedEntry ?? null) !== null)) {
+      return m.tracking_delete_body_unit()
     }
     if ((entry.pairedEntry ?? null) === null) {
       return m.tracking_delete_body()
     }
-    // The human entry also stays when somebody changed it since the rule wrote it.
-    const humanStays = entry.source === 'agent'
-      && (entryById().get(num(entry.pairedEntry))?.ruleOwned === false
-        || rows().filter((row) => row.source === 'agent' && row.pairedEntry === entry.pairedEntry).length > 1)
+    if (entry.source === 'agent') {
+      const human = entryById().get(num(entry.pairedEntry))
+      const sessions = rows().filter((row) => row.source === 'agent' && row.pairedEntry === entry.pairedEntry).length
+      // The human entry also stays when somebody changed it since the rule wrote it.
+      if (sessions > 1 || human?.ruleOwned === false) {
+        return m.tracking_delete_body_session()
+      }
+      if (human === undefined) {
+        return m.tracking_delete_body_session_alone()
+      }
+    }
 
-    return humanStays ? m.tracking_delete_body_session() : m.tracking_delete_body_paired()
+    return m.tracking_delete_body_paired()
   }
 
   // Reset (discard): throw away a row's unsaved edits and restore the saved

@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace App\Service\AgentBooking;
 
 use App\Entity\Entry;
+use App\Entity\WorklogSyncState;
 use Doctrine\DBAL\Connection;
 use Doctrine\ORM\EntityManagerInterface;
 use Psr\Log\LoggerInterface;
@@ -73,7 +74,7 @@ class SerialWorklogSender
                 }
 
                 if ($sent) {
-                    $this->entityManager->refresh($entry);
+                    $this->refresh($entry);
                 }
 
                 $sent = $this->isSent($send, $previousEntry);
@@ -92,6 +93,16 @@ class SerialWorklogSender
         } finally {
             $this->sending = false;
             $connection->fetchOne('SELECT RELEASE_LOCK(?)', [$lock]);
+        }
+    }
+
+    /** Reads the entry and its sync state as they are stored after the wait; a query gives back what is loaded. */
+    private function refresh(Entry $entry): void
+    {
+        $this->entityManager->refresh($entry);
+        $state = $this->entityManager->getRepository(WorklogSyncState::class)->findOneBy(['entry' => $entry]);
+        if ($state instanceof WorklogSyncState) {
+            $this->entityManager->refresh($state);
         }
     }
 

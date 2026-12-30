@@ -358,7 +358,7 @@ final readonly class HumanShareCalculator
         // The day classes of the agent entry may have loaded it before another writer changed it.
         $this->entityManager->refresh($entry);
 
-        return $entry->isOwnedByRule() ? $entry : null;
+        return $entry->isOwnedByRule() && !$this->isParked($entry) ? $entry : null;
     }
 
     /**

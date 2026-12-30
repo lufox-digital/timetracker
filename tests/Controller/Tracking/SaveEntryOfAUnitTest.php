@@ -15,6 +15,7 @@ use App\Entity\Entry;
 use App\Entity\User;
 use App\Enum\EntryClass;
 use App\Enum\EntrySource;
+use App\Event\EntryEvent;
 use App\Exception\Integration\Jira\JiraApiUnauthorizedException;
 use App\Mcp\Tool\UpdateEntryTool;
 use App\Repository\UserRepository;
@@ -25,6 +26,7 @@ use App\Service\Integration\Jira\JiraOAuthApiFactory;
 use App\Service\Integration\Jira\JiraOAuthApiService;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 use Tests\AbstractWebTestCase;
 use Tests\Traits\BooksAgentWork;
 use Tests\Traits\SavesTrackingEntries;
@@ -274,6 +276,58 @@ final class SaveEntryOfAUnitTest extends AbstractWebTestCase
         self::assertSame($other['human'], $this->storedRow($alone['agent'])['paired_entry_id']);
         self::assertSame([$worklogId, null], array_values($this->valuesOf($alone['human'], ['worklog_id', 'paired_entry_id'])));
         self::assertCount(2, $jira->worklogs());
+    }
+
+    public function testAHumanEntryThatSomebodySavesDuringItsRemovalStays(): void
+    {
+        $jira = $this->useFileJira();
+        $this->bookProjectOneOnJira();
+        $alone = $this->book(['start' => '10:05', 'ticket' => 'SA-1', 'description' => 'one']);
+        $this->book(['start' => '10:10', 'ticket' => 'SA-2', 'description' => 'two']);
+        $dispatcher = self::getContainer()->get('event_dispatcher');
+        self::assertInstanceOf(EventDispatcherInterface::class, $dispatcher);
+        $dispatcher->addListener(EntryEvent::DELETED, function () use ($alone): void {
+            $this->database()->executeStatement("UPDATE entries SET description = 'by a person', version = version + 1 WHERE id = ?", [$alone['human']]);
+        }, -100);
+
+        $this->update($alone['agent'], ['ticket' => 'SA-2']);
+
+        $human = $this->storedRow($alone['human']);
+        self::assertSame('by a person', $human['description']);
+        self::assertIsInt($human['worklog_id'], 'the deleted worklog is booked again');
+        self::assertEqualsCanonicalizing(['SA-1', 'SA-2'], array_column($jira->worklogs(), 'issue'));
+    }
+
+    /** The client did not get the answer of its first save, and the ticket system refused the worklog. */
+    public function testAResentAgentEntrySendsTheWorklogOfItsHumanEntryAgain(): void
+    {
+        $jira = $this->useFileJira();
+        $this->bookProjectOneOnJira();
+        $booking = $this->book(['start' => '10:05', 'agentWalltimeMinutes' => 40, 'description' => 'one']);
+        $save = ['version' => 1, 'date' => self::TODAY, 'start' => '10:05:00', 'end' => '11:25:00', 'ticket' => 'SA-1', 'description' => 'one'];
+        $worklogId = $this->storedRow($booking['human'])['worklog_id'];
+        self::assertIsInt($worklogId);
+        $jira->refuse(sprintf('PUT issue/SA-1/worklog/%d', $worklogId));
+        $this->saveInTheGrid($booking['agent'], $save);
+        self::assertSame([5 * 60], array_values(array_column($jira->worklogs(), 'timeSpentSeconds')));
+
+        $jira->refuse();
+        $this->saveInTheGrid($booking['agent'], $save);
+
+        self::assertSame([8 * 60], array_values(array_column($jira->worklogs(), 'timeSpentSeconds')));
+        self::assertSame([8, 2], array_values($this->valuesOf($booking['human'], ['duration', 'version'])));
+    }
+
+    /** The text of one session can be a part of the text of another one. */
+    public function testATextThatAnotherSessionHoldsStays(): void
+    {
+        $first = $this->book(['start' => '10:05', 'description' => 'alpha; beta']);
+        $second = $this->book(['start' => '10:10', 'description' => 'beta']);
+        self::assertSame($first['human'], $second['human']);
+
+        $this->update($second['agent'], ['description' => 'gamma']);
+
+        self::assertSame('alpha; beta; gamma', $this->storedRow($first['human'])['description']);
     }
 
     public function testTheTouchpointsMoveWithTheLastAgentEntry(): void

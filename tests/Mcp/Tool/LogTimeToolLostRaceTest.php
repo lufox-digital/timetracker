@@ -269,6 +269,22 @@ final class LogTimeToolLostRaceTest extends AbstractWebTestCase
         self::assertSame('written by a person', $this->storedEntries()[1]['description']);
     }
 
+    /** A sync run parks the worklog for a decision of a person, which leaves the entry as it is. */
+    public function testAnEntryParkedAfterItWasFoundIsNotJoined(): void
+    {
+        $first = $this->bookNow('10:05', 'one');
+        $manager = $this->entityManager();
+        $manager->clear();
+        $agentEntry = $manager->find(Entry::class, $first['agent']);
+        self::assertInstanceOf(Entry::class, $agentEntry);
+        $manager->clear();
+        $calculator = self::getContainer()->get(HumanShareCalculator::class);
+        self::assertInstanceOf(HumanShareCalculator::class, $calculator);
+        $this->changeWhenRead($first['human'], "INSERT INTO worklog_sync_state (entry_id, ticket_system_id, status, base_payload, base_updated_at, last_synced_at) VALUES (?, 1, 'conflict', '{}', '', NOW())", 1, 1);
+
+        self::assertNull($calculator->forAgentEntry($agentEntry, null)->joinedWith);
+    }
+
     public function testABookingEndedAsADeadlockRunsAgain(): void
     {
         $first = $this->bookNow('10:05', 'one');

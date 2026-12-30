@@ -3702,13 +3702,15 @@ describe('Tracking with several agent entries of one human entry (ADR-031)', () 
   })
 
   it.each([
-    ['a human entry with its sessions', 1, [HUMAN, FIRST, SECOND, THIRD], 'This permanently deletes the selected entry and its 3 agent sessions.'],
+    ['a human entry with its sessions', 1, [HUMAN, FIRST, SECOND, THIRD], 'This permanently deletes the selected entry and all its agent sessions.'],
+    ['a human entry of the rule whose sessions are out of range', 1, [{ ...HUMAN, ruleOwned: true }], 'This permanently deletes the selected entry and all its agent sessions.'],
+    ['an agent entry whose human entry is out of range', 2, [FIRST], 'This permanently deletes this agent session. Its human entry can go too, if no other session belongs to it.'],
     ['one session of several', 3, [HUMAN, FIRST, SECOND, THIRD], 'This permanently deletes only this agent session. The human time is then calculated again, if the booking rule may still change that entry.'],
     ['one session of several without their human entry', 3, [FIRST, SECOND], 'This permanently deletes only this agent session. The human time is then calculated again, if the booking rule may still change that entry.'],
     ['a human entry with one agent entry', 1, [HUMAN, FIRST], 'The selected entry belongs to a human/agent pair. This permanently deletes both entries.'],
     ['the agent entry of a pair', 2, [HUMAN, FIRST], 'The selected entry belongs to a human/agent pair. This permanently deletes both entries.'],
     ['the agent entry of a human entry that somebody changed', 2, [{ ...HUMAN, ruleOwned: false }, FIRST], 'This permanently deletes only this agent session. The human time is then calculated again, if the booking rule may still change that entry.'],
-    ['a human entry that somebody changed', 1, [{ ...HUMAN, ruleOwned: false }, FIRST], 'The selected entry belongs to a human/agent pair. This permanently deletes both entries.'],
+    ['a human entry that somebody changed', 1, [{ ...HUMAN, ruleOwned: false }, FIRST], 'This permanently deletes the selected entry and all its agent sessions.'],
   ])('says what the deletion of %s removes', async (_case, id, entries, text) => {
     const { container, unmount } = renderEntries(entries, 'flat')
     await loaded(container)
@@ -3774,14 +3776,12 @@ describe('Tracking with several agent entries of one human entry (ADR-031)', () 
   })
 
   it.each([
-    ['en', 2, 'This permanently deletes the selected entry and its 2 agent sessions.'],
-    ['de', 2, 'Der ausgewählte Eintrag und die 2 zugehörigen Agenten-Sitzungen werden endgültig gelöscht.'],
-    ['es', 2, 'Esto elimina definitivamente la entrada seleccionada y sus 2 sesiones de agente.'],
-    ['fr', 2, 'Cette action supprime définitivement la saisie sélectionnée et ses 2 sessions d’agent.'],
-    ['ru', 3, 'Выбранная запись и 3 связанные с ней сессии агента будут удалены безвозвратно.'],
-    ['ru', 5, 'Выбранная запись и 5 связанных с ней сессий агента будут удалены безвозвратно.'],
-    ['ru', 21, 'Выбранная запись и 21 связанная с ней сессия агента будут удалены безвозвратно.'],
-  ] as const)('names the sessions a deletion takes along in %s: %i', (locale, count, text) => {
-    expect(m.tracking_delete_body_sessions({ count }, { locale })).toBe(text)
+    ['en', 'This permanently deletes the selected entry and all its agent sessions.'],
+    ['de', 'Der ausgewählte Eintrag und alle zugehörigen Agenten-Sitzungen werden endgültig gelöscht.'],
+    ['es', 'Esto elimina definitivamente la entrada seleccionada y todas sus sesiones de agente.'],
+    ['fr', 'Cette action supprime définitivement la saisie sélectionnée et toutes ses sessions d’agent.'],
+    ['ru', 'Выбранная запись и все связанные с ней сессии агента будут удалены безвозвратно.'],
+  ] as const)('names the sessions a deletion takes along in %s', (locale, text) => {
+    expect(m.tracking_delete_body_unit({}, { locale })).toBe(text)
   })
 })

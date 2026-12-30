@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace Tests\Service\AgentBooking;
 
 use App\Entity\Entry;
+use App\Entity\WorklogSyncState;
 use App\Service\AgentBooking\SerialWorklogSender;
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\DriverManager;
@@ -52,6 +53,22 @@ final class SerialWorklogSenderTest extends AbstractWebTestCase
         });
 
         self::assertSame(['stored after this request read it'], $this->sent);
+    }
+
+    /** Another request can send the entry while this one waits, and the push compares with the state. */
+    public function testTheSyncStateIsReadAfterTheWait(): void
+    {
+        $entry = $this->entry();
+        $this->database()->executeStatement("INSERT INTO worklog_sync_state (entry_id, ticket_system_id, status, base_payload, base_updated_at, last_synced_at) VALUES (?, 1, 'in_sync', '{}', 'before', NOW())", [self::ENTRY]);
+        $states = $this->entityManager()->getRepository(WorklogSyncState::class);
+        self::assertSame('before', $states->findOneBy(['entry' => $entry])?->getBaseUpdatedAt());
+        $this->database()->executeStatement("UPDATE worklog_sync_state SET base_updated_at = 'after' WHERE entry_id = ?", [self::ENTRY]);
+
+        $this->sender()->send($entry, null, function () use ($entry, $states): void {
+            $this->sent[] = (string) $states->findOneBy(['entry' => $entry])?->getBaseUpdatedAt();
+        });
+
+        self::assertSame(['after'], $this->sent);
     }
 
     public function testAnEntryChangedDuringTheSendIsSentAgain(): void

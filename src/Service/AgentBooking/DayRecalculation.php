@@ -219,8 +219,8 @@ final readonly class DayRecalculation
      */
     private function join(int $userId, int $keptId, int $otherId): bool
     {
-        $other = $this->untouched($this->freshEntry($otherId));
-        $this->untouched($this->entityManager->find(Entry::class, $keptId));
+        $other = $this->bookingTransaction->run($userId, fn (): Entry => $this->oneUnit($userId, $keptId, $otherId)[2]);
+        $hadWorklog = null !== $other->getWorklogId();
         $entryEvent = new EntryEvent($other);
         $this->eventDispatcher->dispatch($entryEvent, EntryEvent::DELETED);
         if (null !== $entryEvent->getWorklogFailure()) {
@@ -229,29 +229,73 @@ final readonly class DayRecalculation
 
         // Null, or the id of a worklog that no ticket system holds any more.
         $worklogId = $other->getWorklogId();
-
-        return $this->bookingTransaction->run($userId, function () use ($userId, $keptId, $otherId, $worklogId): bool {
-            $human = $this->untouched($this->entityManager->find(Entry::class, $keptId));
-            $other = $this->untouched($this->entityManager->find(Entry::class, $otherId));
-            $agentEntries = $this->humanShareCalculator->agentEntriesOf($human);
-            $moving = $this->humanShareCalculator->agentEntriesOf($other);
-            if ([] === $agentEntries || [] === $moving || $other->getWorklogId() !== $worklogId) {
-                throw self::changedMeanwhile();
+        try {
+            return $this->bookingTransaction->run($userId, fn (): bool => $this->take($userId, $keptId, $otherId, $worklogId));
+        } catch (Exception $exception) {
+            if ($hadWorklog && null === $worklogId) {
+                // A later run sends the worklog of an entry of the rule, but none of an entry from before the rule.
+                $this->entityManager->getConnection()->executeStatement('UPDATE entries SET rule_version = version WHERE id = ? AND version = ? AND worklog_id IS NULL', [$otherId, $other->getVersion()]);
             }
 
-            $share = $this->humanShareCalculator->forJoined($human, $agentEntries, [[$other, $moving]]);
-            foreach ($moving as $agentEntry) {
-                $agentEntry->leaveUnit(null)->joinUnitOf($human);
-            }
+            throw $exception;
+        }
+    }
 
-            $this->entityManager->flush();
-            $this->entityManager->remove($other);
-            $this->agentUnits->store($human, $share);
-            $human->setRuleVersion($human->getVersion());
-            $this->dayClassService->recalculate($userId, $share->entry->date);
+    /**
+     * Moves the agent entries of one human entry to the other one and removes it.
+     *
+     * @param int|null $worklogId the worklog of the entry that goes, as this run left it
+     *
+     * @throws AgentBookingSkippedException when the entries changed since then
+     * @throws InvalidBookingRuleException
+     *
+     * @return bool whether the joined text is shortened
+     */
+    private function take(int $userId, int $keptId, int $otherId, ?int $worklogId): bool
+    {
+        [$human, $agentEntries, $other, $moving] = $this->oneUnit($userId, $keptId, $otherId);
+        if ($other->getWorklogId() !== $worklogId) {
+            throw self::changedMeanwhile();
+        }
 
-            return $share->textShortened;
-        });
+        $share = $this->humanShareCalculator->forJoined($human, $agentEntries, [[$other, $moving]]);
+        foreach ($moving as $agentEntry) {
+            $agentEntry->leaveUnit(null)->joinUnitOf($human);
+        }
+
+        $this->entityManager->flush();
+        $this->entityManager->remove($other);
+        $this->agentUnits->store($human, $share);
+        $human->setRuleVersion($human->getVersion());
+        $this->dayClassService->recalculate($userId, $share->entry->date);
+
+        return $share->textShortened;
+    }
+
+    /**
+     * Both human entries with their agent entries as they are stored now.
+     *
+     * @throws AgentBookingSkippedException when they are no unit any more
+     * @throws InvalidBookingRuleException
+     *
+     * @return array{Entry, non-empty-list<Entry>, Entry, non-empty-list<Entry>}
+     */
+    private function oneUnit(int $userId, int $keptId, int $otherId): array
+    {
+        $human = $this->untouched($this->entityManager->find(Entry::class, $keptId));
+        $other = $this->untouched($this->entityManager->find(Entry::class, $otherId));
+        $agentEntries = $this->humanShareCalculator->agentEntriesOf($human);
+        $moving = $this->humanShareCalculator->agentEntriesOf($other);
+        $day = $human->getDay()->format('Y-m-d');
+        if ([] === $agentEntries || [] === $moving
+            || $this->reasonToSkip($human, $agentEntries, $userId, $day) instanceof AgentBookingSkip
+            || $this->reasonToSkip($other, $moving, $userId, $day) instanceof AgentBookingSkip
+            || !$this->humanShareCalculator->areOneUnit($human, $agentEntries, $moving)
+        ) {
+            throw self::changedMeanwhile();
+        }
+
+        return [$human, $agentEntries, $other, $moving];
     }
 
     /**

@@ -74,6 +74,10 @@ final class SaveEntryTokenLimitsTest extends AbstractWebTestCase
             yield $entry . ': start' => [$entry, ['start' => '10:01']];
             yield $entry . ': end' => [$entry, ['end' => '12:00']];
         }
+
+        // The hours and minutes are the stored ones, the time between them is not.
+        yield 'human: an offset' => ['human', ['start' => '10:05:00+01:00', 'end' => '10:16:00+00:00']];
+        yield 'human: seconds' => ['human', ['start' => '10:05:59']];
     }
 
     /**

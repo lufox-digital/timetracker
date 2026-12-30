@@ -34,13 +34,19 @@ final readonly class JoinedText
     {
     }
 
+    /** Whether a text is another one, or holds it between separators. */
+    public static function holds(string $text, string $part): bool
+    {
+        return str_contains(self::SEPARATOR . $text . self::SEPARATOR, self::SEPARATOR . $part . self::SEPARATOR);
+    }
+
     /**
      * Adds a text to the present one unless that one holds it already. Above the limit both are
      * shortened at a word; what one of them leaves of its half goes to the other.
      */
     public static function of(string $present, string $added, int $limit): self
     {
-        if ('' === $added || str_contains(self::SEPARATOR . $present . self::SEPARATOR, self::SEPARATOR . $added . self::SEPARATOR)) {
+        if ('' === $added || self::holds($present, $added)) {
             return new self($present, false);
         }
 

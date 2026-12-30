@@ -927,6 +927,49 @@ final class TtRecalculateAgentBookingsCommandTest extends AbstractWebTestCase
         self::assertSame([6 * 60], $this->sortedSeconds($jira), 'the entry that stays has its own share');
     }
 
+    /** The entries change between the plan and the run, before a worklog is deleted. */
+    public function testEntriesThatBelongToAnotherUnitByNowAreNotJoined(): void
+    {
+        $jira = $this->useFileJira();
+        $this->bookProjectOneOnJira();
+        $first = $this->storePair('10:05', 60);
+        $second = $this->storePair('10:10', 60);
+        $this->sendWorklogsOf($first, $second);
+        $recalculation = self::getContainer()->get(DayRecalculation::class);
+        self::assertInstanceOf(DayRecalculation::class, $recalculation);
+        $plan = $recalculation->plan(1, self::DAY);
+        $this->database()->executeStatement("UPDATE entries SET ticket = 'SA-2', version = version + 1 WHERE id = ?", [$second['agent']]);
+        $worklogId = $this->worklogIdOf($second);
+
+        $day = $recalculation->apply(1, $plan);
+
+        self::assertCount(1, $day->failures);
+        self::assertSame([$first['human'], $second['human']], $this->humanIds());
+        self::assertSame([$second['human'], $worklogId], [$this->storedRow($second['agent'])['paired_entry_id'], $this->worklogIdOf($second)]);
+        self::assertSame(6, $this->storedRow($first['human'])['duration']);
+        self::assertCount(2, $jira->worklogs());
+    }
+
+    /** Its content is right, so only the missing worklog can tell the second run that something is left. */
+    public function testASecondRunBooksTheWorklogOfAnEntryThatCouldNotBeJoined(): void
+    {
+        $jira = $this->useFileJira();
+        $this->bookProjectOneOnJira();
+        $first = $this->storePair('10:05', 40);
+        $second = $this->storePair('10:10', 40);
+        $this->sendWorklogsOf($first, $second);
+        $this->dispatcher()->addListener(EntryEvent::DELETED, function () use ($first): void {
+            $this->database()->executeStatement("UPDATE entries SET description = 'by hand', version = version + 1 WHERE id = ?", [$first['human']]);
+        }, -100);
+        $this->apply(1);
+        self::assertCount(1, $jira->worklogs());
+
+        $this->apply();
+
+        self::assertCount(2, $jira->worklogs());
+        $this->worklogIdOf($second);
+    }
+
     /** Another request booked the worklog anew after this run deleted it. */
     public function testAnEntryThatGetsAnotherWorklogDuringTheRunStays(): void
     {
