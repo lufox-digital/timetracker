@@ -57,7 +57,7 @@ final readonly class UpdateEntryAction
                 ticket: $entryPatchDto->ticket,
                 description: $entryPatchDto->description,
                 date: $entryPatchDto->date,
-                durationMinutes: $entryPatchDto->durationMinutes,
+                durationMinutes: $entryPatchDto->duration_minutes ?? $entryPatchDto->durationMinutes,
                 start: $entryPatchDto->start,
                 end: $entryPatchDto->end,
             );

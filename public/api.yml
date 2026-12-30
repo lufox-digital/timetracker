@@ -980,8 +980,40 @@ paths:
                 $ref: '#/components/schemas/AdminUser'
 
   /api/v2/entries/{id}:
+    get:
+      summary: One time entry (ADR-022; requires entries:read for tokens). The owner reads it, admins and project leads read every entry; for anybody else a foreign entry reads as 404.
+      tags:
+        - Entries
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+            example: 1
+      responses:
+        '401':
+          description: Error Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UnauthorizedResponse'
+        '403':
+          description: A token without the scope entries:read
+        '404':
+          description: No entry for id (unknown, or not readable for the caller)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NoEntryForId'
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Entry'
     patch:
-      summary: Partial edit of one of the caller's own entries (ADR-022 Phase 4; requires entries:write for tokens). Omitted fields keep their value; foreign entries read as 404.
+      summary: Partial edit of one of the caller's own entries (ADR-022 Phase 4; requires entries:write for tokens). Omitted fields keep their value; foreign entries read as 404, also for admins and project leads, who can read them with GET.
       tags:
         - Worklog
       parameters:
@@ -1009,9 +1041,13 @@ paths:
                 date:
                   type: string
                   format: date
+                duration_minutes:
+                  type: integer
+                  description: Re-derives the end from the start. It has no effect when start and end are sent too, so send only the fields that change.
                 durationMinutes:
                   type: integer
-                  description: Re-derives the end from the start
+                  deprecated: true
+                  description: Older name of duration_minutes. Two different values answer 422.
                 start:
                   type: string
                   example: "09:00"
@@ -1024,7 +1060,7 @@ paths:
         '422':
           description: Validation failure, or a change by a token that the booking rule for agent work does not allow (ADR-031)
         '200':
-          description: The updated entry, answered as by POST /tracking/save, with jiraAuthorization and worklogNotBooked when its worklog was not booked
+          description: The updated entry in `result`, answered as by POST /tracking/save, as a row of the tracking grid (date as d/m/Y, `user`, `customer`, `project`, `activity`) and not in the form of GET, with jiraAuthorization and worklogNotBooked when its worklog was not booked
 
   /api/v2/bulk-entries:
     post:
@@ -2170,7 +2206,7 @@ paths:
 
   /tracking/entry/{id}:
     get:
-      summary: Get a single entry by id
+      summary: Get a single entry by id, as a row of the tracking grid. GET /api/v2/entries/{id} answers with ISO dates, minutes as a number and *_id names.
       tags:
         - Entries
       parameters:
@@ -2258,6 +2294,18 @@ paths:
                         type: string
                         nullable: true
                         description: Original external Jira key of mirrored entries
+                      source:
+                        type: string
+                        enum: [human, agent]
+                      estimated:
+                        type: boolean
+                      pairedEntry:
+                        type: integer
+                        nullable: true
+                        description: ID of the entry on the other side of an agent booking
+                      version:
+                        type: integer
+                        example: 1
                       ruleOwned:
                         type: boolean
                         nullable: true
@@ -3143,6 +3191,70 @@ components:
           example: 1
       required:
         - id
+
+    Entry:
+      type: object
+      description: One time entry as GET /api/v2/entries/{id} answers it (ADR-022)
+      properties:
+        id:
+          type: integer
+          example: 4711
+        date:
+          type: string
+          format: date
+          example: "2026-07-06"
+        start:
+          type: string
+          example: "09:00"
+        end:
+          type: string
+          example: "10:05"
+        duration_minutes:
+          type: integer
+          example: 65
+        description:
+          type: string
+          example: Work done
+        ticket:
+          type: string
+          description: Empty when the entry has none
+          example: SA-11
+        ext_ticket:
+          type: string
+          nullable: true
+          description: Key of the original ticket when `ticket` is its copy in the internal Jira
+        user_id:
+          type: integer
+          nullable: true
+        customer_id:
+          type: integer
+          nullable: true
+        project_id:
+          type: integer
+          nullable: true
+        activity_id:
+          type: integer
+          nullable: true
+        worklog_id:
+          type: integer
+          nullable: true
+          description: ID of the worklog in the ticket system
+        source:
+          type: string
+          enum: [human, agent]
+        estimated:
+          type: boolean
+        paired_entry_id:
+          type: integer
+          nullable: true
+          description: ID of the entry on the other side of an agent booking
+        rule_owned:
+          type: boolean
+          nullable: true
+          description: Whether the booking rule for agent work still owns the entry, null when it never did (ADR-031)
+        version:
+          type: integer
+          example: 1
 
     ErrorResponse:
       type: object

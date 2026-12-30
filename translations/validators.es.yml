@@ -25,3 +25,4 @@
 "Password must be at least 8 characters.": "La contraseña debe tener al menos 8 caracteres."
 "Authentication source must be either local or LDAP.": "La fuente de autenticación debe ser local o LDAP."
 "An LDAP account has no local password — choose local authentication to set one.": "Una cuenta LDAP no tiene contraseña local: elige autenticación local para establecer una."
+"duration_minutes and durationMinutes are two names of one value. Send one of them.": "duration_minutes y durationMinutes son dos nombres del mismo valor. Envía solo uno de ellos."

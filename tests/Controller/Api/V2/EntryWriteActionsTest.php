@@ -11,6 +11,7 @@ namespace Tests\Controller\Api\V2;
 
 use App\Entity\Customer;
 use App\Entity\Project;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\HttpFoundation\Request;
 use Tests\AbstractWebTestCase;
 use Tests\Traits\CreatesTestEntries;
@@ -46,6 +47,45 @@ final class EntryWriteActionsTest extends AbstractWebTestCase
         self::assertIsArray($data['result']);
         self::assertSame('after', $data['result']['description']);
         self::assertSame('SA-30', $data['result']['ticket']); // kept
+    }
+
+    /**
+     * GET answers with duration_minutes, so a client that changes the value it
+     * has read sends this name back.
+     */
+    #[DataProvider('durationNameProvider')]
+    public function testPatchTakesTheDurationUnderBothNames(string $name): void
+    {
+        $entry = $this->createEntryFor('unittest', ticket: 'SA-31', description: 'duration');
+
+        $this->patchJson(sprintf('/api/v2/entries/%d', (int) $entry->getId()), [$name => 30]);
+        $this->assertStatusCode(200);
+
+        $this->client->request(Request::METHOD_GET, sprintf('/api/v2/entries/%d', (int) $entry->getId()));
+        $data = json_decode((string) $this->client->getResponse()->getContent(), true);
+        self::assertIsArray($data);
+        self::assertSame(30, $data['duration_minutes'] ?? null);
+        self::assertSame('09:30', $data['end'] ?? null);
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function durationNameProvider(): iterable
+    {
+        yield 'as GET names it' => ['duration_minutes'];
+        yield 'older name' => ['durationMinutes'];
+    }
+
+    public function testPatchRefusesTwoDifferentDurations(): void
+    {
+        $path = sprintf('/api/v2/entries/%d', (int) $this->createEntryFor('unittest')->getId());
+
+        $this->patchJson($path, ['duration_minutes' => 30, 'durationMinutes' => 45]);
+        $this->assertStatusCode(422);
+
+        $this->patchJson($path, ['duration_minutes' => 30, 'durationMinutes' => 30]);
+        $this->assertStatusCode(200);
     }
 
     /**
