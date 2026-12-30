@@ -23,12 +23,12 @@ use function method_exists;
 
 /**
  * What of an entry is its content, the part its version covers (#1118). The
- * day class (recalculated for the neighbours of every save) and the sync
- * bookkeeping are no edit of the entry.
+ * day class (recalculated for the neighbours of every save), the sync
+ * bookkeeping and the mark of the booking rule are no edit of the entry.
  */
 final class EntryContent
 {
-    public const array NOT_CONTENT = ['class', 'worklogId', 'syncedToTicketsystem', 'pairedEntry', 'version'];
+    public const array NOT_CONTENT = ['class', 'worklogId', 'syncedToTicketsystem', 'pairedEntry', 'version', 'ruleVersion'];
 
     /**
      * The content fields of an entry that differ from what was loaded, compared

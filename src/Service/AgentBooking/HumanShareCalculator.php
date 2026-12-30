@@ -1,0 +1,219 @@
+<?php
+
+/*
+ * Copyright (c) 2026 Lufox Digital GmbH
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+
+declare(strict_types=1);
+
+namespace App\Service\AgentBooking;
+
+use App\Dto\EntrySaveDto;
+use App\Entity\Entry;
+use App\Enum\EntrySource;
+use App\Enum\WorklogSyncStatus;
+use App\Exception\InvalidBookingRuleException;
+use App\Service\ClockInterface;
+use DateTimeInterface;
+use Doctrine\ORM\EntityManagerInterface;
+
+use function array_any;
+use function array_map;
+use function array_search;
+use function array_sum;
+use function explode;
+use function in_array;
+use function intdiv;
+use function is_int;
+use function is_numeric;
+use function is_string;
+use function max;
+use function min;
+use function sprintf;
+use function usort;
+
+/**
+ * Finds the human entry an agent booking belongs to and calculates what it has to hold (ADR-031).
+ * It saves nothing; it has to run in the transaction that holds the lock on the person.
+ */
+final readonly class HumanShareCalculator
+{
+    private const int LAST_MINUTE_OF_DAY = 24 * 60 - 1;
+
+    public function __construct(
+        private EntityManagerInterface $entityManager,
+        private BookingRule $bookingRule,
+        private ClockInterface $clock,
+    ) {
+    }
+
+    /**
+     * @param Entry                                                         $agentEntry  the stored agent entry of the booking, not linked yet
+     * @param array{prompts?: int, reviews?: int, interventions?: int}|null $touchpoints
+     *
+     * @throws InvalidBookingRuleException
+     */
+    public function forAgentEntry(Entry $agentEntry, ?array $touchpoints): HumanShare
+    {
+        $dayIsClosed = $agentEntry->getDay()->format('Y-m-d') < $this->clock->today()->modify('-1 day')->format('Y-m-d');
+        $human = $dayIsClosed ? null : $this->humanEntryOf($agentEntry);
+        $earlier = $human instanceof Entry ? $this->agentEntriesOf($human) : [];
+        $agentEntries = [...$earlier, $agentEntry];
+        usort($agentEntries, static fn (Entry $a, Entry $b): int => self::minuteOfDay($a->getStart()) <=> self::minuteOfDay($b->getStart()));
+
+        $agentMinutes = array_sum(array_map(static fn (Entry $entry): int => $entry->getDuration(), $agentEntries));
+        $humanMinutes = min($this->bookingRule->humanMinutes($agentMinutes), self::LAST_MINUTE_OF_DAY);
+        // An entry ends on its own day, so a late one starts earlier than its agent did.
+        $start = min(self::minuteOfDay($agentEntries[0]->getStart()), self::LAST_MINUTE_OF_DAY - $humanMinutes);
+
+        // The agent entries keep the full texts, so a text that was shortened here is still known.
+        $isKnownText = array_any($earlier, static fn (Entry $entry): bool => $entry->getDescription() === $agentEntry->getDescription());
+        $text = JoinedText::of($human?->getDescription() ?? '', $isKnownText ? '' : $agentEntry->getDescription(), Entry::DESCRIPTION_MAX_LENGTH);
+
+        return new HumanShare(
+            new EntrySaveDto(
+                id: $human?->getId(),
+                date: $agentEntry->getDay()->format('Y-m-d'),
+                start: self::clockTime($start),
+                end: self::clockTime($start + $humanMinutes),
+                ticket: $human?->getTicket() ?? $agentEntry->getTicket(),
+                description: $text->text,
+                project_id: $agentEntry->getProjectId(),
+                customer_id: $agentEntry->getCustomerId(),
+                activity_id: self::mainActivity($agentEntries),
+                extTicket: $human?->getInternalJiraTicketOriginalKey() ?? '',
+                source: EntrySource::HUMAN->value,
+                estimated: true,
+                touchpoints: self::sum($human?->getTouchpoints(), $touchpoints),
+                version: $human?->getVersion(),
+            ),
+            $humanMinutes,
+            $agentMinutes,
+            $human?->getId(),
+            $text->shortened,
+            $dayIsClosed,
+        );
+    }
+
+    /**
+     * The human entry of the unit as it is stored now, if the rule may still change it.
+     *
+     * @throws InvalidBookingRuleException
+     */
+    private function humanEntryOf(Entry $agentEntry): ?Entry
+    {
+        $ticket = $agentEntry->getTicket();
+        $hasTicket = !in_array($ticket, ['', '0'], true);
+        // The start of the human entry can lie before its window (see LAST_MINUTE_OF_DAY), so the
+        // window is that of its first agent entry.
+        $rows = $this->entityManager->getConnection()->fetchAllAssociative(
+            sprintf(
+                <<<'SQL'
+                    SELECT h.id, MIN(a.start) AS first_start
+                    FROM entries h
+                    JOIN entries a ON a.paired_entry_id = h.id AND a.source = 'agent'
+                    WHERE h.user_id = ? AND h.day = ? AND h.customer_id = ? AND h.project_id = ?
+                      AND h.source = 'human' AND h.estimated = 1 AND h.rule_version = h.version
+                      AND %s
+                      AND NOT EXISTS (SELECT 1 FROM worklog_sync_state s WHERE s.entry_id = h.id AND s.status IN (?, ?))
+                    GROUP BY h.id
+                    ORDER BY h.id
+                    SQL,
+                $hasTicket ? '(h.ticket = ? OR h.internal_jira_ticket_original_key = ?)' : "h.ticket IN ('', '0')",
+            ),
+            [
+                $agentEntry->getUserId(),
+                $agentEntry->getDay()->format('Y-m-d'),
+                $agentEntry->getCustomerId(),
+                $agentEntry->getProjectId(),
+                ...($hasTicket ? [$ticket, $ticket] : []),
+                WorklogSyncStatus::CONFLICT->value,
+                WorklogSyncStatus::ORPHANED->value,
+            ],
+        );
+
+        $window = $this->bookingRule->windowOf(self::minuteOfDay($agentEntry->getStart()));
+        foreach ($rows as $row) {
+            if (is_string($row['first_start']) && is_numeric($row['id']) && $this->bookingRule->windowOf(self::minuteOfTime($row['first_start'])) === $window) {
+                return $this->freshlyOwned((int) $row['id']);
+            }
+        }
+
+        return null;
+    }
+
+    private function freshlyOwned(int $entryId): ?Entry
+    {
+        $entry = $this->entityManager->find(Entry::class, $entryId);
+        if (!$entry instanceof Entry) {
+            return null;
+        }
+
+        // The day classes of the agent entry may have loaded it before another writer changed it.
+        $this->entityManager->refresh($entry);
+
+        return $entry->isOwnedByRule() ? $entry : null;
+    }
+
+    /**
+     * @return array<int, Entry>
+     */
+    private function agentEntriesOf(Entry $human): array
+    {
+        return $this->entityManager->getRepository(Entry::class)->findBy(['pairedEntry' => $human, 'source' => EntrySource::AGENT], ['id' => 'ASC']);
+    }
+
+    /**
+     * The activity with the most agent minutes; of two equal ones the one that started earlier.
+     *
+     * @param non-empty-array<int, Entry> $agentEntries in the order of their start
+     */
+    private static function mainActivity(array $agentEntries): int
+    {
+        $minutes = [];
+        foreach ($agentEntries as $entry) {
+            $minutes[$entry->getActivityId()] = ($minutes[$entry->getActivityId()] ?? 0) + $entry->getDuration();
+        }
+
+        return (int) array_search(max($minutes), $minutes, true);
+    }
+
+    /**
+     * @param array{prompts?: int, reviews?: int, interventions?: int}|null $present
+     * @param array{prompts?: int, reviews?: int, interventions?: int}|null $added
+     *
+     * @return array{prompts?: int, reviews?: int, interventions?: int}|null
+     */
+    private static function sum(?array $present, ?array $added): ?array
+    {
+        if (null === $present || null === $added) {
+            return $present ?? $added;
+        }
+
+        foreach (['prompts', 'reviews', 'interventions'] as $kind) {
+            if (is_int($added[$kind] ?? null)) {
+                $present[$kind] = ($present[$kind] ?? 0) + $added[$kind];
+            }
+        }
+
+        return $present;
+    }
+
+    private static function minuteOfDay(DateTimeInterface $time): int
+    {
+        return self::minuteOfTime($time->format('H:i'));
+    }
+
+    private static function minuteOfTime(string $time): int
+    {
+        [$hours, $minutes] = explode(':', $time);
+
+        return (int) $hours * 60 + (int) $minutes;
+    }
+
+    private static function clockTime(int $minuteOfDay): string
+    {
+        return sprintf('%02d:%02d', intdiv($minuteOfDay, 60), $minuteOfDay % 60);
+    }
+}

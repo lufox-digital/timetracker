@@ -27,6 +27,7 @@ use App\Repository\ProjectRepository;
 use App\Response\Error;
 use App\Security\ApiToken\ApiAccessToken;
 use App\Security\ApiToken\RequireScope;
+use App\Service\AgentBooking\BookingTransaction;
 use App\Service\Tracking\DeferredEntryEvents;
 use App\Service\Tracking\EntryContent;
 use App\Service\Util\TicketService;
@@ -67,6 +68,8 @@ final class SaveEntryAction extends BaseTrackingController
 
     private ?DeferredEntryEvents $deferredEntryEvents = null;
 
+    private ?BookingTransaction $bookingTransaction = null;
+
     private TicketService $ticketService;
 
     private TokenStorageInterface $tokenStorage;
@@ -83,6 +86,12 @@ final class SaveEntryAction extends BaseTrackingController
     public function setDeferredEntryEvents(DeferredEntryEvents $deferredEntryEvents): void
     {
         $this->deferredEntryEvents = $deferredEntryEvents;
+    }
+
+    #[Required]
+    public function setBookingTransaction(BookingTransaction $bookingTransaction): void
+    {
+        $this->bookingTransaction = $bookingTransaction;
     }
 
     #[Required]
@@ -195,6 +204,11 @@ final class SaveEntryAction extends BaseTrackingController
         try {
             return $this->saveAndRespond($entry, $isNewEntry, $previousEntry, $user, $entrySaveDto);
         } catch (Throwable $throwable) {
+            // A booking under the rule runs its whole transaction again (ADR-031).
+            if ($this->bookingTransaction?->repeatsAfter($throwable) ?? false) {
+                throw $throwable;
+            }
+
             // Log the detail server-side; never leak a raw exception message (which
             // can carry SQL, paths or internals) into the user-facing API response.
             $this->logger->error('Failed to save a work-log entry.', [

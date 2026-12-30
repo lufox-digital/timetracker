@@ -16,23 +16,32 @@ use App\Entity\Customer;
 use App\Entity\Entry;
 use App\Entity\Project;
 use App\Entity\User;
+use App\Exception\InvalidBookingRuleException;
 use App\Mcp\DecodesActionResponse;
 use App\Mcp\ScopeGuard;
 use App\Repository\ActivityRepository;
 use App\Repository\ProjectRepository;
+use App\Service\AgentBooking\BookingRule;
+use App\Service\AgentBooking\BookingTransaction;
+use App\Service\AgentBooking\HumanShare;
+use App\Service\AgentBooking\HumanShareCalculator;
 use App\Service\ClockInterface;
 use App\Service\DaySummaryService;
 use App\Service\EntrySummaryService;
 use App\Service\TimeBalanceService;
 use App\Service\Tracking\DeferredEntryEvents;
+use Doctrine\DBAL\Exception\RetryableException;
 use Doctrine\ORM\EntityManagerInterface;
+use Doctrine\ORM\OptimisticLockException;
 use Mcp\Capability\Attribute\McpTool;
 use Mcp\Capability\Attribute\Schema;
 use Mcp\Exception\ToolCallException;
 use Mcp\Schema\ToolAnnotations;
 use Symfony\Component\HttpFoundation\Response;
+use Throwable;
 
 use function ctype_digit;
+use function in_array;
 use function intdiv;
 use function is_array;
 use function is_int;
@@ -67,6 +76,9 @@ final readonly class LogTimeTool
         private EntrySummaryService $entrySummaryService,
         private TimeBalanceService $timeBalanceService,
         private DaySummaryService $daySummaryService,
+        private BookingRule $bookingRule,
+        private BookingTransaction $bookingTransaction,
+        private HumanShareCalculator $humanShareCalculator,
         private ?DeferredEntryEvents $deferredEntryEvents = null,
     ) {
     }
@@ -83,6 +95,9 @@ final readonly class LogTimeTool
      * `touchpoints`. This dual-writes a source=agent wall-clock entry AND a
      * source=human, estimated entry in one call. The responsible user is the
      * authenticated token owner (never a client-supplied id).
+     *
+     * ADR-031: while the booking rule of the server is on, `start` is required with
+     * `agentWalltimeMinutes` and the server calculates the human minutes itself.
      *
      * @param array{prompts?: int, reviews?: int, interventions?: int}|null $touchpoints
      *
@@ -123,7 +138,9 @@ final readonly class LogTimeTool
         $customer = $projectEntity->getCustomer();
 
         if (null !== $agentWalltimeMinutes) {
-            return $this->dualWrite(
+            $write = $this->isBookingRuleOn() ? $this->bookByRule(...) : $this->dualWrite(...);
+
+            return $write(
                 $user,
                 $projectEntity,
                 $activityEntity,
@@ -196,11 +213,7 @@ final readonly class LogTimeTool
         ?array $touchpoints,
         ?string $start,
     ): array {
-        // Reject non-positive durations up front with a clear message, rather than
-        // letting a 0/negative value fall through to a confusing downstream error.
-        if ($agentWalltimeMinutes <= 0) {
-            throw new ToolCallException('agentWalltimeMinutes must be a positive number of minutes.');
-        }
+        $this->assertPositiveWalltime($agentWalltimeMinutes);
 
         if (null === $humanMinutes || $humanMinutes <= 0) {
             throw new ToolCallException('Provide humanMinutes (a positive delegated human-effort estimate) together with agentWalltimeMinutes.');
@@ -224,19 +237,7 @@ final readonly class LogTimeTool
             $touchpoints,
             $start,
         ): array {
-            [$agentStart, $agentEnd] = $this->resolveTimes($start, null, $agentWalltimeMinutes);
-            $agentBody = $this->persistEntry(new EntrySaveDto(
-                date: $date,
-                start: $agentStart,
-                end: $agentEnd,
-                ticket: $ticket,
-                description: $description,
-                project_id: $projectEntity->getId(),
-                customer_id: $customer?->getId(),
-                activity_id: $activityEntity->getId(),
-                source: 'agent',
-                estimated: false,
-            ), $user);
+            $agentBody = $this->persistEntry($this->agentWork($projectEntity, $activityEntity, $customer, $date, $ticket, $description, $agentWalltimeMinutes, $start), $user);
 
             [$humanStart, $humanEnd] = $this->resolveTimes($start, null, $humanMinutes);
             $humanBody = $this->persistEntry(new EntrySaveDto(
@@ -265,9 +266,144 @@ final readonly class LogTimeTool
         $writes = $this->deferredEntryEvents instanceof DeferredEntryEvents ? $this->deferredEntryEvents->collect($transaction) : $transaction();
 
         /** @var array{agent: array<array-key, mixed>, human: array<array-key, mixed>} $writes */
-        $agentBody = $writes['agent'];
-        $humanBody = $writes['human'];
+        return $this->pairAnswer($writes['agent'], $writes['human'], $user, $date);
+    }
 
+    /**
+     * ADR-031: the agent entry is written as in dualWrite(); the human entry is the one its
+     * bookings on this ticket and window share, with the minutes the rule gives.
+     *
+     * @param array{prompts?: int, reviews?: int, interventions?: int}|null $touchpoints
+     *
+     * @throws ToolCallException when start is missing or a write fails
+     *
+     * @return array<array-key, mixed>
+     */
+    private function bookByRule(
+        User $user,
+        Project $projectEntity,
+        Activity $activityEntity,
+        ?Customer $customer,
+        string $date,
+        string $ticket,
+        string $description,
+        int $agentWalltimeMinutes,
+        ?int $humanMinutes,
+        ?array $touchpoints,
+        ?string $start,
+    ): array {
+        $this->assertPositiveWalltime($agentWalltimeMinutes);
+
+        if (null === $start || '' === trim($start)) {
+            throw new ToolCallException('Provide start (HH:MM, when the agent began) together with agentWalltimeMinutes: this server joins the bookings of a ticket by their start.');
+        }
+
+        $agentWork = $this->agentWork($projectEntity, $activityEntity, $customer, $date, $ticket, $description, $agentWalltimeMinutes, $start);
+        try {
+            [$agentBody, $humanBody, $share, $user] = $this->bookingTransaction->run((int) $user->getId(), function (User $user) use ($agentWork, $touchpoints): array {
+                $agentBody = $this->persistEntry($agentWork, $user);
+                $agentEntry = $this->loadCreatedEntry($agentBody);
+                $share = $this->humanShareCalculator->forAgentEntry($agentEntry, $touchpoints);
+                $humanBody = $this->persistEntry($share->entry, $user);
+                $humanEntry = $this->loadCreatedEntry($humanBody);
+                $agentEntry->joinUnitOf($humanEntry);
+                $humanEntry->setRuleVersion($humanEntry->getVersion());
+
+                return [$agentBody, $humanBody, $share, $user];
+            });
+        } catch (Throwable $throwable) {
+            if ($throwable instanceof RetryableException || BookingTransaction::isLostRace($throwable)) {
+                throw new ToolCallException('Nothing was booked: other changes of the same entries were faster. Send the booking again.', 0, $throwable);
+            }
+
+            throw $throwable;
+        }
+
+        $answer = $this->pairAnswer($agentBody, $humanBody, $user, $date);
+        $answer['booking_rule'] = $this->ruleAnswer($share, $this->createdEntryId($humanBody), $humanMinutes);
+
+        return $answer;
+    }
+
+    /**
+     * What the rule made of the booking, for the agent to pass on.
+     *
+     * @return array<string, bool|int|string|null>
+     */
+    private function ruleAnswer(HumanShare $share, ?int $humanEntryId, ?int $ignoredHumanMinutes): array
+    {
+        $rule = $this->bookingRule->describe();
+        $entry = match (true) {
+            null !== $share->joinedWith => sprintf('joined with entry %d', $share->joinedWith),
+            $share->dayIsClosed => sprintf('new entry %d, because the entries of a day before yesterday stay as they are', (int) $humanEntryId),
+            default => sprintf('new entry %d', (int) $humanEntryId),
+        };
+
+        return [
+            'rule' => $rule,
+            'human_minutes' => $share->humanMinutes,
+            'agent_minutes' => $share->agentMinutes,
+            'joined_with' => $share->joinedWith,
+            ...(null !== $ignoredHumanMinutes ? ['ignored_human_minutes' => $ignoredHumanMinutes] : []),
+            'text_shortened' => $share->textShortened,
+            'message' => sprintf('%s, human share %d minutes, rule: %s', $entry, $share->humanMinutes, $rule),
+        ];
+    }
+
+    /**
+     * @throws ToolCallException when a setting of the rule is wrong
+     */
+    private function isBookingRuleOn(): bool
+    {
+        try {
+            return $this->bookingRule->isOn();
+        } catch (InvalidBookingRuleException $exception) {
+            throw new ToolCallException($exception->getMessage(), 0, $exception);
+        }
+    }
+
+    /**
+     * Rejects a non-positive duration up front with a clear message, rather than
+     * letting it fall through to a confusing downstream error.
+     *
+     * @throws ToolCallException
+     */
+    private function assertPositiveWalltime(int $agentWalltimeMinutes): void
+    {
+        if ($agentWalltimeMinutes <= 0) {
+            throw new ToolCallException('agentWalltimeMinutes must be a positive number of minutes.');
+        }
+    }
+
+    /**
+     * @throws ToolCallException when the times are malformed or overrun the day
+     */
+    private function agentWork(Project $project, Activity $activity, ?Customer $customer, string $date, string $ticket, string $description, int $minutes, ?string $start): EntrySaveDto
+    {
+        [$agentStart, $agentEnd] = $this->resolveTimes($start, null, $minutes);
+
+        return new EntrySaveDto(
+            date: $date,
+            start: $agentStart,
+            end: $agentEnd,
+            ticket: $ticket,
+            description: $description,
+            project_id: $project->getId(),
+            customer_id: $customer?->getId(),
+            activity_id: $activity->getId(),
+            source: 'agent',
+            estimated: false,
+        );
+    }
+
+    /**
+     * @param array<array-key, mixed> $agentBody the decoded SaveEntryAction response of the agent entry
+     * @param array<array-key, mixed> $humanBody the decoded SaveEntryAction response of the human entry
+     *
+     * @return array<array-key, mixed>
+     */
+    private function pairAnswer(array $agentBody, array $humanBody, User $user, string $date): array
+    {
         $result = [
             'agent' => [] === $agentBody ? ['success' => true] : $agentBody,
             'human' => [] === $humanBody ? ['success' => true] : $humanBody,
@@ -295,7 +431,8 @@ final readonly class LogTimeTool
      * Delegate one entry to SaveEntryAction, decoding its response (and raising
      * a tool error on a 4xx/5xx).
      *
-     * @throws ToolCallException on a validation/persistence failure
+     * @throws ToolCallException       on a validation/persistence failure
+     * @throws OptimisticLockException when the stored entry has another version than the save names
      *
      * @return array<array-key, mixed>
      */
@@ -303,6 +440,10 @@ final readonly class LogTimeTool
     {
         $response = ($this->saveEntryAction)($dto, $user);
         $body = $this->decodeBody($response);
+
+        if (null !== $dto->version && in_array($response->getStatusCode(), [Response::HTTP_CONFLICT, Response::HTTP_NOT_FOUND], true)) {
+            throw new OptimisticLockException($this->errorMessage($body, 'The entry changed meanwhile.'), null);
+        }
 
         if ($response->getStatusCode() >= Response::HTTP_BAD_REQUEST) {
             throw new ToolCallException($this->errorMessage($body, 'Failed to save the time entry.'));

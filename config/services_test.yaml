@@ -2,6 +2,8 @@
 parameters:
     # Each database test runs inside one transaction (tests/Traits/DatabaseTestTrait.php).
     app.worklog_create_attempts.allowed_outer_transactions: 1
+    # Short enough for a test in which the request that waits gives up.
+    app.agent_booking.send_lock_wait: 1
 
 services:
     # Make services public in the test environment

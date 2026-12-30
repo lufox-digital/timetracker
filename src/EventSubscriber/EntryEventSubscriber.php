@@ -19,10 +19,12 @@ use App\Enum\WriteOutcome;
 use App\Event\EntryEvent;
 use App\Exception\Integration\Jira\JiraApiException;
 use App\Exception\Integration\Jira\JiraApiUnauthorizedException;
+use App\Service\AgentBooking\SerialWorklogSender;
 use App\Service\Integration\Jira\JiraOAuthApiFactory;
 use App\Service\Sync\InternalTicketRemapper;
 use App\Service\Sync\WorklogCreateReconciler;
 use App\Service\Sync\WorklogWriteService;
+use Closure;
 use Doctrine\Persistence\ManagerRegistry;
 use Exception;
 use JsonException;
@@ -56,6 +58,7 @@ class EntryEventSubscriber implements EventSubscriberInterface
         private readonly InternalTicketRemapper $internalTicketRemapper,
         private readonly ?LoggerInterface $logger = null,
         private readonly ?WorklogCreateReconciler $worklogCreateReconciler = null,
+        private readonly ?SerialWorklogSender $serialWorklogSender = null,
     ) {
     }
 
@@ -72,16 +75,22 @@ class EntryEventSubscriber implements EventSubscriberInterface
 
     public function onEntryCreated(EntryEvent $entryEvent): void
     {
-        $entry = $entryEvent->getEntry();
-
         $this->logger?->info('Entry created');
+        $this->send($entryEvent, $this->sendCreated(...));
+    }
 
+    private function sendCreated(EntryEvent $entryEvent, Entry $entry, ?Entry $previousEntry): void
+    {
         // Check if automatic JIRA sync is needed
         if ($this->shouldAutoSync($entry)) {
             try {
-                $this->syncWorklog($entryEvent, $entry, $this->getPreviousEntry($entryEvent));
+                $this->syncWorklog($entryEvent, $entry, $previousEntry);
                 $this->logger?->info('Entry auto-synced to JIRA');
             } catch (Exception $e) {
+                if ($this->serialWorklogSender?->repeatsAfter($e) ?? false) {
+                    throw $e;
+                }
+
                 $this->logger?->error('Auto-sync to JIRA failed', ['exception' => $e]);
             }
         }
@@ -89,11 +98,12 @@ class EntryEventSubscriber implements EventSubscriberInterface
 
     public function onEntryUpdated(EntryEvent $entryEvent): void
     {
-        $entry = $entryEvent->getEntry();
-        $previousEntry = $this->getPreviousEntry($entryEvent);
-
         $this->logger?->info('Entry updated');
+        $this->send($entryEvent, $this->sendUpdated(...));
+    }
 
+    private function sendUpdated(EntryEvent $entryEvent, Entry $entry, ?Entry $previousEntry): void
+    {
         // ADR-025 §7: an entry re-attributed to the agent leaves the human labour line.
         // Its worklog would otherwise stay booked in Jira, and since the sync ignores
         // agent entries, nothing else would ever take it down. An agent entry still
@@ -125,6 +135,10 @@ class EntryEventSubscriber implements EventSubscriberInterface
                 $this->syncWorklog($entryEvent, $entry, $previousEntry);
                 $this->logger?->info('JIRA worklog updated');
             } catch (Exception $e) {
+                if ($this->serialWorklogSender?->repeatsAfter($e) ?? false) {
+                    throw $e;
+                }
+
                 // Error, not warning: see onEntryDeleted — a warning is swallowed by
                 // prod's fingers_crossed(action_level: error) handler, hiding a failed
                 // Jira sync entirely.
@@ -175,6 +189,27 @@ class EntryEventSubscriber implements EventSubscriberInterface
         }
 
         // Could trigger notification or retry logic here
+    }
+
+    /**
+     * Sends the saved entry. One that the booking rule wrote (ADR-031) can be saved by several
+     * requests at once, so its sends run one after the other.
+     *
+     * @param Closure(EntryEvent, Entry, ?Entry): void $send
+     */
+    private function send(EntryEvent $entryEvent, Closure $send): void
+    {
+        $entry = $entryEvent->getEntry();
+        $previousEntry = $this->getPreviousEntry($entryEvent);
+        if (null === $entry->getRuleVersion() || !$this->serialWorklogSender instanceof SerialWorklogSender) {
+            $send($entryEvent, $entry, $previousEntry);
+
+            return;
+        }
+
+        $this->serialWorklogSender->send($entry, $previousEntry, static function (?Entry $sentBefore) use ($send, $entryEvent, $entry): void {
+            $send($entryEvent, $entry, $sentBefore);
+        });
     }
 
     /**

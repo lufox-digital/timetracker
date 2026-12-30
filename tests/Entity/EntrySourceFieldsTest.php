@@ -68,8 +68,8 @@ final class EntrySourceFieldsTest extends TestCase
 
     public function testRemovalLeavesAPartnerThatPointsElsewhereAlone(): void
     {
-        // No application path writes a one-sided link, but a hand-edited row can: removing
-        // $stale must not break the $partner <-> $other pair it still points into.
+        // A further agent entry of a human entry has a one-sided link (ADR-031): removing
+        // $stale must not break the $partner <-> $other pair it points into.
         $partner = new Entry();
         $other = new Entry();
         $partner->pairWith($other);
@@ -95,8 +95,7 @@ final class EntrySourceFieldsTest extends TestCase
 
     public function testRefusesToPairAnEntryThatIsPairedElsewhere(): void
     {
-        // Moving a link cannot be written in one flush without risking the unique index,
-        // so an existing pair is never silently rewired — from either side.
+        // An existing pair is never silently rewired — from either side.
         $paired = new Entry();
         $paired->pairWith(new Entry());
 
@@ -113,6 +112,42 @@ final class EntrySourceFieldsTest extends TestCase
         $this->expectException(LogicException::class);
 
         new Entry()->pairWith($paired);
+    }
+
+    public function testAFurtherAgentEntryJoinsTheHumanEntryWithoutTouchingThePair(): void
+    {
+        $first = new Entry()->setSource(EntrySource::AGENT);
+        $second = new Entry()->setSource(EntrySource::AGENT);
+        $human = new Entry()->setEstimated(true);
+
+        $first->joinUnitOf($human);
+        $second->joinUnitOf($human);
+
+        self::assertSame($human, $first->getPairedEntry());
+        self::assertSame($human, $second->getPairedEntry());
+        self::assertSame($first, $human->getPairedEntry(), 'the human entry points to its first agent entry');
+    }
+
+    public function testRefusesToMoveAnAgentEntryToAnotherHumanEntry(): void
+    {
+        $agent = new Entry()->setSource(EntrySource::AGENT);
+        $agent->joinUnitOf(new Entry());
+
+        $this->expectException(LogicException::class);
+
+        $agent->joinUnitOf(new Entry());
+    }
+
+    public function testTheRuleOwnsAnEntryOnlyAtTheVersionItWrote(): void
+    {
+        $entry = new Entry();
+        self::assertFalse($entry->isOwnedByRule());
+
+        $entry->setRuleVersion($entry->getVersion());
+        self::assertTrue($entry->isOwnedByRule());
+
+        $entry->bumpVersion();
+        self::assertFalse($entry->isOwnedByRule());
     }
 
     public function testRefusesToPairAnEntryWithItself(): void
