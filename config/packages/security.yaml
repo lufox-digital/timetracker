@@ -132,6 +132,8 @@ security:
         # /.well-known-x or /llms.txt.bak can't inherit PUBLIC_ACCESS.
         - { path: ^/\.well-known/, roles: PUBLIC_ACCESS }
         - { path: ^/llms\.txt$, roles: PUBLIC_ACCESS }
+        # Script managers download the userscript for Jira Cloud without a session.
+        - { path: '^/scripts/timeSummaryForJira(\.user\.js)?$', roles: PUBLIC_ACCESS }
         # The OAuth token endpoint authenticates the code or refresh token itself.
         - { path: ^/oauth/token$, roles: PUBLIC_ACCESS }
         - { path: ^/admin, roles: ROLE_ADMIN }

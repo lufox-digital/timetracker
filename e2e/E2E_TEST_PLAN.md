@@ -22,6 +22,7 @@ root: `npm run e2e` (see `playwright.config.ts`; the app under test is the
 | `session-expiry.spec.ts` | Expired-session re-login overlay (issue #408) |
 | `error-handling.spec.ts` | JSON API error/contract behaviour |
 | `accessibility.spec.ts` | axe-core WCAG gate across the main views |
+| `userscript.spec.ts` | Userscript for Jira Cloud on a stand-in for the Jira page |
 
 Helpers live in `e2e/helpers/`: `auth` (login/logout), `grid` (worklog-grid
 waits), `navigation` (header link selectors), `worklog`, `api`, `clock`

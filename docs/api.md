@@ -66,6 +66,7 @@ Access control (`config/packages/security.yaml`) grants `PUBLIC_ACCESS` to:
 - `GET /logout` - Logout (CSRF-protected)
 - `GET /status/check` - Health check (returns login status)
 - `GET /status/page` - Status page
+- `GET /scripts/timeSummaryForJira` and `GET /scripts/timeSummaryForJira.user.js` - Userscript for Jira Cloud
 - Static assets under `/css`, `/js`, `/images`
 
 Paths under `/admin` require `ROLE_ADMIN`; every other path requires `IS_AUTHENTICATED_FULLY`.
@@ -860,27 +861,37 @@ Each entry has the key `ruleOwned` ([ADR-031](adr/ADR-031-booking-rule-for-agent
 **Response (200 OK)**:
 ```json
 {
-  "ticket": "PROJ-456",
-  "totalTime": 480,              // Minutes
-  "entries": [
-    {
-      "date": "2024-09-14",
-      "duration": 240,
-      "description": "Implementation work"
-    }
-  ]
+  "total_time": { "time": "1h 30m", "seconds": 5400 },
+  "activities": {
+    "Development": { "seconds": 5400, "time": "1h 30m" }
+  },
+  "users": {
+    "a.example": { "seconds": 5400, "time": "1h 30m" }
+  }
 }
 ```
 
-### GET /scripts/timeSummaryForJira
-**Purpose**: Returns this instance's ticket-time-summary base URL as a JSON
-string, for use by the Greasemonkey userscript
-(`public/scripts/timeSummaryForJira.js`).
+**Response (404 Not Found)**: no times are booked on the ticket.
 
-**Response (200 OK)**:
-```json
-"https://timetracker.example.com/getTicketTimeSummary/"
-```
+The answer carries no CORS header, so a page of another origin cannot read it.
+
+### GET /scripts/timeSummaryForJira
+**Purpose**: Returns the [userscript for Jira Cloud](features.md#jira-cloud-time-display-userscript)
+(`public/scripts/timeSummaryForJira.js`) with the address of this installation.
+`GET /scripts/timeSummaryForJira.user.js` returns the same; script managers
+recognise a script by that ending.
+
+**Authentication**: None. A script manager downloads the script without a session.
+
+**Response (200 OK)**: `text/javascript`. The address is the entry of
+`WEBAUTHN_ALLOWED_ORIGINS` with the host and port that the request was sent to (an
+https entry before an http one), otherwise the first entry that is not a local one
+such as `http://localhost`. Only scheme, host and port of an entry count, as for the
+passkeys. A host that is not in the list never gets into the script.
+
+**Response (500)**: `WEBAUTHN_ALLOWED_ORIGINS` names no usable address or one that
+cannot be read, such as a wildcard, or `public/` holds the script of another
+version. The log names the cause.
 
 ---
 
