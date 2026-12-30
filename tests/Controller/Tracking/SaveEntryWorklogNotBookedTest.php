@@ -121,10 +121,10 @@ final class SaveEntryWorklogNotBookedTest extends AbstractWebTestCase
     }
 
     /**
-     * The same when the worklog of the first ticket was gone before the change: this Jira is the only one
-     * that can hold it, and it does not know it.
+     * The worklog of the first ticket was gone before the change. Jira does not tell whether it is on
+     * another ticket system, so the row keeps its id, and the next save parks the entry and says so.
      */
-    public function testAWorklogGoneBeforeAFailedTicketChangeIsBookedByTheNextSave(): void
+    public function testAWorklogGoneBeforeAFailedTicketChangeIsParkedByTheNextSave(): void
     {
         $saved = $this->saved(['ticket' => 'SA-1']);
         $this->jira->request('DELETE', $this->worklogOf($saved['id'], 'SA-1'), []);
@@ -135,8 +135,31 @@ final class SaveEntryWorklogNotBookedTest extends AbstractWebTestCase
         $this->jira->refuse();
         $answer = $this->save(['id' => $saved['id'], 'ticket' => 'SA-2']);
 
+        self::assertSame([$this->notBooked($saved['id'], 'parked', 'SA-2')], $answer['worklogNotBooked'] ?? null);
+        self::assertSame([], $this->jira->worklogs());
+    }
+
+    /**
+     * The answer of the write names the state of the worklog, so a save does not depend on a read after it:
+     * without the state, the next save takes its own write for an edit in Jira.
+     */
+    public function testASaveNeedsNoReadAfterItsWrite(): void
+    {
+        $first = 1;
+        $this->jira->refuse(sprintf('GET issue/SA-1/worklog/%d', $first));
+
+        $answer = $this->save(['ticket' => 'SA-1']);
+
         self::assertArrayNotHasKey('worklogNotBooked', $answer);
-        self::assertSame(['SA-2'], array_values(array_column($this->jira->worklogs(), 'issue')));
+        $id = $this->idIn($answer);
+        self::assertSame(['SA-1', $first, 1], $this->linkOf($id));
+        self::assertSame('in_sync', $this->syncStatusOf($id));
+
+        $this->jira->refuse();
+        $answer = $this->save(['id' => $id, 'ticket' => 'SA-1', 'end' => '11:00:00']);
+
+        self::assertArrayNotHasKey('worklogNotBooked', $answer);
+        self::assertSame([7200], array_values(array_column($this->jira->worklogs(), 'timeSpentSeconds')));
     }
 
     /**
@@ -196,6 +219,11 @@ final class SaveEntryWorklogNotBookedTest extends AbstractWebTestCase
         $answer = $this->save(['id' => $saved['id'], 'ticket' => 'SA-2']);
         self::assertSame([$this->notBooked($saved['id'], 'failed', 'SA-2')], $answer['worklogNotBooked'] ?? null);
         self::assertSame('in_sync', $this->syncStatusOf($saved['id']));
+
+        $this->jira->refuse();
+        $answer = $this->save(['id' => $saved['id'], 'ticket' => 'SA-2']);
+        self::assertArrayNotHasKey('worklogNotBooked', $answer);
+        self::assertSame(['SA-2'], array_values(array_column($this->jira->worklogs(), 'issue')));
     }
 
     /** The internal Jira of a mirrored project fails before the entry has a ticket there. */

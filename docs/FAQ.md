@@ -134,6 +134,9 @@ Worklog shows the same link in a notice.
   entry is saved all the same, and the Worklog shows a notice after the save; a
   sync run lists the entry as an error. Correct the ticket number and save the
   entry.
+- Somebody changed or removed the worklog in Jira. TimeTracker then writes it no
+  more until an administrator decides under *Administration → Worklog sync*
+  which version holds. The Worklog shows a notice after each save of the entry.
 - The ticket system may not have *time booking* enabled, or the project isn't
   linked to it — an administrator can check that under Administration →
   Ticket systems / Projects.

@@ -36,7 +36,6 @@ use Psr\Log\LoggerInterface;
 use Symfony\Component\EventDispatcher\EventSubscriberInterface;
 use Throwable;
 
-use function count;
 use function in_array;
 use function spl_object_id;
 
@@ -559,13 +558,6 @@ class EntryEventSubscriber implements EventSubscriberInterface
         return InternalTicketRemapper::booksWorklogs($ticketSystem);
     }
 
-    private function hasOneBookableTicketSystem(Entry $entry): bool
-    {
-        $project = $entry->getProject();
-
-        return $project instanceof Project && 1 === count($this->bookableTicketSystems($project));
-    }
-
     private function namesWorklog(Entry $entry): bool
     {
         return null !== $entry->getWorklogId();
@@ -594,9 +586,9 @@ class EntryEventSubscriber implements EventSubscriberInterface
             $withdrawn = $previousEntry->getWorklogId();
             if ($this->worklogWriteService->delete($api, $previousEntry) && $entry->getWorklogId() === $withdrawn) {
                 $entry->setWorklogId(null);
-                // Gone for certain: deleted, or missing on the only ticket system that can hold it.
-                // Missing on one of two, it keeps its id in the row, as it can be on the other.
-                if (!$this->namesWorklog($previousEntry) || $this->hasOneBookableTicketSystem($entry)) {
+                // Deleted for certain: a worklog that this Jira does not have keeps its id in the
+                // snapshot, as it can be on another ticket system.
+                if (!$this->namesWorklog($previousEntry)) {
                     $this->worklogWriteService->storeWithdrawal($entry, $withdrawn);
                 }
             }

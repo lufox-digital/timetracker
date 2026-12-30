@@ -242,7 +242,9 @@ final readonly class FileJira
     private function worklog(string $method, string $issue, int $id, array $data): object
     {
         return $this->change(static function (array &$state) use ($method, $issue, $id, $data): object {
-            if (($state['worklogs'][$id]['issue'] ?? null) !== $issue) {
+            // Jira takes the key of an issue and its id.
+            $holder = $state['worklogs'][$id]['issue'] ?? null;
+            if (null === $holder || !in_array($issue, [$holder, (string) crc32($holder)], true)) {
                 throw new JiraApiInvalidResourceException(sprintf('404 - no worklog %d on %s', $id, $issue), 404);
             }
 

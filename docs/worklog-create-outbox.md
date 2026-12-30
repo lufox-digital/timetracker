@@ -99,13 +99,14 @@ The answer of a save waits for the ticket system, but not without end: PHP ends 
 
 A deletion of an entry has no such total: its requests are limited as a create is, 10 s to connect and 60 s in all, because the worklog of a deleted entry is not asked for again. When PHP ends the deletion after 30 s, the entry stays and can be deleted again.
 
-After the first request without an answer the push stops, the entry stays saved, and the answer names the worklog (`worklogNotBooked`, reason `failed`). A save that parks the entry names it too (reason `parked`). The other requests of a sync run keep no limit, as a search or a page of worklogs may take long.
+After the first request without an answer the push stops, the entry stays saved, and the answer names the worklog (`worklogNotBooked`, reason `failed`). A save that parks the entry names it too (reason `parked`). The other requests of a sync run keep no limit, as a search or a page of worklogs may take long; its remap of an entry waiting for its internal ticket has the 10 s and 60 s.
 
 A request that TimeTracker gave up can still reach Jira. None of them books time twice:
 
 | Request given up | When Jira carries it out later | What the next save does |
 |---|---|---|
 | Any read (the issue, a worklog, `worklog/list`, `myself`, the search for a mirror issue) | nothing changes | starts afresh |
+| The read of a worklog after its write, sent only when the answer to the write does not say when it started and changed | nothing changes | the base from before the write is dropped, so the worklog is written again and not taken for one edited in Jira |
 | POST of the worklog | the worklog exists | the outbox: the row stays leased for 150 s, then a decision finds the worklog. |
 | PUT of the entry's worklog | the worklog has the values of that save | finds `updated` other than its base, parks the entry as a conflict, as for any edit in Jira, and says so (`parked`); an entry without a base is written again |
 | DELETE of the worklog on the ticket before | the worklog is gone; a new one is booked only after an answered DELETE, and has another id | the row still names the worklog. If it is still there, it is moved to the entry's ticket (#941); if not, the entry is parked as orphaned, and the save says so (`parked`). While the lookup by id (`worklog/list`) fails, nothing is parked, and the save answers `failed` |

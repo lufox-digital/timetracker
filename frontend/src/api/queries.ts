@@ -253,7 +253,7 @@ export interface WorklogNotBooked {
   entryId: number
   // 'ticket_not_found': the ticket system has no such ticket, or hides it from the user.
   // 'failed': it refused the request or gave no usable answer.
-  // 'parked': the worklog was changed or removed there, so the save did not write it.
+  // 'parked': the worklog there is not as TimeTracker left it, so the save did not write it.
   reason: 'ticket_not_found' | 'failed' | 'parked'
   ticket: string
   ticketSystemId: number

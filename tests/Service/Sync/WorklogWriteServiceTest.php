@@ -301,6 +301,63 @@ final class WorklogWriteServiceTest extends TestCase
         self::assertSame(WorklogSyncStatus::IN_SYNC, $state->getStatus());
     }
 
+    /** The answer of the write is the new base, so nothing that happens to a later read can leave the old one. */
+    public function testTheAnswerOfTheWriteIsTheNewBase(): void
+    {
+        $entry = $this->entry('ABC-1', 77);
+        $state = new WorklogSyncState()->setBaseUpdatedAt('U1');
+        $this->syncStateRepository->method('findOneBy')->willReturn($state);
+        $this->api->expects(self::once())->method('getIssueWorklog')->willReturn($this->remote('U1'));
+        $this->api->expects(self::once())->method('updateEntryJiraWorkLog')->willReturn($this->remote('U2'));
+
+        $outcome = $this->service->push($this->api, $entry, $this->ticketSystem);
+
+        self::assertSame(WriteOutcome::WRITTEN, $outcome);
+        self::assertSame('U2', $state->getBaseUpdatedAt());
+        self::assertSame(60, $state->getBasePayload()['duration_minutes'] ?? null);
+    }
+
+    /**
+     * @return iterable<string, array{JiraWorkLog}>
+     */
+    public static function answersWithoutABase(): iterable
+    {
+        yield 'no time of the change' => [new JiraWorkLog(id: 77, started: '2026-06-15T09:00:00.000+0200', timeSpentSeconds: 3600)];
+        yield 'no start' => [new JiraWorkLog(id: 77, timeSpentSeconds: 3600, updated: 'U2')];
+    }
+
+    /**
+     * Without a base in the answer Jira is read. When that fails too, the base from before the write goes:
+     * the next push would take this write for an edit in Jira and park the entry.
+     */
+    #[DataProvider('answersWithoutABase')]
+    public function testABaseThatIsOutdatedAndCannotBeReadIsDropped(JiraWorkLog $answer): void
+    {
+        $state = new WorklogSyncState()->setBaseUpdatedAt('U1');
+        $this->syncStateRepository->method('findOneBy')->willReturn($state);
+        $reads = 0;
+        $this->api->method('getIssueWorklog')->willReturnCallback(function () use (&$reads): JiraWorkLog {
+            return 0 === $reads++ ? $this->remote('U1') : throw new JiraApiException('no time left', 0);
+        });
+        $this->api->method('updateEntryJiraWorkLog')->willReturn($answer);
+        $calls = [];
+        $this->entityManager->method('remove')->willReturnCallback(static function (object $removed) use (&$calls, $state): void {
+            $calls[] = $removed === $state ? 'remove the state' : 'remove something else';
+        });
+        $this->entityManager->method('flush')->willReturnCallback(static function () use (&$calls): void {
+            $calls[] = 'flush';
+        });
+
+        try {
+            $this->service->push($this->api, $this->entry('ABC-1', 77), $this->ticketSystem);
+            self::fail('The failed read must reach the caller.');
+        } catch (JiraApiException $jiraApiException) {
+            self::assertSame('Jira: no time left', $jiraApiException->getMessage());
+        }
+
+        self::assertSame(['remove the state', 'flush'], $calls);
+    }
+
     /**
      * The lease-era write books anew when Jira no longer has the stored worklog. The id
      * it returns is stored at once, outside the flush, as on every other write.

@@ -743,6 +743,41 @@ final class JiraOAuthApiServiceTest extends TestCase
         self::assertSame([null, 10, 7], $timeouts->getArrayCopy());
     }
 
+    /** Building the client can refresh the token of a Jira Cloud; what that takes is not left for the request. */
+    public function testTheTimeOfARequestCountsFromTheClient(): void
+    {
+        $timeouts = [];
+        $client = self::createStub(Client::class);
+        $client->method('request')->willReturnCallback(static function (string $method, string $url, array $options) use (&$timeouts): ResponseInterface {
+            $timeouts[] = $options['timeout'] ?? null;
+
+            return new Response(200, [], 'worklog/list' === $url ? '[]' : '{}');
+        });
+        $clock = new TestClock();
+        $deadline = new JiraRequestDeadline($clock);
+        $deadline->start(15);
+        $service = new class($this->user, $this->ticketSystem, $this->managerRegistry, $this->router, $this->tokenEncryptionService, $client, $clock) extends JiraOAuthApiService {
+            public function __construct(User $user, TicketSystem $ticketSystem, ManagerRegistry $managerRegistry, RouterInterface $router, TokenEncryptionService $tokenEncryptionService, private Client $mockClient, private TestClock $clock)
+            {
+                parent::__construct($user, $ticketSystem, $managerRegistry, $router, $tokenEncryptionService);
+            }
+
+            protected function getClient(string $tokenMode = 'user', ?string $oAuthToken = null): Client
+            {
+                $this->clock->setTestNow($this->clock->now()->modify('+6 seconds'));
+
+                return $this->mockClient;
+            }
+        };
+        $service->setJiraRequestDeadline($deadline);
+        $service->boundRequests();
+
+        $service->getIssueWorklog('TEST-1', 77);
+        $service->findEntryWorklog(new Entry()->setTicket('TEST-1')->setWorklogId(77));
+
+        self::assertSame([9, 3], $timeouts);
+    }
+
     /** Without time left the create is not sent, so nothing is left to resolve in the outbox. */
     public function testACreateASaveHasNoTimeForOpensNoRowInTheOutbox(): void
     {

@@ -543,7 +543,10 @@ projects:
   of the entry books its worklog. It says one of two things. Jira has no ticket
   with this number, or your account may not see it: check the ticket number.
   Or the worklog is not confirmed, because the request to Jira failed, or
-  because somebody changed or removed the worklog in Jira: check it there.
+  because somebody changed or removed the worklog in Jira: check it there. A
+  worklog changed or removed in Jira stays unconfirmed at every save until an
+  administrator decides under *Administration → Worklog sync* which version
+  holds.
 - **Authorization is per user and per ticket system.** TimeTracker acts on
   your behalf via OAuth. Connect under *Settings → Synchronization → Jira
   connection* (**Connect Jira**, or **Reconnect Jira** once a token is stored).

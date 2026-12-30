@@ -436,16 +436,18 @@ class JiraOAuthApiService
      * @throws JiraTicketNotFoundException     when Jira answers that it has no such ticket (#1251)
      * @throws JiraApiInvalidResourceException
      * @throws JsonException                   when a response body is not JSON
+     *
+     * @return JiraWorkLog|null what Jira answered to the write; null when none was sent
      */
-    public function updateEntryJiraWorkLog(Entry $entry): void
+    public function updateEntryJiraWorkLog(Entry $entry): ?JiraWorkLog
     {
         $sTicket = $entry->getTicket();
         if ('' === $sTicket || '0' === $sTicket) {
-            return;
+            return null;
         }
 
         if (!$this->checkUserTicketSystem()) {
-            return;
+            return null;
         }
 
         $issue = $this->requireIssue($sTicket);
@@ -454,7 +456,7 @@ class JiraOAuthApiService
             $this->deleteEntryJiraWorkLog($entry);
 
             // without duration we do not add any work log entry as Jira complains
-            return;
+            return null;
         }
 
         // The link as this request loaded it, before a stale id is cleared below (#1110).
@@ -480,6 +482,8 @@ class JiraOAuthApiService
         if (null === $workLogId) {
             $this->rememberOwnAccountId($workLog->authorAccountId);
         }
+
+        return $workLog;
     }
 
     /**
