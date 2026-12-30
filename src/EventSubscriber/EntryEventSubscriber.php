@@ -24,6 +24,7 @@ use App\Exception\Integration\Jira\JiraApiUnauthorizedException;
 use App\Exception\Integration\Jira\JiraTicketNotFoundException;
 use App\Service\AgentBooking\SerialWorklogSender;
 use App\Service\Integration\Jira\JiraOAuthApiFactory;
+use App\Service\Integration\Jira\JiraOAuthApiService;
 use App\Service\Sync\InternalTicketRemapper;
 use App\Service\Sync\WorklogCreateReconciler;
 use App\Service\Sync\WorklogWriteService;
@@ -304,7 +305,7 @@ class EntryEventSubscriber implements EventSubscriberInterface
             && !$project->isInternalJiraTicket($previousEntry->getTicket())
         ) {
             $this->noticeUnauthorized($entryEvent, $ownTicketSystem, function () use ($previousEntry, $user, $ownTicketSystem): void {
-                if (!$this->worklogWriteService->delete($this->jiraOAuthApiFactory->create($user, $ownTicketSystem), $previousEntry)) {
+                if (!$this->worklogWriteService->delete($this->jiraApi($user, $ownTicketSystem), $previousEntry)) {
                     $this->logger?->warning('Worklog on the own ticket system not removed after a change to an internal ticket; it may be booked twice', [
                         'entry' => $previousEntry->getId(),
                         'worklog' => $previousEntry->getWorklogId(),
@@ -353,6 +354,19 @@ class EntryEventSubscriber implements EventSubscriberInterface
     }
 
     /**
+     * The Jira client of a save or a deletion, whose answer waits for it: every request has a time
+     * limit. One that Jira may still carry out after it books nothing twice
+     * (docs/worklog-create-outbox.md, "Time limits of a save").
+     */
+    private function jiraApi(User $user, TicketSystem $ticketSystem): JiraOAuthApiService
+    {
+        $api = $this->jiraOAuthApiFactory->create($user, $ticketSystem);
+        $api->boundRequests();
+
+        return $api;
+    }
+
+    /**
      * @return bool whether the worklog is gone: deleted on one system, or reported
      *              missing by every system tried
      */
@@ -386,7 +400,7 @@ class EntryEventSubscriber implements EventSubscriberInterface
             try {
                 // A refusal is recorded on the event like every other Jira call here (#1137).
                 $this->noticeUnauthorized($entryEvent, $ticketSystem, function () use ($user, $ticketSystem, $entry, &$goneEverywhereTried): void {
-                    $api = $this->jiraOAuthApiFactory->create($user, $ticketSystem);
+                    $api = $this->jiraApi($user, $ticketSystem);
                     $goneEverywhereTried = $this->worklogWriteService->delete($api, $entry) && $goneEverywhereTried;
                 });
             } catch (JiraApiException|JsonException $exception) {
@@ -549,7 +563,7 @@ class EntryEventSubscriber implements EventSubscriberInterface
             return;
         }
 
-        $api = $this->jiraOAuthApiFactory->create($user, $ticketSystem);
+        $api = $this->jiraApi($user, $ticketSystem);
 
         // v4 parity (CrudController::shouldTicketBeDeleted): when the ticket
         // changed, the worklog on the previous ticket is removed; a new one

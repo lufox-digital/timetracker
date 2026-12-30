@@ -93,6 +93,22 @@ Every transaction that locks rows of both `entries` and `worklog_create_attempts
 
 The ORM's flush writes `entries` (and `worklog_sync_state`) but no outbox row. `worklog_sync_state` is written after `entries` wherever both are written.
 
+## Time limits of a save
+
+The answer of a save waits for the ticket system, so every Jira request of a save is limited as a create is: 10 s to connect, 60 s in all (`EntryEventSubscriber::jiraApi()`, the remap in `InternalTicketRemapper::remap()`). The deletion of an entry uses the same client. After the first request without an answer the push stops, the entry stays saved, and the answer names the worklog (`worklogNotBooked`, reason `failed`). The other requests of a sync run keep no limit, as a search or a page of worklogs may take long.
+
+A request that TimeTracker gave up can still reach Jira. None of them books time twice:
+
+| Request given up | When Jira carries it out later | What the next save does |
+|---|---|---|
+| Any read (the issue, a worklog, `worklog/list`, `myself`, the search for a mirror issue) | nothing changes | starts afresh |
+| POST of the worklog | the worklog exists | the outbox: the row stays leased for 150 s, then a decision finds the worklog. This request was limited before all others were |
+| PUT of the entry's worklog | the worklog has the values of that save | finds `updated` other than its base and parks the entry as a conflict, as for any edit in Jira; an entry without a base is written again |
+| DELETE of the worklog on the ticket before | the worklog is gone; a new one is booked only after an answered DELETE, and has another id | the row still names the worklog. If it is still there, it is moved to the entry's ticket (#941); if not, the entry is parked as orphaned |
+| POST of a mirror issue | the issue exists in the internal Jira | finds the issue by its summary. If the search does not list it yet, a second mirror issue is created, and the oldest one is used from then on; the entry has one worklog |
+
+The limits do not weaken the lease either. The requests between `open()` and the stored link are the POST, and the DELETE of a worklog booked for an entry linked elsewhere meanwhile: 60 s each, inside the 150 s of the lease.
+
 ## What a run reports
 
 A row left open is an `error` item of the run of the user whose entry it is, and counts in `errors`. So is a row the run found cooling, with the reason `busy`: the entry cannot be booked while it is, and the next run decides it. A row another request works on right now (sending, answered or deciding: its lease is held under a token) is no error of the run (#1144): the entry is left to that request, and to the next run, which reports a row it leaves open or books an entry it leaves unbooked. The run's push of such an entry books nothing and counts in `push_in_flight`, as does a push refused because another request linked the entry, or opened a create of it that is still in flight, after the push decided its open creates. Whether another request works on the row is read when the run handles the refusal: a row whose lease has run out by then, or that waits out a lost answer, is an error of the run (#1154). A run's booking of a remapped entry in the internal Jira is treated the same way, and decides the entry's open creates like any push of a run, also where a save would leave them as they are. A push refused for several open creates of the entry names one that is open for another reason first, then one nobody works on (one waiting out a lost answer, or whose lease ran out), and one another request works on last, so the run still reports a create that needs a person or that nobody works on. A row the run's own push was refused for is reported once, with that refusal.

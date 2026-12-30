@@ -80,15 +80,16 @@ class JiraOAuthApiService
 
     /**
      * Seconds to connect to Jira for a time-bounded request: a worklog create, and the requests
-     * of an API in bounded mode (boundRequests()). Other requests keep Guzzle's default of no
-     * limit, as a search or a page of 1000 worklogs may legitimately take long.
+     * of an API in bounded mode (boundRequests()), as the save of an entry uses. Other requests
+     * keep Guzzle's default of no limit, as a search or a page of 1000 worklogs may legitimately
+     * take long.
      */
     public const int CONNECT_TIMEOUT = 10;
 
     /** Seconds for a whole time-bounded request, connect included (#1110: a lease outlives it). */
     public const int REQUEST_TIMEOUT = 60;
 
-    /** Whether every getResponse() request carries the time limits (boundRequests()). */
+    /** Whether every getResponse() and getResponseArray() request carries the time limits (boundRequests()). */
     private bool $boundRequests = false;
 
     /** Outbox of worklog creates (#1110); null for an API not built by JiraOAuthApiFactory. */
@@ -1387,9 +1388,10 @@ class JiraOAuthApiService
     }
 
     /**
-     * Puts every later getResponse() request of this API (the GET, POST, PUT and DELETE of the
-     * REST resources) under CONNECT_TIMEOUT and REQUEST_TIMEOUT, for a caller working under a
-     * lease (#1110: the reconciler of lost worklog creates).
+     * Puts every later getResponse() and getResponseArray() request of this API (the GET, POST,
+     * PUT and DELETE of the REST resources) under CONNECT_TIMEOUT and REQUEST_TIMEOUT, for a
+     * caller working under a lease (#1110: the reconciler of lost worklog creates) and for the
+     * save of an entry, whose answer waits for Jira.
      */
     public function boundRequests(): static
     {
@@ -1522,9 +1524,9 @@ class JiraOAuthApiService
      */
     protected function getResponseArray(string $url, array $data = []): array
     {
-        $additionalParameter = [];
+        $additionalParameter = $this->timeLimits();
         if ([] !== $data) {
-            $additionalParameter = [
+            $additionalParameter += [
                 'headers' => [
                     'Content-Type' => 'application/json',
                 ],

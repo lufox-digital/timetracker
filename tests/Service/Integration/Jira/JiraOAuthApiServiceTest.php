@@ -23,6 +23,7 @@ use App\Repository\UserTicketsystemRepository;
 use App\Service\Integration\Jira\JiraOAuthApiService;
 use App\Service\Security\TokenEncryptionService;
 use App\Service\Sync\WorklogCreateAttempts;
+use ArrayObject;
 use Closure;
 use DateTime;
 use Doctrine\ORM\EntityManagerInterface;
@@ -687,6 +688,31 @@ final class JiraOAuthApiServiceTest extends TestCase
 
         self::assertSame(['GET issue/TEST-404'], $requests);
         self::assertNull($entry->getWorklogId());
+    }
+
+    /** The save of an entry waits for its requests, so each of them has a time limit, the lookup by id too. */
+    public function testABoundedApiLimitsTheTimeOfEveryRequest(): void
+    {
+        /** @var ArrayObject<int, array{string, mixed, mixed}> $requests */
+        $requests = new ArrayObject();
+        $client = self::createStub(Client::class);
+        $client->method('request')->willReturnCallback(static function (string $method, string $url, array $options) use ($requests): ResponseInterface {
+            $requests[] = [$method . ' ' . $url, $options['connect_timeout'] ?? null, $options['timeout'] ?? null];
+
+            return new Response(200, [], 'worklog/list' === $url ? '[]' : '{}');
+        });
+        $service = $this->createServiceWithClient($client);
+
+        $service->findEntryWorklog(new Entry()->setTicket('TEST-1')->setWorklogId(77));
+        $service->boundRequests();
+        $service->findEntryWorklog(new Entry()->setTicket('TEST-1')->setWorklogId(77));
+        $service->getIssueWorklog('TEST-1', 77);
+
+        self::assertSame([
+            ['POST worklog/list', null, null],
+            ['POST worklog/list', JiraOAuthApiService::CONNECT_TIMEOUT, JiraOAuthApiService::REQUEST_TIMEOUT],
+            ['GET issue/TEST-1/worklog/77', JiraOAuthApiService::CONNECT_TIMEOUT, JiraOAuthApiService::REQUEST_TIMEOUT],
+        ], $requests->getArrayCopy());
     }
 
     /**

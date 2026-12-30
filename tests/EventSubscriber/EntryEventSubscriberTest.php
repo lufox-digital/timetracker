@@ -721,6 +721,35 @@ final class EntryEventSubscriberTest extends TestCase
         self::assertSame(['ABC-404', 'ABC-1', 'ABC-404', 'ABC-1'], $pushed);
     }
 
+    /** The answer of a save waits for Jira, so no client of it goes without the time limits; nor one of a deletion. */
+    public function testEveryJiraClientOfASaveHasTheTimeLimits(): void
+    {
+        $created = 0;
+        $bounded = 0;
+        $this->jiraOAuthApiFactory->method('create')->willReturnCallback(function () use (&$created): JiraOAuthApiService {
+            ++$created;
+
+            return $this->jiraOAuthApiService;
+        });
+        $this->jiraOAuthApiService->method('boundRequests')->willReturnCallback(function () use (&$bounded): JiraOAuthApiService {
+            ++$bounded;
+
+            return $this->jiraOAuthApiService;
+        });
+        $this->jiraOAuthApiService->method('searchTicket')->willReturn((object) ['issues' => [(object) ['key' => 'OPSACME-1']]]);
+        $this->worklogWriteService->method('push')->willReturn(WriteOutcome::WRITTEN);
+        $this->worklogWriteService->method('delete')->willReturn(true);
+
+        // The remap and the booking, on the internal Jira.
+        [$entry] = $this->createInternalProjectEntry('ACMESUP-1');
+        $this->subscriber->onEntryCreated(new EntryEvent($entry));
+        self::assertSame([2, 2], [$created, $bounded]);
+
+        [$booked] = $this->createSyncableEntry(synced: true, worklogId: 12345);
+        $this->subscriber->onEntryDeleted(new EntryEvent($booked));
+        self::assertSame([3, 3], [$created, $bounded]);
+    }
+
     private static function ticketNotFound(): JiraTicketNotFoundException
     {
         return new JiraTicketNotFoundException('ABC-123', new JiraApiInvalidResourceException('404', 404));

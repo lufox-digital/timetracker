@@ -239,6 +239,8 @@ class InternalTicketRemapper
             : $entry->getTicket();
 
         $api = $this->jiraOAuthApiFactory->create($user, $internalTicketSystem);
+        // A save waits for the remap, which reads one issue and creates at most one.
+        $api->boundRequests();
 
         // The setting may list several internal projects ("A, B"); search all
         // of them. Both values are user input, so they are quoted as JQL
