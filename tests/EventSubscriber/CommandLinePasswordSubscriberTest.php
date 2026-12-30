@@ -24,13 +24,15 @@ use Sentry\ClientBuilder;
 use Sentry\Event;
 use Sentry\Options;
 use Sentry\SentryBundle\EventListener\ConsoleListener;
-use Sentry\State\Hub;
+use Sentry\SentryBundle\Sentry;
 use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
 use Symfony\Component\Console\Application;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\ConsoleEvents;
 use Symfony\Component\Console\EventListener\ErrorListener;
 use Symfony\Component\Console\Input\ArgvInput;
+use Symfony\Component\Console\Input\InputArgument;
+use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\BufferedOutput;
 use Symfony\Component\EventDispatcher\EventDispatcher;
 use Symfony\Component\PasswordHasher\Hasher\UserPasswordHasherInterface;
@@ -101,6 +103,25 @@ final class CommandLinePasswordSubscriberTest extends KernelTestCase
         yield 'the password as an option' => [['app:user:create', 'jane', '--s3cret']];
     }
 
+    /**
+     * Sentry filters the values of options with a sensitive name itself.
+     */
+    public function testTheFilterOfSentryStaysInPlaceForOtherCommands(): void
+    {
+        [, $sent] = $this->runFailing(['tt:example', 'jane', '--token=s3cret']);
+
+        self::assertCount(1, $sent);
+        self::assertSame(['Full command' => "'tt:example' jane --token=[Filtered]"], $sent[0]->getExtra());
+    }
+
+    private function otherCommand(): Command
+    {
+        return new Command('tt:example')
+            ->addArgument('username', InputArgument::REQUIRED)
+            ->addOption('token', null, InputOption::VALUE_REQUIRED)
+            ->setCode(static fn (): int => throw new RuntimeException('The database is gone'));
+    }
+
     public function testAnErrorOfTheCommandKeepsItsText(): void
     {
         [$records] = $this->runFailing(['app:user:create', 'jane', '--password=s3cret']);
@@ -141,7 +162,9 @@ final class CommandLinePasswordSubscriberTest extends KernelTestCase
     {
         $records = new TestHandler();
         $sent = [];
-        $hub = new Hub(new ClientBuilder(new Options([
+        $sentry = new Sentry();
+        $previousClient = $sentry->getClient();
+        $sentry->bindClient(new ClientBuilder(new Options([
             'dsn' => 'https://public@sentry.example/1',
             'default_integrations' => false,
             'before_send' => static function (Event $event) use (&$sent): ?Event {
@@ -151,11 +174,12 @@ final class CommandLinePasswordSubscriberTest extends KernelTestCase
             },
         ]))->getClient());
 
-        $subscriber = new CommandLinePasswordSubscriber($hub);
-        $sentry = new ConsoleListener($hub);
+        $subscriber = new CommandLinePasswordSubscriber($sentry);
+        $sentryListener = new ConsoleListener($sentry);
         $dispatcher = new EventDispatcher();
-        $dispatcher->addListener(ConsoleEvents::COMMAND, $sentry->handleConsoleCommandEvent(...), 128);
-        $dispatcher->addListener(ConsoleEvents::ERROR, $sentry->handleConsoleErrorEvent(...), -64);
+        $dispatcher->addListener(ConsoleEvents::COMMAND, $sentryListener->handleConsoleCommandEvent(...), 128);
+        $dispatcher->addListener(ConsoleEvents::ERROR, $sentryListener->handleConsoleErrorEvent(...), -64);
+        $dispatcher->addListener(ConsoleEvents::TERMINATE, $sentryListener->handleConsoleTerminateEvent(...), -64);
         $dispatcher->addSubscriber($subscriber);
         $dispatcher->addSubscriber(new ErrorListener(new Logger('console', [$records], [$subscriber])));
 
@@ -168,6 +192,7 @@ final class CommandLinePasswordSubscriberTest extends KernelTestCase
         $application->setAutoExit(false);
         $application->setDispatcher($dispatcher);
         $application->addCommand($command);
+        $application->addCommand($this->otherCommand());
 
         $input = new ArgvInput(['bin/console', ...$arguments]);
         if (null !== $typed) {
@@ -179,7 +204,12 @@ final class CommandLinePasswordSubscriberTest extends KernelTestCase
         }
 
         $output = new BufferedOutput();
-        self::assertNotSame(Command::SUCCESS, $application->run($input, $output));
+
+        try {
+            self::assertNotSame(Command::SUCCESS, $application->run($input, $output));
+        } finally {
+            $sentry->bindClient($previousClient);
+        }
 
         return [$records->getRecords(), $sent, $output->fetch()];
     }
@@ -204,7 +234,7 @@ final class CommandLinePasswordSubscriberTest extends KernelTestCase
     {
         $record = new LogRecord(new DateTimeImmutable(), 'console', Level::Critical, '', ['command' => $logged, 'code' => 1]);
 
-        self::assertSame(['command' => $expected, 'code' => 1], new CommandLinePasswordSubscriber(new Hub())($record)->context);
+        self::assertSame(['command' => $expected, 'code' => 1], new CommandLinePasswordSubscriber(new Sentry())($record)->context);
     }
 
     /**

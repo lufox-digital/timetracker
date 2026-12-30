@@ -1,5 +1,17 @@
 # Breaking Changes
 
+## 2026-12-30 — next release: recreate the `app-cache` volume (#1275)
+
+The update to `sentry/sentry-symfony` 6 removes classes that the compiled Symfony container of the older version refers to. The `app-cache` volume keeps that container when the image changes.
+
+### Impact
+
+With the old volume, every request and every console command fails with `Attempted to load class "HubAdapter" from namespace "Sentry\State"`. The `app` container stops with `database not reachable after 60s`, although the database runs. A rollback to an older version fails the same way, with the class `Sentry` from `Sentry\SentryBundle`. Installations without `SENTRY_DSN` are affected too.
+
+### Migration
+
+Recreate the `app-pub` and `app-cache` volumes at this upgrade, and also at a rollback behind it: see [Upgrades](DEPLOYMENT_GUIDE.md#upgrades) and [Rollback](DEPLOYMENT_GUIDE.md#rollback).
+
 ## 2026-12-30 — next release: PHP 8.6 required
 
 `composer.json` requires PHP `^8.6` ([ADR-032](adr/ADR-032-php-8-6-minimum-version.md)). It allowed 8.5 before, which no test covered.

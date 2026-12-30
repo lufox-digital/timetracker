@@ -3,7 +3,6 @@ sentry:
     options:
         default_integrations: false
         integrations: []
-        enable_tracing: false
         sample_rate: 0
         traces_sample_rate: 0
 

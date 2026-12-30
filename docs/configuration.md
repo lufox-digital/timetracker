@@ -375,7 +375,7 @@ books the worklog there
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
-| `SENTRY_DSN` | empty (disabled) | DSN for [sentry/sentry-symfony](https://github.com/getsentry/sentry-symfony); set to enable error reporting. Request bodies are not sent, because they can hold passwords and tokens ([config/packages/sentry.yaml](../config/packages/sentry.yaml)). Disabled in tests via [config/packages/test/sentry.yaml](../config/packages/test/sentry.yaml) |
+| `SENTRY_DSN` | empty (disabled) | DSN for [sentry/sentry-symfony](https://github.com/getsentry/sentry-symfony); set to enable error reporting. Request bodies are not sent, because they can hold passwords and tokens. Of a web request, the signed-in user, the cookies and the client address (also in the usual proxy headers) are not sent either. The command line of a failed console command is sent and can hold a user name: only the values of options with a sensitive name are hidden, and the whole line of `app:user:create` ([config/packages/sentry.yaml](../config/packages/sentry.yaml)). Disabled in tests via [config/packages/test/sentry.yaml](../config/packages/test/sentry.yaml) |
 
 ## Docker Compose level
 
