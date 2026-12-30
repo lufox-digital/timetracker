@@ -15,10 +15,13 @@ use App\Entity\TicketSystem;
 use App\Entity\User;
 use App\Entity\WorklogSyncState;
 use App\Enum\EntrySource;
+use App\Enum\WorklogNotBookedReason;
 use App\Enum\WriteOutcome;
 use App\Event\EntryEvent;
+use App\Event\WorklogNotBooked;
 use App\Exception\Integration\Jira\JiraApiException;
 use App\Exception\Integration\Jira\JiraApiUnauthorizedException;
+use App\Exception\Integration\Jira\JiraTicketNotFoundException;
 use App\Service\AgentBooking\SerialWorklogSender;
 use App\Service\Integration\Jira\JiraOAuthApiFactory;
 use App\Service\Sync\InternalTicketRemapper;
@@ -81,12 +84,15 @@ class EntryEventSubscriber implements EventSubscriberInterface
 
     private function sendCreated(EntryEvent $entryEvent, Entry $entry, ?Entry $previousEntry): void
     {
+        $entryEvent->startSend();
+
         // Check if automatic JIRA sync is needed
         if ($this->shouldAutoSync($entry)) {
             try {
                 $this->syncWorklog($entryEvent, $entry, $previousEntry);
-                $entryEvent->setWorklogFailure(null);
-                $this->logger?->info('Entry auto-synced to JIRA');
+                if (null === $entryEvent->getWorklogFailure()) {
+                    $this->logger?->info('Entry auto-synced to JIRA');
+                }
             } catch (Exception $e) {
                 if ($this->serialWorklogSender?->repeatsAfter($e) ?? false) {
                     throw $e;
@@ -106,6 +112,8 @@ class EntryEventSubscriber implements EventSubscriberInterface
 
     private function sendUpdated(EntryEvent $entryEvent, Entry $entry, ?Entry $previousEntry): void
     {
+        $entryEvent->startSend();
+
         // ADR-025 §7: an entry re-attributed to the agent leaves the human labour line.
         // Its worklog would otherwise stay booked in Jira, and since the sync ignores
         // agent entries, nothing else would ever take it down. An agent entry still
@@ -135,8 +143,9 @@ class EntryEventSubscriber implements EventSubscriberInterface
         if ($this->shouldAutoSync($entry)) {
             try {
                 $this->syncWorklog($entryEvent, $entry, $previousEntry);
-                $entryEvent->setWorklogFailure(null);
-                $this->logger?->info('JIRA worklog updated');
+                if (null === $entryEvent->getWorklogFailure()) {
+                    $this->logger?->info('JIRA worklog updated');
+                }
             } catch (Exception $e) {
                 if ($this->serialWorklogSender?->repeatsAfter($e) ?? false) {
                     throw $e;
@@ -248,7 +257,7 @@ class EntryEventSubscriber implements EventSubscriberInterface
         $remapLeft = false;
         $internalTicketSystem = $this->internalTicketRemapper->internalTicketSystem($project);
         if ($internalTicketSystem instanceof TicketSystem) {
-            $this->noticeUnauthorized($entryEvent, $internalTicketSystem, function () use ($entry, $previousEntry, $project, $user, $internalTicketSystem, &$remapLeft): void {
+            $this->noticeNotBooked($entryEvent, $internalTicketSystem, function () use ($entryEvent, $entry, $previousEntry, $project, $user, $internalTicketSystem, &$remapLeft): void {
                 // An entry changed elsewhere during the remap is not remapped:
                 // its worklog is not booked under the external key either.
                 if (!$this->internalTicketRemapper->remap($entry, $project, $user, $internalTicketSystem)) {
@@ -260,7 +269,7 @@ class EntryEventSubscriber implements EventSubscriberInterface
                 // With the previous snapshot, a changed ticket moves the worklog
                 // off the old internal issue instead of pushing its id to the
                 // new one (#936).
-                $this->bookWorklog($entry, $previousEntry, $user, $internalTicketSystem);
+                $this->bookWorklog($entryEvent, $entry, $previousEntry, $user, $internalTicketSystem);
             });
         }
 
@@ -276,8 +285,8 @@ class EntryEventSubscriber implements EventSubscriberInterface
         }
 
         if (!$project->isInternalJiraTicket($entry->getTicket())) {
-            $this->noticeUnauthorized($entryEvent, $ownTicketSystem, function () use ($entry, $previousEntry, $user, $ownTicketSystem): void {
-                $this->bookWorklog($entry, $previousEntry, $user, $ownTicketSystem);
+            $this->noticeNotBooked($entryEvent, $ownTicketSystem, function () use ($entryEvent, $entry, $previousEntry, $user, $ownTicketSystem): void {
+                $this->bookWorklog($entryEvent, $entry, $previousEntry, $user, $ownTicketSystem);
             });
 
             return;
@@ -320,6 +329,26 @@ class EntryEventSubscriber implements EventSubscriberInterface
             $entryEvent->requireJiraAuthorization($ticketSystem);
 
             throw $jiraApiUnauthorizedException;
+        }
+    }
+
+    /**
+     * Runs the booking of the entry on a ticket system and, when it fails, records that on the
+     * event, so the save response can tell the user (#1251). A refused token is recorded as the
+     * authorization to renew instead. The exception still propagates to be logged.
+     *
+     * @param callable(): void $booking
+     */
+    private function noticeNotBooked(EntryEvent $entryEvent, TicketSystem $ticketSystem, callable $booking): void
+    {
+        try {
+            $this->noticeUnauthorized($entryEvent, $ticketSystem, $booking);
+        } catch (JiraApiUnauthorizedException $jiraApiUnauthorizedException) {
+            throw $jiraApiUnauthorizedException;
+        } catch (Exception $exception) {
+            $entryEvent->reportWorklogNotBooked(new WorklogNotBooked($entryEvent->getEntry(), $ticketSystem, WorklogNotBookedReason::FAILED));
+
+            throw $exception;
         }
     }
 
@@ -514,7 +543,7 @@ class EntryEventSubscriber implements EventSubscriberInterface
         return InternalTicketRemapper::booksWorklogs($ticketSystem);
     }
 
-    private function bookWorklog(Entry $entry, ?Entry $previousEntry, User $user, TicketSystem $ticketSystem): void
+    private function bookWorklog(EntryEvent $entryEvent, Entry $entry, ?Entry $previousEntry, User $user, TicketSystem $ticketSystem): void
     {
         if (in_array($entry->getTicket(), ['', '0'], true)) {
             return;
@@ -540,7 +569,17 @@ class EntryEventSubscriber implements EventSubscriberInterface
             }
         }
 
-        $outcome = $this->worklogWriteService->push($api, $entry, $ticketSystem);
+        $outcome = null;
+        try {
+            $outcome = $this->worklogWriteService->push($api, $entry, $ticketSystem);
+        } catch (JiraTicketNotFoundException $jiraTicketNotFoundException) {
+            // An answer, not a breakdown (#1251): the user is told, and what else the save has to
+            // do on a ticket system goes on.
+            $entryEvent->reportWorklogNotBooked(new WorklogNotBooked($entry, $ticketSystem, WorklogNotBookedReason::TICKET_NOT_FOUND));
+            $entryEvent->setWorklogFailure($jiraTicketNotFoundException->getMessage());
+            $this->logger?->info('Worklog not booked: the ticket system has no such ticket, or the user may not see it', ['entry' => $entry->getId()]);
+        }
+
         if (WriteOutcome::LEASE_LOST === $outcome) {
             $this->logger?->info('Worklog push parked as conflict: remote changed since last sync', ['entry' => $entry->getId()]);
         } elseif (WriteOutcome::REMOTE_MISSING === $outcome) {

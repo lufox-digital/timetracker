@@ -112,9 +112,9 @@ whole month in which it is valid on the 1st.
 
 Automatically — there is no per-entry sync option. When your project is linked
 to a Jira ticket system that has *time booking* enabled, every save, edit or
-delete of an entry with a ticket is mirrored as a worklog on that Jira ticket
-in the background. Changing an entry's ticket removes the worklog from the old
-ticket. A failed sync never blocks saving in TimeTracker.
+delete of an entry with a ticket is mirrored as a worklog on that Jira ticket,
+right after the entry is stored. Changing an entry's ticket removes the worklog
+from the old ticket. A failed sync never blocks saving in TimeTracker.
 
 ### How do I connect my Jira account?
 
@@ -130,6 +130,10 @@ Worklog shows the same link in a notice.
 ### Why isn't my time showing up in Jira?
 
 - Your Jira authorization is missing or expired (see the previous answer).
+- The ticket does not exist in Jira, or your Jira account may not see it. The
+  entry is saved all the same, and the Worklog shows a notice after the save; a
+  sync run lists the entry as an error. Correct the ticket number and save the
+  entry.
 - The ticket system may not have *time booking* enabled, or the project isn't
   linked to it — an administrator can check that under Administration →
   Ticket systems / Projects.

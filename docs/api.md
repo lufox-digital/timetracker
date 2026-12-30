@@ -132,6 +132,24 @@ A static OpenAPI 3.0 specification ships at `public/api.yml` (title "Time Tracke
 }
 ```
 
+**A worklog that was not booked.** A save never depends on the ticket system: it answers `200` with the stored entry also when the worklog of the entry could not be booked. Two keys beside `result` then say so; each is absent when there is nothing to tell:
+- `jiraAuthorization`: Jira refused the user's token. One item per ticket system, `{ticketSystemId, ticketSystemName, url}`; `url` starts the authorization
+- `worklogNotBooked`: any other cause. One item per entry and ticket system:
+
+```json
+"worklogNotBooked": [
+  { "entryId": 42, "reason": "ticket_not_found", "ticket": "PROJ-999", "ticketSystemId": 3, "ticketSystemName": "Acme Jira" }
+]
+```
+
+  - `reason` `ticket_not_found`: the ticket system answered that it has no such ticket. It answers the same for a ticket the user may not see
+  - `reason` `failed`: the ticket system refused a request, did not answer in time, or gave an answer that cannot be read. It can hold the worklog all the same; the next save of the entry looks for it
+  - `entryId` is the entry whose worklog it is. For an agent entry of a unit that is its human entry
+
+Nothing is told when no worklog is due: an entry without a ticket, a ticket system without time booking, or a user who denied the connection.
+
+`PATCH /api/v2/entries/{id}` and the MCP tools `log_time` and `update_entry` answer the same keys. For agent work, `log_time` has them at the top level, beside `agent` and `human`.
+
 **Errors**:
 - `400 Bad Request`: Invalid data, missing required fields, time validation errors
 - `401 Unauthorized`: Not authenticated

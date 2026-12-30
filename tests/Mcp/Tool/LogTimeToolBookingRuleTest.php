@@ -367,6 +367,35 @@ final class LogTimeToolBookingRuleTest extends AbstractWebTestCase
         self::assertCount(1, $worklogs);
     }
 
+    /**
+     * @return iterable<string, array{bool}>
+     */
+    public static function ruleProvider(): iterable
+    {
+        yield 'the booking rule is on' => [true];
+        yield 'the booking rule is off' => [false];
+    }
+
+    /**
+     * #1251: the worklogs are sent after the commit of both entries, so the answer names a ticket the
+     * ticket system does not have beside them, for the human entry, which is the one that is booked.
+     */
+    #[DataProvider('ruleProvider')]
+    public function testTheAnswerNamesATicketTheTicketSystemDoesNotHave(bool $isOn): void
+    {
+        $this->setBookingRule($isOn ? ['AGENT_BOOKING_RULE' => 'on'] : ['AGENT_BOOKING_RULE' => 'off']);
+        $this->useFileJira()->lacks('SA-404');
+        $this->bookProjectOneOnJira();
+
+        $answer = $this->logAgentTime(['ticket' => 'SA-404', 'humanMinutes' => 5]);
+
+        $human = $this->idIn($answer['human'] ?? null);
+        self::assertSame([['entryId' => $human, 'reason' => 'ticket_not_found', 'ticket' => 'SA-404', 'ticketSystemId' => 1, 'ticketSystemName' => 'testSystem']], $answer['worklogNotBooked'] ?? null);
+        self::assertSame('SA-404', $this->storedRow($human)['ticket']);
+
+        self::assertArrayNotHasKey('worklogNotBooked', $this->logAgentTime(['ticket' => 'SA-1', 'humanMinutes' => 5]));
+    }
+
     /** A person's change that also brings the remap is still a person's change. */
     public function testARemapAfterAPersonsChangeLeavesTheEntryToThatPerson(): void
     {

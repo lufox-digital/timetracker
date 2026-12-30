@@ -10,11 +10,15 @@ declare(strict_types=1);
 namespace App\Service\Tracking;
 
 use App\Entity\TicketSystem;
+use App\Event\EntryEvent;
+use App\Event\WorklogNotBooked;
 use Psr\Log\LoggerInterface;
 use Throwable;
 
+use function array_merge;
+use function array_values;
 use function in_array;
-use function is_array;
+use function spl_object_id;
 
 /**
  * Holds back the entry events of writes that run inside an outer transaction until that
@@ -30,6 +34,9 @@ class DeferredEntryEvents
 
     /** @var list<TicketSystem> the Jira ticket systems that refused a token in the last collect() */
     private array $needingAuthorization = [];
+
+    /** @var array<int, list<WorklogNotBooked>> what the last send of each entry in the last collect() did not book */
+    private array $notBooked = [];
 
     public function __construct(private readonly ?LoggerInterface $logger = null)
     {
@@ -55,6 +62,7 @@ class DeferredEntryEvents
 
         $this->deferred = [];
         $this->needingAuthorization = [];
+        $this->notBooked = [];
         try {
             $result = $work();
             $deferred = $this->held();
@@ -64,7 +72,7 @@ class DeferredEntryEvents
 
         foreach ($deferred as $dispatch) {
             try {
-                $this->noteNeedingAuthorization($dispatch());
+                $this->note($dispatch());
             } catch (Throwable $throwable) {
                 $this->logger?->error('Entry event after a committed write failed', ['exception' => $throwable]);
             }
@@ -84,17 +92,30 @@ class DeferredEntryEvents
         return $this->needingAuthorization;
     }
 
-    private function noteNeedingAuthorization(mixed $ticketSystems): void
+    /**
+     * The worklogs that the dispatches of the last collect() did not book (#1251). An entry sent
+     * several times counts as its last send left it.
+     *
+     * @return list<WorklogNotBooked>
+     */
+    public function worklogsNotBooked(): array
     {
-        if (!is_array($ticketSystems)) {
+        return array_merge(...array_values($this->notBooked));
+    }
+
+    private function note(mixed $entryEvent): void
+    {
+        if (!$entryEvent instanceof EntryEvent) {
             return;
         }
 
-        foreach ($ticketSystems as $ticketSystem) {
-            if ($ticketSystem instanceof TicketSystem && !in_array($ticketSystem, $this->needingAuthorization, true)) {
+        foreach ($entryEvent->getTicketSystemsNeedingAuthorization() as $ticketSystem) {
+            if (!in_array($ticketSystem, $this->needingAuthorization, true)) {
                 $this->needingAuthorization[] = $ticketSystem;
             }
         }
+
+        $this->notBooked[spl_object_id($entryEvent->getEntry())] = $entryEvent->getWorklogsNotBooked();
     }
 
     /**
@@ -106,8 +127,8 @@ class DeferredEntryEvents
     }
 
     /**
-     * Holds back one dispatch while collecting. A dispatch may return the ticket systems that
-     * refused the user's token (a list of TicketSystem).
+     * Holds back one dispatch while collecting. A dispatch may return the EntryEvent it
+     * dispatched, whose notices the caller of collect() can then read.
      *
      * @param callable(): mixed $dispatch
      *

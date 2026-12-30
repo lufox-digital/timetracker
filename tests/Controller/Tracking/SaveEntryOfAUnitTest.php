@@ -639,6 +639,19 @@ final class SaveEntryOfAUnitTest extends AbstractWebTestCase
         self::assertSame(31, $this->storedRow($unit['human'])['duration']);
     }
 
+    /** #1251: the notice names the human entry, whose worklog it is, not the agent entry that was saved. */
+    public function testTheAnswerNamesTheHumanEntryWhoseWorklogWasNotBooked(): void
+    {
+        $this->useFileJira()->lacks('SA-1');
+        $this->bookProjectOneOnJira();
+        $unit = $this->storeUnit();
+
+        $answer = $this->saveInTheGrid($unit['first'], ['end' => '14:05:00'] + self::FIRST);
+
+        self::assertSame([['entryId' => $unit['human'], 'reason' => 'ticket_not_found', 'ticket' => 'SA-1', 'ticketSystemId' => 1, 'ticketSystemName' => 'testSystem']], $answer['worklogNotBooked'] ?? null);
+        self::assertSame(31, $this->storedRow($unit['human'])['duration']);
+    }
+
     /** A setting that is wrong stops the saves that need the rule, and no other one. */
     public function testAWrongSettingRefusesOnlyTheSaveOfAUnit(): void
     {

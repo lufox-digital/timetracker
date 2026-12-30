@@ -20,10 +20,14 @@ use App\Enum\WorklogCreateAttemptReason;
 use App\Enum\WorklogCreateAttemptState;
 use App\Enum\WriteOutcome;
 use App\Event\EntryEvent;
+use App\Event\WorklogNotBooked;
 use App\EventSubscriber\EntryEventSubscriber;
 use App\Exception\Integration\Jira\JiraApiException;
+use App\Exception\Integration\Jira\JiraApiInvalidResourceException;
 use App\Exception\Integration\Jira\JiraApiUnauthorizedException;
+use App\Exception\Integration\Jira\JiraTicketNotFoundException;
 use App\Repository\TicketSystemRepository;
+use App\Service\AgentBooking\SerialWorklogSender;
 use App\Service\Integration\Jira\JiraOAuthApiFactory;
 use App\Service\Integration\Jira\JiraOAuthApiService;
 use App\Service\Sync\InternalTicketRemapper;
@@ -45,6 +49,7 @@ use PHPUnit\Framework\MockObject\Stub;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
 
+use function array_map;
 use function in_array;
 
 /**
@@ -590,6 +595,159 @@ final class EntryEventSubscriberTest extends TestCase
         self::assertSame([], $event->getTicketSystemsNeedingAuthorization());
     }
 
+    /**
+     * @return iterable<string, array{Exception, string, string, bool, int, bool}> what the push throws, the reason told,
+     *                                                                             the failure, whether it is an error in
+     *                                                                             the log, how often the entry is flushed,
+     *                                                                             and whether the entry is new
+     */
+    public static function failedPushProvider(): iterable
+    {
+        foreach (self::failedPushes() as $name => $failedPush) {
+            yield $name . ', new entry' => [...$failedPush, true];
+            yield $name . ', changed entry' => [...$failedPush, false];
+        }
+    }
+
+    /**
+     * @return iterable<string, array{Exception, string, string, bool, int}>
+     */
+    private static function failedPushes(): iterable
+    {
+        yield 'the ticket system has no such ticket' => [self::ticketNotFound(), 'ticket_not_found', 'Jira: 404 - The ticket ABC-123 does not exist, or the user may not see it.', false, 1];
+        yield 'a 404 that is no answer of Jira' => [new JiraApiInvalidResourceException('404 - Resource is not available', 404), 'failed', 'Jira: 404 - Resource is not available', true, 0];
+        yield 'the ticket system refuses the worklog' => [new JiraApiException('closed issue', 400), 'failed', 'Jira: closed issue', true, 0];
+        yield 'the ticket system does not answer' => [new JiraApiException('timeout', 0), 'failed', 'Jira: timeout', true, 0];
+        yield 'an answer that cannot be read' => [new JsonException('Syntax error'), 'failed', 'Syntax error', true, 0];
+    }
+
+    /** #1251: whatever keeps the worklog from its ticket is on the event for the answer of the save. */
+    #[DataProvider('failedPushProvider')]
+    public function testAFailedPushIsReportedOnTheEvent(Exception $failure, string $reason, string $message, bool $isError, int $flushes, bool $isNew): void
+    {
+        [$entry] = $this->createSyncableEntry();
+        $this->jiraOAuthApiFactory->method('create')->willReturn($this->jiraOAuthApiService);
+        $this->worklogWriteService->method('push')->willThrowException($failure);
+        $this->logger->expects($isError ? self::once() : self::never())->method('error');
+        $infos = $this->recordedInfos();
+        $this->objectManager->expects(self::exactly($flushes))->method('flush');
+
+        $event = new EntryEvent($entry);
+        $this->saved($this->subscriber, $event, $isNew);
+
+        self::assertSame([[$reason, 'ABC-123']], $this->notBookedOn($event));
+        self::assertSame($message, $event->getWorklogFailure());
+        self::assertNotContains('Entry auto-synced to JIRA', $infos->getArrayCopy());
+        self::assertNotContains('JIRA worklog updated', $infos->getArrayCopy());
+    }
+
+    private function saved(EntryEventSubscriber $subscriber, EntryEvent $entryEvent, bool $isNew): void
+    {
+        $isNew ? $subscriber->onEntryCreated($entryEvent) : $subscriber->onEntryUpdated($entryEvent);
+    }
+
+    /** What fails after the ticket system's answer is a consequence: the user is told the cause. */
+    public function testAFailureAfterAMissingTicketKeepsTheTicketAsTheReason(): void
+    {
+        [$entry] = $this->createSyncableEntry();
+        $this->jiraOAuthApiFactory->method('create')->willReturn($this->jiraOAuthApiService);
+        $this->worklogWriteService->method('push')->willThrowException(self::ticketNotFound());
+        $this->objectManager->method('flush')->willThrowException(new Exception('database gone'));
+
+        $event = new EntryEvent($entry);
+        $this->subscriber->onEntryCreated($event);
+
+        self::assertSame([['ticket_not_found', 'ABC-123']], $this->notBookedOn($event));
+        self::assertSame('database gone', $event->getWorklogFailure());
+    }
+
+    /** A refused token has its own notice, with the link that helps. */
+    public function testARefusedTokenIsNoWorklogNotBooked(): void
+    {
+        [$entry] = $this->createSyncableEntry();
+        $this->jiraOAuthApiFactory->method('create')->willReturn($this->jiraOAuthApiService);
+        $this->worklogWriteService->method('push')
+            ->willThrowException(new JiraApiUnauthorizedException('401 - Unauthorized', 401, 'https://jira.example.com/authorize'));
+
+        $event = new EntryEvent($entry);
+        $this->subscriber->onEntryCreated($event);
+
+        self::assertCount(1, $event->getTicketSystemsNeedingAuthorization());
+        self::assertSame([], $event->getWorklogsNotBooked());
+    }
+
+    /**
+     * ADR-031: one event can send its entry several times. The first send meets a ticket Jira does not
+     * have, a person corrects it meanwhile, and the second send books: nothing is left to tell.
+     */
+    public function testASendThatBooksSettlesWhatTheSendBeforeItReported(): void
+    {
+        $entry = new Entry();
+        [$stub, $user] = $this->createSyncableEntry();
+        $project = $stub->getProject();
+        self::assertInstanceOf(Project::class, $project);
+        $entry->setUser($user)->setProject($project)->setTicket('ABC-404')->setRuleVersion(1);
+        $this->jiraOAuthApiFactory->method('create')->willReturn($this->jiraOAuthApiService);
+        $pushed = [];
+        $this->worklogWriteService->method('push')->willReturnCallback(static function (JiraOAuthApiService $api, Entry $sent) use (&$pushed): WriteOutcome {
+            $pushed[] = $sent->getTicket();
+
+            return 'ABC-404' === $sent->getTicket() ? throw self::ticketNotFound() : WriteOutcome::WRITTEN;
+        });
+        $sender = self::createStub(SerialWorklogSender::class);
+        $sender->method('send')->willReturnCallback(static function (Entry $sent, ?Entry $previous, callable $send): void {
+            $send($previous);
+            $before = clone $sent;
+            $sent->setTicket('ABC-1');
+            $send($before);
+        });
+        $subscriber = new EntryEventSubscriber(
+            $this->jiraOAuthApiFactory,
+            $this->managerRegistry,
+            $this->worklogWriteService,
+            new InternalTicketRemapper($this->jiraOAuthApiFactory, $this->managerRegistry, $this->worklogWriteService),
+            serialWorklogSender: $sender,
+        );
+
+        foreach ([true, false] as $isNew) {
+            $entry->setTicket('ABC-404');
+            $event = new EntryEvent($entry);
+            $this->saved($subscriber, $event, $isNew);
+
+            self::assertSame([], $event->getWorklogsNotBooked());
+            self::assertNull($event->getWorklogFailure());
+        }
+
+        self::assertSame(['ABC-404', 'ABC-1', 'ABC-404', 'ABC-1'], $pushed);
+    }
+
+    private static function ticketNotFound(): JiraTicketNotFoundException
+    {
+        return new JiraTicketNotFoundException('ABC-123', new JiraApiInvalidResourceException('404', 404));
+    }
+
+    /**
+     * @return list<array{string, string}> reason and ticket of each worklog not booked
+     */
+    private function notBookedOn(EntryEvent $entryEvent): array
+    {
+        return array_map(static fn (WorklogNotBooked $notBooked): array => [$notBooked->reason->value, $notBooked->ticket], $entryEvent->getWorklogsNotBooked());
+    }
+
+    /**
+     * @return ArrayObject<int, string> the info messages logged from now on
+     */
+    private function recordedInfos(): ArrayObject
+    {
+        /** @var ArrayObject<int, string> $infos */
+        $infos = new ArrayObject();
+        $this->logger->method('info')->willReturnCallback(static function (string $message) use ($infos): void {
+            $infos[] = $message;
+        });
+
+        return $infos;
+    }
+
     public function testOnEntryUpdatedSyncsWhenAutoSyncConditionsMet(): void
     {
         [$entry, $user, $ticketSystem] = $this->createSyncableEntry(synced: true, worklogId: 12345);
@@ -1046,7 +1204,7 @@ final class EntryEventSubscriberTest extends TestCase
      *
      * @return array{TicketSystem, ArrayObject<int, TicketSystem|string>} the own ticket system and the call log
      */
-    private function withBookingOwnTicketSystem(Entry $entry, string $internalSystemId, bool $deleteClearsId = false): array
+    private function withBookingOwnTicketSystem(Entry $entry, string $internalSystemId, bool $deleteClearsId = false, ?JiraApiException $pushFailure = null): array
     {
         $ownTicketSystem = self::createStub(TicketSystem::class);
         $ownTicketSystem->method('getId')->willReturn(3);
@@ -1076,8 +1234,8 @@ final class EntryEventSubscriberTest extends TestCase
 
                 return true;
             });
-        $this->worklogWriteService->method('push')
-            ->willReturn(WriteOutcome::WRITTEN);
+        $push = $this->worklogWriteService->method('push');
+        $pushFailure instanceof JiraApiException ? $push->willThrowException($pushFailure) : $push->willReturn(WriteOutcome::WRITTEN);
 
         return [$ownTicketSystem, $calls];
     }
@@ -1140,6 +1298,29 @@ final class EntryEventSubscriberTest extends TestCase
         yield 'external to internal ticket' => ['ABC-5', false, true];
         yield 'internal delete already removed it' => ['ABC-5', true, false];
         yield 'internal to internal ticket' => ['OPSACME-4', false, false];
+    }
+
+    /**
+     * #1251: the internal Jira does not have the new internal ticket. The worklog the external ticket
+     * left on the own Jira is still deleted there: the entry names that ticket no more.
+     */
+    public function testAMissingInternalTicketStillTakesTheWorklogOffTheOwnTicketSystem(): void
+    {
+        [$entry] = $this->createInternalProjectEntry('OPSACME-404');
+        $entry->setWorklogId(77);
+        [$ownTicketSystem, $calls] = $this->withBookingOwnTicketSystem($entry, '9', pushFailure: self::ticketNotFound());
+        $previousEntry = new Entry();
+        $previousEntry->setTicket('ABC-5');
+        $previousEntry->setWorklogId(77);
+
+        $event = new EntryEvent($entry, ['previous' => $previousEntry]);
+        $this->subscriber->onEntryUpdated($event);
+
+        $log = $calls->getArrayCopy();
+        $ownIndex = array_search($ownTicketSystem, $log, true);
+        self::assertIsInt($ownIndex);
+        self::assertSame('delete', $log[$ownIndex + 1] ?? null);
+        self::assertSame([['ticket_not_found', 'OPSACME-404']], $this->notBookedOn($event));
     }
 
     public function testInternalTicketSystemRemapsToExistingInternalIssue(): void

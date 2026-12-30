@@ -13,7 +13,6 @@ use App\Entity\Activity;
 use App\Entity\Customer;
 use App\Entity\Entry;
 use App\Entity\Project;
-use App\Entity\TicketSystem;
 use App\Entity\User;
 use App\Enum\EntrySource;
 use App\Event\EntryEvent;
@@ -288,11 +287,11 @@ final readonly class AgentUnits
     {
         $human->setRuleVersion(null);
         $this->entityManager->flush();
-        $this->deferredEntryEvents->defer(function () use ($human): array {
+        $this->deferredEntryEvents->defer(function () use ($human): ?EntryEvent {
             $entryEvent = new EntryEvent($human);
             $this->eventDispatcher->dispatch($entryEvent, EntryEvent::DELETED);
             if (null !== $entryEvent->getWorklogFailure()) {
-                return $entryEvent->getTicketSystemsNeedingAuthorization();
+                return $entryEvent;
             }
 
             [$userId, $day] = [(int) $human->getUserId(), $human->getDay()->format('Y-m-d')];
@@ -305,26 +304,26 @@ final readonly class AgentUnits
 
             $this->dayClassService->recalculate($userId, $day);
 
-            return $entryEvent->getTicketSystemsNeedingAuthorization();
+            return $entryEvent;
         });
     }
 
     /**
      * Sends an entry that somebody saved while its worklog was deleted.
      *
-     * @return list<TicketSystem> the ticket systems that need a new authorization
+     * @return EntryEvent|null the event of the send; null when the entry is gone
      */
-    private function bookAgain(Entry $human): array
+    private function bookAgain(Entry $human): ?EntryEvent
     {
         if (false === $this->entityManager->getConnection()->fetchOne('SELECT 1 FROM entries WHERE id = ?', [$human->getId()])) {
-            return [];
+            return null;
         }
 
         $this->entityManager->refresh($human);
         $entryEvent = new EntryEvent($human);
         $this->eventDispatcher->dispatch($entryEvent, EntryEvent::UPDATED);
 
-        return $entryEvent->getTicketSystemsNeedingAuthorization();
+        return $entryEvent;
     }
 
     /**
@@ -368,11 +367,11 @@ final readonly class AgentUnits
 
     private function announce(string $name, Entry $entry, ?Entry $previous): void
     {
-        $this->deferredEntryEvents->defer(function () use ($name, $entry, $previous): array {
+        $this->deferredEntryEvents->defer(function () use ($name, $entry, $previous): EntryEvent {
             $entryEvent = new EntryEvent($entry, ['previous' => $previous]);
             $this->eventDispatcher->dispatch($entryEvent, $name);
 
-            return $entryEvent->getTicketSystemsNeedingAuthorization();
+            return $entryEvent;
         });
     }
 
