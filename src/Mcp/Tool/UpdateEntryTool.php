@@ -52,7 +52,8 @@ final readonly class UpdateEntryTool
      * Change fields of an existing time entry. Pass the entry id (from
      * `list_recent_entries`) plus only the fields to change. Project/activity
      * accept a name or numeric id. Give `durationMinutes` OR `start`+`end` to
-     * change the times; omit all three to keep them.
+     * change the times; omit all three to keep them. While the booking rule is on, a
+     * token cannot change the day or times of an entry of a unit (ADR-031).
      *
      * @throws ToolCallException when the entry is not the caller's, an unknown
      *                           project/activity is given, times are malformed,
@@ -60,7 +61,7 @@ final readonly class UpdateEntryTool
      *
      * @return array<array-key, mixed> the updated entry, plus ticket_info + balance
      */
-    #[McpTool(name: 'update_entry', description: "Edit fields of one of the authenticated user's own time entries (partial update).", annotations: new ToolAnnotations(title: 'Edit a time entry', readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true))]
+    #[McpTool(name: 'update_entry', description: "Edit fields of one of the authenticated user's own time entries (partial update). While the booking rule of the server is on, the day and times of an entry it wrote for agent work can only be changed by a person in the web UI; its description can be changed here.", annotations: new ToolAnnotations(title: 'Edit a time entry', readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true))]
     public function updateEntry(
         #[Schema(description: 'The id of the entry to edit.', minimum: 1)]
         int $entryId,

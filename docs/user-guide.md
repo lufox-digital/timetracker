@@ -170,6 +170,31 @@ Each row has action icons (also reachable with <kbd>Tab</kbd> inside the row):
 | **Info** | <kbd>Alt</kbd>+<kbd>I</kbd> | Show booked-time totals for this entry's customer, project, activity and ticket (own vs. total, plus the project estimate) |
 | **Delete** | — | Remove the entry (with confirmation) |
 
+### Time of AI agents
+
+An AI agent can book for you through the MCP server. It writes two kinds of
+entries: the time the **agent** was running, and **your share** of the work.
+Only your share counts as your working time, and only your share becomes a Jira
+worklog.
+
+- **Grouped view:** your share and the agent time are one row. The agent time
+  has a hatched bar of its own. When several agent sessions belong to your
+  entry, the row shows their sum, and **2 agent sessions** opens the list with
+  the time and text of each one. Sum and list hold the sessions of the days
+  that the worklog shows.
+- **Flat view:** every entry has its own row, marked *Agent* or *estimated*.
+- ***estimated*** says that nobody has checked your share yet. Saving the entry
+  here removes the mark.
+- **Booking rule:** an administrator can let the server calculate your share
+  ([booking rule](configuration.md#booking-rule-for-agent-work)). Once you
+  change such an entry, the server leaves it alone, and later sessions on the
+  same ticket get an entry of their own.
+- **Delete:** your entry takes its agent sessions along. When you delete one of
+  several sessions, your entry stays, and the server calculates your share
+  again. It does not when you changed your entry, when the day is before
+  yesterday, when the Jira worklog of your entry waits for a decision, or when
+  the other sessions are not all on the ticket of your entry.
+
 ### Row colors
 
 Rows are color-coded by how they relate to the entry above them (the legend is

@@ -282,6 +282,9 @@
   "tracking_delete_title": "Delete entry?",
   "tracking_delete_body": "This permanently deletes the selected worklog entry.",
   "tracking_delete_body_paired": "The selected entry belongs to a human/agent pair. This permanently deletes both entries.",
+  "tracking_delete_body_unit": "This permanently deletes the selected entry and all its agent sessions.",
+  "tracking_delete_body_session": "This permanently deletes only this agent session. The human time is then calculated again, if the booking rule may still change that entry.",
+  "tracking_delete_body_session_alone": "This permanently deletes this agent session. Its human entry can go too, if no other session belongs to it.",
   "tracking_delete_confirm": "Delete",
   "tracking_date_format_hint": "Date format: YYYY-MM-DD",
   "tracking_edit_hint": "Double-click a cell — or focus it and press Enter — to edit. Tab within a row reaches its actions; Alt+C / Alt+P / Alt+I act on the current row. A completed row saves automatically; the disk icon force-saves an unsaved row and the reset icon discards it.",
@@ -916,6 +919,19 @@
   "worklog_overlap_until": "busy until {time}",
   "worklog_agent_until": "Agent {duration} · until {time}",
   "worklog_agent_duration": "Agent {duration}",
+  "worklog_agent_sessions": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} agent session",
+        "countPlural=other": "{count} agent sessions"
+      }
+    }
+  ],
+  "worklog_agent_sessions_of": "Agent sessions of the entry {time}",
+  "worklog_agent_sessions_show": "Show agent sessions",
+  "worklog_agent_sessions_hide": "Hide agent sessions",
   "worklog_col_time": "Time",
   "tracking_edit_hint_part": "Double-click to edit: {field}",
   "worklog_key_estimated": "estimated",

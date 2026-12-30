@@ -79,6 +79,11 @@ export function KebabIcon(): JSX.Element {
   return <Icon><circle cx="12" cy="5" r="1.8" fill="currentColor" stroke="none" /><circle cx="12" cy="12" r="1.8" fill="currentColor" stroke="none" /><circle cx="12" cy="19" r="1.8" fill="currentColor" stroke="none" /></Icon>
 }
 
+// Chevron: a disclosure; CSS turns it while the content is closed.
+export function ChevronDownIcon(): JSX.Element {
+  return <Icon><path d="m6 9 6 6 6-6" /></Icon>
+}
+
 // Calendar: compact column header for dates.
 export function CalendarIcon(): JSX.Element {
   return <Icon><path d="M7 3v4M17 3v4" /><path d="M4 8h16" /><path d="M5 5h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z" /></Icon>

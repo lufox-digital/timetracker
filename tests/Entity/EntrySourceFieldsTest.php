@@ -68,8 +68,8 @@ final class EntrySourceFieldsTest extends TestCase
 
     public function testRemovalLeavesAPartnerThatPointsElsewhereAlone(): void
     {
-        // No application path writes a one-sided link, but a hand-edited row can: removing
-        // $stale must not break the $partner <-> $other pair it still points into.
+        // A further agent entry of a human entry has a one-sided link (ADR-031): removing
+        // $stale must not break the $partner <-> $other pair it points into.
         $partner = new Entry();
         $other = new Entry();
         $partner->pairWith($other);
@@ -95,8 +95,7 @@ final class EntrySourceFieldsTest extends TestCase
 
     public function testRefusesToPairAnEntryThatIsPairedElsewhere(): void
     {
-        // Moving a link cannot be written in one flush without risking the unique index,
-        // so an existing pair is never silently rewired — from either side.
+        // An existing pair is never silently rewired — from either side.
         $paired = new Entry();
         $paired->pairWith(new Entry());
 
@@ -113,6 +112,79 @@ final class EntrySourceFieldsTest extends TestCase
         $this->expectException(LogicException::class);
 
         new Entry()->pairWith($paired);
+    }
+
+    public function testAFurtherAgentEntryJoinsTheHumanEntryWithoutTouchingThePair(): void
+    {
+        $first = new Entry()->setSource(EntrySource::AGENT);
+        $second = new Entry()->setSource(EntrySource::AGENT);
+        $human = new Entry()->setEstimated(true);
+
+        $first->joinUnitOf($human);
+        $second->joinUnitOf($human);
+
+        self::assertSame($human, $first->getPairedEntry());
+        self::assertSame($human, $second->getPairedEntry());
+        self::assertSame($first, $human->getPairedEntry(), 'the human entry points to its first agent entry');
+    }
+
+    public function testRefusesToMoveAnAgentEntryToAnotherHumanEntry(): void
+    {
+        $agent = new Entry()->setSource(EntrySource::AGENT);
+        $agent->joinUnitOf(new Entry());
+
+        $this->expectException(LogicException::class);
+
+        $agent->joinUnitOf(new Entry());
+    }
+
+    public function testAnAgentEntryThatLeavesHandsTheLinkOfTheHumanEntryOn(): void
+    {
+        $human = new Entry();
+        [$first, $second, $third] = [new Entry(), new Entry(), new Entry()];
+        foreach ([$first, $second, $third] as $agent) {
+            $agent->setSource(EntrySource::AGENT)->joinUnitOf($human);
+        }
+
+        $second->leaveUnit($first);
+        self::assertNull($second->getPairedEntry());
+        self::assertSame($first, $human->getPairedEntry());
+
+        $first->leaveUnit($third);
+        self::assertSame($third, $human->getPairedEntry());
+
+        $third->leaveUnit(null);
+        self::assertNull($human->getPairedEntry());
+    }
+
+    public function testAUnitIsAHumanEntryOfTheRuleAndItsAgentEntries(): void
+    {
+        $human = new Entry();
+        $agent = new Entry()->setSource(EntrySource::AGENT);
+        $agent->joinUnitOf($human);
+        self::assertNull($human->getUnitEntry(), 'an ordinary pair');
+        self::assertNull($agent->getUnitEntry(), 'an ordinary pair');
+
+        $human->setRuleVersion(1);
+        $human->bumpVersion();
+        self::assertSame($human, $human->getUnitEntry(), 'also after somebody changed it');
+        self::assertSame($human, $agent->getUnitEntry());
+        self::assertNull(new Entry()->setSource(EntrySource::AGENT)->getUnitEntry());
+    }
+
+    public function testTheRuleOwnsAnEntryOnlyAtTheVersionItWrote(): void
+    {
+        $entry = new Entry();
+        self::assertFalse($entry->isOwnedByRule());
+        self::assertNull($entry->toArray()['ruleOwned'], 'the rule never wrote it');
+
+        $entry->setRuleVersion($entry->getVersion());
+        self::assertTrue($entry->isOwnedByRule());
+        self::assertTrue($entry->toArray()['ruleOwned']);
+
+        $entry->bumpVersion();
+        self::assertFalse($entry->isOwnedByRule());
+        self::assertFalse($entry->toArray()['ruleOwned'], 'somebody changed it');
     }
 
     public function testRefusesToPairAnEntryWithItself(): void

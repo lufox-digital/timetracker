@@ -1022,7 +1022,7 @@ paths:
         '404':
           description: No entry for id (unknown or not owned by the caller)
         '422':
-          description: Validation failure
+          description: Validation failure, or a change by a token that the booking rule for agent work does not allow (ADR-031)
         '200':
           description: The updated entry
 
@@ -2006,10 +2006,14 @@ paths:
     post:
       summary: Delete an entry
       description: >-
-        Deletes the entry. If it is one half of an agent/human pair written by
-        log_time (ADR-025), its partner is deleted too; `deleted` lists every
-        removed id. If the caller may delete the requested entry but not its
-        partner, the whole request fails with 403 and nothing is deleted.
+        Deletes the entry and the entries that cannot stay without it: a human
+        entry takes every agent entry along that log_time linked to it, and the
+        last agent entry takes its human entry along, except one of the booking
+        rule that somebody changed (ADR-025, ADR-031). When other agent entries
+        are left, the human entry stays and is calculated again. `deleted` lists
+        every removed id. If the caller may delete the requested entry but not
+        one of the others, the whole request fails with 403 and nothing is
+        deleted.
       tags:
         - Entries
       requestBody:
@@ -2033,7 +2037,11 @@ paths:
               schema:
                 $ref: '#/components/schemas/UnauthorizedResponse'
         '403':
-          description: Not allowed to delete this entry or its pair partner
+          description: Not allowed to delete this entry or one that goes with it
+        '409':
+          description: Another booking of the same person did not end in time, or other changes were faster; nothing is deleted
+        '422':
+          description: The human entry cannot be calculated again because a setting of the booking rule is wrong; nothing is deleted
         '404':
           description: No entry for id
           content:
@@ -2052,10 +2060,23 @@ paths:
                     example: true
                   deleted:
                     type: array
-                    description: Ids of all removed entries (two for a pair)
+                    description: Ids of all removed entries, the requested one first
                     items:
                       type: integer
                     example: [123, 124]
+                  recalculated:
+                    type: object
+                    description: The human entry that stays with a new calculation; missing when there is none
+                    properties:
+                      id:
+                        type: integer
+                        example: 125
+                      human_minutes:
+                        type: integer
+                        example: 7
+                    required:
+                      - id
+                      - human_minutes
                 required:
                   - success
                   - deleted
@@ -2150,6 +2171,10 @@ paths:
                         type: string
                         nullable: true
                         description: Original external Jira key of mirrored entries
+                      ruleOwned:
+                        type: boolean
+                        nullable: true
+                        description: Whether the booking rule for agent work owns the human entry (ADR-031); false after somebody changed it, null when the rule never wrote it
 
   /preset/delete:
     post:

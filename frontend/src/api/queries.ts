@@ -188,9 +188,12 @@ export interface TrackingEntry {
   /** ADR-025: true when a human-source figure is an agent-derived estimate a
    *  person should still review before it counts as attendance. */
   estimated: boolean
-  /** ADR-025: id of the other half of an agent/human pair, or null. Deleting
-   *  one half deletes both. Optional: rows from older payloads lack it. */
+  /** ADR-031: on an agent entry the id of its human entry, on a human entry the
+   *  id of its first agent entry, or null. Optional: older payloads lack it. */
   pairedEntry?: number | null
+  /** ADR-031, on a human entry: whether the booking rule wrote its content. False
+   *  when somebody changed it since, null when the rule never wrote it. */
+  ruleOwned?: boolean | null
   /** Counts the edits of the entry (#1118); a save names it, and the server
    *  refuses the save once the entry changed since. */
   version?: number
@@ -309,6 +312,16 @@ export function upsertSavedEntry(queryClient: QueryClient, saved: SavedEntryResu
   })
 
   return row.entry
+}
+
+// The ids of all entries that an answer of POST /tracking/delete names as removed:
+// a human entry takes its agent sessions along (ADR-031).
+export function deletedEntryIds(answer: string): number[] {
+  try {
+    return (JSON.parse(answer) as { deleted?: number[] }).deleted ?? []
+  } catch {
+    return []
+  }
 }
 
 // A chronological sort key from the row format: date is 'd/m/Y', so reorder it

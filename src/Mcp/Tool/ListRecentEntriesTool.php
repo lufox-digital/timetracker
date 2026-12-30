@@ -68,7 +68,7 @@ final readonly class ListRecentEntriesTool
     public function listRecentEntries(
         #[Schema(description: 'How many days back to include (1–90).', minimum: 1, maximum: 90)]
         int $days = 7,
-        #[Schema(description: 'Only "human" or only "agent" entries. Every agent booking written by log_time has a human partner, so "human" lists each booking once.')]
+        #[Schema(description: 'Only "human" or only "agent" entries. "human" lists the time that counts for the person: an agent entry written by log_time belongs to a human entry, and several agent entries can share one.')]
         ?string $source = null,
     ): array {
         $user = $this->scopeGuard->requireScope('entries:read');

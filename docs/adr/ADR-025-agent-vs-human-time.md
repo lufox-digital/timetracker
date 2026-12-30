@@ -1,6 +1,6 @@
 # ADR-025: Agent vs. Human Time Attribution
 
-**Status:** Accepted — 2026-07-11, implemented 2026-09 (`Entry::pairedEntry` links the pair; the grouped worklog renders a pair as one row and never sums the two figures)
+**Status:** Accepted — 2026-07-11, implemented 2026-09 (`Entry::pairedEntry` links the pair; the grouped worklog renders a pair as one row and never sums the two figures); changed by [ADR-031](ADR-031-booking-rule-for-agent-work.md) while the booking rule is on
 **Relates to:** [ADR-023](ADR-023-jira-worklog-bidirectional-sync.md) (accountability under a responsible person's token — reused here as agent→human attribution), [ADR-024](ADR-024-personio-attendance-absence-sync.md) (Personio attendance; the ArbZG boundary this ADR must not cross).
 
 ## Context

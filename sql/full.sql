@@ -271,6 +271,7 @@ CREATE TABLE `entries` (
   `touchpoints` JSON DEFAULT NULL,
   `paired_entry_id` int(11) DEFAULT NULL,
   `version` int(10) unsigned NOT NULL DEFAULT 1,
+  `rule_version` int(10) unsigned DEFAULT NULL,
   PRIMARY KEY (`id`),
   KEY `idx_entries_project` (`project_id`),
   KEY (`user_id`),
@@ -288,7 +289,7 @@ CREATE TABLE `entries` (
   KEY `IDX_entries_source` (`source`),
   KEY (`logged_by_id`),
   KEY (`responsible_user_id`),
-  UNIQUE KEY `UNIQ_entries_paired_entry` (`paired_entry_id`)
+  KEY `IDX_entries_paired_entry` (`paired_entry_id`)
 ) ENGINE=InnoDB  DEFAULT CHARSET=utf8;
 
 --
@@ -593,7 +594,8 @@ INSERT INTO `doctrine_migration_versions` (`version`, `executed_at`, `execution_
 ('DoctrineMigrations\\Version20261211_WorklogCreateAttempts',    '2026-12-11 00:00:00', 0),
 ('DoctrineMigrations\\Version20261212_AdminVersion',            '2026-12-12 00:00:00', 0),
 ('DoctrineMigrations\\Version20261215_SyncRunWithoutTicketSystem', '2026-12-15 00:00:00', 0),
-('DoctrineMigrations\\Version20261224_AddOAuthServer',           '2026-12-24 00:00:00', 0);
+('DoctrineMigrations\\Version20261224_AddOAuthServer',           '2026-12-24 00:00:00', 0),
+('DoctrineMigrations\\Version20261230_AgentBookingRule',         '2026-12-30 00:00:00', 0);
 
 
 -- EXPORT-VIEWS ---------------------------------------------------------------------------

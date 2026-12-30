@@ -32,12 +32,13 @@ ADRs are historical records: bodies are not rewritten when reality moves on. Whe
 | [ADR-022](ADR-022-v2-api-layer-and-response-dtos.md) | v2 API layer with typed response DTOs | Accepted | 2026-07-06 |
 | [ADR-023](ADR-023-jira-worklog-bidirectional-sync.md) | Jira Worklog Import and Bidirectional Sync | Accepted (fully implemented) | 2026-07-09 |
 | [ADR-024](ADR-024-personio-attendance-absence-sync.md) | Personio Attendance Export and Absence Import | Accepted (P1 done; import/auto-match pending) | 2026-07-10 |
-| [ADR-025](ADR-025-agent-vs-human-time.md) | Agent vs. Human Time Attribution | Accepted (paired entries live; walltime never summed into attendance) | 2026-07-11 |
+| [ADR-025](ADR-025-agent-vs-human-time.md) | Agent vs. Human Time Attribution | Accepted (paired entries live; walltime never summed into attendance); changed by ADR-031 while the booking rule is on | 2026-07-11 |
 | [ADR-026](ADR-026-jira-project-import.md) | Jira/Tempo Project Import with Derived Customers | Accepted | 2026-07-12 |
 | [ADR-027](ADR-027-worklog-grouped-presentation.md) | Worklog Grouped Presentation with Composite Cells | Accepted | 2026-09-17 |
 | [ADR-028](ADR-028-app-cache-on-doctrine-dbal.md) | App Cache on Doctrine DBAL instead of APCu | Accepted | 2026-11-19 |
 | [ADR-029](ADR-029-abbreviation-casing-in-paths-and-namespaces.md) | Abbreviations Spelled Like Words in Paths and Namespaces | Accepted | 2026-11-30 |
 | [ADR-030](ADR-030-oauth-server-for-mcp-clients.md) | OAuth Server for MCP Clients | Accepted | 2026-12-24 |
+| [ADR-031](ADR-031-booking-rule-for-agent-work.md) | One Booking Rule for the Human Share of Agent Work | Accepted | 2026-12-30 |
 
 ## ADR Format
 

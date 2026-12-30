@@ -9,6 +9,7 @@ import { describe, expect, it } from 'vitest'
 import {
   activitiesQuery,
   customersQuery,
+  deletedEntryIds,
   ENTRIES_KEY,
   groupQuery,
   hasInterpretationCriteria,
@@ -102,6 +103,17 @@ const base: InterpretationFilters = {
   ticket: '',
   description: '',
 }
+
+describe('deletedEntryIds', () => {
+  it('reads every removed entry from the answer', () => {
+    expect(deletedEntryIds('{"success":true,"deleted":[1,2,3],"recalculated":{"id":9,"human_minutes":5}}')).toEqual([1, 2, 3])
+  })
+
+  it('names nothing when the answer has no list', () => {
+    expect(deletedEntryIds('{"success":true}')).toEqual([])
+    expect(deletedEntryIds('')).toEqual([])
+  })
+})
 
 describe('hasInterpretationCriteria', () => {
   it('is false for all-empty filters', () => {

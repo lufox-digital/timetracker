@@ -12,11 +12,16 @@ namespace App\Controller\Tracking;
 use App\Entity\Entry;
 use App\Entity\User;
 use App\Event\EntryEvent;
+use App\Exception\InvalidBookingRuleException;
 use App\Model\JsonResponse;
 use App\Model\Response;
 use App\Response\Error;
 use App\Security\ApiToken\RequireScope;
+use App\Service\AgentBooking\AgentUnits;
+use App\Service\AgentBooking\BookingTransaction;
+use App\Service\AgentBooking\HumanShare;
 use App\Util\RequestEntityHelper;
+use Doctrine\DBAL\Exception\RetryableException;
 use Symfony\Component\HttpFoundation\Exception\BadRequestException;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\Routing\Attribute\Route;
@@ -24,15 +29,32 @@ use Symfony\Component\Security\Http\Attribute\CurrentUser;
 use Symfony\Component\Security\Http\Attribute\IsGranted;
 use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
 use Symfony\Contracts\Service\Attribute\Required;
+use Throwable;
 
 final class DeleteEntryAction extends BaseTrackingController
 {
     private ?EventDispatcherInterface $eventDispatcher = null;
 
+    private AgentUnits $agentUnits;
+
+    private BookingTransaction $bookingTransaction;
+
     #[Required]
     public function setEventDispatcher(EventDispatcherInterface $eventDispatcher): void
     {
         $this->eventDispatcher = $eventDispatcher;
+    }
+
+    #[Required]
+    public function setAgentUnits(AgentUnits $agentUnits): void
+    {
+        $this->agentUnits = $agentUnits;
+    }
+
+    #[Required]
+    public function setBookingTransaction(BookingTransaction $bookingTransaction): void
+    {
+        $this->bookingTransaction = $bookingTransaction;
     }
 
     /**
@@ -59,20 +81,29 @@ final class DeleteEntryAction extends BaseTrackingController
         }
 
         // ADR-025: an agent entry and its delegated human estimate are one logged
-        // session — deleting one half deletes both, so no orphan half survives. The
-        // partner goes through the same ownership check as the requested entry.
-        // If the caller may not delete the partner, refuse the whole request rather
-        // than silently delete a single half.
-        $toDelete = [$entry];
-        $partner = $entry->getPairedEntry();
-        if ($partner instanceof Entry) {
-            if (!$this->mayDelete($partner, $currentUser)) {
+        // session — deleting one half deletes both, so no orphan half survives; several
+        // agent entries can share the human one (ADR-031). Each entry that goes passes
+        // the ownership check of the requested one. If the caller may not delete one of
+        // them, refuse the whole request rather than silently delete a part.
+        $toDelete = $this->agentUnits->deletedWith($entry);
+        foreach ($toDelete as $doomed) {
+            if (!$this->mayDelete($doomed, $currentUser)) {
                 return new Error(
                     $this->translator->trans('This entry is paired with an entry you are not allowed to delete.'),
                     \Symfony\Component\HttpFoundation\Response::HTTP_FORBIDDEN,
                 );
             }
-            $toDelete[] = $partner;
+        }
+
+        $recalculated = null;
+        $human = $entry->getUnitEntry();
+        if ($human instanceof Entry) {
+            $takenOut = $this->takeOut((int) $entry->getId(), (int) $human->getUserId());
+            if ($takenOut instanceof Error) {
+                return $takenOut;
+            }
+
+            [$toDelete, $recalculated] = $takenOut;
         }
 
         // The owners' days are what changed — recalculate their classes, not the
@@ -103,7 +134,42 @@ final class DeleteEntryAction extends BaseTrackingController
             $this->calculateClasses($ownerId, $day);
         }
 
-        return new JsonResponse(['success' => true, 'deleted' => $deletedIds]);
+        return new JsonResponse([
+            'success' => true,
+            'deleted' => $deletedIds,
+            ...($recalculated instanceof HumanShare ? ['recalculated' => ['id' => $recalculated->joinedWith, 'human_minutes' => $recalculated->humanMinutes]] : []),
+        ]);
+    }
+
+    /**
+     * Prepares the deletion of an entry of a unit under the lock of the person (ADR-031). The
+     * worklogs are deleted after it, so no booking waits for the ticket system.
+     *
+     * @return array{non-empty-list<Entry>, HumanShare|null}|Error
+     */
+    private function takeOut(int $entryId, int $userId): array|Error
+    {
+        try {
+            [$toDelete, $share] = $this->bookingTransaction->run($userId, fn (): array => $this->agentUnits->takeOut($entryId));
+        } catch (InvalidBookingRuleException $exception) {
+            return new Error($exception->getMessage(), \Symfony\Component\HttpFoundation\Response::HTTP_UNPROCESSABLE_ENTITY);
+        } catch (Throwable $throwable) {
+            if ($throwable instanceof RetryableException || BookingTransaction::isLostRace($throwable)) {
+                return new Error($this->translator->trans('Could not delete the entry. Please try again.'), \Symfony\Component\HttpFoundation\Response::HTTP_CONFLICT);
+            }
+
+            throw $throwable;
+        }
+
+        return [] === $toDelete ? $this->notFoundError() : [$toDelete, $share];
+    }
+
+    private function notFoundError(): Error
+    {
+        return new Error(
+            $this->translator->trans('No entry for id.'),
+            \Symfony\Component\HttpFoundation\Response::HTTP_NOT_FOUND,
+        );
     }
 
     /**
@@ -125,10 +191,7 @@ final class DeleteEntryAction extends BaseTrackingController
 
         $entry = RequestEntityHelper::findById($this->managerRegistry, Entry::class, (string) $entryId);
 
-        return $entry instanceof Entry ? $entry : new Error(
-            $this->translator->trans('No entry for id.'),
-            \Symfony\Component\HttpFoundation\Response::HTTP_NOT_FOUND,
-        );
+        return $entry instanceof Entry ? $entry : $this->notFoundError();
     }
 
     /**

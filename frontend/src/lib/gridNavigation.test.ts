@@ -497,6 +497,20 @@ describe('keystroke branches', () => {
     g.cleanup()
   })
 
+  it('Ctrl+End stops at the last entry when rows without data follow it', () => {
+    grid.cleanup()
+    const g = build3x3()
+    const sessions = g.table.tBodies[0]!.insertRow()
+    sessions.className = 'grid-divider'
+    sessions.insertCell().colSpan = 3
+    g.cells[1]![0]!.focus()
+
+    press(document.activeElement!, 'End', { ctrlKey: true })
+
+    expect(document.activeElement).toBe(g.cells[2]![2])
+    g.cleanup()
+  })
+
   it('leaves unhandled keys alone: bare printable without an editor, modified printable, Escape on a cell', () => {
     grid.cleanup()
     const onActivate = vi.fn(() => true)

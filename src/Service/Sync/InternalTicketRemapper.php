@@ -282,9 +282,15 @@ class InternalTicketRemapper
 
         $internalTicket = $issue->key;
         $objectManager = $this->managerRegistry->getManager();
-        $remapped = EntryVersionGuard::applyUnlessChanged($objectManager, $entry, static function () use ($entry, $externalTicket, $internalTicket): void {
+        $ownedByRule = $entry->isOwnedByRule();
+        $remapped = EntryVersionGuard::applyUnlessChanged($objectManager, $entry, static function () use ($objectManager, $entry, $externalTicket, $internalTicket, $ownedByRule): void {
             $entry->setInternalJiraTicketOriginalKey($externalTicket);
             $entry->setTicket($internalTicket);
+            if ($ownedByRule) {
+                // The remap is nobody's edit: the booking rule keeps the entry (ADR-031).
+                $objectManager->flush();
+                $entry->setRuleVersion($entry->getVersion());
+            }
         });
         if (!$remapped) {
             $this->logger?->warning('Entry changed or held by another write during its internal ticket remap; its next save remaps it', ['entry' => $entry->getId()]);

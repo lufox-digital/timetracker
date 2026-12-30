@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { axe } from 'vitest-axe'
 
 import { setDateFormat } from '../lib/dateFormat'
+import { m } from '../paraglide/messages.js'
 import { createTestQueryClient, renderWithProviders } from '../test/renderWithProviders'
 import Tracking from './Tracking'
 
@@ -3439,5 +3440,349 @@ describe('Tracking for a non-admin (#1073)', () => {
     expect(getJson.mock.calls.map((call) => call[0])).not.toContain('/getTicketSystems')
 
     unmount()
+  })
+})
+
+// One human entry with several agent entries (ADR-031): every agent entry names the
+// human one, the human entry names only its first agent entry.
+describe('Tracking with several agent entries of one human entry (ADR-031)', () => {
+  const HUMAN = {
+    ...DEFAULT_ENTRY, id: 1, start: '09:00', end: '09:20', duration: '00:20', durationMinutes: 20,
+    description: 'Work', source: 'human', estimated: true, version: 1, pairedEntry: 2,
+  }
+  const agentEntry = (id: number, start: string, end: string, minutes: number, description: string, pairedEntry = 1) => ({
+    ...HUMAN, id, start, end, durationMinutes: minutes, description, source: 'agent', estimated: false, pairedEntry,
+    duration: `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`,
+  })
+  const FIRST = agentEntry(2, '09:00', '10:30', 90, 'First session')
+  const SECOND = agentEntry(3, '09:10', '09:40', 30, 'Second session')
+  const THIRD = agentEntry(4, '09:50', '10:50', 60, 'Third session')
+  const OTHER = { ...DEFAULT_ENTRY, id: 9, start: '12:00', end: '12:45', duration: '00:45', durationMinutes: 45, source: 'human', estimated: false }
+
+  function renderEntries(entries: object[], view: 'grouped' | 'flat' = 'grouped') {
+    localStorage.setItem('tt-worklog-view', view)
+    mockApiWith(entries.map((entry) => ({ entry })))
+
+    return renderTracking()
+  }
+
+  const entryRow = (container: HTMLElement, id: number): HTMLElement => {
+    const row = container.querySelector<HTMLElement>(`tr.tracking-row:has(> td[data-row-id="${id}"])`)
+    if (row === null) {
+      throw new Error(`no row for entry ${id}`)
+    }
+
+    return row
+  }
+  const cell = (container: HTMLElement, id: number, colKey: string): HTMLElement =>
+    entryRow(container, id).querySelector<HTMLElement>(`td[data-col-key="${colKey}"]`)!
+  const shownIds = (container: HTMLElement): (string | null)[] =>
+    [...container.querySelectorAll('tr.tracking-row')].map((row) => row.querySelector('td')!.getAttribute('data-row-id'))
+  const toggleOf = (container: HTMLElement, id: number): HTMLButtonElement =>
+    within(cell(container, id, 'duration')).getByRole('button')
+  const barWidths = (container: HTMLElement, id: number): string[] =>
+    [...cell(container, id, 'duration').querySelectorAll<HTMLElement>('.duration-bar')].map((bar) => bar.style.getPropertyValue('--duration-width'))
+  const loaded = (container: HTMLElement): Promise<void> =>
+    waitFor(() => expect(container.querySelector('tr.tracking-row')).not.toBeNull())
+
+  async function openDeleteDialog(container: HTMLElement, id: number): Promise<HTMLElement> {
+    fireEvent.click(within(entryRow(container, id)).getByRole('button', { name: 'Delete' }))
+
+    return screen.findByRole('dialog')
+  }
+
+  it('keeps the markup of a pair with one agent entry', async () => {
+    const { container, unmount } = renderEntries([HUMAN, agentEntry(2, '09:00', '11:30', 150, 'First session')])
+    await loaded(container)
+
+    expect(shownIds(container)).toEqual(['1'])
+    expect(cell(container, 1, 'duration').outerHTML).toBe(
+      '<td class="numeric" data-row-id="1" data-col-key="duration" role="gridcell" aria-colindex="4" tabindex="-1"><span class="worklog-duration"><span class="worklog-duration-line"><span class="duration-bar" aria-hidden="true" style="--duration-width: 20px;"></span><span class="num worklog-duration-value"><span class="duration-estimated" title="Estimated — please check">≈ </span>00:20</span></span><span class="worklog-duration-line is-agent-line"><span class="duration-bar is-agent" aria-hidden="true" style="--duration-width: 150px;"></span><span class="num worklog-duration-agent">Agent 02:30</span></span></span></td>',
+    )
+    expect(container.querySelector('.worklog-sessions-row')).toBeNull()
+
+    unmount()
+  })
+
+  it.each([
+    ['two', 'time', [FIRST, SECOND], '2 agent sessions', 'Agent 02:00'],
+    ['three', 'time', [FIRST, SECOND, THIRD], '3 agent sessions', 'Agent 03:00'],
+    ['three', 'context', [FIRST, SECOND, THIRD], '3 agent sessions', 'Agent 03:00'],
+  ])('shows a human entry with %s agent entries as one row with their sum (%s order)', async (_count, sort, sessions, label, sum) => {
+    localStorage.setItem('tt-worklog-sort', sort)
+    const { container, unmount } = renderEntries([HUMAN, ...sessions, OTHER])
+    await loaded(container)
+
+    // No agent entry stands beside its human entry.
+    expect(shownIds(container)).toEqual(['9', '1'])
+    const duration = cell(container, 1, 'duration')
+    expect(duration.querySelector('.worklog-duration-agent')?.textContent).toBe(sum)
+    // The human figure stays its own.
+    expect(duration.querySelector('.worklog-duration-value')?.textContent).toBe('≈ 00:20')
+    expect(within(duration).getByRole('button', { name: `${sum} ${label}` })).toBeInTheDocument()
+    expect(toggleOf(container, 1)).toHaveAttribute('aria-expanded', 'false')
+
+    unmount()
+  })
+
+  it('adds the agent entries to the agent total of the day only', async () => {
+    const { container, unmount } = renderEntries([HUMAN, FIRST, SECOND, THIRD, OTHER])
+    await loaded(container)
+
+    expect(container.querySelector('.worklog-total-human')?.textContent).toBe('Human 1:05')
+    expect(container.querySelector('.worklog-total-agent')?.textContent).toBe('Agent 3:00')
+
+    unmount()
+  })
+
+  it('scales the duration bars against the sum of the agent entries', async () => {
+    const { container, unmount } = renderEntries([HUMAN, FIRST, SECOND, THIRD, OTHER])
+    await loaded(container)
+
+    // 180 agent minutes fill the track of 150 px: 20 and 45 minutes are read against them.
+    expect(barWidths(container, 1)).toEqual(['17px', '150px'])
+    expect(barWidths(container, 9)).toEqual(['38px'])
+
+    unmount()
+  })
+
+  it('leaves agent entries whose human entry is not loaded on rows of their own', async () => {
+    const { container, unmount } = renderEntries([
+      OTHER,
+      agentEntry(2, '09:00', '10:30', 90, 'First session', 77),
+      agentEntry(3, '09:10', '09:40', 30, 'Second session', 77),
+    ])
+    await loaded(container)
+
+    expect(shownIds(container)).toEqual(['9', '3', '2'])
+    expect(within(cell(container, 2, 'duration')).queryByRole('button')).toBeNull()
+
+    unmount()
+  })
+
+  it('keeps every entry on its own row in the flat view', async () => {
+    const { container, unmount } = renderEntries([HUMAN, FIRST, SECOND, THIRD], 'flat')
+    await loaded(container)
+
+    expect(shownIds(container).sort()).toEqual(['1', '2', '3', '4'])
+    expect(cell(container, 1, 'duration').textContent).toBe('00:20')
+    fireEvent.click(within(entryRow(container, 1)).getByRole('button', { name: 'Row actions' }))
+    expect((await screen.findAllByRole('menuitem')).map((item) => item.textContent?.trim())).not.toContain('Show agent sessions')
+
+    // A list opened in the grouped view does not follow into the flat one.
+    fireEvent.click(screen.getByRole('radio', { name: 'Grouped' }))
+    expect(toggleOf(container, 1)).toHaveAttribute('tabindex', '-1')
+    fireEvent.click(toggleOf(container, 1))
+    expect(container.querySelector('.worklog-sessions-row')).not.toBeNull()
+    fireEvent.click(screen.getByRole('radio', { name: 'Flat' }))
+    expect(shownIds(container).sort()).toEqual(['1', '2', '3', '4'])
+    expect(container.querySelector('.worklog-sessions-row')).toBeNull()
+
+    unmount()
+  })
+
+  it('lists the sessions with time, duration and text, earliest first', async () => {
+    const moved = { ...agentEntry(5, '08:00', '08:10', 10, 'Moved to another day'), date: '15/06/2026' }
+    const { container, unmount } = renderEntries([HUMAN, THIRD, SECOND, FIRST, moved])
+    await loaded(container)
+    fireEvent.click(toggleOf(container, 1))
+
+    const list = screen.getByRole('list', { name: 'Agent sessions of the entry 09:00–09:20' })
+    expect(within(list).getAllByRole('listitem').map((item) => item.textContent)).toEqual([
+      '2026-06-15 08:00–08:10 Duration: 00:10 Moved to another day',
+      '09:00–10:30 Duration: 01:30 First session',
+      '09:10–09:40 Duration: 00:30 Second session',
+      '09:50–10:50 Duration: 01:00 Third session',
+    ])
+    // Read-only: nothing in the list takes the focus or opens an editor.
+    expect(list.querySelector('button, a, input, [tabindex]')).toBeNull()
+    expect(await axe(container)).toHaveNoViolations()
+
+    fireEvent.click(toggleOf(container, 1))
+    expect(screen.queryByRole('list', { name: /Agent sessions/ })).toBeNull()
+
+    unmount()
+  })
+
+  it('reaches the sessions from the keyboard without a second tab stop in the grid', async () => {
+    const { container, unmount } = renderEntries([HUMAN, FIRST, SECOND, { ...OTHER, start: '07:00', end: '07:45' }])
+    await loaded(container)
+    const tabStops = (): number => container.querySelectorAll('table [tabindex="0"], table button:not([tabindex])').length
+    expect(tabStops()).toBe(1)
+    const rowIndexes = (): (string | null)[] => [...container.querySelectorAll('tbody tr')].map((row) => row.getAttribute('aria-rowindex'))
+    expect(rowIndexes()).toEqual(['2', '3', '4'])
+    const intoView = vi.spyOn(HTMLElement.prototype, 'scrollIntoView')
+
+    const duration = cell(container, 1, 'duration')
+    duration.focus()
+    fireEvent.keyDown(duration, { key: 'Enter' })
+    const toggle = toggleOf(container, 1)
+    expect(document.activeElement).toBe(toggle)
+
+    fireEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    expect(document.activeElement).toBe(toggle)
+    // The list is tied to the button, for a reader that stays in the grid.
+    const list = screen.getByRole('list', { name: /Agent sessions/ })
+    expect(toggle).toHaveAttribute('aria-controls', list.id)
+    expect(intoView.mock.contexts).toContain(list)
+    // Heading, entry, its list, next entry: the row that appeared is counted.
+    expect(rowIndexes()).toEqual(['2', '3', '4', '5'])
+    expect(toggle).toHaveAccessibleDescription('09:00–10:30 Duration: 01:30 First session 09:10–09:40 Duration: 00:30 Second session')
+    expect(tabStops()).toBe(1)
+
+    fireEvent.keyDown(toggle, { key: 'Escape' })
+    expect(document.activeElement).toBe(duration)
+    // The arrow keys step over the list and keep the column.
+    fireEvent.keyDown(duration, { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(cell(container, 9, 'duration'))
+
+    unmount()
+  })
+
+  it.each([
+    ['view', 'Flat', 'Grouped'],
+    ['order', 'Customer · project', 'Time'],
+  ])('keeps the one tab stop when the %s changes', async (_what, there, back) => {
+    const { container, unmount } = renderEntries([HUMAN, FIRST, SECOND])
+    await loaded(container)
+
+    for (const name of [there, back]) {
+      fireEvent.click(screen.getByRole('radio', { name }))
+      expect(container.querySelectorAll('table [tabindex="0"], table button:not([tabindex])')).toHaveLength(1)
+      expect(cell(container, 1, 'duration')).toHaveAttribute('role', 'gridcell')
+    }
+
+    unmount()
+  })
+
+  it('keeps an open list open across a refetch', async () => {
+    const { container, unmount } = renderEntries([HUMAN, FIRST, SECOND])
+    await loaded(container)
+    fireEvent.click(toggleOf(container, 1))
+    mockApiWith([HUMAN, FIRST, SECOND, THIRD].map((entry) => ({ entry })))
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+
+    await waitFor(() => expect(within(screen.getByRole('list', { name: /Agent sessions/ })).getAllByRole('listitem')).toHaveLength(3))
+
+    unmount()
+  })
+
+  it('offers the sessions in the row menu, which stays when the duration column is hidden', async () => {
+    const { container, unmount } = renderEntries([HUMAN, FIRST, SECOND, OTHER])
+    await loaded(container)
+    const menuItems = async (id: number): Promise<(string | undefined)[]> => {
+      fireEvent.click(within(entryRow(container, id)).getByRole('button', { name: 'Row actions' }))
+
+      return (await screen.findAllByRole('menuitem')).map((item) => item.textContent?.trim())
+    }
+
+    expect(await menuItems(9)).toEqual(['Continue', 'Info', 'Prolong', 'Delete'])
+    expect(await menuItems(1)).toEqual(['Continue', 'Info', 'Show agent sessions', 'Delete'])
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Show agent sessions' }))
+    expect(screen.getByRole('list', { name: /Agent sessions/ })).toBeInTheDocument()
+    expect(await menuItems(1)).toContain('Hide agent sessions')
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Hide agent sessions' }))
+    expect(screen.queryByRole('list', { name: /Agent sessions/ })).toBeNull()
+
+    unmount()
+  })
+
+  it('hands the closing line of the row to an open list', async () => {
+    const { container, unmount } = renderEntries([HUMAN, FIRST, SECOND])
+    await loaded(container)
+    expect(entryRow(container, 1)).toHaveClass('is-daybreak', 'is-block-end')
+    expect(entryRow(container, 1)).not.toHaveClass('has-open-sessions')
+
+    fireEvent.click(toggleOf(container, 1))
+    expect(entryRow(container, 1)).toHaveClass('has-open-sessions')
+    expect(container.querySelector('.worklog-sessions-row')).toHaveClass('is-daybreak', 'is-block-end')
+
+    unmount()
+  })
+
+  it.each([
+    ['a human entry with its sessions', 1, [HUMAN, FIRST, SECOND, THIRD], 'This permanently deletes the selected entry and all its agent sessions.'],
+    ['a human entry of the rule whose sessions are out of range', 1, [{ ...HUMAN, ruleOwned: true }], 'This permanently deletes the selected entry and all its agent sessions.'],
+    ['an agent entry whose human entry is out of range', 2, [FIRST], 'This permanently deletes this agent session. Its human entry can go too, if no other session belongs to it.'],
+    ['one session of several', 3, [HUMAN, FIRST, SECOND, THIRD], 'This permanently deletes only this agent session. The human time is then calculated again, if the booking rule may still change that entry.'],
+    ['one session of several without their human entry', 3, [FIRST, SECOND], 'This permanently deletes only this agent session. The human time is then calculated again, if the booking rule may still change that entry.'],
+    ['a human entry with one agent entry', 1, [HUMAN, FIRST], 'The selected entry belongs to a human/agent pair. This permanently deletes both entries.'],
+    ['the agent entry of a pair', 2, [HUMAN, FIRST], 'The selected entry belongs to a human/agent pair. This permanently deletes both entries.'],
+    ['the agent entry of a human entry of the rule, which can have sessions out of range', 2, [{ ...HUMAN, ruleOwned: true }, FIRST], 'This permanently deletes this agent session. Its human entry can go too, if no other session belongs to it.'],
+    ['the agent entry of a human entry that somebody changed', 2, [{ ...HUMAN, ruleOwned: false }, FIRST], 'This permanently deletes only this agent session. The human time is then calculated again, if the booking rule may still change that entry.'],
+    ['a human entry that somebody changed', 1, [{ ...HUMAN, ruleOwned: false }, FIRST], 'This permanently deletes the selected entry and all its agent sessions.'],
+  ])('says what the deletion of %s removes', async (_case, id, entries, text) => {
+    const { container, unmount } = renderEntries(entries, 'flat')
+    await loaded(container)
+
+    expect((await openDeleteDialog(container, id)).querySelector('.dialog-body')?.textContent).toBe(text)
+
+    unmount()
+  })
+
+  // The list keeps every row after the deletion, so a draft that is left shows.
+  it.each([
+    ['the entry and all its sessions', 1, [1, 2, 3], []],
+    ['one session', 3, [3], [1, 2]],
+  ])('drops the drafts of the rows the server removed: %s', async (_case, id, deleted, kept) => {
+    const { container, unmount } = renderEntries([HUMAN, FIRST, SECOND], 'flat')
+    await loaded(container)
+    // A start that is no time makes the entry incomplete: the draft stays unsaved.
+    for (const rowId of [1, 2, 3]) {
+      const start = cell(container, rowId, 'start')
+      start.focus()
+      fireEvent.keyDown(start, { key: 'Enter' })
+      fireEvent.input(start.querySelector('input')!, { target: { value: 'x' } })
+      fireEvent.keyDown(start.querySelector('input')!, { key: 'Enter' })
+    }
+    const drafted = (): number[] => [1, 2, 3].filter((rowId) => cell(container, rowId, 'start').textContent === 'x')
+    await waitFor(() => expect(drafted()).toEqual([1, 2, 3]))
+
+    postForm.mockResolvedValue(JSON.stringify({ success: true, deleted, recalculated: null }))
+    fireEvent.click(within(await openDeleteDialog(container, id)).getByRole('button', { name: 'Delete' }))
+
+    await waitFor(() => expect(postForm).toHaveBeenCalledWith('/tracking/delete', { id }))
+    await waitFor(() => expect(drafted()).toEqual(kept))
+
+    unmount()
+  })
+
+  it('shows the human time the server calculated after one session is gone', async () => {
+    const { container, unmount } = renderEntries([HUMAN, FIRST, SECOND, THIRD], 'flat')
+    await loaded(container)
+    postForm.mockImplementation(() => {
+      mockApiWith([{ ...HUMAN, end: '09:12', duration: '00:12', durationMinutes: 12, version: 2 }, SECOND, THIRD].map((entry) => ({ entry })))
+
+      return Promise.resolve(JSON.stringify({ success: true, deleted: [2], recalculated: { id: 1, human_minutes: 12 } }))
+    })
+    fireEvent.click(within(await openDeleteDialog(container, 2)).getByRole('button', { name: 'Delete' }))
+
+    await waitFor(() => expect(cell(container, 1, 'duration').textContent).toBe('00:12'))
+    expect(shownIds(container).sort()).toEqual(['1', '3', '4'])
+
+    unmount()
+  })
+
+  it.each([
+    ['en', 2, '2 agent sessions'],
+    ['de', 2, '2 Agenten-Sitzungen'],
+    ['es', 2, '2 sesiones de agente'],
+    ['fr', 2, '2 sessions d’agent'],
+    ['ru', 3, '3 сессии агента'],
+    ['ru', 5, '5 сессий агента'],
+    ['ru', 21, '21 сессия агента'],
+  ] as const)('counts the sessions in %s: %i', (locale, count, text) => {
+    expect(m.worklog_agent_sessions({ count }, { locale })).toBe(text)
+  })
+
+  it.each([
+    ['en', 'This permanently deletes the selected entry and all its agent sessions.'],
+    ['de', 'Der ausgewählte Eintrag und alle zugehörigen Agenten-Sitzungen werden endgültig gelöscht.'],
+    ['es', 'Esto elimina definitivamente la entrada seleccionada y todas sus sesiones de agente.'],
+    ['fr', 'Cette action supprime définitivement la saisie sélectionnée et toutes ses sessions d’agent.'],
+    ['ru', 'Выбранная запись и все связанные с ней сессии агента будут удалены безвозвратно.'],
+  ] as const)('names the sessions a deletion takes along in %s', (locale, text) => {
+    expect(m.tracking_delete_body_unit({}, { locale })).toBe(text)
   })
 })

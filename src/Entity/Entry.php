@@ -133,8 +133,15 @@ class Entry extends Base
     #[ORM\Column(name: 'version', type: 'integer', options: ['unsigned' => true, 'default' => 1])]
     protected int $version = 1;
 
-    /** ADR-025: the other half of an agent/human pair written by one dual-write. */
-    #[ORM\OneToOne(targetEntity: self::class)]
+    /**
+     * ADR-031: the version the booking rule wrote last. The rule owns the entry only while this
+     * equals the version; any other writer moves the version on.
+     */
+    #[ORM\Column(name: 'rule_version', type: 'integer', nullable: true, options: ['unsigned' => true])]
+    protected ?int $ruleVersion = null;
+
+    /** An agent entry points to its human entry, the human entry to its first agent entry (ADR-025, ADR-031). */
+    #[ORM\ManyToOne(targetEntity: self::class)]
     #[ORM\JoinColumn(name: 'paired_entry_id', referencedColumnName: 'id', nullable: true, onDelete: 'SET NULL')]
     protected ?self $pairedEntry = null;
 
@@ -244,6 +251,24 @@ class Entry extends Base
     public function bumpVersion(): void
     {
         ++$this->version;
+    }
+
+    public function getRuleVersion(): ?int
+    {
+        return $this->ruleVersion;
+    }
+
+    public function setRuleVersion(?int $ruleVersion): static
+    {
+        $this->ruleVersion = $ruleVersion;
+
+        return $this;
+    }
+
+    /** Whether the booking rule wrote the stored content, so it may write it again (ADR-031). */
+    public function isOwnedByRule(): bool
+    {
+        return null !== $this->ruleVersion && $this->ruleVersion === $this->version;
     }
 
     public function getUserId(): ?int
@@ -477,7 +502,7 @@ class Entry extends Base
      *
      * @return (bool|int|string|null)[]
      *
-     * @psalm-return array{id: int|null, date: null|string, start: null|string, end: null|string, user: int|null, customer: int|null, project: int|null, activity: int|null, description: string, ticket: string, duration: string, durationMinutes: int, class: int, worklog: int|null, extTicket: string|null, source: string, estimated: bool, pairedEntry: int|null, version: int}
+     * @psalm-return array{id: int|null, date: null|string, start: null|string, end: null|string, user: int|null, customer: int|null, project: int|null, activity: int|null, description: string, ticket: string, duration: string, durationMinutes: int, class: int, worklog: int|null, extTicket: string|null, source: string, estimated: bool, pairedEntry: int|null, version: int, ruleOwned: bool|null}
      */
     #[Override]
     public function toArray(): array
@@ -516,6 +541,7 @@ class Entry extends Base
             'estimated' => $this->estimated,
             'pairedEntry' => $this->getPairedEntryId(),
             'version' => $this->version,
+            'ruleOwned' => null === $this->ruleVersion ? null : $this->isOwnedByRule(),
         ];
     }
 
@@ -635,7 +661,8 @@ class Entry extends Base
 
     /**
      * ADR-025 pair link: the agent walltime entry and its delegated human estimate
-     * point at each other. Set both sides via {@see self::pairWith()}.
+     * point at each other. Set both sides via {@see self::pairWith()}. A further agent
+     * entry of the same human entry (ADR-031) points to it one-sidedly.
      */
     public function getPairedEntry(): ?self
     {
@@ -651,10 +678,8 @@ class Entry extends Base
      * Link this entry and $other symmetrically, so either side knows its partner
      * without an extra query.
      *
-     * A pair is formed once, between two unpaired entries. Moving a link would need the
-     * old partner released in an earlier flush than the new link is written — Doctrine
-     * does not order the UPDATEs, so a single flush can hit the unique index — hence
-     * re-pairing is refused instead of half-supported.
+     * A pair is formed once, between two unpaired entries; moving a link is refused. A further
+     * agent entry of the same human entry joins with {@see self::joinUnitOf()}.
      *
      * @throws LogicException when pairing with itself or with an entry already paired elsewhere
      */
@@ -679,12 +704,57 @@ class Entry extends Base
     }
 
     /**
+     * Points this agent entry to the human entry of its unit (ADR-031). The human entry keeps
+     * pointing to its first agent entry, so the first one forms a pair with it.
+     *
+     * @throws LogicException when joining itself, or when this entry points to another one already
+     */
+    public function joinUnitOf(self $human): static
+    {
+        if ($human === $this || $this->pairedEntry instanceof self) {
+            throw new LogicException('Only an entry without a partner can join a human entry.');
+        }
+
+        $this->pairedEntry = $human;
+        $human->pairedEntry ??= $this;
+
+        return $this;
+    }
+
+    /**
+     * Takes this agent entry out of its unit (ADR-031). A human entry that pointed to it points to
+     * $next then, the first agent entry that is left.
+     */
+    public function leaveUnit(?self $next): static
+    {
+        if ($this->pairedEntry instanceof self && $this->pairedEntry->pairedEntry === $this) {
+            $this->pairedEntry->pairedEntry = $next;
+        }
+
+        $this->pairedEntry = null;
+
+        return $this;
+    }
+
+    /**
+     * The human entry of the unit this entry belongs to (ADR-031): itself, or the one an agent entry
+     * points to. Null for an ordinary pair and for an entry on its own.
+     */
+    public function getUnitEntry(): ?self
+    {
+        $human = EntrySource::AGENT === $this->source ? $this->pairedEntry : $this;
+
+        return null !== $human?->getRuleVersion() ? $human : null;
+    }
+
+    /**
      * Removing one half must dissolve the partner's in-memory back-reference too.
      * The database already sets it NULL (ON DELETE SET NULL), but a partner still
      * managed in the same unit of work would otherwise point at the removed entity,
      * and the next flush (e.g. a day-class recalculation after a sync delete) fails
      * with "a new entity was found through the relationship". A partner that points
-     * at a different entry (only a hand-edited row can do that) keeps its own link.
+     * at a different entry keeps its own link: a human entry of several agent entries
+     * points to the first of them (ADR-031).
      */
     #[ORM\PreRemove]
     public function unlinkPartnerOnRemove(): void

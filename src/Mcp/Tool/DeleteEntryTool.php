@@ -42,16 +42,17 @@ final readonly class DeleteEntryTool
 
     /**
      * Delete a time entry by id. Only the entry's owner (or an admin / project
-     * lead) may delete it. An entry that is one half of an agent/human pair
-     * (ADR-025, written together by log_time) is deleted together with its
-     * partner; `deleted` lists every id that was removed.
+     * lead) may delete it. An entry that log_time wrote for agent work takes the
+     * entries along that cannot stay without it (ADR-025, ADR-031); `deleted` lists
+     * every id that is gone, and `recalculated` names a human entry that stays with
+     * new minutes.
      *
      * @throws ToolCallException when the id is missing, unknown, or not deletable
      *                           by the caller
      *
-     * @return array{success: bool, deleted: list<int>}
+     * @return array{success: bool, deleted: list<int>, recalculated?: array<array-key, mixed>}
      */
-    #[McpTool(name: 'delete_entry', description: 'Delete a time entry by id: one of your own or, as an administrator or project lead, anybody\'s. If it is half of an agent/human pair written by log_time, its partner is deleted too; the result lists all deleted ids.', annotations: new ToolAnnotations(title: 'Delete a time entry', readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true))]
+    #[McpTool(name: 'delete_entry', description: 'Delete a time entry by id: one of your own or, as an administrator or project lead, anybody\'s. Entries that log_time wrote for agent work go together: a human entry takes all its agent entries along, and the last agent entry takes its human entry along, except one of the booking rule that somebody changed. When other agent entries are left, the human entry stays and is calculated again. The result lists all deleted ids, and in "recalculated" the human entry with its new minutes.', annotations: new ToolAnnotations(title: 'Delete a time entry', readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true))]
     public function deleteEntry(
         #[Schema(description: 'The id of the entry to delete.', minimum: 1)]
         int $id,
@@ -76,6 +77,6 @@ final readonly class DeleteEntryTool
             }
         }
 
-        return ['success' => true, 'deleted' => $deleted];
+        return ['success' => true, 'deleted' => $deleted, ...(is_array($body['recalculated'] ?? null) ? ['recalculated' => $body['recalculated']] : [])];
     }
 }
