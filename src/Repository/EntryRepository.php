@@ -665,8 +665,11 @@ class EntryRepository extends ServiceEntityRepository
         $this->applyDateWindowFilters($queryBuilder, $arFilter);
         $this->applyFilterPagination($queryBuilder, $arFilter);
 
+        // Several entries can start in the same minute. Only a unique order gives
+        // a client that reads all pages each entry exactly once.
         $queryBuilder->orderBy('e.day', 'DESC')
-            ->addOrderBy('e.start', 'DESC');
+            ->addOrderBy('e.start', 'DESC')
+            ->addOrderBy('e.id', 'DESC');
 
         /* @phpstan-ignore-next-line */
         return $queryBuilder->getQuery();

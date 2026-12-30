@@ -41,6 +41,8 @@ final readonly class PaginatedEntryCollection
 
             // Add computed/formatted fields
             $flatEntry['date'] = $entry->getDay()->format('Y-m-d');
+            $flatEntry['duration'] = $entry->getDuration();
+            $flatEntry['durationString'] = $entry->getDurationString();
             $flatEntry['user_id'] = $flatEntry['user'];
             $flatEntry['project_id'] = $flatEntry['project'];
             $flatEntry['customer_id'] = $flatEntry['customer'];

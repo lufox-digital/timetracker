@@ -9,11 +9,14 @@ declare(strict_types=1);
 
 namespace Tests\Controller;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\AbstractWebTestCase;
+use Tests\Traits\MintsApiTokens;
 
 use function assert;
 use function is_array;
 use function is_string;
+use function rsort;
 
 /**
  * @internal
@@ -22,6 +25,8 @@ use function is_string;
  */
 final class InterpretationControllerTest extends AbstractWebTestCase
 {
+    use MintsApiTokens;
+
     public function testGetLastEntriesAction(): void
     {
         $testTicket = 'TST-' . substr(uniqid(), 0, 6);
@@ -330,6 +335,85 @@ final class InterpretationControllerTest extends AbstractWebTestCase
         // Controller translate() path + de-locale fixture — the German catalog now
         // covers this id (the English used to be the missing-translation fallback).
         $this->assertMessage('Diese Aktion ist nicht erlaubt.');
+    }
+
+    public function testGetAllEntriesAnswersGet(): void
+    {
+        $this->client->request(\Symfony\Component\HttpFoundation\Request::METHOD_GET, '/interpretation/allEntries?maxResults=2&project_id=1');
+
+        $this->assertStatusCode(200);
+        self::assertFalse($this->client->getResponse()->headers->has('Deprecation'));
+        $json = $this->getJsonResponse($this->client->getResponse());
+        self::assertIsArray($json['links'] ?? null);
+        self::assertSame('http://localhost/interpretation/allEntries?maxResults=2&project_id=1&page=0', $json['links']['self'] ?? null);
+        self::assertIsArray($json['data'] ?? null);
+        self::assertNotSame([], $json['data']);
+        foreach ($json['data'] as $entry) {
+            self::assertIsArray($entry);
+            self::assertSame(1, $entry['project_id'] ?? null);
+            self::assertIsInt($entry['duration'] ?? null);
+        }
+    }
+
+    public function testGetAllEntriesByPostIsMarkedAsDeprecated(): void
+    {
+        $this->client->request(\Symfony\Component\HttpFoundation\Request::METHOD_POST, '/interpretation/allEntries');
+
+        $this->assertStatusCode(200);
+        self::assertSame('true', $this->client->getResponse()->headers->get('Deprecation'));
+    }
+
+    #[DataProvider('reportingTokenProvider')]
+    public function testGetAllEntriesWithAToken(string $scope, int $expectedStatus): void
+    {
+        self::assertSame($expectedStatus, $this->requestWithToken('/interpretation/allEntries', $this->mintToken([$scope])));
+    }
+
+    /**
+     * @return iterable<string, array{string, int}>
+     */
+    public static function reportingTokenProvider(): iterable
+    {
+        yield 'reporting:read' => ['reporting:read', 200];
+        yield 'another scope' => ['entries:read', 403];
+    }
+
+    public function testGetAllEntriesWithAWrongTypeAnswers400(): void
+    {
+        $this->client->request(\Symfony\Component\HttpFoundation\Request::METHOD_GET, '/interpretation/allEntries?project_id=abc');
+        $this->assertStatusCode(400);
+
+        // An empty value is no filter, as clients send it for a field that nobody filled in.
+        $this->client->request(\Symfony\Component\HttpFoundation\Request::METHOD_GET, '/interpretation/allEntries?project_id=');
+        $this->assertStatusCode(200);
+    }
+
+    public function testGetAllEntriesPagesHaveEachEntryOnceWhenTheStartIsTheSame(): void
+    {
+        self::assertNotNull($this->connection);
+        $expected = [];
+        for ($i = 0; $i < 6; ++$i) {
+            $this->connection->executeStatement(
+                "INSERT INTO entries (day, start, end, customer_id, project_id, activity_id, description, ticket, duration, user_id, class, synced_to_ticketsystem, internal_jira_ticket_original_key)
+                 VALUES ('2022-05-02', '08:00:00', '08:50:00', 1, 1, 1, 'Same start', '', 50, 1, 1, 0, '')",
+            );
+            $expected[] = (int) $this->connection->lastInsertId();
+        }
+        rsort($expected);
+
+        $read = [];
+        for ($page = 0; $page < 3; ++$page) {
+            $this->client->request(\Symfony\Component\HttpFoundation\Request::METHOD_GET, '/interpretation/allEntries?datestart=2022-05-02&dateend=2022-05-02&maxResults=2&page=' . $page);
+            $this->assertStatusCode(200);
+            $json = $this->getJsonResponse($this->client->getResponse());
+            self::assertIsArray($json['data'] ?? null);
+            foreach ($json['data'] as $entry) {
+                self::assertIsArray($entry);
+                $read[] = $entry['id'] ?? null;
+            }
+        }
+
+        self::assertSame($expected, $read);
     }
 
     public function testGetAllEntriesActionIgnoresInvalidDateString(): void
