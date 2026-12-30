@@ -25,6 +25,7 @@ use function preg_match_all;
 use function sort;
 use function sprintf;
 use function str_replace;
+use function substr;
 use function trim;
 
 use const JSON_THROW_ON_ERROR;
@@ -88,6 +89,39 @@ final class RenovateCoverageTest extends TestCase
         }
     }
 
+    /**
+     * The github-actions manager reads bun-version as the npm package bun. With
+     * that view on, a second pull request raises bun in ci.yml only.
+     */
+    public function testTheNpmViewOfBunInCiIsOff(): void
+    {
+        $rules = array_values(array_filter(
+            $this->renovateConfig('packageRules'),
+            static fn (array $rule): bool => ['github-actions'] === ($rule['matchManagers'] ?? null) && ['bun'] === ($rule['matchDepNames'] ?? null),
+        ));
+
+        self::assertCount(1, $rules);
+        self::assertFalse($rules[0]['enabled'] ?? null);
+    }
+
+    /**
+     * Composer versioning, the default of the packagist datasource, rejects a
+     * pre-release without a hyphen, and Renovate then skips the pin.
+     */
+    public function testTheXdebugVersioningAcceptsThePinnedVersion(): void
+    {
+        self::assertSame(1, preg_match('/^variable "XDEBUG_VERSION" \{\s*default\s*=\s*"([^"]+)"/m', $this->read('docker-bake.hcl'), $pin));
+        $managers = array_values(array_filter(
+            $this->renovateConfig('customManagers'),
+            static fn (array $manager): bool => 'xdebug/xdebug' === ($manager['depNameTemplate'] ?? null),
+        ));
+
+        self::assertCount(1, $managers);
+        $versioning = $this->template($managers[0], 'versioningTemplate');
+        self::assertStringStartsWith('regex:', $versioning);
+        self::assertMatchesRegularExpression($this->delimit(substr($versioning, 6)), $pin[1]);
+    }
+
     public function testNodeImageHasTheMajorVersionNvmrcNames(): void
     {
         self::assertSame(1, preg_match('/^variable "NODE_BASE_IMAGE" \{\s*default\s*=\s*"node:(\d+)[^"]*"/m', $this->read('docker-bake.hcl'), $image));
@@ -97,21 +131,34 @@ final class RenovateCoverageTest extends TestCase
     }
 
     /**
+     * @return list<array<mixed>>
+     */
+    private function renovateConfig(string $key): array
+    {
+        $config = json_decode($this->read('renovate.json'), true, 512, JSON_THROW_ON_ERROR);
+        self::assertIsArray($config);
+        $entries = $config[$key] ?? null;
+        self::assertIsArray($entries, $key . ' is missing');
+
+        $list = [];
+        foreach ($entries as $entry) {
+            self::assertIsArray($entry);
+            $list[] = $entry;
+        }
+
+        return $list;
+    }
+
+    /**
      * What the customManagers of renovate.json extract from a file.
      *
      * @return list<array{depName: string, datasource: string, currentValue: string, currentDigest: string}>
      */
     private function renovateMatches(string $file): array
     {
-        $config = json_decode($this->read('renovate.json'), true, 512, JSON_THROW_ON_ERROR);
-        self::assertIsArray($config);
-        $managers = $config['customManagers'] ?? [];
-        self::assertIsArray($managers);
-
         $content = $this->read($file);
         $found = [];
-        foreach ($managers as $manager) {
-            self::assertIsArray($manager);
+        foreach ($this->renovateConfig('customManagers') as $manager) {
             foreach ($this->strings($manager, 'managerFilePatterns') as $filePattern) {
                 if (1 !== preg_match($this->delimit(trim($filePattern, '/')), $file)) {
                     continue;

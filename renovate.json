@@ -88,7 +88,7 @@
       "enabled": false
     },
     {
-      "description": "A new PHP minor is a support decision: composer.json, the documentation and the extensions (Xdebug, laminas-ldap) name PHP 8.6. The org preset would automerge it as a minor update. Digest updates of php:8.6-fpm still automerge.",
+      "description": "A new PHP minor is a support decision: config.platform in composer.json, the documentation and the Xdebug pin are set for PHP 8.6, and laminas-ldap limits the PHP versions it allows. The org preset would automerge it as a minor update. Digest updates of php:8.6-fpm still automerge.",
       "matchDatasources": ["docker"],
       "matchDepNames": ["php"],
       "matchUpdateTypes": ["major", "minor"],

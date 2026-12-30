@@ -54,7 +54,7 @@ variable "COMPOSER_IMAGE" {
 }
 
 # 3.6.0alpha1 is the first Xdebug release that allows PHP 8.6 (3.5.3 requires
-# PHP < 8.6). Dev/e2e image only; move to 3.6.0 once it is released.
+# PHP < 8.6). Dev/e2e image only.
 variable "XDEBUG_VERSION" {
   default = "3.6.0alpha1"
 }
