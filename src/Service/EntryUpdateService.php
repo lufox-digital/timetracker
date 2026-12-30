@@ -17,6 +17,7 @@ use App\Repository\EntryRepository;
 use App\Repository\ProjectRepository;
 use InvalidArgumentException;
 
+use function explode;
 use function intdiv;
 use function preg_match;
 use function sprintf;
@@ -98,6 +99,7 @@ final readonly class EntryUpdateService
             // ends the mirror relation and drops it (#1033). A caller that
             // repeats the current ticket has not changed it.
             extTicket: $newTicket === $entry->getTicket() ? (string) $entry->getInternalJiraTicketOriginalKey() : '',
+            keepsDuration: null === $start && null === $end && null === $durationMinutes,
         );
     }
 
@@ -137,16 +139,17 @@ final readonly class EntryUpdateService
      * Resolve the new start/end, keeping the entry's current times unless the
      * caller overrides them. An explicit start+end pair wins (same precedence
      * as log_time); otherwise a duration re-derives the end from the (new or
-     * current) start; otherwise the current times are kept.
+     * current) start; otherwise the current times are kept, with the seconds
+     * that a worklog of the ticket system can have.
      *
      * @throws InvalidArgumentException on a malformed time or a day overrun
      *
-     * @return array{0: string, 1: string} [start "H:i", end "H:i"]
+     * @return array{0: string, 1: string} [start, end], a kept time as "H:i:s"
      */
     private function resolveTimes(Entry $entry, ?string $start, ?string $end, ?int $durationMinutes): array
     {
-        $currentStart = $entry->getStart()->format('H:i');
-        $currentEnd = $entry->getEnd()->format('H:i');
+        $currentStart = $entry->getStart()->format('H:i:s');
+        $currentEnd = $entry->getEnd()->format('H:i:s');
 
         // Guarded here (not only via DTO constraints): the MCP path calls this
         // service without a validated request DTO, and silently ignoring a
@@ -168,7 +171,8 @@ final readonly class EntryUpdateService
                 throw new InvalidArgumentException('The duration runs past midnight from the given start; pass explicit start and end, or split it across days.');
             }
 
-            return [$startTime, sprintf('%02d:%02d', intdiv($endMinutes, 60), $endMinutes % 60)];
+            // The end has the seconds of the start, so the time between them is the duration.
+            return [$startTime, sprintf('%02d:%02d:%s', intdiv($endMinutes, 60), $endMinutes % 60, explode(':', $startTime)[2] ?? '00')];
         }
 
         return [
