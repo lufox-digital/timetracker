@@ -38,14 +38,10 @@ jobs:
         with:
           persist-credentials: false
 
-      # Held at 3.14: semgrep publishes wheels for cp310-cp314 only and pins
-      # ruamel.yaml.clib==0.2.15, which has no cp315 wheel, so with
-      # --only-binary=:all: the install fails on 3.15. renovate.json caps
-      # this dependency below 3.15; lift both once semgrep ships cp315 wheels.
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: '3.14'
+          python-version: '3.15'
 
       # Pinned: an unpinned scanner changes its findings under you, and a
       # scanner release then looks like a code regression. The annotation lets
@@ -57,7 +53,7 @@ jobs:
         # setup script runs during the install. Block scalar because the flag
         # contains a colon followed by a space, which ends a plain YAML scalar.
         run: |
-          pip install --only-binary=:all: semgrep==1.177.0
+          pip install --only-binary=:all: semgrep==1.190.0
 
       # Registry rulesets, not Semgrep AppSec Platform: no SEMGREP_APP_TOKEN is
       # configured and none is needed for the open rulesets.
