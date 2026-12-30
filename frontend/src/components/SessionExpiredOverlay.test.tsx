@@ -142,6 +142,22 @@ describe('SessionExpiredOverlay', () => {
     expect(onSuccess).not.toHaveBeenCalled()
   })
 
+  it('does not blame the password on {passwordLoginUnavailable:true}', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: false,
+      status: 401,
+      json: async () => ({ ok: false, error: 'Signing in with a password is not possible at the moment.', passwordLoginUnavailable: true }),
+    }))
+    const onSuccess = vi.fn()
+    render(() => <SessionExpiredOverlay onSuccess={onSuccess} />)
+
+    fireEvent.input(screen.getByLabelText('Password'), { target: { value: 'secret' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
+
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Your username and password are not the cause. Please contact your administrator.'))
+    expect(onSuccess).not.toHaveBeenCalled()
+  })
+
   it('offers a full-page login fallback link', () => {
     mockLoginFetch(true)
     render(() => <SessionExpiredOverlay onSuccess={vi.fn()} />)

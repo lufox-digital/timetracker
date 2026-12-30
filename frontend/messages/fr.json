@@ -30,6 +30,7 @@
   "login_submit": "Se connecter",
   "login_submitting": "Connexion en cours…",
   "login_error": "Échec de la connexion — vérifiez votre nom d'utilisateur et votre mot de passe.",
+  "login_password_unavailable": "La connexion par mot de passe n'est pas possible pour le moment. Votre nom d'utilisateur et votre mot de passe ne sont pas en cause. Veuillez contacter votre administrateur. Si vous avez configuré une clé d'accès, vous pouvez vous connecter avec elle.",
   "login_throttled": [
     {
       "declarations": ["input minutes", "local minutesPlural = minutes: plural"],

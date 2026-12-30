@@ -30,6 +30,7 @@
   "login_submit": "Войти",
   "login_submitting": "Выполняется вход…",
   "login_error": "Не удалось войти — проверьте имя пользователя и пароль.",
+  "login_password_unavailable": "Вход по паролю сейчас невозможен. Имя пользователя и пароль здесь ни при чём. Обратитесь к администратору. Если у вас настроен passkey, вы можете войти с его помощью.",
   "login_throttled": [
     {
       "declarations": ["input minutes", "local minutesPlural = minutes: plural"],

@@ -100,7 +100,7 @@ export function LoginForm(props: { config: LoginConfig }) {
         _csrf_token: props.config.csrfToken,
         ...(remember() ? { _remember_me: 'on' } : {}),
       })
-      const data = (await response.json().catch(() => null)) as { ok?: boolean; redirect?: string; twoFactorRequired?: boolean; passkeyRequired?: boolean } | null
+      const data = (await response.json().catch(() => null)) as { ok?: boolean; redirect?: string; twoFactorRequired?: boolean; passkeyRequired?: boolean; passwordLoginUnavailable?: boolean } | null
       if (response.ok && data?.ok === true) {
         globalThis.location.assign(data.redirect ?? '/')
 
@@ -113,8 +113,9 @@ export function LoginForm(props: { config: LoginConfig }) {
         return
       }
       // Mandatory 2FA and the account's only second factor is a passkey.
-      // A throttled login answers with its wait.
-      setError(data?.passkeyRequired === true ? passkeyRequiredMessage(cfg.passkeyLegacyRpId) : (loginThrottleMessage(data) ?? m.login_error()))
+      // A throttled login answers with its wait. When the directory could not be
+      // asked, the password was not checked and is not to blame.
+      setError(data?.passkeyRequired === true ? passkeyRequiredMessage(cfg.passkeyLegacyRpId) : (loginThrottleMessage(data) ?? (data?.passwordLoginUnavailable === true ? m.login_password_unavailable() : m.login_error())))
     } catch {
       setError(m.login_error())
     } finally {

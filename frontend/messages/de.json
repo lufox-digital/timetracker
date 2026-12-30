@@ -30,6 +30,7 @@
   "login_submit": "Anmelden",
   "login_submitting": "Anmeldung läuft…",
   "login_error": "Anmeldung fehlgeschlagen — bitte Benutzername und Passwort prüfen.",
+  "login_password_unavailable": "Die Anmeldung mit Passwort ist zurzeit nicht möglich. Benutzername und Passwort sind nicht die Ursache. Bitte wenden Sie sich an Ihre Administration. Wenn Sie einen Passkey eingerichtet haben, können Sie sich damit anmelden.",
   "login_throttled": [
     {
       "declarations": ["input minutes", "local minutesPlural = minutes: plural"],

@@ -343,6 +343,21 @@ describe('LoginForm', () => {
     unmount()
   })
 
+  it('does not blame the password when the server signals passwordLoginUnavailable', async () => {
+    mockFetchOnce(401, { ok: false, error: 'Signing in with a password is not possible at the moment.', passwordLoginUnavailable: true })
+    const { container, getByRole, findByRole, unmount } = render(() => <LoginForm config={config} />)
+
+    fireEvent.input(container.querySelector('input[name="_username"]')!, { target: { value: 'developer' } })
+    fireEvent.input(container.querySelector('input[name="_password"]')!, { target: { value: 'secret' } })
+    fireEvent.click(getByRole('button', { name: 'Sign in' }))
+
+    const alert = await findByRole('alert')
+    expect(alert).toHaveTextContent('Your username and password are not the cause. Please contact your administrator.')
+    expect(alert).not.toHaveTextContent('Login failed')
+
+    unmount()
+  })
+
   it('swaps to the code step when the server signals twoFactorRequired', async () => {
     // 1st fetch: password accepted but 2FA outstanding; 2nd: the code check.
     const fetchMock = vi.fn()

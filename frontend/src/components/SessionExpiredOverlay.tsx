@@ -115,7 +115,7 @@ export function SessionExpiredOverlay(props: { onSuccess: () => unknown }) {
         _password: password(),
         _csrf_token: cfg.csrfToken,
       })
-      const data = (await response.json().catch(() => null)) as { ok?: boolean; twoFactorRequired?: boolean; passkeyRequired?: boolean } | null
+      const data = (await response.json().catch(() => null)) as { ok?: boolean; twoFactorRequired?: boolean; passkeyRequired?: boolean; passwordLoginUnavailable?: boolean } | null
       if (response.ok && data?.ok === true) {
         // A new session without a passkey sign-in carries no legacy notice.
         setLegacyPasskeyNotice(null)
@@ -133,7 +133,8 @@ export function SessionExpiredOverlay(props: { onSuccess: () => unknown }) {
       }
       // Mandatory 2FA and the account's only second factor is a passkey.
       // A throttled login answers with its wait, worded in the overlay's language.
-      setError(data?.passkeyRequired === true ? passkeyRequiredMessage(cfg.passkeyLegacyRpId) : (loginThrottleMessage(data) ?? m.login_error()))
+      // When the directory could not be asked, the password is not to blame.
+      setError(data?.passkeyRequired === true ? passkeyRequiredMessage(cfg.passkeyLegacyRpId) : (loginThrottleMessage(data) ?? (data?.passwordLoginUnavailable === true ? m.login_password_unavailable() : m.login_error())))
       setPassword('')
       passwordEl?.focus()
     } catch {
