@@ -15,6 +15,7 @@ use Symfony\Bundle\SecurityBundle\Security;
 use Symfony\Component\EventDispatcher\EventSubscriberInterface;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\RedirectResponse;
+use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Event\ExceptionEvent;
 use Symfony\Component\HttpKernel\KernelEvents;
@@ -55,7 +56,6 @@ final readonly class AccessDeniedSubscriber implements EventSubscriberInterface
         }
 
         $request = $exceptionEvent->getRequest();
-        $hasRememberMeCookie = $request->cookies->has('REMEMBERME');
         $user = $this->security->getUser();
 
         // The session ended while the consent page was open. Symfony stores the address
@@ -75,20 +75,8 @@ final readonly class AccessDeniedSubscriber implements EventSubscriberInterface
         }
 
         // Case 1: User is not authenticated at all
-        // A page redirects to the login, a data request gets a 401; a stale
-        // remember_me cookie is cleared in both answers
         if (!$user instanceof UserInterface) {
-            $response = ClientExpectation::isPage($request)
-                ? new RedirectResponse($this->router->generate('_login'))
-                : $this->unauthorized();
-
-            // Clear invalid remember_me cookie if present
-            // Use secure=false to ensure cookie is cleared over HTTP (dev) and HTTPS (prod)
-            if ($hasRememberMeCookie) {
-                $response->headers->clearCookie('REMEMBERME', '/', null, false);
-            }
-
-            $exceptionEvent->setResponse($response);
+            $exceptionEvent->setResponse($this->loginRequired($request));
 
             return;
         }
@@ -145,6 +133,24 @@ final readonly class AccessDeniedSubscriber implements EventSubscriberInterface
         }
 
         // For HTML requests, let Symfony's default exception handling render error403.html.twig
+    }
+
+    /**
+     * A page redirects to the login, a data request gets a 401. A stale
+     * remember_me cookie is cleared in both answers.
+     */
+    private function loginRequired(Request $request): Response
+    {
+        $response = ClientExpectation::isPage($request)
+            ? new RedirectResponse($this->router->generate('_login'))
+            : $this->unauthorized();
+
+        // Use secure=false to ensure cookie is cleared over HTTP (dev) and HTTPS (prod)
+        if ($request->cookies->has('REMEMBERME')) {
+            $response->headers->clearCookie('REMEMBERME', '/', null, false);
+        }
+
+        return $response;
     }
 
     private function unauthorized(): JsonResponse
