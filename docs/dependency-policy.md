@@ -31,7 +31,7 @@ An `overrides` or `resolutions` entry that exists to force a vulnerable transiti
 
 Two bots open dependency pull requests against this repository:
 
-- **Renovate** ([`renovate.json`](../renovate.json)), extending the shared `lufox-digital/renovate-config`, is the only bot that proposes version updates: Composer, the frontend bun tree, the root npm tooling, GitHub Actions, and the images in `compose.yml` and the `Dockerfile`. It keeps the dependency dashboard issue. `composerIgnorePlatformReqs` lists `php+` because `config.platform.php` is 8.6 while `laminas/laminas-ldap` 2.20.0 does not allow PHP 8.6; `php+` ignores only the upper bound, so a package that needs a newer PHP is still refused. Without it no `composer.lock` update resolves. Remove it together with `--ignore-platform-req=php` in the `Dockerfile`. `ext-*` and `lib-*` repeat Renovate's default, which the list replaces.
+- **Renovate** ([`renovate.json`](../renovate.json)), extending the shared `lufox-digital/renovate-config`, is the only bot that proposes version updates: Composer, the frontend bun tree, the root npm tooling, GitHub Actions, and the images in `compose.yml` and the `Dockerfile`. Its `customManagers` add the pins no built-in manager reads: the variables of `docker-bake.hcl` and their copies in the build arguments of `compose.yml`, and the semgrep version in `semgrep.yml`. A further one tracks the bun version in `ci.yml` as the `oven/bun` image instead of the npm package that the built-in manager sees, so that one pull request raises it together with `docker-bake.hcl` and `compose.yml`. It keeps the dependency dashboard issue. `composerIgnorePlatformReqs` lists `php+` because `config.platform.php` is 8.6 while `laminas/laminas-ldap` 2.20.0 does not allow PHP 8.6; `php+` ignores only the upper bound, so a package that needs a newer PHP is still refused. Without it no `composer.lock` update resolves. Remove it together with `--ignore-platform-req=php` in the `Dockerfile`. `ext-*` and `lib-*` repeat Renovate's default, which the list replaces.
 - **Dependabot security updates** are enabled on the repository, so an advisory against a locked dependency produces a pull request without waiting for Renovate.
 
 Dependency pull requests pass exactly the same required checks as a human's. There is no fast lane.
@@ -41,9 +41,9 @@ Dependency pull requests pass exactly the same required checks as a human's. The
 The shared `auto-merge-deps` workflow ([`.github/workflows/auto-merge-deps.yml`](../.github/workflows/auto-merge-deps.yml)) merges a dependency pull request once every required check is green:
 
 - **Patch, minor and digest updates** — approved and merged automatically.
-- **Major updates, and minor updates of the `compose.yml` images** — Renovate labels them `deps-no-automerge`, so the workflow neither approves nor merges them. A maintainer looks at the changelog and merges by hand.
+- **Major updates, minor updates of the images that `compose.yml` runs and of the PHP base image, and new versions of images from a registry other than Docker Hub** — Renovate labels them `deps-no-automerge`, so the workflow neither approves nor merges them. A maintainer looks at the changelog and merges by hand.
 - **Dependabot security updates** carry no such label and are merged once their checks are green, whatever the update type.
-- **Anything that changes `.github/workflows/`** — not merged automatically; the token deliberately has no `workflows` scope.
+- **Renovate updates of files below `.github/workflows/`** — follow the same rules as the others. The central merge queue of the organisation enqueues them with an App token that has the `workflows` permission.
 
 ## Vulnerable dependencies
 

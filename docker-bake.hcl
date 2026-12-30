@@ -19,11 +19,11 @@
 # =============================================================================
 #
 # Every image is pinned by digest, so the same source rebuilds to the same
-# image. NOTE: no bot updates this file - Renovate reads the Dockerfile and
-# compose.yml, but it has no manager for HCL and no customManager is configured
-# for it. All five digests are therefore bumped by hand, here and in
-# the build args compose.yml repeats for app-dev and app-tools (LocalImageTest
-# fails when the two copies differ). Keep
+# image. Renovate raises the pins here and in the build args compose.yml repeats
+# for app-dev and app-tools (LocalImageTest fails when the two copies differ),
+# through the customManagers in renovate.json: a variable is found when its name
+# ends in _IMAGE and its value is "name:tag@sha256:digest"; another version needs
+# a pattern of its own (RenovateCoverageTest fails for a pin without one). Keep
 # BUN_IMAGE on the bun version `bun-version` in .github/workflows/ci.yml names:
 # Renovate re-locks frontend/bun.lock with a current bun, and bun 1.3 cannot
 # read the lockfileVersion 2 that bun 1.4 writes; tests/Docker/BunVersionTest.php
@@ -54,7 +54,7 @@ variable "COMPOSER_IMAGE" {
 }
 
 # 3.6.0alpha1 is the first Xdebug release that allows PHP 8.6 (3.5.3 requires
-# PHP < 8.6). Dev/e2e image only; move to 3.6.0 once it is released.
+# PHP < 8.6). Dev/e2e image only.
 variable "XDEBUG_VERSION" {
   default = "3.6.0alpha1"
 }
