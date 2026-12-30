@@ -886,59 +886,72 @@ string, for use by the Greasemonkey userscript
 
 ## Interpretation & Reporting APIs
 
-*Note: Interpretation endpoints require authentication, not a specific role. The `/interpretation/allEntries` action uses `#[IsGranted('ROLE_USER')]`; the group-by actions use `#[IsGranted('IS_AUTHENTICATED_FULLY')]`. Visibility is scoped in code: in the group-by actions (`BaseInterpretationController::getEntries`) `DEV` users only see their own entries, and `allEntries` restricts results for users who are neither `ROLE_ADMIN` nor `PL`.*
+*Note: Interpretation endpoints require authentication; only `/interpretation/allEntries` requires a role. The group-by actions use `#[IsGranted('IS_AUTHENTICATED_REMEMBERED')]`. Visibility is scoped in code: in the group-by actions (`BaseInterpretationController::getEntries`) `DEV` users only see their own entries, and `allEntries` answers `403` to users who are neither `ROLE_ADMIN` nor `PL`.*
 
-### POST /interpretation/allEntries
-**Purpose**: Retrieve paginated entries with filtering
+### GET /interpretation/allEntries
+**Purpose**: Retrieve the entries of all people, page by page
 
-**Authentication**: Required (`ROLE_USER`; non-admin/non-PL users are limited to their own entries)
+**Authentication**: Session, or Bearer PAT with `reporting:read`. Only for admins and project leads, everybody else gets `403`
 
-**Note**: Despite the `POST` method, filters are read from the query string (`#[MapQueryString] InterpretationFiltersDto`).
+**Query Parameters** (a parameter that is missing, empty or `0` does not filter):
+- `datestart`, `dateend`: First and last day (YYYY-MM-DD). A value that is no date has no effect
+- `user`: User ID
+- `customer_id` (or `customer`): Customer ID
+- `project_id` (or `project`): Project ID
+- `activity_id` (or `activity`): Activity ID
+- `maxResults`: Entries on a page (default: 50, no upper limit)
+- `page`: Number of the page, the first one is `0` (default)
 
-**Query Parameters** (InterpretationFiltersDto):
-- `page`: Page number (default: 1)
-- `limit`: Items per page (default: 25, max: 100)
-- `year`: Year filter
-- `month`: Month filter (1-12)
-- `user`: User ID filter
-- `customer`: Customer ID filter
-- `project`: Project ID filter
-- `activity`: Activity ID filter
-- `ticket`: Ticket filter
-- `description`: Description search
-- `start_date`: Start date filter (YYYY-MM-DD)
-- `end_date`: End date filter (YYYY-MM-DD)
+Other parameters have no effect.
+
+**Order**: Newest first, by day, start and ID. The order is unique, so the pages hold each entry exactly once.
 
 **Response (200 OK)**:
 ```json
 {
+  "links": {
+    "self": "https://timetracker.example.com/interpretation/allEntries?project_id=12&page=1",
+    "last": "https://timetracker.example.com/interpretation/allEntries?project_id=12&page=9",
+    "prev": "https://timetracker.example.com/interpretation/allEntries?project_id=12&page=0",
+    "next": "https://timetracker.example.com/interpretation/allEntries?project_id=12&page=2"
+  },
   "data": [
     {
       "id": 123,
       "date": "2024-09-14",
-      "user": "john.doe",
-      "customer": "Customer Name",
-      "project": "Project Name",
-      "activity": "Development",
-      "duration": 480,
+      "start": "08:00",
+      "end": "16:00",
       "description": "Work description",
-      "ticket": "PROJ-456"
+      "ticket": "PROJ-456",
+      "duration": 480,
+      "durationMinutes": 480,
+      "durationString": "08:00",
+      "extTicket": null,
+      "source": "human",
+      "estimated": false,
+      "pairedEntry": null,
+      "version": 1,
+      "ruleOwned": null,
+      "user_id": 6,
+      "project_id": 12,
+      "customer_id": 5,
+      "activity_id": 2,
+      "worklog_id": null
     }
-  ],
-  "first": "/interpretation/allEntries?page=1",
-  "last": "/interpretation/allEntries?page=10",
-  "next": "/interpretation/allEntries?page=3",
-  "prev": "/interpretation/allEntries?page=1",
-  "total": 245,
-  "page": 2,
-  "limit": 25
+  ]
 }
 ```
 
+`prev` is `null` on the first page, `next` on the last one, and `last` when no entry matches.
+
 **Errors**:
-- `400 Bad Request`: Invalid page number
-- `403 Forbidden`: Not a project leader
-- `422 Unprocessable Entity`: Invalid date format
+- `400 Bad Request`: A value has the wrong type (`project_id=abc`), or `page` is negative
+- `403 Forbidden`: Not an admin or project lead, or a token without `reporting:read`
+
+### POST /interpretation/allEntries — deprecated
+**Deprecated** (ADR-022): alias of `GET` with the same answer; removal in v8.0. Responses carry a `Deprecation: true` header.
+
+The filters are read from the query string only. A filter in the request body has no effect, and the answer then holds the entries of everybody.
 
 ### GET /interpretation/entries
 **Purpose**: Get recent entries for interpretation
@@ -966,7 +979,7 @@ string, for use by the Greasemonkey userscript
 
 **Authentication**: Required (`IS_AUTHENTICATED_FULLY`)
 
-**Query Parameters**: Same as allEntries
+**Query Parameters**: `customer`, `project`, `team`, `user`, `activity`, `ticket`, `description` (at least one of these), `datestart`, `dateend`, `year`, `month`
 
 **Response (200 OK)**:
 ```json
@@ -1300,7 +1313,7 @@ const customer = await fetch('/customer/save', {
 });
 
 // Get interpretation report
-const report = await fetch('/interpretation/allEntries?year=2024&month=9');
+const report = await fetch('/interpretation/allEntries?datestart=2024-09-01&dateend=2024-09-30');
 const reportData = await report.json();
 ```
 

@@ -532,8 +532,8 @@ public ?int $start = null                // Row-offset pagination parameter
 ```
 
 **Usage Context**:
-- **Controller**: `GetAllEntriesAction` (via `#[MapQueryString]`, `POST /interpretation/allEntries`); the group-by actions (`GroupByUserAction`, etc.) build it with `InterpretationFiltersDto::fromRequest()` in `BaseInterpretationController`
-- **HTTP Method**: Filters are always read from the query string (even on the `POST` `allEntries` route)
+- **Controller**: `GetAllEntriesAction` (via `#[MapQueryString]`, `GET /interpretation/allEntries`, which uses the customer, project, activity, user, date and paging filters only); the group-by actions (`GroupByUserAction`, etc.) build it with `InterpretationFiltersDto::fromRequest()` in `BaseInterpretationController`
+- **HTTP Method**: Filters are always read from the query string (also by the deprecated `POST` alias of `allEntries`)
 
 **Example Query String**:
 ```
