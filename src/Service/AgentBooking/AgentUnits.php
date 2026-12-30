@@ -105,7 +105,7 @@ final readonly class AgentUnits
         $others = $this->otherAgentEntriesOf($human, $entry);
         $entry->leaveUnit($others[0] ?? null);
         $this->entityManager->flush();
-        if ([] === $others || !$this->humanShareCalculator->mayChange($human)) {
+        if ([] === $others || !$this->humanShareCalculator->mayChange($human, $others)) {
             return [$goes, null];
         }
 
@@ -128,8 +128,11 @@ final readonly class AgentUnits
         $human = $entry->getUnitEntry();
         if ($human === $entry) {
             $this->followHumanEntry($human, $previous, $changed);
-        } elseif ($human instanceof Entry && [] !== $changed && $this->humanShareCalculator->mayChange($human)) {
-            $this->followAgentEntry($entry, $previous, $human, [] !== array_intersect($changed, self::PLACE));
+        } elseif ($human instanceof Entry && [] !== $changed) {
+            $others = $this->otherAgentEntriesOf($human, $entry);
+            if ($this->humanShareCalculator->mayChange($human, $others)) {
+                $this->followAgentEntry($entry, $previous, $human, $others, [] !== array_intersect($changed, self::PLACE) || !HumanShareCalculator::isAt($entry, $human));
+            }
         }
     }
 
@@ -230,13 +233,13 @@ final readonly class AgentUnits
     }
 
     /**
-     * @param bool $moved whether the agent entry changed what decides about its unit
+     * @param list<Entry> $others the other agent entries of the human entry
+     * @param bool        $moved  whether what decides about its unit changed, now or while the rule was off
      *
      * @throws InvalidBookingRuleException
      */
-    private function followAgentEntry(Entry $agentEntry, Entry $previous, Entry $human, bool $moved): void
+    private function followAgentEntry(Entry $agentEntry, Entry $previous, Entry $human, array $others, bool $moved): void
     {
-        $others = $this->otherAgentEntriesOf($human, $agentEntry);
         $newText = $this->text($human, $others, $previous->getDescription(), $agentEntry->getDescription());
         if (!$moved || $this->humanShareCalculator->fits($agentEntry, $human, $others)) {
             $this->write($human, $this->humanShareCalculator->forUnit($human, [...$others, $agentEntry], $human, $newText));

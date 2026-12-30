@@ -135,6 +135,7 @@ final readonly class DayRecalculation
             array_any([$human, ...$agentEntries], static fn (Entry $entry): bool => $entry->getUserId() !== $userId || $entry->getDay()->format('Y-m-d') !== $day) => AgentBookingSkip::ELSEWHERE,
             !$this->humanShareCalculator->isUntouched($human) => AgentBookingSkip::CHANGED,
             $this->humanShareCalculator->isParked($human) => AgentBookingSkip::PARKED,
+            [] !== $agentEntries && !$this->humanShareCalculator->areTogether($human, $agentEntries) => AgentBookingSkip::SEVERAL_TICKETS,
             default => null,
         };
     }
@@ -307,7 +308,7 @@ final readonly class DayRecalculation
     {
         $human = $this->untouched($this->entityManager->find(Entry::class, $keptId));
         $agentEntries = $this->humanShareCalculator->agentEntriesOf($human);
-        if ([] === $agentEntries) {
+        if ([] === $agentEntries || !$this->humanShareCalculator->areTogether($human, $agentEntries)) {
             throw self::changedMeanwhile();
         }
 

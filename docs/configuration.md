@@ -108,6 +108,9 @@ These entries stay as they are and are listed:
   too, because the mirroring rewrites its ticket,
 - a human entry whose worklog is parked (see [Worklog sync](worklog-sync.md)),
 - a human entry that is linked with an entry of another day or person,
+- a human entry whose agent entries are on several tickets, projects or
+  customers. A save while the rule is off can move one of them; the next change
+  of that agent entry while the rule is on gives it a human entry of its own,
 - a human entry whose worklog the ticket system did not delete.
 
 Run the command again after a refusal or an interruption: it goes on with what is

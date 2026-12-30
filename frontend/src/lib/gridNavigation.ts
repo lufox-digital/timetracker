@@ -501,7 +501,7 @@ function setupGridNav(table: HTMLTableElement, options: GridNavOptions): GridCon
 
         return true
       case 'End':
-        focusAt(event.ctrlKey ? table.rows.length - 1 : r, Number.MAX_SAFE_INTEGER, -1) // live row count, no per-keystroke allocation
+        focusAt(event.ctrlKey ? verticalStep(table.rows.length, -1) : r, Number.MAX_SAFE_INTEGER, -1) // live row count, no per-keystroke allocation
 
         return true
       case 'Enter':

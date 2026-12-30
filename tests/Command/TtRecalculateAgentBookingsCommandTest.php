@@ -927,6 +927,47 @@ final class TtRecalculateAgentBookingsCommandTest extends AbstractWebTestCase
         self::assertSame([6 * 60], $this->sortedSeconds($jira), 'the entry that stays has its own share');
     }
 
+    /** A save while the rule is off moves an agent entry to another ticket and leaves the links. */
+    public function testAUnitWithAgentEntriesOfTwoTicketsStays(): void
+    {
+        $human = $this->storePair('10:05', 60, ['description' => 'one'])['human'];
+        $second = $this->storePair('10:10', 70, ['description' => 'two']);
+        $this->apply();
+        self::assertSame([$human], $this->humanIds());
+        $this->database()->executeStatement("UPDATE entries SET ticket = 'SA-2', version = version + 1 WHERE id = ?", [$second['agent']]);
+        $third = $this->storePair('10:15', 60, ['description' => 'three']);
+        $before = $this->contentOf($human);
+
+        $answer = $this->apply();
+
+        self::assertSame(['several_tickets' => 1], $answer['summary']['skipped']);
+        self::assertSame($human, $answer['skipped'][0]['entry']['id']);
+        self::assertSame($before, $this->contentOf($human));
+        self::assertSame([$human, $third['human']], $this->humanIds());
+        self::assertSame(6, $this->storedRow($third['human'])['duration']);
+    }
+
+    public function testAUnitWithAgentEntriesOfTwoTicketsByNowIsNotCalculated(): void
+    {
+        $first = $this->storePair('10:05', 60);
+        $second = $this->storePair('10:10', 70);
+        $this->apply();
+        $human = $first['human'];
+        $this->database()->executeStatement('UPDATE entries SET duration = 200 WHERE id = ?', [$first['agent']]);
+        $this->entityManager()->clear();
+        $recalculation = self::getContainer()->get(DayRecalculation::class);
+        self::assertInstanceOf(DayRecalculation::class, $recalculation);
+        $plan = $recalculation->plan(1, self::DAY);
+        self::assertTrue($plan->units[0]->needsWork());
+        $this->database()->executeStatement("UPDATE entries SET ticket = 'SA-2', version = version + 1 WHERE id = ?", [$second['agent']]);
+        $before = $this->contentOf($human);
+
+        $day = $recalculation->apply(1, $plan);
+
+        self::assertCount(1, $day->failures);
+        self::assertSame($before, $this->contentOf($human));
+    }
+
     /** The entries change between the plan and the run, before a worklog is deleted. */
     public function testEntriesThatBelongToAnotherUnitByNowAreNotJoined(): void
     {

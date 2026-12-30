@@ -18,6 +18,7 @@ use App\Service\ClockInterface;
 use DateTimeInterface;
 use Doctrine\ORM\EntityManagerInterface;
 
+use function array_all;
 use function array_map;
 use function array_search;
 use function array_sum;
@@ -129,11 +130,33 @@ final readonly class HumanShareCalculator
 
     /**
      * Whether the rule may still change a human entry: nobody else changed it, its day is not
-     * before yesterday, and its worklog is not parked.
+     * before yesterday, its worklog is not parked, and its agent entries are on its ticket.
+     *
+     * @param list<Entry> $agentEntries the agent entries that stay as they are
      */
-    public function mayChange(Entry $human): bool
+    public function mayChange(Entry $human, array $agentEntries): bool
     {
-        return $human->isOwnedByRule() && !$this->isClosed($human) && !$this->isParked($human);
+        return $human->isOwnedByRule() && !$this->isClosed($human) && !$this->isParked($human) && self::areAt($human, $agentEntries);
+    }
+
+    /**
+     * Whether the agent entries of a human entry are on one ticket, project and customer. A save
+     * while the rule is off can move one of them and leaves the links.
+     *
+     * @param non-empty-list<Entry> $agentEntries
+     */
+    public function areTogether(Entry $human, array $agentEntries): bool
+    {
+        return self::areAt($this->placeOf($human, $agentEntries), $agentEntries);
+    }
+
+    /** Whether an agent entry is on the day, customer, project and ticket of a human entry. */
+    public static function isAt(Entry $agentEntry, Entry $human): bool
+    {
+        return $agentEntry->getDay()->format('Y-m-d') === $human->getDay()->format('Y-m-d')
+            && $agentEntry->getCustomerId() === $human->getCustomerId()
+            && $agentEntry->getProjectId() === $human->getProjectId()
+            && self::isOnTicketOf($agentEntry, $human);
     }
 
     /**
@@ -169,10 +192,7 @@ final readonly class HumanShareCalculator
     public function fits(Entry $agentEntry, Entry $human, array $others): bool
     {
         return [] !== $others
-            && $agentEntry->getDay()->format('Y-m-d') === $human->getDay()->format('Y-m-d')
-            && $agentEntry->getCustomerId() === $human->getCustomerId()
-            && $agentEntry->getProjectId() === $human->getProjectId()
-            && self::isOnTicketOf($agentEntry, $human)
+            && self::isAt($agentEntry, $human)
             && $this->bookingRule->windowOf(self::minuteOfDay($agentEntry->getStart())) === $this->bookingRule->windowOf(min(array_map(static fn (Entry $entry): int => self::minuteOfDay($entry->getStart()), $others)));
     }
 
@@ -233,14 +253,20 @@ final readonly class HumanShareCalculator
      * first agent entry when somebody moved that one alone.
      *
      * @param non-empty-list<Entry> $agentEntries
-     *
-     * @throws InvalidBookingRuleException
      */
     private function placeOf(Entry $human, array $agentEntries): Entry
     {
         $first = self::inOrderOfStart($agentEntries)[0];
 
-        return $this->fits($first, $human, $agentEntries) ? $human : $first;
+        return self::isAt($first, $human) ? $human : $first;
+    }
+
+    /**
+     * @param list<Entry> $agentEntries
+     */
+    private static function areAt(Entry $place, array $agentEntries): bool
+    {
+        return array_all($agentEntries, static fn (Entry $agentEntry): bool => self::isAt($agentEntry, $place));
     }
 
     /**
@@ -341,7 +367,10 @@ final readonly class HumanShareCalculator
         $window = $this->bookingRule->windowOf(self::minuteOfDay($agentEntry->getStart()));
         foreach ($rows as $row) {
             if (is_string($row['first_start']) && is_numeric($row['id']) && $this->bookingRule->windowOf(self::minuteOfTime($row['first_start'])) === $window) {
-                return $this->freshlyOwned((int) $row['id']);
+                $human = $this->freshlyOwned((int) $row['id']);
+                if ($human instanceof Entry && self::areAt($human, $this->agentEntriesOf($human))) {
+                    return $human;
+                }
             }
         }
 

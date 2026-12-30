@@ -405,6 +405,64 @@ final class SaveEntryOfAUnitTest extends AbstractWebTestCase
         self::assertSame([$unit['human'], $unit['human']], [$this->storedRow($unit['first'])['paired_entry_id'], $this->storedRow($unit['second'])['paired_entry_id']]);
     }
 
+    /**
+     * A save while the rule is off moves an agent entry to another ticket and leaves the links.
+     */
+    public function testABookingJoinsNoUnitWithAnAgentEntryOfAnotherTicket(): void
+    {
+        $unit = $this->storeUnit();
+        $this->moveToAnotherTicket($unit['second']);
+        $before = $this->contentOf($unit['human']);
+
+        $new = $this->book(['start' => '10:50', 'agentWalltimeMinutes' => 60, 'description' => 'three']);
+        $next = $this->book(['start' => '10:55', 'agentWalltimeMinutes' => 60, 'description' => 'four']);
+
+        self::assertSame($before, $this->contentOf($unit['human']));
+        self::assertNotSame($unit['human'], $new['human']);
+        self::assertSame($new['human'], $next['human'], 'the next booking finds the new entry');
+        self::assertSame([12, 'SA-1', 'three; four'], array_values($this->valuesOf($new['human'], ['duration', 'ticket', 'description'])));
+    }
+
+    public function testAnAgentEntryCountsNoOtherOneOfAnotherTicket(): void
+    {
+        $unit = $this->storeUnit();
+        $this->moveToAnotherTicket($unit['second']);
+        $before = $this->contentOf($unit['human']);
+
+        $this->saveInTheGrid($unit['first'], ['end' => '14:45:00', 'description' => 'ONE'] + self::FIRST);
+
+        self::assertSame($before, $this->contentOf($unit['human']));
+    }
+
+    /** The next change of the moved entry brings both units in line, whatever it changes. */
+    public function testAnAgentEntryOfAnotherTicketLeavesTheUnitWithItsNextChange(): void
+    {
+        $unit = $this->storeUnit();
+        $this->moveToAnotherTicket($unit['second']);
+
+        $this->saveInTheGrid($unit['second'], ['version' => 2, 'ticket' => 'SA-2', 'description' => 'TWO'] + self::SECOND);
+
+        self::assertSame([5, 'SA-1', 'one'], array_values($this->valuesOf($unit['human'], ['duration', 'ticket', 'description'])));
+        $human = $this->storedRow($unit['second'])['paired_entry_id'];
+        self::assertIsInt($human);
+        self::assertNotSame($unit['human'], $human);
+        self::assertSame([7, 'SA-2', 'TWO'], array_values($this->valuesOf($human, ['duration', 'ticket', 'description'])));
+    }
+
+    /** The entry that stays has another ticket than the human entry, so its minutes do not belong there. */
+    public function testADeletionCountsNoAgentEntryOfAnotherTicket(): void
+    {
+        $unit = $this->storeUnit();
+        $this->moveToAnotherTicket($unit['second']);
+        $this->useToken(['entries:write', 'reporting:read']);
+        $tool = self::getContainer()->get(DeleteEntryTool::class);
+        self::assertInstanceOf(DeleteEntryTool::class, $tool);
+
+        self::assertSame([$unit['first']], $tool->deleteEntry($unit['first'])['deleted']);
+
+        self::assertSame([11, 'SA-1', 'one; two', 2], array_values($this->valuesOf($unit['human'], ['duration', 'ticket', 'description', 'version'])));
+    }
+
     public function testNothingFollowsWhileTheRuleIsOff(): void
     {
         $this->setBookingRule([]);
@@ -612,6 +670,12 @@ final class SaveEntryOfAUnitTest extends AbstractWebTestCase
         $this->assertStatusCode(200);
 
         return $answer;
+    }
+
+    private function moveToAnotherTicket(int $agentEntryId): void
+    {
+        $this->database()->executeStatement("UPDATE entries SET ticket = 'SA-2', version = version + 1 WHERE id = ?", [$agentEntryId]);
+        $this->entityManager()->clear();
     }
 
     /**

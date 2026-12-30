@@ -18,6 +18,7 @@ enum AgentBookingSkip: string
     case CHANGED = 'changed_by_somebody';
     case PARKED = 'worklog_parked';
     case ELSEWHERE = 'other_day_or_person';
+    case SEVERAL_TICKETS = 'several_tickets';
     case REFUSED = 'worklog_refused';
     case FAILED = 'failed';
 
@@ -34,6 +35,7 @@ enum AgentBookingSkip: string
             self::CHANGED => 'changed by somebody',
             self::PARKED => 'worklog parked for a decision',
             self::ELSEWHERE => 'linked with an entry of another day or person',
+            self::SEVERAL_TICKETS => 'agent entries on several tickets, projects or customers',
             self::REFUSED => 'refused by the ticket system',
             self::FAILED => 'failed',
         };

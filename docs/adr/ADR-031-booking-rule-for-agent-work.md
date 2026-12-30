@@ -24,7 +24,7 @@ ADR-025 refused a flat share as a number that an *agent* invents. A flat share t
 
 **3. One human entry, several agent entries.** Each call of `log_time` keeps its own agent entry with its time, text and activity: these are facts. All agent entries of a unit point to one human entry. Its minutes are the larger of the minimum and the percentage of the agent minutes that point to *it*, rounded down. It starts with the earliest of them, and takes the activity with the most agent minutes. The touchpoints are added up on the human entry only; no agent entry keeps its own, so they do not shrink when an agent entry is deleted or leaves the unit. They move only with the last agent entry of a human entry. The human entry keeps pointing to its first agent entry, as in a pair today; every agent entry points to the human one. So the unique index on `paired_entry_id` becomes a plain one, and a pair looks the same as before.
 
-**4. The rule changes only what the rule wrote.** The human entry stores the content version that the rule wrote last. `EntryVersionListener` counts the version up for every other writer already: web UI, API, a pull from the ticket system, a changed ticket. When the two numbers differ, somebody else changed the entry, and the rule never touches it again. The mark `estimated` is not enough for this, because a pull leaves it set. The rule also leaves an entry alone when its day is before yesterday, or when its worklog is parked (`conflict`, `orphaned`). TimeTracker stores no state "billed" or "locked", so the age is the only safeguard for these.
+**4. The rule changes only what the rule wrote.** The human entry stores the content version that the rule wrote last. `EntryVersionListener` counts the version up for every other writer already: web UI, API, a pull from the ticket system, a changed ticket. When the two numbers differ, somebody else changed the entry, and the rule never touches it again. The mark `estimated` is not enough for this, because a pull leaves it set. The rule also leaves an entry alone when its day is before yesterday, or when its worklog is parked (`conflict`, `orphaned`), or when one of its other agent entries is on another ticket. TimeTracker stores no state "billed" or "locked", so the age is the only safeguard for these.
 
 **5. Text.** The human entry joins its text with the new one, each only once. Above 255 characters both are shortened at a word, and the answer asks the agent to write one text. `update_entry` accepts a new text for such an entry and keeps it with the rule. The agent entries keep the full texts.
 
@@ -56,6 +56,7 @@ ADR-025 refused a flat share as a number that an *agent* invents. A flat share t
 | Booking for a day before yesterday | An old entry stays; a new one starts, and the answer says why |
 | The ticket system refuses the worklog | The entry is saved, and the known message to reconnect or the next sync run follows |
 | The rule is switched off again | Entries stay as they are, and deletion follows the links that exist |
+| An agent entry got another ticket while the rule was off | With the rule on again, the human entry stays as it is and no booking joins it. The next change of that agent entry takes it out of the unit |
 
 ## Command for one day
 

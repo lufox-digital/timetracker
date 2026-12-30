@@ -180,7 +180,8 @@ worklog.
 - **Grouped view:** your share and the agent time are one row. The agent time
   has a hatched bar of its own. When several agent sessions belong to your
   entry, the row shows their sum, and **2 agent sessions** opens the list with
-  the time and text of each one.
+  the time and text of each one. Sum and list hold the sessions of the days
+  that the worklog shows.
 - **Flat view:** every entry has its own row, marked *Agent* or *estimated*.
 - ***estimated*** says that nobody has checked your share yet. Saving the entry
   here removes the mark.
@@ -191,7 +192,8 @@ worklog.
 - **Delete:** your entry takes its agent sessions along. When you delete one of
   several sessions, your entry stays, and the server calculates your share
   again. It does not when you changed your entry, when the day is before
-  yesterday, or when the Jira worklog of your entry waits for a decision.
+  yesterday, when the Jira worklog of your entry waits for a decision, or when
+  the other sessions are not all on the ticket of your entry.
 
 ### Row colors
 

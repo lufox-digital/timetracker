@@ -1480,7 +1480,8 @@ export default function Tracking() {
       if (sessions > 1 || human?.ruleOwned === false) {
         return m.tracking_delete_body_session()
       }
-      if (human === undefined) {
+      // The rest of its sessions can be out of the loaded range.
+      if (human === undefined || human.ruleOwned === true) {
         return m.tracking_delete_body_session_alone()
       }
     }
