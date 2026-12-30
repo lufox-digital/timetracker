@@ -1473,10 +1473,12 @@ export default function Tracking() {
     if ((entry.pairedEntry ?? null) === null) {
       return m.tracking_delete_body()
     }
-    const isOneOfSeveral = entry.source === 'agent'
-      && rows().filter((row) => row.source === 'agent' && row.pairedEntry === entry.pairedEntry).length > 1
+    // The human entry also stays when somebody changed it since the rule wrote it.
+    const humanStays = entry.source === 'agent'
+      && (entryById().get(num(entry.pairedEntry))?.ruleOwned === false
+        || rows().filter((row) => row.source === 'agent' && row.pairedEntry === entry.pairedEntry).length > 1)
 
-    return isOneOfSeveral ? m.tracking_delete_body_session() : m.tracking_delete_body_paired()
+    return humanStays ? m.tracking_delete_body_session() : m.tracking_delete_body_paired()
   }
 
   // Reset (discard): throw away a row's unsaved edits and restore the saved

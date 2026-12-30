@@ -191,6 +191,9 @@ export interface TrackingEntry {
   /** ADR-031: on an agent entry the id of its human entry, on a human entry the
    *  id of its first agent entry, or null. Optional: older payloads lack it. */
   pairedEntry?: number | null
+  /** ADR-031, on a human entry: whether the booking rule wrote its content. False
+   *  when somebody changed it since, null when the rule never wrote it. */
+  ruleOwned?: boolean | null
   /** Counts the edits of the entry (#1118); a save names it, and the server
    *  refuses the save once the entry changed since. */
   version?: number

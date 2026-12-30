@@ -3707,6 +3707,8 @@ describe('Tracking with several agent entries of one human entry (ADR-031)', () 
     ['one session of several without their human entry', 3, [FIRST, SECOND], 'This permanently deletes only this agent session. The human time is then calculated again, if the booking rule may still change that entry.'],
     ['a human entry with one agent entry', 1, [HUMAN, FIRST], 'The selected entry belongs to a human/agent pair. This permanently deletes both entries.'],
     ['the agent entry of a pair', 2, [HUMAN, FIRST], 'The selected entry belongs to a human/agent pair. This permanently deletes both entries.'],
+    ['the agent entry of a human entry that somebody changed', 2, [{ ...HUMAN, ruleOwned: false }, FIRST], 'This permanently deletes only this agent session. The human time is then calculated again, if the booking rule may still change that entry.'],
+    ['a human entry that somebody changed', 1, [{ ...HUMAN, ruleOwned: false }, FIRST], 'The selected entry belongs to a human/agent pair. This permanently deletes both entries.'],
   ])('says what the deletion of %s removes', async (_case, id, entries, text) => {
     const { container, unmount } = renderEntries(entries, 'flat')
     await loaded(container)
