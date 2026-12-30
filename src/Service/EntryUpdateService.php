@@ -18,6 +18,7 @@ use App\Repository\ProjectRepository;
 use DateTimeInterface;
 use InvalidArgumentException;
 
+use function array_intersect;
 use function explode;
 use function in_array;
 use function intdiv;
@@ -136,11 +137,16 @@ final readonly class EntryUpdateService
 
     /**
      * Whether the save would count this duration for the two times. Times that are
-     * no times or in the wrong order pass, because the save reports them.
+     * no times or in the wrong order pass, because the save reports them. It takes
+     * an empty time or "0" as not sent and keeps the stored one, so these do not fit.
      */
     private function fits(int $durationMinutes, string $start, string $end): bool
     {
         $times = new EntrySaveDto(start: trim($start), end: trim($end));
+        if ([] !== array_intersect(['', '0'], [$times->start, $times->end])) {
+            return false;
+        }
+
         $startTime = $times->getStartAsDateTime();
         $endTime = $times->getEndAsDateTime();
         if (!$startTime instanceof DateTimeInterface || !$endTime instanceof DateTimeInterface || $startTime >= $endTime) {

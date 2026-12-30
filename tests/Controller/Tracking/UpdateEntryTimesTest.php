@@ -114,6 +114,7 @@ final class UpdateEntryTimesTest extends AbstractWebTestCase
     #[TestWith(['10:05:59', '10:16:00', 10])]
     #[TestWith(['10:05:59', '10:16:59', 11])]
     #[TestWith(['08:00:30', '09:00:00', 60])]
+    #[TestWith(['09:00:00', '09:00:30', 0])]
     public function testAnObjectOfGetGoesBackWithAnotherText(string $start, string $end, int $duration): void
     {
         $id = $this->storeEntry($start, $end, $duration);
@@ -128,12 +129,22 @@ final class UpdateEntryTimesTest extends AbstractWebTestCase
         self::assertSame('new', $this->storedRow($id)['description']);
     }
 
-    /** One changed value of the three ends the exception: the times are new, and all must fit. */
-    public function testAChangedDurationBesideTheShownTimesIsRefused(): void
+    /**
+     * One changed value of the three ends the exception: the times are new, and all must fit.
+     *
+     * @param array<string, int|string> $changes
+     */
+    #[TestWith([['start' => '10:05', 'end' => '10:16', 'duration_minutes' => 30]])]
+    #[TestWith([['start' => '10:05', 'end' => '10:16', 'duration_minutes' => 0]])]
+    #[TestWith([['start' => '10:05:00', 'end' => '10:05:30', 'duration_minutes' => 0]])]
+    #[TestWith([['duration_minutes' => 0]])]
+    #[TestWith([['start' => '0', 'end' => '11:00', 'duration_minutes' => 30]])]
+    #[TestWith([['start' => '10:05', 'end' => '', 'duration_minutes' => 30]])]
+    public function testADurationThatDoesNotFitChangesNothing(array $changes): void
     {
         $id = $this->storeEntry('10:05:59', '10:16:00', 10);
 
-        $this->patchJsonWithToken(sprintf('/api/v2/entries/%d', $id), $this->mintToken(['entries:write']), ['start' => '10:05', 'end' => '10:16', 'duration_minutes' => 30]);
+        $this->patchJsonWithToken(sprintf('/api/v2/entries/%d', $id), $this->mintToken(['entries:write']), $changes);
 
         $this->assertStatusCode(422);
         self::assertSame(['10:05:59', '10:16:00', 10], $this->storedTimes($id));

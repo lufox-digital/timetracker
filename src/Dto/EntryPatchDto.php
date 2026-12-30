@@ -36,7 +36,8 @@ final readonly class EntryPatchDto
         public ?int $durationMinutes = null,
         public ?string $start = null,
         public ?string $end = null,
-        #[Assert\Positive]
+        // GET answers 0 for an entry of less than a minute; EntryUpdateService refuses it as a new value.
+        #[Assert\PositiveOrZero]
         public ?int $duration_minutes = null,
     ) {
     }
