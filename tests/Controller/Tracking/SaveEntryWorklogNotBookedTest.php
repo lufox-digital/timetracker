@@ -11,19 +11,25 @@ namespace Tests\Controller\Tracking;
 
 use App\Controller\Tracking\SaveEntryAction;
 use App\EventSubscriber\EntryEventSubscriber;
+use App\Service\Integration\Jira\JiraOAuthApiFactory;
 use App\Service\Integration\Jira\JiraRequestDeadline;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\HttpFoundation\Request;
 use Tests\AbstractWebTestCase;
 use Tests\Fixtures\Jira\FileJira;
+use Tests\Fixtures\Jira\FileJiraApiFactory;
 use Tests\Traits\BooksAgentWork;
 use Tests\Traits\SavesTrackingEntries;
 
 use function array_column;
+use function array_replace;
 use function array_values;
 use function json_decode;
 use function sprintf;
+use function sys_get_temp_dir;
+use function tempnam;
+use function unlink;
 
 /**
  * #1251: the entry is saved whatever the ticket system answers, and the answer of the save names the
@@ -139,27 +145,62 @@ final class SaveEntryWorklogNotBookedTest extends AbstractWebTestCase
         self::assertSame([], $this->jira->worklogs());
     }
 
-    /**
-     * The answer of the write names the state of the worklog, so a save does not depend on a read after it:
-     * without the state, the next save takes its own write for an edit in Jira.
-     */
-    public function testASaveNeedsNoReadAfterItsWrite(): void
+    /** The answer to a create can differ from what Jira stores; the next save compares with what it stores. */
+    public function testTheSaveAfterTheBookingWritesTheWorklog(): void
     {
-        $first = 1;
-        $this->jira->refuse(sprintf('GET issue/SA-1/worklog/%d', $first));
+        $saved = $this->saved(['ticket' => 'SA-1']);
 
-        $answer = $this->save(['ticket' => 'SA-1']);
+        $answer = $this->save($saved + ['ticket' => 'SA-1', 'end' => '11:00:00']);
 
         self::assertArrayNotHasKey('worklogNotBooked', $answer);
+        self::assertSame([7200], array_values(array_column($this->jira->worklogs(), 'timeSpentSeconds')));
+    }
+
+    /** The worklog is booked, but its state in Jira is not known: the next save writes it and parks nothing. */
+    public function testTheSaveAfterABookingThatCouldNotBeReadWritesTheWorklog(): void
+    {
+        $this->jira->refuse('GET issue/SA-1/worklog/1');
+        $answer = $this->save(['ticket' => 'SA-1']);
         $id = $this->idIn($answer);
-        self::assertSame(['SA-1', $first, 1], $this->linkOf($id));
-        self::assertSame('in_sync', $this->syncStatusOf($id));
+        self::assertSame([$this->notBooked($id, 'failed', 'SA-1')], $answer['worklogNotBooked'] ?? null);
+        self::assertSame(['SA-1', 1, 1], $this->linkOf($id));
+        self::assertFalse($this->syncStatusOf($id), 'no state is stored');
 
         $this->jira->refuse();
         $answer = $this->save(['id' => $id, 'ticket' => 'SA-1', 'end' => '11:00:00']);
 
         self::assertArrayNotHasKey('worklogNotBooked', $answer);
         self::assertSame([7200], array_values(array_column($this->jira->worklogs(), 'timeSpentSeconds')));
+    }
+
+    /**
+     * The project before books on another Jira, which still has the worklog. The Jira of the new project
+     * has neither the worklog nor the ticket: the row keeps the id, or the way back books the time twice.
+     */
+    public function testAMissingTicketOnAnotherJiraKeepsTheWorklogOfTheProjectBefore(): void
+    {
+        $otherFile = (string) tempnam(sys_get_temp_dir(), 'jira');
+        try {
+            $other = new FileJira($otherFile);
+            $other->lacks('TIM-404');
+            $this->bookProjectTwoOn($other);
+            $saved = $this->saved(['ticket' => 'SA-1']);
+            [, $worklogId] = $this->linkOf($saved['id']);
+
+            $answer = $this->save($saved + ['ticket' => 'TIM-404', 'project_id' => 2]);
+
+            $this->assertStatusCode(200);
+            self::assertSame([array_replace($this->notBooked($saved['id'], 'ticket_not_found', 'TIM-404'), ['ticketSystemId' => 2, 'ticketSystemName' => 'other Jira'])], $answer['worklogNotBooked'] ?? null);
+            self::assertSame(['TIM-404', $worklogId, 1], $this->linkOf($saved['id']));
+
+            $answer = $this->save(['id' => $saved['id'], 'ticket' => 'SA-1']);
+
+            self::assertArrayNotHasKey('worklogNotBooked', $answer);
+            self::assertSame([3600], array_values(array_column($this->jira->worklogs(), 'timeSpentSeconds')));
+            self::assertSame([], $other->worklogs());
+        } finally {
+            unlink($otherFile);
+        }
     }
 
     /**
@@ -327,6 +368,18 @@ final class SaveEntryWorklogNotBookedTest extends AbstractWebTestCase
     private function notBooked(int $entryId, string $reason, string $ticket): array
     {
         return ['entryId' => $entryId, 'reason' => $reason, 'ticket' => $ticket, 'ticketSystemId' => 1, 'ticketSystemName' => 'testSystem'];
+    }
+
+    /** Project 2 belongs to the customer of project 1 and books on ticket system 2, another Jira. */
+    private function bookProjectTwoOn(FileJira $other): void
+    {
+        $this->database()->executeStatement("INSERT INTO ticket_systems (id, name, type, book_time, url, login, password, public_key, private_key, ticketurl) VALUES (2, 'other Jira', 'JIRA', 1, 'https://other.example.com', '', '', '', '', '') ON DUPLICATE KEY UPDATE name = VALUES(name), type = VALUES(type), book_time = VALUES(book_time)");
+        $this->database()->executeStatement("UPDATE projects SET customer_id = 1, jira_id = 'TIM', active = 1, ticket_system = 2 WHERE id = 2");
+        $this->database()->executeStatement("INSERT INTO users_ticket_systems (user_id, ticket_system_id, accesstoken, tokensecret, avoidconnection) VALUES (1, 2, 'token', 'secret', 0)");
+        $this->entityManager()->clear();
+        $factory = self::getContainer()->get(JiraOAuthApiFactory::class);
+        self::assertInstanceOf(FileJiraApiFactory::class, $factory);
+        $factory->setJiraOf(2, $other);
     }
 
     /** The path of the entry's worklog in Jira. */

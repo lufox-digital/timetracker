@@ -101,15 +101,15 @@ A deletion of an entry has no such total: its requests are limited as a create i
 
 After the first request without an answer the push stops, the entry stays saved, and the answer names the worklog (`worklogNotBooked`, reason `failed`). A save that parks the entry names it too (reason `parked`). The other requests of a sync run keep no limit, as a search or a page of worklogs may take long; its remap of an entry waiting for its internal ticket has the 10 s and 60 s.
 
-A request that TimeTracker gave up can still reach Jira. None of them books time twice:
+A request that TimeTracker gave up can still reach Jira. None of them books time twice, except after a change of ticket and time in one save (the DELETE):
 
 | Request given up | When Jira carries it out later | What the next save does |
 |---|---|---|
 | Any read (the issue, a worklog, `worklog/list`, `myself`, the search for a mirror issue) | nothing changes | starts afresh |
-| The read of a worklog after its write, sent only when the answer to the write does not say when it started and changed | nothing changes | the base from before the write is dropped, so the worklog is written again and not taken for one edited in Jira |
+| The read of a worklog after its write: always after a create, whose answer can differ from what Jira stores, and after an update only when the answer does not say when the worklog started and changed | nothing changes | no base is stored, and one from before the write is dropped, so the worklog is written again and not taken for one edited in Jira |
 | POST of the worklog | the worklog exists | the outbox: the row stays leased for 150 s, then a decision finds the worklog. |
 | PUT of the entry's worklog | the worklog has the values of that save | finds `updated` other than its base, parks the entry as a conflict, as for any edit in Jira, and says so (`parked`); an entry without a base is written again |
-| DELETE of the worklog on the ticket before | the worklog is gone; a new one is booked only after an answered DELETE, and has another id | the row still names the worklog. If it is still there, it is moved to the entry's ticket (#941); if not, the entry is parked as orphaned, and the save says so (`parked`). While the lookup by id (`worklog/list`) fails, nothing is parked, and the save answers `failed` |
+| DELETE of the worklog on the ticket before | the worklog is gone; a new one is booked only after an answered DELETE, and has another id | the row still names the worklog. If it is still there with the start and the duration of the entry, it is moved to the entry's ticket (#941). If not, the entry is parked as orphaned, and the save says so (`parked`). That includes a save that changed the ticket and the time: the old worklog stays on the ticket before, a corrected ticket books a second one, and the first has to be deleted in Jira by hand. While the lookup by id (`worklog/list`) fails, nothing is parked, and the save answers `failed` |
 | POST of a mirror issue | the issue exists in the internal Jira | finds the issue by its summary. If the search does not list it yet, a second mirror issue is created, and the oldest one is used from then on; the entry has one worklog |
 
 The limits do not weaken the lease either: a save only shortens a request. The requests between `open()` and the stored link are the POST, and the DELETE of a worklog booked for an entry linked elsewhere meanwhile: 60 s each, inside the 150 s of the lease.

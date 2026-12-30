@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace Tests\Service\Integration\Jira;
 
+use App\Dto\Jira\JiraWorkLog;
 use App\Entity\Activity;
 use App\Entity\Entry;
 use App\Entity\TicketSystem;
@@ -778,6 +779,12 @@ final class JiraOAuthApiServiceTest extends TestCase
         self::assertSame([9, 3], $timeouts);
     }
 
+    /** The caller can tell that nothing was sent. */
+    public function testATicketSystemThatBooksNoTimeGivesNoAnswer(): void
+    {
+        self::assertNull($this->createServiceWithMockedClient()->updateEntryJiraWorkLog($this->pendingEntry(2, 'TEST-2')));
+    }
+
     /** Without time left the create is not sent, so nothing is left to resolve in the outbox. */
     public function testACreateASaveHasNoTimeForOpensNoRowInTheOutbox(): void
     {
@@ -823,9 +830,10 @@ final class JiraOAuthApiServiceTest extends TestCase
         $attempts->expects(self::never())->method('refused');
         $entry = $this->pendingEntry(2, 'TEST-2');
 
-        $this->createThroughTheOutbox($entry, $attempts, new Response(201, [], (string) json_encode((object) ['id' => '777'])), $log);
+        $answer = $this->createThroughTheOutbox($entry, $attempts, new Response(201, [], (string) json_encode((object) ['id' => '777', 'updated' => 'U1'])), $log);
 
         self::assertSame(777, $entry->getWorklogId());
+        self::assertSame([777, 'U1'], [$answer?->id, $answer?->updated], 'the caller gets what Jira answered');
         self::assertSame(['client', 'GET issue/TEST-2', 'client', 'open', 'client', 'POST issue/TEST-2/worklog', 'answered'], $log);
     }
 
@@ -946,7 +954,7 @@ final class JiraOAuthApiServiceTest extends TestCase
      *
      * @param list<string> $log
      */
-    private function createThroughTheOutbox(Entry $entry, WorklogCreateAttempts $attempts, ResponseInterface|Throwable $answer, array &$log, ?JiraRequestDeadline $deadline = null): void
+    private function createThroughTheOutbox(Entry $entry, WorklogCreateAttempts $attempts, ResponseInterface|Throwable $answer, array &$log, ?JiraRequestDeadline $deadline = null): ?JiraWorkLog
     {
         $this->user->method('getId')->willReturn(7);
         $this->ticketSystem->method('getDeploymentType')->willReturn(DeploymentType::SERVER);
@@ -988,7 +996,7 @@ final class JiraOAuthApiServiceTest extends TestCase
         $service->setWorklogCreateAttempts($attempts);
         $service->setJiraRequestDeadline($deadline);
 
-        $service->updateEntryJiraWorkLog($entry);
+        return $service->updateEntryJiraWorkLog($entry);
     }
 
     /**

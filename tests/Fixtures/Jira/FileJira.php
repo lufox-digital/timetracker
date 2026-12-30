@@ -27,6 +27,7 @@ use function fopen;
 use function ftruncate;
 use function fwrite;
 use function in_array;
+use function intdiv;
 use function is_array;
 use function is_int;
 use function is_string;
@@ -36,6 +37,7 @@ use function preg_match;
 use function rewind;
 use function sprintf;
 use function str_contains;
+use function str_replace;
 use function stream_get_contents;
 use function usleep;
 
@@ -213,7 +215,8 @@ final readonly class FileJira
             $state['worklogs'][$id] = self::stored($issue, $data, $id);
             $state['requests'][] = sprintf('POST issue/%s/worklog', $issue);
 
-            return self::answer($id, $state['worklogs'][$id]);
+            // A Jira Server on MySQL answers a create with milliseconds that its database does not keep.
+            return self::answer($id, ['updated' => str_replace('.000', '.537', $state['worklogs'][$id]['updated'])] + $state['worklogs'][$id]);
         });
         usleep($this->createDelay * 1000);
 
@@ -363,7 +366,7 @@ final readonly class FileJira
     /** Every write gets its own moment, as the lease compares the text of it. */
     private static function moment(int $sequence): string
     {
-        return sprintf('2023-10-24T12:00:00.%03d+0000', $sequence);
+        return sprintf('2023-10-24T12:%02d:%02d.000+0000', intdiv($sequence, 60), $sequence % 60);
     }
 
     /**

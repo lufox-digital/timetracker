@@ -317,6 +317,44 @@ final class WorklogWriteServiceTest extends TestCase
         self::assertSame(60, $state->getBasePayload()['duration_minutes'] ?? null);
     }
 
+    /** Jira's answer to a create can hold milliseconds that no later read has, so the stored worklog is read. */
+    public function testTheAnswerToACreateIsNotTheBase(): void
+    {
+        $this->syncStateRepository->method('findOneBy')->willReturn(null);
+        $this->api->method('updateEntryJiraWorkLog')->willReturnCallback(function (Entry $written): JiraWorkLog {
+            $written->setWorklogId(77);
+
+            return $this->remote('2026-06-15T10:00:00.537+0200');
+        });
+        $this->api->expects(self::once())->method('getIssueWorklog')->with('ABC-1', 77)->willReturn($this->remote('2026-06-15T10:00:00.000+0200'));
+
+        $this->service->push($this->api, $this->entry('ABC-1', null), $this->ticketSystem);
+
+        self::assertInstanceOf(WorklogSyncState::class, $this->persisted[0] ?? null);
+        self::assertSame('2026-06-15T10:00:00.000+0200', $this->persisted[0]->getBaseUpdatedAt());
+    }
+
+    /** "Keep local" by a user who denied the connection sends nothing: the conflict is still to be resolved. */
+    public function testAForcedPushThatSendsNothingKeepsTheConflict(): void
+    {
+        $state = new WorklogSyncState()->setBaseUpdatedAt('U1')->setStatus(WorklogSyncStatus::CONFLICT);
+        $this->syncStateRepository->method('findOneBy')->willReturn($state);
+        $this->api->method('updateEntryJiraWorkLog')->willReturn(null);
+        $refused = new JiraApiUnauthorizedException('401', 401, 'https://tt.example.com/jira/connect/7');
+        $this->api->method('getIssueWorklog')->willThrowException($refused);
+        $this->entityManager->expects(self::never())->method('remove');
+
+        $thrown = null;
+        try {
+            $this->service->forcePush($this->api, $this->entry('ABC-1', 77), $this->ticketSystem);
+        } catch (JiraApiUnauthorizedException $jiraApiUnauthorizedException) {
+            $thrown = $jiraApiUnauthorizedException;
+        }
+
+        self::assertSame($refused, $thrown);
+        self::assertSame(['U1', WorklogSyncStatus::CONFLICT], [$state->getBaseUpdatedAt(), $state->getStatus()]);
+    }
+
     /**
      * @return iterable<string, array{JiraWorkLog}>
      */

@@ -2874,7 +2874,7 @@ components:
               it can hold the worklog all the same.
               parked: the save wrote nothing, because the worklog was changed or removed there, or is still
               on the ticket before while there is no ticket with the new number. It stays so until the ticket
-              is corrected or a person decides which version holds.
+              is corrected, or a sync run or a person settles which version holds.
           ticket:
             type: string
             example: PHR-999

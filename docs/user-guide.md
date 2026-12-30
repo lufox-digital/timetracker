@@ -544,9 +544,12 @@ projects:
   with this number, or your account may not see it: check the ticket number.
   Or the worklog is not confirmed, because the request to Jira failed, or
   because somebody changed or removed the worklog in Jira: check it there. A
-  worklog changed or removed in Jira stays unconfirmed at every save until an
-  administrator decides under *Administration → Worklog sync* which version
-  holds.
+  worklog changed or removed in Jira stays unconfirmed at every save until this
+  is settled. If your worklogs are synced, the next run does it: it takes over
+  what changed in Jira where you did not change the same field, and it deletes
+  an entry whose worklog was removed in Jira when you have not changed the entry
+  since it was sent. For the rest, an administrator decides under
+  *Administration → Worklog sync* which version holds.
 - **Authorization is per user and per ticket system.** TimeTracker acts on
   your behalf via OAuth. Connect under *Settings → Synchronization → Jira
   connection* (**Connect Jira**, or **Reconnect Jira** once a token is stored).
