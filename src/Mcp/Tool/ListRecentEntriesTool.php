@@ -21,8 +21,7 @@ use Mcp\Schema\ToolAnnotations;
 use function array_filter;
 use function array_map;
 use function array_values;
-use function max;
-use function min;
+use function clamp;
 use function sprintf;
 use function trim;
 
@@ -73,7 +72,7 @@ final readonly class ListRecentEntriesTool
     ): array {
         $user = $this->scopeGuard->requireScope('entries:read');
 
-        $days = max(1, min(90, $days));
+        $days = clamp($days, 1, 90);
         $only = null;
         if (null !== $source && '' !== trim($source)) {
             $only = EntrySource::tryFrom(trim($source))

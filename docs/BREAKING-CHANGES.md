@@ -1,5 +1,17 @@
 # Breaking Changes
 
+## 2026-12-30 — next release: PHP 8.6 required
+
+`composer.json` requires PHP `^8.6` ([ADR-032](adr/ADR-032-php-8-6-minimum-version.md)). It allowed 8.5 before, which no test covered.
+
+### Impact
+
+The published images are unaffected; they run PHP 8.6. An installation without the image that runs PHP 8.5 stops with "Your Composer dependencies require a PHP version" after the update.
+
+### Migration
+
+Install PHP 8.6 with the extensions listed in the [README](../README.md#requirements), then run `composer install --ignore-platform-req=php+`. With the older flag `--ignore-platform-req=php` the generated check accepts PHP 8.3 and newer, although only 8.6 is tested.
+
 ## 2026-12-12 — v7.0.0: admin saves carry a version (#1134)
 
 The ten admin entities (activities, contracts, customers, holidays, Personio configurations, presets, projects, teams, ticket systems, users) have a `version`. A save that names an older version than the stored one is refused with `409 Conflict` instead of overwriting another admin's change. See [Saving a record another admin changed](api.md#saving-a-record-another-admin-changed-1134).

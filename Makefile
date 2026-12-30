@@ -104,12 +104,11 @@ sh:
 install: composer-install npm-install
 
 composer-install:
-	# --ignore-platform-req=php needed until laminas-ldap declares PHP 8.6 support
-	# See: https://github.com/laminas/laminas-ldap/issues/62
-	docker compose run --rm app-dev composer install --ignore-platform-req=php
+	# php+ (the upper bound only) until laminas-ldap declares PHP 8.6 support
+	docker compose run --rm app-dev composer install --ignore-platform-req=php+
 
 composer-update:
-	docker compose run --rm app-dev composer update
+	docker compose run --rm app-dev composer update --ignore-platform-req=php+
 
 npm-install:
 	docker compose run --rm app-dev npm install --legacy-peer-deps

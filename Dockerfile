@@ -127,9 +127,8 @@ RUN bun install --cwd frontend --frozen-lockfile --ignore-scripts
 
 COPY --chown=app:app composer.json composer.lock symfony.lock ./
 
-# --ignore-platform-req=php needed until laminas-ldap declares PHP 8.6 support
-# See: https://github.com/laminas/laminas-ldap/issues/62
-RUN composer install --no-dev --no-scripts --no-autoloader --ignore-platform-req=php
+# laminas-ldap 2.20 does not allow PHP 8.6. php+ ignores upper bounds only.
+RUN composer install --no-dev --no-scripts --no-autoloader --ignore-platform-req=php+
 
 # Copy application code
 COPY --chown=app:app . .
@@ -155,7 +154,7 @@ RUN mkdir -p var/log var/cache \
 FROM deps AS tools
 
 # Install dev dependencies for static analysis
-RUN composer install --ignore-platform-req=php
+RUN composer install --ignore-platform-req=php+
 
 USER app
 
@@ -252,7 +251,7 @@ FROM devtools AS dev
 COPY --from=deps --chown=app:app /var/www/html /var/www/html
 
 # Install dev dependencies
-RUN composer install --ignore-platform-req=php
+RUN composer install --ignore-platform-req=php+
 
 RUN git config --global --add safe.directory '*'
 
@@ -343,7 +342,7 @@ ENV APP_DEBUG=0
 # Add dev dependencies (web-profiler-bundle, debug-bundle, stopwatch) on top of
 # the prod vendor tree, keep an optimized authoritative autoloader, and warm the
 # profiling cache.
-RUN composer install --ignore-platform-req=php --no-scripts \
+RUN composer install --ignore-platform-req=php+ --no-scripts \
     && composer dump-autoload --optimize --classmap-authoritative \
     && php bin/console cache:clear --no-debug \
     && php bin/console cache:warmup --no-debug \

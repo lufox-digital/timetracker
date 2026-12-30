@@ -22,7 +22,7 @@ ADRs are historical records: bodies are not rewritten when reality moves on. Whe
 | [ADR-012](ADR-012-performance-optimization-strategy.md) | Performance Optimization Strategy | Accepted (reality note) | 2025-09-09 |
 | [ADR-013](ADR-013-testing-strategy.md) | Testing Strategy | Accepted (reality note) | 2025-09-09 |
 | [ADR-014](ADR-014-typography-and-font-preferences.md) | Typography and Font Preferences | Accepted | 2026-06-25 |
-| [ADR-015](ADR-015-php-8-5-symfony-8-upgrade.md) | PHP 8.5 and Symfony 8 Upgrade | Accepted | 2026-01-17 |
+| [ADR-015](ADR-015-php-8-5-symfony-8-upgrade.md) | PHP 8.5 and Symfony 8 Upgrade | Accepted; PHP version superseded by ADR-032 | 2026-01-17 |
 | [ADR-016](ADR-016-solidjs-frontend-rewrite.md) | SolidJS Frontend Rewrite (ExtJS Replacement) | Accepted | 2026-06-12 |
 | [ADR-017](ADR-017-jira-cloud-oauth2.md) | Jira Cloud Support via OAuth 2.0 (Dual-Mode Integration) | Accepted | 2026-06-22 |
 | [ADR-018](ADR-018-authentication-extension.md) | Authentication Extension: Local Passwords, MFA (TOTP) and Passkeys | Accepted (D1 done; MFA/passkeys pending) | 2026-07-02 |
@@ -39,6 +39,7 @@ ADRs are historical records: bodies are not rewritten when reality moves on. Whe
 | [ADR-029](ADR-029-abbreviation-casing-in-paths-and-namespaces.md) | Abbreviations Spelled Like Words in Paths and Namespaces | Accepted | 2026-11-30 |
 | [ADR-030](ADR-030-oauth-server-for-mcp-clients.md) | OAuth Server for MCP Clients | Accepted | 2026-12-24 |
 | [ADR-031](ADR-031-booking-rule-for-agent-work.md) | One Booking Rule for the Human Share of Agent Work | Accepted | 2026-12-30 |
+| [ADR-032](ADR-032-php-8-6-minimum-version.md) | PHP 8.6 as the Minimum Version | Accepted | 2026-12-30 |
 
 ## ADR Format
 
@@ -53,7 +54,7 @@ Each ADR follows this standard structure:
 ## Key Architectural Themes
 
 ### Platform
-- **PHP 8.5 / Symfony 8.1** ([ADR-015](ADR-015-php-8-5-symfony-8-upgrade.md)) with Doctrine ORM ([ADR-002](ADR-002-doctrine-orm-vs-raw-sql.md))
+- **PHP 8.6** ([ADR-032](ADR-032-php-8-6-minimum-version.md)) **/ Symfony 8** ([ADR-015](ADR-015-php-8-5-symfony-8-upgrade.md)) with Doctrine ORM ([ADR-002](ADR-002-doctrine-orm-vs-raw-sql.md))
 - **MariaDB 12.1** as the database ([compose.yml](../../compose.yml))
 - **App cache in the database** (Doctrine DBAL adapter, table `cache_items`) — single-layer, no Redis ([ADR-028](ADR-028-app-cache-on-doctrine-dbal.md))
 

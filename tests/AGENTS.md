@@ -9,7 +9,7 @@ Uses the Symfony test framework.
 
 ## Setup & environment
 
-- Install: `composer install`
+- Install: `composer install --ignore-platform-req=php+` (see `src/AGENTS.md`)
 - Test database: `db_unittest` container (MariaDB) with `unittest` credentials
 - Environment: `APP_ENV=test` is set automatically by test scripts
 - Database setup: Test data loaded from `sql/unittest/` SQL files
@@ -18,9 +18,9 @@ Uses the Symfony test framework.
   stage and pins as the `app-dev` bake target; the `manifest unknown` line
   before the build is the failed pull attempt). Rebuild after a Dockerfile
   change with `make bake-dev`. Same for `app-tools`
-- Host install in a git worktree: where the host PHP lacks extensions the
-  container has, install with
-  `composer install --ignore-platform-req=ext-ldap --ignore-platform-req=ext-pdo_mysql`
+- Host install in a git worktree, with PHP 8.6 on the host: where it lacks
+  extensions the container has, install with
+  `composer install --ignore-platform-req=php+ --ignore-platform-req=ext-ldap --ignore-platform-req=ext-pdo_mysql`
   (one `--ignore-platform-req=ext-<name>` per extension composer reports
   missing). The static tools then run on the host; PHPUnit still runs in the
   container

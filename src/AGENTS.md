@@ -9,10 +9,10 @@ Uses Doctrine ORM 3, Twig templating, and PER-CS + Symfony coding style.
 
 ## Setup & environment
 
-- Install: `composer install --ignore-platform-req=php` (needed until `laminas/laminas-ldap` declares PHP 8.6 support)
+- Install: `composer install --ignore-platform-req=php+` (needed until `laminas/laminas-ldap` declares PHP 8.6 support)
 - PHP version: 8.6
 - Framework: Symfony 8
-- Required extensions: `ldap`, `pdo_mysql`, `mbstring`, `json`, `intl`
+- Required extensions: the list under "Requirements" in the root `README.md`
 - Environment: Copy `.env` to `.env.local` and configure `DATABASE_URL`, `LDAP_*`
 
 ## Build & tests (prefer file-scoped)
