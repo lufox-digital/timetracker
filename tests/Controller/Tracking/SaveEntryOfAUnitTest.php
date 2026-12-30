@@ -17,6 +17,7 @@ use App\Enum\EntryClass;
 use App\Enum\EntrySource;
 use App\Event\EntryEvent;
 use App\Exception\Integration\Jira\JiraApiUnauthorizedException;
+use App\Mcp\Tool\DeleteEntryTool;
 use App\Mcp\Tool\UpdateEntryTool;
 use App\Repository\UserRepository;
 use App\Service\AgentBooking\AgentUnits;
@@ -26,6 +27,7 @@ use App\Service\Integration\Jira\JiraOAuthApiFactory;
 use App\Service\Integration\Jira\JiraOAuthApiService;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 use Tests\AbstractWebTestCase;
 use Tests\Traits\BooksAgentWork;
@@ -328,6 +330,28 @@ final class SaveEntryOfAUnitTest extends AbstractWebTestCase
         $this->update($second['agent'], ['description' => 'gamma']);
 
         self::assertSame('alpha; beta; gamma', $this->storedRow($first['human'])['description']);
+    }
+
+    /** It can also be the texts of two others with the separator between them. */
+    #[TestWith(['gamma', 'alpha; beta; gamma'])]
+    #[TestWith([null, 'alpha; beta'])]
+    public function testATextThatSpansTwoOtherSessionsTakesNoneOfThemAway(?string $new, string $expected): void
+    {
+        $first = $this->book(['start' => '10:05', 'description' => 'alpha']);
+        $this->book(['start' => '10:10', 'description' => 'beta']);
+        $third = $this->book(['start' => '10:15', 'description' => 'alpha; beta']);
+        self::assertSame('alpha; beta', $this->storedRow($first['human'])['description']);
+
+        if (null !== $new) {
+            $this->update($third['agent'], ['description' => $new]);
+        } else {
+            $this->entityManager()->clear();
+            $tool = self::getContainer()->get(DeleteEntryTool::class);
+            self::assertInstanceOf(DeleteEntryTool::class, $tool);
+            self::assertSame([$third['agent']], $tool->deleteEntry($third['agent'])['deleted']);
+        }
+
+        self::assertSame($expected, $this->storedRow($first['human'])['description']);
     }
 
     public function testTheTouchpointsMoveWithTheLastAgentEntry(): void

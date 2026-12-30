@@ -332,9 +332,14 @@ final readonly class AgentUnits
      */
     private function text(Entry $human, array $others, string $old, string $new): JoinedText
     {
-        return array_any($others, static fn (Entry $other): bool => JoinedText::holds($other->getDescription(), $old))
-            ? JoinedText::of($human->getDescription(), $new, Entry::DESCRIPTION_MAX_LENGTH)
-            : JoinedText::replace($human->getDescription(), $old, $new, Entry::DESCRIPTION_MAX_LENGTH);
+        $present = $human->getDescription();
+        $without = JoinedText::replace($present, $old, '', Entry::DESCRIPTION_MAX_LENGTH)->text;
+        // The old text can be one of another session too, a part of it, or span two of them.
+        $isShared = array_any($others, static fn (Entry $other): bool => JoinedText::holds($present, $other->getDescription()) && !JoinedText::holds($without, $other->getDescription()));
+
+        return $isShared
+            ? JoinedText::of($present, $new, Entry::DESCRIPTION_MAX_LENGTH)
+            : JoinedText::replace($present, $old, $new, Entry::DESCRIPTION_MAX_LENGTH);
     }
 
     /** Stores the share as an entry of the rule, and announces it after the commit. */
