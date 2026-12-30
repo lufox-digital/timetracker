@@ -133,6 +133,17 @@ final class ApiTokenAuthTest extends AbstractWebTestCase
         self::assertSame(Response::HTTP_UNAUTHORIZED, $status);
     }
 
+    public function testAnInvalidTokenNamesTheErrorInTheChallenge(): void
+    {
+        $response = $this->requestWithToken(Request::METHOD_GET, '/getAllProjects', 'tt_pat_deadbeef');
+
+        self::assertSame('Bearer realm="TimeTracker", error="invalid_token"', $response->headers->get('WWW-Authenticate'));
+        self::assertSame(
+            ['error' => 'Unauthorized', 'message' => 'The API token is not valid.'],
+            json_decode((string) $response->getContent(), true),
+        );
+    }
+
     public function testRevokedTokenIsUnauthorized(): void
     {
         $status = $this->requestWithToken(Request::METHOD_GET, '/getAllProjects', $this->mintToken(['*'], revoke: true))->getStatusCode();

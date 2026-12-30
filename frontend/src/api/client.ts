@@ -64,10 +64,9 @@ function raiseSessionExpired(): never {
   throw new SessionExpiredError()
 }
 
-// A lost session surfaces two ways: the firewall 302s an expired data request to
-// /login (HTML) — fetch follows it silently, detected here by the landed-on URL —
-// or an endpoint answers 401 directly (BaseController::getFailedLoginResponse,
-// "You need to login"). Both mean the same thing: re-login required.
+// A lost session surfaces as a 401 (App\EventSubscriber\AccessDeniedSubscriber,
+// "You need to login"). A request that ends on the /login page (HTML) means the
+// same: fetch follows a redirect silently, detected here by the landed-on URL.
 function landedOnLogin(response: Response): boolean {
   return response.redirected && new URL(response.url).pathname.startsWith('/login')
 }

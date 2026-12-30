@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace App\Security\ApiToken;
 
+use App\Security\BearerChallenge;
 use App\Service\Oauth\OAuthMetadata;
 use Override;
 use Symfony\Component\HttpFoundation\JsonResponse;
@@ -19,7 +20,8 @@ use Symfony\Component\Security\Http\EntryPoint\AuthenticationEntryPointInterface
 
 /**
  * The 401 of the token firewall. On the MCP endpoint it names the metadata from
- * which a client learns how to get a token (ADR-030).
+ * which a client learns how to get a token (ADR-030); elsewhere it says whether
+ * the token was refused.
  */
 final readonly class McpEntryPoint implements AuthenticationEntryPointInterface
 {
@@ -35,11 +37,18 @@ final readonly class McpEntryPoint implements AuthenticationEntryPointInterface
 
     public function unauthorized(Request $request, bool $invalidToken): JsonResponse
     {
-        $response = new JsonResponse(['error' => 'Unauthorized'], Response::HTTP_UNAUTHORIZED);
         if (OAuthMetadata::isResource($request)) {
-            $response->headers->set('WWW-Authenticate', $this->metadata->challenge($request, $invalidToken));
+            return new JsonResponse(
+                ['error' => 'Unauthorized'],
+                Response::HTTP_UNAUTHORIZED,
+                ['WWW-Authenticate' => $this->metadata->challenge($request, $invalidToken)],
+            );
         }
 
-        return $response;
+        return new JsonResponse(
+            ['error' => 'Unauthorized', 'message' => $invalidToken ? 'The API token is not valid.' : 'You need to login.'],
+            Response::HTTP_UNAUTHORIZED,
+            ['WWW-Authenticate' => $invalidToken ? BearerChallenge::INVALID_TOKEN : BearerChallenge::LOGIN_REQUIRED],
+        );
     }
 }

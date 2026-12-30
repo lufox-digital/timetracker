@@ -13,6 +13,7 @@ use App\Entity\User;
 use App\EventSubscriber\AccessDeniedSubscriber;
 use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
@@ -83,7 +84,7 @@ final class AccessDeniedSubscriberTest extends TestCase
 
     public function testIgnoresNonAccessDeniedExceptions(): void
     {
-        $request = $this->createRequest(false);
+        $request = $this->createRequest();
         $event = $this->createExceptionEvent($request, new RuntimeException('Not access denied'));
 
         $this->subscriber->onKernelException($event);
@@ -97,7 +98,7 @@ final class AccessDeniedSubscriberTest extends TestCase
             ->method('getUser')
             ->willReturn(null);
 
-        $request = $this->createRequest(false);
+        $request = $this->createRequestWithHeaders(false, ['Accept' => 'text/html']);
         $event = $this->createExceptionEvent($request, new AccessDeniedException('Access Denied'));
 
         $this->subscriber->onKernelException($event);
@@ -107,13 +108,101 @@ final class AccessDeniedSubscriberTest extends TestCase
         self::assertSame('/login', $response->getTargetUrl());
     }
 
+    public function testUnauthenticatedDataRequestGets401WithAChallenge(): void
+    {
+        $this->security
+            ->method('getUser')
+            ->willReturn(null);
+
+        // The stale cookie goes in this case too, or each request would send it again.
+        $request = $this->createRequestWithHeaders(true, ['Accept' => 'application/json']);
+        $event = $this->createExceptionEvent($request, new AccessDeniedException('Access Denied'));
+
+        $this->subscriber->onKernelException($event);
+
+        $response = $event->getResponse();
+        self::assertInstanceOf(JsonResponse::class, $response);
+        self::assertSame(Response::HTTP_UNAUTHORIZED, $response->getStatusCode());
+        self::assertSame('Bearer realm="TimeTracker"', $response->headers->get('WWW-Authenticate'));
+        self::assertSame(['error' => 'Unauthorized', 'message' => 'You need to login.'], json_decode((string) $response->getContent(), true));
+        self::assertCount(1, $response->headers->getCookies());
+        self::assertSame('REMEMBERME', $response->headers->getCookies()[0]->getName());
+        self::assertTrue($response->headers->getCookies()[0]->isCleared());
+    }
+
+    public function testRememberedDataRequestGets401AndKeepsTheCookie(): void
+    {
+        $user = new User();
+        $user->setUsername('testuser');
+
+        $this->security
+            ->method('getUser')
+            ->willReturn($user);
+        $this->stubIsGranted(fully: false, twoFactorInProgress: false);
+        $this->security
+            ->expects(self::never())->method('logout');
+
+        $request = $this->createRequestWithHeaders(true, ['Accept' => 'application/json']);
+        $event = $this->createExceptionEvent($request, new AccessDeniedException('Access Denied'));
+
+        $this->subscriber->onKernelException($event);
+
+        $response = $event->getResponse();
+        self::assertInstanceOf(JsonResponse::class, $response);
+        self::assertSame(Response::HTTP_UNAUTHORIZED, $response->getStatusCode());
+        self::assertSame('Bearer realm="TimeTracker"', $response->headers->get('WWW-Authenticate'));
+        self::assertSame([], $response->headers->getCookies());
+    }
+
+    public function testTwoFactorInProgressDataRequestIsDeferredToSchebListener(): void
+    {
+        $user = new User();
+        $user->setUsername('testuser');
+
+        $this->security
+            ->method('getUser')
+            ->willReturn($user);
+        $this->stubIsGranted(fully: false, twoFactorInProgress: true);
+
+        $request = $this->createRequestWithHeaders(false, ['Accept' => 'application/json']);
+        $event = $this->createExceptionEvent($request, new AccessDeniedException('Access Denied'));
+
+        $this->subscriber->onKernelException($event);
+
+        self::assertNull($event->getResponse());
+    }
+
+    #[DataProvider('entryPointPathProvider')]
+    public function testThePathsWithAnAnswerOfTheirOwnAreLeftToTheEntryPoint(string $path): void
+    {
+        $this->security
+            ->method('getUser')
+            ->willReturn(null);
+
+        $request = $this->createRequestWithHeaders(false, ['Accept' => 'application/json'], $path);
+        $event = $this->createExceptionEvent($request, new AccessDeniedException('Access Denied'));
+
+        $this->subscriber->onKernelException($event);
+
+        self::assertNull($event->getResponse());
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function entryPointPathProvider(): iterable
+    {
+        yield 'mcp' => ['/mcp'];
+        yield 'consent page' => ['/oauth/authorize'];
+    }
+
     public function testUnauthenticatedUserWithStaleRememberMeCookieClearsIt(): void
     {
         $this->security
             ->method('getUser')
             ->willReturn(null);
 
-        $request = $this->createRequest(true);
+        $request = $this->createRequestWithHeaders(true, ['Accept' => 'text/html']);
         $event = $this->createExceptionEvent($request, new AccessDeniedException('Access Denied'));
 
         $this->subscriber->onKernelException($event);
@@ -140,7 +229,7 @@ final class AccessDeniedSubscriberTest extends TestCase
     {
         // A session resumed from the REMEMBERME cookie hitting a route that
         // demands IS_AUTHENTICATED_FULLY must NOT be logged out (#587): the
-        // subscriber sets no response, so Symfony's security ExceptionListener
+        // subscriber sets no response for a page, so Symfony's security ExceptionListener
         // redirects to the login entry point for a step-up — preserving the
         // session and the REMEMBERME cookie.
         $user = new User();
@@ -156,7 +245,7 @@ final class AccessDeniedSubscriberTest extends TestCase
         $this->security
             ->expects(self::never())->method('logout');
 
-        $request = $this->createRequest(true);
+        $request = $this->createRequestWithHeaders(true, ['Accept' => 'text/html']);
         $event = $this->createExceptionEvent($request, new AccessDeniedException('Access Denied'));
 
         $this->subscriber->onKernelException($event);
@@ -179,7 +268,7 @@ final class AccessDeniedSubscriberTest extends TestCase
         $this->security
             ->expects(self::never())->method('logout');
 
-        $event = $this->createExceptionEvent($this->createRequest(false), new AccessDeniedException('Access Denied'));
+        $event = $this->createExceptionEvent($this->createRequest(), new AccessDeniedException('Access Denied'));
 
         $this->subscriber->onKernelException($event);
 
@@ -198,7 +287,7 @@ final class AccessDeniedSubscriberTest extends TestCase
         // User is fully authenticated
         $this->stubIsGranted(fully: true, twoFactorInProgress: false);
 
-        $request = $this->createRequest(false);
+        $request = $this->createRequest();
         $event = $this->createExceptionEvent($request, new AccessDeniedException('Access Denied'));
 
         $this->subscriber->onKernelException($event);
@@ -408,13 +497,11 @@ final class AccessDeniedSubscriberTest extends TestCase
     }
 
     /**
-     * Create a real request with optional REMEMBERME cookie.
+     * Create a request without cookies and headers.
      */
-    private function createRequest(bool $hasRememberMeCookie): Request
+    private function createRequest(): Request
     {
-        $cookies = $hasRememberMeCookie ? ['REMEMBERME' => 'some-stale-token-value'] : [];
-
-        return new Request([], [], [], $cookies);
+        return new Request();
     }
 
     /**

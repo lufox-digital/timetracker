@@ -87,6 +87,21 @@ final class TwoFactorLoginFlowTest extends AbstractWebTestCase
         $this->assertStatusCode(200);
     }
 
+    public function testAProgramGetsTheChallengeAsJsonAndABrowserAsPage(): void
+    {
+        $this->enrolInTotp();
+        $this->client->getCookieJar()->clear();
+        $this->postLogin(self::VALID_LOGIN);
+
+        $this->client->request(Request::METHOD_GET, self::PROBE_PATH, [], [], ['HTTP_ACCEPT' => 'application/json']);
+        $this->assertStatusCode(401);
+        self::assertSame(['ok' => false, 'twoFactorRequired' => true], $this->getJsonResponse($this->client->getResponse()));
+        self::assertSame('Bearer realm="TimeTracker"', $this->client->getResponse()->headers->get('WWW-Authenticate'));
+
+        $this->client->request(Request::METHOD_GET, self::PROBE_PATH, [], [], ['HTTP_ACCEPT' => 'text/html']);
+        self::assertResponseRedirects('/2fa');
+    }
+
     public function testBackupCodeCompletesTheChallenge(): void
     {
         $backupCodes = $this->enrolInTotp()['backupCodes'];
