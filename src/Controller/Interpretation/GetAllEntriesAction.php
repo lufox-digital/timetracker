@@ -12,6 +12,7 @@ namespace App\Controller\Interpretation;
 use App\Controller\BaseController;
 use App\Dto\InterpretationFiltersDto;
 use App\Entity\User;
+use App\Exception\InvalidPaginationException;
 use App\Model\JsonResponse;
 use App\Response\Error;
 use App\Security\ApiToken\RequireScope;
@@ -68,7 +69,7 @@ final class GetAllEntriesAction extends BaseController
             // Return appropriate status codes based on error type
             if (str_contains($exception->getMessage(), 'Failed to parse')) {
                 $statusCode = Response::HTTP_UNPROCESSABLE_ENTITY; // 422
-            } elseif (str_contains($exception->getMessage(), 'page can not be negative')) {
+            } elseif ($exception instanceof InvalidPaginationException) {
                 $statusCode = Response::HTTP_BAD_REQUEST; // 400
             } else {
                 $statusCode = Response::HTTP_NOT_ACCEPTABLE; // 406

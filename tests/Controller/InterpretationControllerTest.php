@@ -418,8 +418,9 @@ final class InterpretationControllerTest extends AbstractWebTestCase
     }
 
     /**
-     * A date in another form than YYYY-MM-DD is not refused. The database
-     * compares it as text, and docs/api.md describes the effect.
+     * A date in another form than YYYY-MM-DD is not refused. The database converts
+     * it to a date: to another day, or, when it cannot read the value, to a date
+     * before every entry. docs/api.md promises none of these effects.
      */
     #[DataProvider('dateInAnotherFormProvider')]
     public function testGetAllEntriesActionDoesNotRefuseADateInAnotherForm(string $parameter, bool $everyEntryMatches): void
@@ -440,11 +441,13 @@ final class InterpretationControllerTest extends AbstractWebTestCase
     /** @return iterable<string, array{string, bool}> */
     public static function dateInAnotherFormProvider(): iterable
     {
-        yield 'text as first day does not filter' => ['datestart=not a date', true];
-        yield 'text as last day matches nothing' => ['dateend=not a date', false];
-        yield 'a German last day matches nothing' => ['dateend=31.12.2030', false];
-        yield 'a month as last day matches nothing' => ['dateend=2030-12', false];
-        yield 'a number as last day matches nothing' => ['dateend=1', false];
+        yield 'text as first day lies before every entry' => ['datestart=not a date', true];
+        yield 'a German first day with two digits is read as 2031-12-24' => ['datestart=31.12.24', false];
+        yield 'text as last day lies before every entry' => ['dateend=not a date', false];
+        yield 'a German last day' => ['dateend=31.12.2030', false];
+        yield 'a German last day with two digits is read as 2031-12-24' => ['dateend=31.12.24', true];
+        yield 'a month as last day' => ['dateend=2030-12', false];
+        yield 'a number as last day' => ['dateend=1', false];
     }
 
     public function testGetAllEntriesActionReturnDataNoParameter(): void
@@ -529,6 +532,23 @@ final class InterpretationControllerTest extends AbstractWebTestCase
         $this->client->request(\Symfony\Component\HttpFoundation\Request::METHOD_POST, '/interpretation/allEntries?' . implode('&', $parameter));
         $this->assertStatusCode(400);
         $this->assertJsonStructure(['message' => 'page can not be negative.'], $this->getJsonResponse($this->client->getResponse()));
+    }
+
+    /** The number of the first row, page times maxResults, must fit into an integer. */
+    #[DataProvider('largePageProvider')]
+    public function testGetAllEntriesRefusesAPageThatIsTooLarge(string $parameter, int $status): void
+    {
+        $this->client->request(\Symfony\Component\HttpFoundation\Request::METHOD_GET, '/interpretation/allEntries?' . $parameter);
+
+        $this->assertStatusCode($status);
+    }
+
+    /** @return iterable<string, array{string, int}> */
+    public static function largePageProvider(): iterable
+    {
+        yield 'the first row does not fit' => ['page=9223372036854775807', 400];
+        yield 'the first row fits, one entry on a page' => ['page=9223372036854775807&maxResults=1', 200];
+        yield 'behind the last page' => ['page=1000000', 200];
     }
 
     public function testGetAllEntriesActionReturnLinksNoParameter(): void

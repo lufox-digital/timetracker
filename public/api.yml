@@ -1721,7 +1721,7 @@ paths:
           content:
             application/json:
               schema:
-                oneOf:
+                anyOf:
                   - $ref: '#/components/schemas/ForbiddenResponse'
                   - type: object
                     properties:
@@ -1735,7 +1735,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/UnauthorizedResponse'
         '400':
-          description: A value has the wrong type, or the page is negative. A date in another form than YYYY-MM-DD is not refused; text in `dateend` matches no entry then, and text in `datestart` does not filter.
+          description: A value has the wrong type, or the page is negative or too large. A date in another form than YYYY-MM-DD is not refused, and the result is then undefined.
           content:
             application/json:
               schema:

@@ -18,6 +18,8 @@ use Doctrine\ORM\Tools\Pagination\Paginator;
 
 use function is_string;
 
+use const PHP_INT_MAX;
+
 /**
  * Service for querying and paginating entries with proper type safety.
  */
@@ -31,7 +33,7 @@ final readonly class EntryQueryService
     /**
      * Find paginated entries based on filters.
      *
-     * @throws InvalidPaginationException When the page parameter is negative
+     * @throws InvalidPaginationException When the page parameter is negative or too large
      */
     public function findPaginatedEntries(InterpretationFiltersDto $interpretationFiltersDto): PaginatedEntryCollection
     {
@@ -78,6 +80,10 @@ final readonly class EntryQueryService
         }
 
         $maxResults = $maxResults > 0 ? $maxResults : 50;
+        // The first row of the page must be a number that PHP and the database can hold.
+        if ($page > intdiv(PHP_INT_MAX, $maxResults)) {
+            throw new InvalidPaginationException('page is too large.');
+        }
 
         $searchArray = [
             'maxResults' => $maxResults,

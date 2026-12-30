@@ -893,8 +893,8 @@ string, for use by the Greasemonkey userscript
 
 **Authentication**: Session, or Bearer PAT with `reporting:read`. Only for admins and project leads, everybody else gets `403`
 
-**Query Parameters** (a parameter that is missing, empty or `0` does not filter):
-- `datestart`, `dateend`: First and last day (YYYY-MM-DD). Another form (`30.09.2024`, `2024-09`) is not refused, and the answer is of no use then: text in `dateend` matches no entry, text in `datestart` does not filter
+**Query Parameters** (one that is missing or empty does not filter, and neither does the ID `0`):
+- `datestart`, `dateend`: First and last day, only as YYYY-MM-DD. Another form (`30.09.2024`, `30.09.24`, `0`) is not refused, and the result is then undefined: the filter can match nothing, everything or another day
 - `user`: User ID
 - `customer_id` (or `customer`): Customer ID
 - `project_id` (or `project`): Project ID
@@ -904,7 +904,7 @@ string, for use by the Greasemonkey userscript
 
 Other parameters do not filter. `team` and `start` must be integers when they are sent.
 
-**Order**: Newest first, by day, start and ID. The order is unique, so the pages hold each entry exactly once as long as nobody adds, moves or deletes an entry of the selection between two requests. For a report, choose a closed period with `datestart` and `dateend`, or drop entries whose `id` you have already read.
+**Order**: Newest first, by day, start and ID. The order is unique, so the pages hold each entry exactly once as long as nobody adds, moves or deletes an entry of the selection between two requests. For a report, choose a closed period with `datestart` and `dateend`, or read the period in one request with a `maxResults` that is large enough.
 
 **Response (200 OK)**:
 ```json
@@ -945,7 +945,7 @@ Other parameters do not filter. `team` and `start` must be integers when they ar
 `prev` is `null` on the first page, `next` on the last one, and `last` when no entry matches.
 
 **Errors**:
-- `400 Bad Request`: A value has the wrong type (`project_id=abc`), or `page` is negative
+- `400 Bad Request`: A value has the wrong type (`project_id=abc`), or `page` is negative or too large
 - `403 Forbidden`: Not an admin or project lead (`message` says so), or a token without `reporting:read` (the body is `{"error": "Forbidden"}`)
 
 ### POST /interpretation/allEntries — deprecated
@@ -1047,7 +1047,7 @@ The other group-by addresses take the same parameters and, except for `/interpre
 ]
 ```
 
-`expected` is the working time of that day by contract. It is `0` on a public holiday, and for an admin or project lead when the request does not name one `user`.
+`expected` is the working time of that day by contract. It is `0` on a public holiday, and can be `0` when the request does not name one `user`.
 
 ---
 
