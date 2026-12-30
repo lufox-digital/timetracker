@@ -278,8 +278,8 @@ class WorklogWriteService
      *
      * A ticket Jira does not have books nothing (#1251). The row keeps the worklog it names: the
      * caller clears the id in memory also when this Jira only did not find the worklog, which can
-     * then be on the Jira of the project before. One that was deleted is out of the row already
-     * (storeWithdrawal()). An entry without a worklog must not count as sent, or no later push
+     * then be on the Jira of the project before. One that is deleted leaves the row through
+     * storeWithdrawal(). An entry without a worklog must not count as sent, or no later push
      * takes it up.
      *
      * @throws JiraApiException            when the write fails, or a worklog it booked for an entry

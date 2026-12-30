@@ -23,6 +23,7 @@ use Tests\Traits\BooksAgentWork;
 use Tests\Traits\SavesTrackingEntries;
 
 use function array_column;
+use function array_keys;
 use function array_replace;
 use function array_values;
 use function json_decode;
@@ -173,6 +174,97 @@ final class SaveEntryWorklogNotBookedTest extends AbstractWebTestCase
         self::assertSame([7200], array_values(array_column($this->jira->worklogs(), 'timeSpentSeconds')));
     }
 
+    /** A state from before the booking must not stay either, or the next save compares with it. */
+    public function testTheSaveAfterATicketChangeThatCouldNotBeReadWritesTheWorklog(): void
+    {
+        $saved = $this->saved(['ticket' => 'SA-1']);
+        $this->jira->refuse('GET issue/SA-2/worklog/2');
+        $answer = $this->save($saved + ['ticket' => 'SA-2']);
+        self::assertSame([$this->notBooked($saved['id'], 'failed', 'SA-2')], $answer['worklogNotBooked'] ?? null);
+        self::assertSame(['SA-2', 2, 1], $this->linkOf($saved['id']));
+        self::assertFalse($this->syncStatusOf($saved['id']), 'the state of the worklog before is gone');
+
+        $this->jira->refuse();
+        $answer = $this->save(['id' => $saved['id'], 'ticket' => 'SA-2', 'end' => '11:00:00']);
+
+        self::assertArrayNotHasKey('worklogNotBooked', $answer);
+        self::assertSame([7200], array_values(array_column($this->jira->worklogs(), 'timeSpentSeconds')));
+    }
+
+    /**
+     * The ticket changes to one of the internal Jira, which does not have it yet. The worklog is deleted on
+     * the own Jira, so the row names it no more, and a later save books the entry in the internal Jira.
+     */
+    public function testAMissingInternalTicketIsBookedOnceItExists(): void
+    {
+        $internalFile = (string) tempnam(sys_get_temp_dir(), 'jira');
+        try {
+            $internal = new FileJira($internalFile);
+            $internal->lacks('INT-404');
+            $saved = $this->saved(['ticket' => 'SA-1']);
+            $this->mirrorProjectOneInto($internal);
+
+            $answer = $this->save($saved + ['ticket' => 'INT-404']);
+
+            $this->assertStatusCode(200);
+            self::assertSame([$this->notBookedOnTwo($saved['id'], 'ticket_not_found', 'INT-404')], $answer['worklogNotBooked'] ?? null);
+            self::assertSame([], $this->jira->worklogs());
+            self::assertSame(['INT-404', null, 0], $this->linkOf($saved['id']));
+
+            $internal->lacks();
+            $answer = $this->save(['id' => $saved['id'], 'ticket' => 'INT-404']);
+
+            self::assertArrayNotHasKey('worklogNotBooked', $answer);
+            self::assertSame(['INT-404'], array_values(array_column($internal->worklogs(), 'issue')));
+            self::assertSame([], $this->jira->worklogs());
+        } finally {
+            unlink($internalFile);
+        }
+    }
+
+    /**
+     * The internal Jira books the entry, and the own one deletes the worklog of the ticket before. Two Jiras
+     * can give the same id, as here: the entry keeps the link to the new worklog.
+     */
+    public function testTheLinkToTheInternalJiraStaysWhenBothWorklogsHaveTheSameId(): void
+    {
+        $internalFile = (string) tempnam(sys_get_temp_dir(), 'jira');
+        try {
+            $internal = new FileJira($internalFile);
+            $saved = $this->saved(['ticket' => 'SA-1']);
+            $this->mirrorProjectOneInto($internal);
+
+            $answer = $this->save($saved + ['ticket' => 'INT-5']);
+
+            self::assertArrayNotHasKey('worklogNotBooked', $answer);
+            self::assertSame([], $this->jira->worklogs());
+            self::assertSame([1], array_keys($internal->worklogs()));
+            self::assertSame(['INT-5', 1, 1], $this->linkOf($saved['id']));
+        } finally {
+            unlink($internalFile);
+        }
+    }
+
+    /** The own Jira does not have the worklog either, and does not tell where it is: the row keeps the id. */
+    public function testAWorklogThatNoJiraFindsStaysInTheRowOfAMissingInternalTicket(): void
+    {
+        $internalFile = (string) tempnam(sys_get_temp_dir(), 'jira');
+        try {
+            $internal = new FileJira($internalFile);
+            $internal->lacks('INT-404');
+            $saved = $this->saved(['ticket' => 'SA-1']);
+            $this->jira->request('DELETE', $this->worklogOf($saved['id'], 'SA-1'), []);
+            $this->mirrorProjectOneInto($internal);
+
+            $answer = $this->save($saved + ['ticket' => 'INT-404']);
+
+            self::assertSame([$this->notBookedOnTwo($saved['id'], 'ticket_not_found', 'INT-404')], $answer['worklogNotBooked'] ?? null);
+            self::assertSame(['INT-404', 1, 1], $this->linkOf($saved['id']));
+        } finally {
+            unlink($internalFile);
+        }
+    }
+
     /**
      * The project before books on another Jira, which still has the worklog. The Jira of the new project
      * has neither the worklog nor the ticket: the row keeps the id, or the way back books the time twice.
@@ -183,14 +275,16 @@ final class SaveEntryWorklogNotBookedTest extends AbstractWebTestCase
         try {
             $other = new FileJira($otherFile);
             $other->lacks('TIM-404');
-            $this->bookProjectTwoOn($other);
+            $this->setUpTicketSystemTwo($other);
+            $this->database()->executeStatement("UPDATE projects SET customer_id = 1, jira_id = 'TIM', active = 1, ticket_system = 2 WHERE id = 2");
+            $this->entityManager()->clear();
             $saved = $this->saved(['ticket' => 'SA-1']);
             [, $worklogId] = $this->linkOf($saved['id']);
 
             $answer = $this->save($saved + ['ticket' => 'TIM-404', 'project_id' => 2]);
 
             $this->assertStatusCode(200);
-            self::assertSame([array_replace($this->notBooked($saved['id'], 'ticket_not_found', 'TIM-404'), ['ticketSystemId' => 2, 'ticketSystemName' => 'other Jira'])], $answer['worklogNotBooked'] ?? null);
+            self::assertSame([$this->notBookedOnTwo($saved['id'], 'ticket_not_found', 'TIM-404')], $answer['worklogNotBooked'] ?? null);
             self::assertSame(['TIM-404', $worklogId, 1], $this->linkOf($saved['id']));
 
             $answer = $this->save(['id' => $saved['id'], 'ticket' => 'SA-1']);
@@ -370,11 +464,18 @@ final class SaveEntryWorklogNotBookedTest extends AbstractWebTestCase
         return ['entryId' => $entryId, 'reason' => $reason, 'ticket' => $ticket, 'ticketSystemId' => 1, 'ticketSystemName' => 'testSystem'];
     }
 
-    /** Project 2 belongs to the customer of project 1 and books on ticket system 2, another Jira. */
-    private function bookProjectTwoOn(FileJira $other): void
+    /** From now on, project 1 still books on its own Jira and mirrors into ticket system 2. */
+    private function mirrorProjectOneInto(FileJira $internal): void
+    {
+        $this->setUpTicketSystemTwo($internal);
+        $this->database()->executeStatement("UPDATE projects SET internal_jira_project_key = 'INT', internal_jira_ticket_system = 2 WHERE id = 1");
+        $this->entityManager()->clear();
+    }
+
+    /** Ticket system 2 is another Jira that books time. */
+    private function setUpTicketSystemTwo(FileJira $other): void
     {
         $this->database()->executeStatement("INSERT INTO ticket_systems (id, name, type, book_time, url, login, password, public_key, private_key, ticketurl) VALUES (2, 'other Jira', 'JIRA', 1, 'https://other.example.com', '', '', '', '', '') ON DUPLICATE KEY UPDATE name = VALUES(name), type = VALUES(type), book_time = VALUES(book_time)");
-        $this->database()->executeStatement("UPDATE projects SET customer_id = 1, jira_id = 'TIM', active = 1, ticket_system = 2 WHERE id = 2");
         $this->database()->executeStatement("INSERT INTO users_ticket_systems (user_id, ticket_system_id, accesstoken, tokensecret, avoidconnection) VALUES (1, 2, 'token', 'secret', 0)");
         $this->entityManager()->clear();
         $factory = self::getContainer()->get(JiraOAuthApiFactory::class);
@@ -394,6 +495,14 @@ final class SaveEntryWorklogNotBookedTest extends AbstractWebTestCase
     private function syncStatusOf(int $entryId): mixed
     {
         return $this->database()->fetchOne('SELECT status FROM worklog_sync_state WHERE entry_id = ?', [$entryId]);
+    }
+
+    /**
+     * @return array<string, int|string>
+     */
+    private function notBookedOnTwo(int $entryId, string $reason, string $ticket): array
+    {
+        return array_replace($this->notBooked($entryId, $reason, $ticket), ['ticketSystemId' => 2, 'ticketSystemName' => 'other Jira']);
     }
 
     /**
