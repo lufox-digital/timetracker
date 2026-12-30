@@ -8,7 +8,7 @@ import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Sh
 import { Portal } from 'solid-js/web'
 
 import { ApiError, apiErrorMessage, getFile, getJson, postForm, postJson, SessionExpiredError, ValidationError } from '../api/client'
-import { activitiesQuery, deletedEntryIds, ENTRIES_KEY, trackingCustomersQuery, trackingEntriesQuery, trackingProjectsQuery, trackingTicketSystemsQuery, upsertSavedEntry, type EntrySummaryResponse, type NamedOption, type JiraAuthorizationNotice as JiraNotice, type SavedEntryResult, type SummaryScope, type TrackingEntry } from '../api/queries'
+import { activitiesQuery, deletedEntryIds, ENTRIES_KEY, TICKET_PROJECTS_MAX_AGE, trackingCustomersQuery, trackingEntriesQuery, trackingProjectsQuery, trackingTicketSystemsQuery, upsertSavedEntry, type EntrySummaryResponse, type NamedOption, type JiraAuthorizationNotice as JiraNotice, type SavedEntryResult, type SummaryScope, type TrackingEntry } from '../api/queries'
 import { appConfig, canBulkEnter, hasRole } from '../config'
 import type { FieldDef, OptionLookup, OptionSource } from '../admin/types'
 import { num, str } from '../lib/coerce'
@@ -1248,6 +1248,17 @@ export default function Tracking() {
 
       return invalid
     },
+  })
+
+  // The project of a ticket comes from this list, and a sync can add a subticket to it
+  // at any time, so a page that stays open reads it again when the ticket field opens
+  // (ADR-020, #1249). The commit takes the newest list that has arrived: Tab and Enter
+  // need the project at once to find the next field.
+  createEffect(() => {
+    if (editor.editCell()?.colKey === 'ticket') {
+      void queryClient.prefetchQuery({ ...trackingProjectsQuery(), staleTime: TICKET_PROJECTS_MAX_AGE })
+      void queryClient.prefetchQuery({ ...trackingCustomersQuery(), staleTime: TICKET_PROJECTS_MAX_AGE })
+    }
   })
 
   // A row counts as "unsaved" — and so shows the disk (force-save) + reset

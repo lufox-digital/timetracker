@@ -93,6 +93,11 @@ export interface NamedOption {
 // refetching on every window refocus.
 const REFERENCE_STALE_TIME = 5 * 60_000
 
+/** How old the projects and customers may be when somebody opens the ticket field:
+ *  the project of a ticket comes from this list, and a sync can add a subticket to
+ *  it at any time (ADR-020, #1249). */
+export const TICKET_PROJECTS_MAX_AGE = 60_000
+
 /**
  * Cache key for an entity's reference/option source. The admin grid caches the
  * same endpoint under ['admin-list', entity]; the dropdowns and relation
