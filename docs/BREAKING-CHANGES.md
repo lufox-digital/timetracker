@@ -1,5 +1,27 @@
 # Breaking Changes
 
+## 2026-12-30 — v8.0.0: a program without a valid login gets 401 instead of a redirect (#1253)
+
+- **Before**: every protected address answered a request without a valid login with `302 Found` to `/login`, whoever asked.
+- **Now**: a program gets `401 Unauthorized` with a JSON body and `WWW-Authenticate: Bearer realm="TimeTracker"`; only a page that is opened in the browser still redirects to `/login`.
+
+[Requests without a valid login](api.md#requests-without-a-valid-login) lists how the server tells the two apart. Two more answers change in the same way:
+
+- A session resumed from the "Stay logged in" cookie that calls an address which needs a full login (#619): `401` for a program, the redirect for a page. The session and the cookie stay in both cases.
+- A login that still waits for its second factor: `401` with `{"ok": false, "twoFactorRequired": true}` for every program, no longer only for one that sends `X-Requested-With: XMLHttpRequest`.
+
+The `401` for an API token that is unknown, expired or revoked keeps its status. It gains the `WWW-Authenticate` header with `error="invalid_token"` and a `message`.
+
+This replaces two older statements in this file: the `302` of 2025-08-28 and the `403` of 2025-09-05 (#223), as far as they are about a request without a login.
+
+### Impact
+
+A program that recognises a missing login by the `302` or by the HTML of the login page has to look for the status `401`. The web interface and pages opened in the browser behave as before.
+
+### Migration
+
+Send `Accept: application/json` and treat `401` as "not signed in". Read `error` before you sign in again: a `401` with `"error": "Jira authentication required"` and a `redirect_url` is about the person's Jira token, and a new login does not help there.
+
 ## 2026-12-30 — v8.0.0: `duration` of `/interpretation/allEntries` is a number again (#1246)
 
 - **Before**: `/interpretation/allEntries` answered `duration` as text (`"00:25"`), since v5.0.0 and against its description in `api.yml`.
@@ -145,7 +167,7 @@ Migration Notes
 - Tests must ensure the session cookie is applied before requesting protected routes.
 
 ### Impact
-- If you were calling these endpoints without a session, you will receive a 302 redirect to `/login`.
+- If you were calling these endpoints without a session, you will receive a 302 redirect to `/login`. (Replaced on 2026-12-30: a program gets `401`, see the entry of that day.)
 - Code that depended on legacy `checkLogin()` should rely on Symfony Security and `#[CurrentUser]` instead.
 
 ### Test Harness Update
@@ -201,7 +223,7 @@ Migration Notes
 
 ## 2025-09-05 — Authorization bypass fixes and test environment improvements
 
-- Enhanced security posture: unauthorized access to protected routes now consistently returns 403 Forbidden instead of mixed redirect/error responses.
+- Enhanced security posture: unauthorized access to protected routes now consistently returns 403 Forbidden instead of mixed redirect/error responses. (Replaced on 2026-12-30 for a request without a login: `401` for a program, a redirect for a page, see the entry of that day.)
 - Test environment security configuration updated to use proper form_login authentication instead of disabled security.
 - Project save operations now handle null jiraId/jiraTicket values properly (previously defaulted to empty strings).
 

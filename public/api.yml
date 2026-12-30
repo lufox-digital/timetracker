@@ -13,6 +13,10 @@ info:
       `Authorization: Bearer tt_pat_…`. Tokens are user-bound and created in
       Settings → Security → API tokens; only their SHA-256 hash is stored.
 
+    Without valid credentials a protected operation answers a program with
+    `401` and `UnauthorizedResponse`. A request that asks for `text/html` gets a
+    redirect to `/login` instead, so send `Accept: application/json`.
+
     ### Scopes
 
     A token carries `resource:action` scopes (e.g. `entries:read`, `projects:read`,
@@ -3533,10 +3537,21 @@ components:
 
     UnauthorizedResponse:
       type: object
+      description: >-
+        The body of a 401. The header `WWW-Authenticate: Bearer realm="TimeTracker"`
+        comes with it, with `error="invalid_token"` when the request carried a token.
+        A 401 with `error: Jira authentication required` and a `redirect_url` is not
+        about the login: Jira refused the person's Jira token.
       properties:
+        error:
+          type: string
+          example: Unauthorized
         message:
           type: string
           example: You need to login.
+        redirect_url:
+          type: string
+          description: Only when Jira refused the person's Jira token
 
     NoEntryForId:
       type: object

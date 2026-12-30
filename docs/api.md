@@ -60,6 +60,33 @@ User types are defined in `App\Enum\UserType` (`USER`, `DEV`, `PL`, `ADMIN`; `UN
 
 Resource-management endpoints are guarded with `#[IsGranted('ROLE_ADMIN')]`, so both `PL` and `ADMIN` users can reach them. Regular endpoints use `#[IsGranted('IS_AUTHENTICATED_FULLY')]` (or `ROLE_USER`).
 
+### Requests without a valid login
+A protected address answers a program with `401 Unauthorized`, a JSON body and the header `WWW-Authenticate: Bearer realm="TimeTracker"`:
+
+```json
+{"error": "Unauthorized", "message": "You need to login."}
+```
+
+A page that is opened in the browser redirects to `/login` (`302 Found`) instead. The first rule that matches the request decides which of the two it is:
+
+| # | Request | Answer |
+|---|---------|--------|
+| 1 | `X-Requested-With: XMLHttpRequest` | `401` |
+| 2 | `Accept` contains `json` | `401` |
+| 3 | `Accept` contains `text/html` (each browser sends it when it opens an address) | `302` |
+| 4 | `Content-Type` contains `json` | `401` |
+| 5 | None of these, and the address is a page: `/`, `/ui/*`, `/2fa`, `/2fa_check`, `/jira/connect/*`, `/jiraoauthcallback` | `302` |
+| 6 | None of these, and any other address (`curl` without options, for example) | `401` |
+
+Send `Accept: application/json` to be independent of the defaults of your HTTP library; one that sends `text/html` gets the redirect.
+
+There are other answers with status `401`. Read the body before you sign in again:
+- `"message": "The API token is not valid."`, with `error="invalid_token"` in the header: the `Bearer` token is unknown, expired or revoked
+- `"twoFactorRequired": true`: the password was accepted, the second factor is missing
+- `"error": "Jira authentication required"` with a `redirect_url`: Jira refused the person's Jira token. The TimeTracker login is valid, and a new one does not help
+
+`/mcp` and `/oauth/authorize` have answers of their own ([ADR-030](adr/ADR-030-oauth-server-for-mcp-clients.md)).
+
 ### Protected Endpoints
 Access control (`config/packages/security.yaml`) grants `PUBLIC_ACCESS` to:
 - `GET /login` / `POST /login` - Login form and authentication
@@ -1221,9 +1248,9 @@ Date,Start,End,Duration,Customer,Project,Activity,Description,Ticket
 
 ### Common Error Scenarios
 
-1. **Authentication Errors**:
-   - Missing session: `401 Unauthorized`
-   - Expired session: Redirect to `/login`
+1. **Authentication Errors** ([which request gets which answer](#requests-without-a-valid-login)):
+   - Missing or expired session, program: `401 Unauthorized`
+   - Missing or expired session, page in the browser: redirect to `/login`
 
 2. **Authorization Errors**:
    - PL permission required: `403 Forbidden`

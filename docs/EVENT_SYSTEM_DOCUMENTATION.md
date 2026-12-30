@@ -280,27 +280,26 @@ Security-focused subscriber handling access control violations.
 public static function getSubscribedEvents(): array
 {
     return [
-        KernelEvents::EXCEPTION => ['onKernelException', 5],
+        KernelEvents::EXCEPTION => ['onKernelException', 15],
     ];
 }
 ```
 
-**Priority**: 5 (lower than ExceptionSubscriber, more specific handling)
+**Priority**: 15 (before ExceptionSubscriber, which leaves access denials alone)
 
 #### Access Control Logic
 
 **Unauthenticated Users**
 ```php
-if (!$this->security->getUser()) {
-    $loginUrl = $this->router->generate('_login');
-    $response = new RedirectResponse($loginUrl);
-    $event->setResponse($response);
-}
+$response = ClientExpectation::isPage($request)
+    ? new RedirectResponse($this->router->generate('_login'))
+    : $this->unauthorized();
 ```
 
-- Redirects to login page instead of showing 403
-- Improves user experience for session timeouts
-- Handles missing authentication gracefully
+- Redirects a page opened in the browser to the login page
+- Answers a data request with `401`, JSON and a `WWW-Authenticate: Bearer` header
+- `App\Util\ClientExpectation` holds the rules, [api.md](api.md#requests-without-a-valid-login) lists them
+- A remembered session on an address that needs a full login gets the same two answers and keeps its cookie
 
 **Authenticated Users**
 ```php

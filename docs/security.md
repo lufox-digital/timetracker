@@ -170,9 +170,32 @@ The `^/` catch-all accepts sessions resumed from the 30-day `REMEMBERME`
 cookie ("Stay logged in", issue #587). Sensitive operations — password
 change, passkey add/delete, API-token create/revoke, allowing an OAuth client,
 2FA enrol/disable, admin mutations, impersonation — step up to `IS_AUTHENTICATED_FULLY` via
-controller attributes or the explicit rules above: a session resumed from
-the cookie is redirected to the login form for re-authentication before
-they proceed.
+controller attributes or the explicit rules above. A session resumed from
+the cookie has to sign in again before they proceed: a page opened in the
+browser redirects to the login form, a data request gets `401`, on which the
+web interface opens its sign-in overlay. The session and the cookie stay.
+
+### Requests Without a Valid Login
+
+[`AccessDeniedSubscriber`](../src/EventSubscriber/AccessDeniedSubscriber.php)
+answers a protected address with a redirect to `/login` for a page and with
+`401` and JSON for a program. [`ClientExpectation`](../src/Util/ClientExpectation.php)
+decides which of the two asks; [api.md](api.md#requests-without-a-valid-login)
+lists its rules. For the security of the answer this matters:
+
+- The decision changes only the form of the refusal. It runs after the access
+  check, and no value of a header opens an address.
+- The answer is the same for every protected address and does not depend on the
+  record in the address. A caller without a login learns no more than which
+  addresses exist: an unknown one answers `404`.
+- The redirect goes to the fixed route `_login`. Nothing of the request becomes
+  part of its target.
+- Both answers carry `Cache-Control: private`, so a shared cache does not store
+  them.
+- The challenge is `Bearer`, never `Basic`. A browser answers `Basic` with its
+  own password window, also when a script of the page sent the request.
+- `/mcp` and `/oauth/authorize` have answers of their own
+  ([ADR-030](adr/ADR-030-oauth-server-for-mcp-clients.md)).
 
 ### Passkey Origins
 
