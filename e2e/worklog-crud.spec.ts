@@ -88,6 +88,34 @@ test.describe('Worklog CRUD', () => {
     expect(response.request().method()).toBe('POST');
   });
 
+  test('a worklog the ticket system did not take is told until a later save has nothing to tell (#1251)', async ({ page }) => {
+    // The stack has no ticket system that books time, so the notice is added to
+    // the real answer of one save.
+    const stamp = await createEntry(page);
+    await page.route('**/tracking/save', async (route) => {
+      const response = await route.fetch();
+      const body = await response.json() as { result: { id: number } };
+      await route.fulfill({ response, json: { ...body, worklogNotBooked: [{ entryId: body.result.id, reason: 'ticket_not_found', ticket: 'ABC-999', ticketSystemId: 3, ticketSystemName: 'Acme Jira' }] } });
+    }, { times: 1 });
+    const notice = page.locator('.worklog-not-booked-notice');
+    const text = /(no worklog was booked: Acme Jira has no ticket ABC-999|kein Worklog gebucht: In Acme Jira gibt es das Ticket ABC-999 nicht)/;
+    const saveDescription = async (description: string): Promise<void> => {
+      const editor = await openTextEditor(page, rowByStamp(page, stamp), 'description');
+      const refetched = page.waitForResponse(/\/getData\/days\//);
+      await editor.fill(description);
+      await page.keyboard.press('Enter');
+      await refetched;
+      await expect(page.getByRole('gridcell', { name: description, exact: true })).toBeVisible();
+    };
+
+    await saveDescription(`${stamp}-missing`);
+    await expect(notice).toHaveText(text);
+    await expect(page.locator('section.tracking [role="status"]')).toHaveText(text);
+
+    await saveDescription(`${stamp}-booked`);
+    await expect(notice).toHaveCount(0);
+  });
+
   test('Continue clones a saved row into a fresh editable draft', async ({ page }) => {
     const stamp = await createEntry(page);
     await clickRowAction(rowByStamp(page, stamp), /Continue|Fortsetzen/i);

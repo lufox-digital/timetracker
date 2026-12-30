@@ -243,6 +243,20 @@ export interface SavedEntryResult {
   // Present when the entry was saved but its worklog did not reach Jira because
   // Jira refused the user's token (#911): where to (re)connect each system.
   jiraAuthorization?: JiraAuthorizationNotice[]
+  // Present when the entry was saved but a ticket system did not take a worklog for
+  // another reason than the user's token (#1251).
+  worklogNotBooked?: WorklogNotBooked[]
+}
+
+export interface WorklogNotBooked {
+  // The entry whose worklog it is: for a saved agent session, its human entry.
+  entryId: number
+  // 'ticket_not_found': the ticket system has no such ticket, or hides it from the user.
+  // 'failed': it refused the request or gave no usable answer.
+  reason: 'ticket_not_found' | 'failed'
+  ticket: string
+  ticketSystemId: number
+  ticketSystemName: string
 }
 
 export interface JiraAuthorizationNotice {

@@ -29,6 +29,7 @@ import { CalendarIcon, ChevronDownIcon, ContinueIcon, DiskIcon, DownloadIcon, In
 import { BulkEntryForm } from '../components/BulkEntryForm'
 import { EntrySourceBadge } from '../components/EntrySourceBadge'
 import { JiraAuthorizationNotice, jiraNoticeAnnouncement, mergeJiraNotices } from '../components/JiraAuthorizationNotice'
+import { dropWorklogNotices, replaceWorklogNotices, WorklogNotBookedNotice, worklogNoticeText, type ShownWorklogNotice } from '../components/WorklogNotBookedNotice'
 import { PageDialog } from '../components/PageDialog'
 import { sessionExpired } from '../lib/session'
 import { updateWorktime } from '../header'
@@ -715,16 +716,32 @@ export default function Tracking() {
   const [pageError, setPageError] = createSignal('')
   // Saved, but Jira refused the user's token (#911): stays until dismissed.
   const [jiraNotices, setJiraNotices] = createSignal<JiraNotice[]>([])
-  // The refusal text of each row save, keyed by the saved row's id, until onSaved
+  // Saved, but the worklog was not booked for another reason (#1251): stays until
+  // dismissed, or until a later save of the entry has nothing to tell.
+  const [worklogNotices, setWorklogNotices] = createSignal<ShownWorklogNotice[]>([])
+  function showSaveNotices(saved: SavedEntryResult): void {
+    setJiraNotices((shown) => mergeJiraNotices(shown, saved.jiraAuthorization))
+    setWorklogNotices((shown) => replaceWorklogNotices(shown, saved.result.id, saved.worklogNotBooked))
+  }
+  const saveNoticesText = (saved: SavedEntryResult): string =>
+    [jiraNoticeAnnouncement(saved.jiraAuthorization), worklogNoticeText(saved.worklogNotBooked)].filter((text) => text !== '').join(' ')
+  // The notice text of each row save, keyed by the saved row's id, until onSaved
   // confirms that save: announced in place of "Entry saved" (it starts with the
   // same news) through the one live region above, so the two messages do not
   // compete. Keyed, because two rows can save at once (leave row A, row B
   // auto-saves while A's refetch is pending); each save writes its own entry.
-  const saveJiraAnnouncements = new Map<number, string>()
+  const saveAnnouncements = new Map<number, string>()
   // The notice unmounts on dismiss; hand focus to the grid's current cell (as
   // header.ts does), else the main region, rather than letting it fall to <body>.
   function dismissJiraNotices(): void {
     setJiraNotices([])
+    focusAfterDismiss()
+  }
+  function dismissWorklogNotices(): void {
+    setWorklogNotices([])
+    focusAfterDismiss()
+  }
+  function focusAfterDismiss(): void {
     const target = document.querySelector<HTMLElement>('.tracking [role="grid"] [tabindex="0"]')
       ?? document.getElementById('main-content')
     target?.focus()
@@ -1202,8 +1219,8 @@ export default function Tracking() {
       // issue #408) would leave the entry in neither newRows nor entries.data and the
       // user's just-saved work would vanish.
       const persisted = upsertSavedEntry(queryClient, saved.result)
-      setJiraNotices((shown) => mergeJiraNotices(shown, saved.jiraAuthorization))
-      saveJiraAnnouncements.set(saved.result.id, jiraNoticeAnnouncement(saved.jiraAuthorization))
+      showSaveNotices(saved)
+      saveAnnouncements.set(saved.result.id, saveNoticesText(saved))
       if (isNew) {
         setNewRows((list) => list.filter((row) => num(row.id) !== num(entry.id)))
       }
@@ -1220,9 +1237,9 @@ export default function Tracking() {
     // Confirm every successful save (auto, force, or row-leave): announce to AT
     // users via the live region AND flash a brief visible toast for sighted users.
     onSaved: (rowId) => {
-      const refused = saveJiraAnnouncements.get(rowId) ?? ''
-      saveJiraAnnouncements.delete(rowId)
-      announce(refused !== '' ? refused : m.tracking_saved())
+      const notices = saveAnnouncements.get(rowId) ?? ''
+      saveAnnouncements.delete(rowId)
+      announce(notices !== '' ? notices : m.tracking_saved())
       flashNotice(m.tracking_saved())
     },
     saveErrorMessage: (caught) => apiErrorMessage(caught, m.app_load_error()),
@@ -1446,9 +1463,11 @@ export default function Tracking() {
       const answer = await queueEntryWrite(queryClient, num(entry.id), () => postForm('/tracking/delete', { id: num(entry.id) }))
       // Drop any pending inline draft for the now-deleted entry — and for every
       // other entry the server names as deleted together with it.
-      for (const id of [num(entry.id), ...deletedEntryIds(answer)]) {
+      const deletedIds = [num(entry.id), ...deletedEntryIds(answer)]
+      for (const id of deletedIds) {
         editor.takeDraft(id)
       }
+      setWorklogNotices((shown) => dropWorklogNotices(shown, deletedIds))
       await refreshWorklog()
       announce(m.tracking_deleted())
       // The deleted row (and its trash button) left the DOM — restore cell focus
@@ -1623,15 +1642,15 @@ export default function Tracking() {
       }
       const { saved, draft } = prolonged
       upsertSavedEntry(queryClient, saved.result) // keep the prolonged row if the refetch fails
-      setJiraNotices((shown) => mergeJiraNotices(shown, saved.jiraAuthorization))
+      showSaveNotices(saved)
       // The draft is persisted now — clear it, unless it was opened or changed
       // while Prolong ran: its own save then goes out onto the prolonged row.
       if (JSON.stringify(editor.drafts[id] ?? null) === draft) {
         editor.takeDraft(id)
       }
       await refreshWorklog()
-      const refused = jiraNoticeAnnouncement(saved.jiraAuthorization)
-      announce(refused !== '' ? `${m.tracking_prolonged()}. ${refused}` : m.tracking_prolonged())
+      const notices = saveNoticesText(saved)
+      announce(notices !== '' ? `${m.tracking_prolonged()}. ${notices}` : m.tracking_prolonged())
     } catch (caught) {
       if (isSaveConflict(caught)) {
         await refreshWorklog()
@@ -2674,6 +2693,7 @@ export default function Tracking() {
         <p class="form-status is-error" role="alert">{pageError()}</p>
       </Show>
       <JiraAuthorizationNotice notices={jiraNotices()} onDismiss={dismissJiraNotices} />
+      <WorklogNotBookedNotice notices={worklogNotices()} onDismiss={dismissWorklogNotices} />
       {/* Visible, auto-dismissing save confirmation (reuses the admin .is-ok cue).
           Purely visual: aria-hidden so AT users aren't told twice — the polite
           live region above already announces the save. */}

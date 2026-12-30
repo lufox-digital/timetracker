@@ -944,6 +944,8 @@
   "jira_auth_connect": "Authorize TimeTracker in {ticketSystem}",
   "jira_auth_dismiss": "Dismiss",
   "jira_auth_required": "Jira needs your authorization. Connect Jira under Settings → Synchronization.",
+  "worklog_ticket_not_found": "Entry saved, but no worklog was booked: {ticketSystem} has no ticket {ticket}, or your account may not see it. Check the ticket number.",
+  "worklog_not_confirmed": "Entry saved, but {ticketSystem} did not confirm the worklog for ticket {ticket}: it refused the request or gave no usable answer. Check the worklog there.",
   "jira_connections_title": "Jira connection",
   "jira_connections_intro": "TimeTracker books your worklogs in Jira on your behalf. If Jira stops accepting TimeTracker, worklogs no longer arrive until you connect again.",
   "jira_connections_connected": "A Jira authorization is stored.",

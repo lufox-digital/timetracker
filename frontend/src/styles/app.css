@@ -1274,6 +1274,7 @@ label.field-check input[type='checkbox'] {
    text colour, which carries the contrast on the warning background in both
    schemes (the link colour is not tuned for it). */
 .jira-auth-notice,
+.worklog-not-booked-notice,
 .legacy-passkey-notice,
 .grid-leave-notice {
   display: flex;
@@ -1293,8 +1294,17 @@ label.field-check input[type='checkbox'] {
   flex: 1 1 30ch;
   margin: 0;
 }
+.worklog-not-booked-texts {
+  display: grid;
+  flex: 1 1 30ch;
+  gap: 0.25rem;
+}
+.worklog-not-booked-texts p {
+  margin: 0;
+}
 .jira-auth-notice a,
 .jira-auth-notice .link-button,
+.worklog-not-booked-notice .link-button,
 .legacy-passkey-notice a,
 .legacy-passkey-notice .link-button,
 .grid-leave-notice .link-button {

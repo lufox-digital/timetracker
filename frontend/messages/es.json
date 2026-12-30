@@ -944,6 +944,8 @@
   "jira_auth_connect": "Autorizar TimeTracker en {ticketSystem}",
   "jira_auth_dismiss": "Descartar",
   "jira_auth_required": "Jira necesita su autorización. Conecte Jira en Configuración → Sincronización.",
+  "worklog_ticket_not_found": "Entrada guardada, pero no se registró ningún worklog: {ticketSystem} no tiene el ticket {ticket}, o su cuenta no puede verlo. Compruebe el número del ticket.",
+  "worklog_not_confirmed": "Entrada guardada, pero {ticketSystem} no confirmó el worklog del ticket {ticket}: rechazó la solicitud o no dio una respuesta utilizable. Compruebe el worklog en ese sistema.",
   "jira_connections_title": "Conexión con Jira",
   "jira_connections_intro": "TimeTracker registra sus worklogs en Jira en su nombre. Si Jira deja de aceptar TimeTracker, los worklogs no llegan hasta que vuelva a conectar.",
   "jira_connections_connected": "Hay una autorización de Jira guardada.",
