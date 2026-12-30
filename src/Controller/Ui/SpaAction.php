@@ -71,6 +71,9 @@ final class SpaAction extends BaseController
             // Whether an active admin-side Personio config exists; the SPA greys out
             // the per-user attendance opt-in when Personio isn't configured (ADR-024).
             'personioConfigured' => $this->personioConfigRepository->findActive() instanceof PersonioConfig,
+            // The billing page offers the "billable entries only" filter only where the
+            // export reads the label; the server refuses it otherwise (#1248).
+            'billableExportEnabled' => (bool) $this->params->get('app_show_billable_field_in_export'),
             // Passkeys of an older host (ADR-018 D3): the in-place re-login offers
             // them, and a sign-in with one shows the notice to replace it.
             'passkeyLegacyRpId' => $this->passkeyRpIds->legacy(),

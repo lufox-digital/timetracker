@@ -11,6 +11,7 @@ namespace Tests\Controller;
 
 use App\Entity\User;
 use Doctrine\Persistence\ManagerRegistry;
+use PHPUnit\Framework\Attributes\TestWith;
 use Symfony\Component\HttpFoundation\Request;
 use Tests\AbstractWebTestCase;
 
@@ -42,6 +43,24 @@ final class UiSpaActionTest extends AbstractWebTestCase
         self::assertStringContainsString('data-nav="help"', $content);
         // Drives the Settings page greying-out of the per-user Personio opt-in.
         self::assertStringContainsString('"personioConfigured"', $content);
+    }
+
+    /** The billing page offers the billable filter only where the server accepts it. */
+    #[TestWith(['true'])]
+    #[TestWith(['false'])]
+    public function testUiShellSaysWhetherTheBillableFilterIsAvailable(string $setting): void
+    {
+        $previous = $_ENV['APP_SHOW_BILLABLE_FIELD_IN_EXPORT'] ?? 'false';
+        $_ENV['APP_SHOW_BILLABLE_FIELD_IN_EXPORT'] = $setting;
+
+        try {
+            $this->client->request(Request::METHOD_GET, '/ui/billing');
+        } finally {
+            $_ENV['APP_SHOW_BILLABLE_FIELD_IN_EXPORT'] = $previous;
+        }
+
+        $this->assertStatusCode(200);
+        self::assertStringContainsString('"billableExportEnabled":' . $setting, (string) $this->client->getResponse()->getContent());
     }
 
     public function testCatchAllServesClientSideRoutes(): void

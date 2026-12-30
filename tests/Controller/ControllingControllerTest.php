@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace Tests\Controller;
 
+use App\Dto\ExportTicketOptions;
 use App\Service\ExportService as Export;
 use DateTime;
 use Tests\AbstractWebTestCase;
@@ -176,25 +177,11 @@ final class ControllingControllerTest extends AbstractWebTestCase
             ->method('exportEntries')
             ->willReturn([$entry1, $entry2]);
 
-        // Mock enrichEntries - expect it called with correct parameters, use callback to call setters on REAL entries
+        // Mock enrichEntries - expect it called with the options of the request
         $exportServiceMock->expects(self::once())
             ->method('enrichEntriesWithTicketInformation')
-            ->willReturnCallback(static function (int $userId, array $entries, bool $includeBillable, bool $includeTicketTitle): array {
-                foreach ($entries as $entry) {
-                    // Use setters ON THE REAL Entry objects
-                    if ($entry instanceof \App\Entity\Entry) {
-                        if ($includeBillable) {
-                            $entry->setBillable(true);
-                        }
-
-                        if ($includeTicketTitle) {
-                            $entry->setTicketTitle('Mocked Title for ' . $entry->getTicket());
-                        }
-                    }
-                }
-
-                return $entries;
-            });
+            ->with(self::anything(), [$entry1, $entry2], new ExportTicketOptions(billableColumn: true, onlyBillable: true, ticketTitles: true))
+            ->willReturnArgument(1);
 
         // Mock getUsername method used for filename generation - matches current service interface
         $exportServiceMock->expects(self::once())
@@ -226,6 +213,8 @@ final class ControllingControllerTest extends AbstractWebTestCase
                 'month' => 10,
                 'userid' => 1,
                 'project' => 0,
+                'billable' => 1,
+                'tickettitles' => 1,
             ],
         );
 
@@ -274,9 +263,11 @@ final class ControllingControllerTest extends AbstractWebTestCase
             ->willReturn([$entry1]);
 
         // Since showBillableField=false and tickettitles is not requested,
-        // enrichEntriesWithTicketInformation should NOT be called
-        $exportServiceMock->expects(self::never())
-            ->method('enrichEntriesWithTicketInformation');
+        // the options ask for nothing from the tickets.
+        $exportServiceMock->expects(self::once())
+            ->method('enrichEntriesWithTicketInformation')
+            ->with(self::anything(), [$entry1], new ExportTicketOptions())
+            ->willReturnArgument(1);
 
         // Mock getUsername method used for filename generation
         $exportServiceMock->expects(self::once())

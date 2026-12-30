@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace Tests\Service;
 
+use App\Dto\ExportTicketOptions;
 use App\Entity\Entry;
 use App\Entity\Project;
 use App\Entity\TicketSystem;
@@ -189,7 +190,7 @@ final class ExportServiceTicketPaginationTest extends TestCase
 
         $service = null === $logger ? new ExportService($doctrine, $factory) : new ExportService($doctrine, $factory, $logger);
 
-        return $service->enrichEntriesWithTicketInformation(1, $entries, false, true, true);
+        return $service->enrichEntriesWithTicketInformation(1, $entries, new ExportTicketOptions(ticketTitles: true));
     }
 
     /**

@@ -377,7 +377,7 @@ final class ExportActionPerformanceTest extends TestCase
 
         // Mock parameters
         $params = new ParameterBag([
-            'app_show_billable_field_in_export' => false,
+            'app_show_billable_field_in_export' => $withTickets,
         ]);
         $paramsProperty = $reflection->getProperty('params');
         $paramsProperty->setValue($exportAction, $params);

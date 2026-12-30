@@ -9,16 +9,21 @@ declare(strict_types=1);
 
 namespace Tests\Performance;
 
+use App\Service\Integration\Jira\JiraOAuthApiFactory;
+use App\Service\Integration\Jira\JiraOAuthApiService;
 use DateTime;
 use Symfony\Component\Stopwatch\Stopwatch;
 use Tests\AbstractWebTestCase;
 
+use function array_map;
 use function assert;
 use function count;
+use function explode;
 use function in_array;
 use function is_array;
 use function sprintf;
 use function strlen;
+use function substr;
 
 use const STDERR;
 
@@ -170,6 +175,17 @@ final class ExportWorkflowIntegrationTest extends AbstractWebTestCase
         // Create test data with tickets
         $this->createTestDataForExport(100, true);
 
+        $jiraApi = self::createStub(JiraOAuthApiService::class);
+        $jiraApi->method('searchAllIssues')->willReturnCallback(static fn (string $jql): array => array_map(
+            static fn (string $key): object => (object) ['key' => $key, 'fields' => (object) ['labels' => ['billable'], 'summary' => 'Title of ' . $key]],
+            explode(',', substr($jql, 8, -1)),
+        ));
+        $jiraApiFactory = self::createStub(JiraOAuthApiFactory::class);
+        $jiraApiFactory->method('create')->willReturn($jiraApi);
+        self::getContainer()->set(JiraOAuthApiFactory::class, $jiraApiFactory);
+        $previousSetting = $_ENV['APP_SHOW_BILLABLE_FIELD_IN_EXPORT'] ?? 'false';
+        $_ENV['APP_SHOW_BILLABLE_FIELD_IN_EXPORT'] = 'true';
+
         $this->stopwatch->start('enrichment_integration');
         $memoryBefore = memory_get_usage(true);
 
@@ -180,6 +196,7 @@ final class ExportWorkflowIntegrationTest extends AbstractWebTestCase
             'billable' => '1',
             'tickettitles' => '1',
         ]);
+        $_ENV['APP_SHOW_BILLABLE_FIELD_IN_EXPORT'] = $previousSetting;
 
         $memoryAfter = memory_get_usage(true);
         $event = $this->stopwatch->stop('enrichment_integration');

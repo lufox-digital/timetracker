@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace Tests\Service;
 
+use App\Dto\ExportTicketOptions;
 use App\Entity\Activity;
 use App\Entity\Customer;
 use App\Entity\Entry;
@@ -23,6 +24,7 @@ use App\Service\Integration\Jira\JiraOAuthApiFactory;
 use App\Service\Integration\Jira\JiraOAuthApiService as JiraOAuthApi;
 use App\Service\Security\TokenEncryptionService;
 use DateTime;
+use Doctrine\ORM\EntityNotFoundException;
 use Doctrine\Persistence\ManagerRegistry;
 use Exception;
 use PHPUnit\Framework\Attributes\CoversClass;
@@ -589,28 +591,16 @@ final class ExportServiceTest extends TestCase
 
     // ==================== enrichEntriesWithTicketInformation tests ====================
 
-    public function testEnrichEntriesReturnsSameEntriesWhenSearchTicketsFalse(): void
-    {
-        $entries = [new Entry(), new Entry()];
-        $doctrine = $this->createManagerRegistry(user: new User());
-        $jiraFactory = $this->createJiraFactory();
-
-        $service = new ExportService($doctrine, $jiraFactory);
-        $result = $service->enrichEntriesWithTicketInformation(1, $entries, true, true, false);
-
-        self::assertSame($entries, $result);
-    }
-
-    public function testEnrichEntriesReturnsSameEntriesWhenUserNotFound(): void
+    public function testEnrichEntriesRaisesWhenUserNotFound(): void
     {
         $entries = [new Entry()];
         $doctrine = $this->createManagerRegistry(user: null);
         $jiraFactory = $this->createJiraFactory();
 
         $service = new ExportService($doctrine, $jiraFactory);
-        $result = $service->enrichEntriesWithTicketInformation(999, $entries, true, true, true);
 
-        self::assertSame($entries, $result);
+        $this->expectException(EntityNotFoundException::class);
+        $service->enrichEntriesWithTicketInformation(999, $entries, new ExportTicketOptions(billableColumn: true, ticketTitles: true));
     }
 
     public function testEnrichEntriesSkipsEntriesWithoutTicket(): void
@@ -623,10 +613,10 @@ final class ExportServiceTest extends TestCase
         $jiraFactory = $this->createJiraFactory();
 
         $service = new ExportService($doctrine, $jiraFactory);
-        $result = $service->enrichEntriesWithTicketInformation(1, [$entry], true, true, true);
+        $result = $service->enrichEntriesWithTicketInformation(1, [$entry], new ExportTicketOptions(billableColumn: true, ticketTitles: true));
 
         self::assertSame([$entry], $result);
-        self::assertNull($entry->getBillable());
+        self::assertFalse($entry->getBillable());
     }
 
     public function testEnrichEntriesSkipsEntriesWithoutProject(): void
@@ -638,7 +628,7 @@ final class ExportServiceTest extends TestCase
         $jiraFactory = $this->createJiraFactory();
 
         $service = new ExportService($doctrine, $jiraFactory);
-        $result = $service->enrichEntriesWithTicketInformation(1, [$entry], true, true, true);
+        $result = $service->enrichEntriesWithTicketInformation(1, [$entry], new ExportTicketOptions(billableColumn: true, ticketTitles: true));
 
         self::assertSame([$entry], $result);
     }
@@ -652,7 +642,7 @@ final class ExportServiceTest extends TestCase
         $jiraFactory = $this->createJiraFactory();
 
         $service = new ExportService($doctrine, $jiraFactory);
-        $result = $service->enrichEntriesWithTicketInformation(1, [$entry], true, true, true);
+        $result = $service->enrichEntriesWithTicketInformation(1, [$entry], new ExportTicketOptions(billableColumn: true, ticketTitles: true));
 
         self::assertSame([$entry], $result);
     }
@@ -669,7 +659,7 @@ final class ExportServiceTest extends TestCase
         $jiraFactory = $this->createJiraFactory();
 
         $service = new ExportService($doctrine, $jiraFactory);
-        $result = $service->enrichEntriesWithTicketInformation(1, [$entry], true, true, true);
+        $result = $service->enrichEntriesWithTicketInformation(1, [$entry], new ExportTicketOptions(billableColumn: true, ticketTitles: true));
 
         self::assertSame([$entry], $result);
     }
@@ -686,7 +676,7 @@ final class ExportServiceTest extends TestCase
         $jiraFactory = $this->createJiraFactory();
 
         $service = new ExportService($doctrine, $jiraFactory);
-        $result = $service->enrichEntriesWithTicketInformation(1, [$entry], true, true, true);
+        $result = $service->enrichEntriesWithTicketInformation(1, [$entry], new ExportTicketOptions(billableColumn: true, ticketTitles: true));
 
         self::assertSame([$entry], $result);
     }
@@ -709,7 +699,7 @@ final class ExportServiceTest extends TestCase
         );
 
         $service = new ExportService($doctrine, $jiraFactory);
-        $result = $service->enrichEntriesWithTicketInformation(1, [$entry1, $entry2], true, true, true);
+        $result = $service->enrichEntriesWithTicketInformation(1, [$entry1, $entry2], new ExportTicketOptions(billableColumn: true, ticketTitles: true));
 
         self::assertTrue($result[0]->getBillable());
         self::assertSame('Summary 1', $result[0]->getTicketTitle());
@@ -734,7 +724,7 @@ final class ExportServiceTest extends TestCase
 
         $service = new ExportService($doctrine, $jiraFactory);
         // Only billable, not title
-        $result = $service->enrichEntriesWithTicketInformation(1, [$entry], true, false, true);
+        $result = $service->enrichEntriesWithTicketInformation(1, [$entry], new ExportTicketOptions(billableColumn: true));
 
         self::assertTrue($result[0]->getBillable());
         self::assertNull($result[0]->getTicketTitle());
@@ -757,7 +747,7 @@ final class ExportServiceTest extends TestCase
 
         $service = new ExportService($doctrine, $jiraFactory);
         // Only title, not billable
-        $result = $service->enrichEntriesWithTicketInformation(1, [$entry], false, true, true);
+        $result = $service->enrichEntriesWithTicketInformation(1, [$entry], new ExportTicketOptions(ticketTitles: true));
 
         self::assertNull($result[0]->getBillable());
         self::assertSame('The Summary', $result[0]->getTicketTitle());
@@ -777,7 +767,7 @@ final class ExportServiceTest extends TestCase
 
         $service = new ExportService($doctrine, $jiraFactory);
         // Neither billable nor title requested
-        $result = $service->enrichEntriesWithTicketInformation(1, [$entry], false, false, true);
+        $result = $service->enrichEntriesWithTicketInformation(1, [$entry], new ExportTicketOptions());
 
         self::assertSame([$entry], $result);
     }
@@ -789,16 +779,17 @@ final class ExportServiceTest extends TestCase
             ->setType(TicketSystemType::JIRA);
         $project = new Project()->setTicketSystem($ticketSystem);
 
-        $entry = new Entry()->setTicket('TT-ERROR')->setProject($project);
+        $entry = new Entry()->setTicket('TT-1')->setProject($project);
 
         $doctrine = $this->createManagerRegistry(user: new User());
         $jiraFactory = $this->createJiraFactory(throwException: true);
 
         $service = new ExportService($doctrine, $jiraFactory);
-        $result = $service->enrichEntriesWithTicketInformation(1, [$entry], true, true, true);
+        $result = $service->enrichEntriesWithTicketInformation(1, [$entry], new ExportTicketOptions(billableColumn: true, ticketTitles: true));
 
-        // Should return entries unchanged when API fails
+        // Nobody knows the label of a ticket whose search failed.
         self::assertSame([$entry], $result);
+        self::assertNull($entry->getBillable());
     }
 
     public function testEnrichEntriesHandlesEmptyEntries(): void
@@ -809,7 +800,7 @@ final class ExportServiceTest extends TestCase
         $jiraFactory = $this->createJiraFactory();
 
         $service = new ExportService($doctrine, $jiraFactory);
-        $result = $service->enrichEntriesWithTicketInformation(1, $entries, true, true, true);
+        $result = $service->enrichEntriesWithTicketInformation(1, $entries, new ExportTicketOptions(billableColumn: true, ticketTitles: true));
 
         self::assertSame([], $result);
     }
@@ -830,7 +821,7 @@ final class ExportServiceTest extends TestCase
         );
 
         $service = new ExportService($doctrine, $jiraFactory);
-        $result = $service->enrichEntriesWithTicketInformation(1, [$entry], true, false, true);
+        $result = $service->enrichEntriesWithTicketInformation(1, [$entry], new ExportTicketOptions(billableColumn: true));
 
         self::assertFalse($result[0]->getBillable());
     }

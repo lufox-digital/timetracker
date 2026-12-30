@@ -1,0 +1,183 @@
+<?php
+
+/*
+ * Copyright (c) 2026 Lufox Digital GmbH
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+
+declare(strict_types=1);
+
+namespace Tests\Service;
+
+use App\Dto\ExportTicketOptions;
+use App\Entity\Entry;
+use App\Entity\Project;
+use App\Entity\TicketSystem;
+use App\Entity\User;
+use App\Enum\TicketSystemType;
+use App\Exception\ExportTicketDataException;
+use App\Exception\Integration\Jira\JiraApiException;
+use App\Exception\Integration\Jira\JiraApiUnauthorizedException;
+use App\Repository\UserRepository;
+use App\Service\ExportService;
+use App\Service\Integration\Jira\JiraOAuthApiFactory;
+use App\Service\Integration\Jira\JiraOAuthApiService;
+use Closure;
+use Doctrine\Persistence\ManagerRegistry;
+use Exception;
+use GuzzleHttp\Exception\ConnectException;
+use GuzzleHttp\Psr7\Request;
+use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\TestCase;
+
+use function array_map;
+use function range;
+use function str_contains;
+
+/**
+ * What the export does with an entry whose billable label Jira did not tell, and
+ * how often it asks a ticket system that does not answer.
+ *
+ * @internal
+ */
+#[CoversClass(ExportService::class)]
+final class ExportServiceTicketOptionsTest extends TestCase
+{
+    /** @var list<string> the calls the Jira double received, searches as their JQL */
+    private array $calls = [];
+
+    public function testFilterRemovesOnlyEntriesKnownToBeNotBillable(): void
+    {
+        $entries = [
+            'billable' => $this->entry('TT-1'),
+            'not billable' => $this->entry('TT-2'),
+            'not returned' => $this->entry('TT-3'),
+            'returned without labels' => $this->entry('TT-4'),
+            'no ticket' => $this->entry(''),
+            'no Jira' => new Entry()->setTicket('TT-1'),
+        ];
+        $jira = $this->jira(static fn (): array => [
+            (object) ['key' => 'TT-1', 'fields' => (object) ['labels' => ['billable']]],
+            (object) ['key' => 'TT-2', 'fields' => (object) ['labels' => []]],
+            (object) ['key' => 'TT-4', 'fields' => (object) []],
+        ]);
+
+        $result = $this->service($jira)->enrichEntriesWithTicketInformation(1, $entries, new ExportTicketOptions(billableColumn: true, onlyBillable: true));
+
+        self::assertSame([$entries['billable'], $entries['not returned'], $entries['returned without labels']], $result);
+        self::assertSame([true, null, null], array_map(static fn (Entry $entry): ?bool => $entry->getBillable(), $result));
+    }
+
+    /** An underscore is no valid character for the entry form, but a Jira Server can allow it. */
+    public function testTicketThatIsNoIssueKeyIsNotSearchedAndStaysUnknown(): void
+    {
+        $entries = [$this->entry('TT-1'), $this->entry('MY_TT-2'), $this->entry('to be done'), $this->entry('TT-3)')];
+        $jira = $this->jira(static fn (): array => []);
+
+        $result = $this->service($jira)->enrichEntriesWithTicketInformation(1, $entries, new ExportTicketOptions(billableColumn: true, onlyBillable: true));
+
+        self::assertSame($entries, $result);
+        self::assertSame(['boundRequests', 'key in (TT-1,MY_TT-2)'], $this->calls);
+    }
+
+    public function testNoSearchWithoutAnIssueKey(): void
+    {
+        $this->service($this->jira(static fn (): array => []))
+            ->enrichEntriesWithTicketInformation(1, [$this->entry('to be done')], new ExportTicketOptions(ticketTitles: true));
+
+        self::assertSame(['boundRequests'], $this->calls);
+    }
+
+    /** @param int $searches of three chunks */
+    #[DataProvider('failures')]
+    public function testChunksAfterAFailedSearch(Exception $failure, int $searches): void
+    {
+        $entries = array_map(fn (int $i): Entry => $this->entry('TT-' . $i), range(1, 1001));
+        $jira = $this->jira(static function (string $jql) use ($failure): array {
+            if (str_contains($jql, 'TT-1,')) {
+                throw $failure;
+            }
+
+            return [(object) ['key' => 'TT-1001', 'fields' => (object) ['labels' => ['billable']]]];
+        });
+
+        $result = $this->service($jira)->enrichEntriesWithTicketInformation(1, $entries, new ExportTicketOptions(billableColumn: true));
+
+        self::assertSame($entries, $result);
+        self::assertNull($entries[0]->getBillable());
+        self::assertSame(3 === $searches ? true : null, $entries[1000]->getBillable());
+        self::assertCount($searches, array_filter($this->calls, static fn (string $call): bool => 'boundRequests' !== $call));
+    }
+
+    /** @return iterable<string, array{0: Exception, 1: int}> */
+    public static function failures(): iterable
+    {
+        $connect = new ConnectException('Connection timed out', new Request('POST', 'search/'));
+        yield 'missing authorization' => [new JiraApiUnauthorizedException('401', 401, 'https://timetracker.example.test/connect'), 1];
+        yield 'no connection' => [new JiraApiException('Unknown Guzzle exception', 0, null, $connect), 1];
+        yield 'refused search' => [new JiraApiException('Bad request', 400), 3];
+        yield 'unreadable answer' => [new JiraApiException('Unexpected non-object response from Jira API', 500), 3];
+    }
+
+    public function testFilterNeedsEverySearch(): void
+    {
+        $entries = array_map(fn (int $i): Entry => $this->entry('TT-' . $i), range(1, 501));
+        $refusal = new JiraApiException('Bad request', 400);
+        $jira = $this->jira(static fn (string $jql): array => 'key in (TT-501)' === $jql ? throw $refusal : []);
+
+        try {
+            $this->service($jira)->enrichEntriesWithTicketInformation(1, $entries, new ExportTicketOptions(billableColumn: true, onlyBillable: true));
+            self::fail('A failed search must end the filtered export.');
+        } catch (ExportTicketDataException $exception) {
+            self::assertSame('Company Jira', $exception->ticketSystem);
+            self::assertSame($refusal, $exception->getPrevious());
+        }
+    }
+
+    public function testFilterPassesAMissingAuthorizationOn(): void
+    {
+        $unauthorized = new JiraApiUnauthorizedException('401', 401, 'https://timetracker.example.test/connect');
+
+        $this->expectExceptionObject($unauthorized);
+        $this->service($this->jira(static fn (): array => throw $unauthorized))
+            ->enrichEntriesWithTicketInformation(1, [$this->entry('TT-1')], new ExportTicketOptions(billableColumn: true, onlyBillable: true));
+    }
+
+    private function entry(string $ticket): Entry
+    {
+        $ticketSystem = new TicketSystem()->setName('Company Jira')->setBookTime(true)->setType(TicketSystemType::JIRA);
+
+        return new Entry()->setTicket($ticket)->setProject(new Project()->setTicketSystem($ticketSystem));
+    }
+
+    /** @param Closure(string): list<object> $search */
+    private function jira(Closure $search): JiraOAuthApiService
+    {
+        $jira = self::createStub(JiraOAuthApiService::class);
+        $jira->method('boundRequests')->willReturnCallback(function () use ($jira): JiraOAuthApiService {
+            $this->calls[] = 'boundRequests';
+
+            return $jira;
+        });
+        $jira->method('searchAllIssues')->willReturnCallback(function (string $jql) use ($search): array {
+            $this->calls[] = $jql;
+
+            return $search($jql);
+        });
+
+        return $jira;
+    }
+
+    private function service(JiraOAuthApiService $jira): ExportService
+    {
+        $userRepository = self::createStub(UserRepository::class);
+        $userRepository->method('find')->willReturn(new User());
+        $doctrine = self::createStub(ManagerRegistry::class);
+        $doctrine->method('getRepository')->willReturn($userRepository);
+        $factory = self::createStub(JiraOAuthApiFactory::class);
+        $factory->method('create')->willReturn($jira);
+
+        return new ExportService($doctrine, $factory);
+    }
+}

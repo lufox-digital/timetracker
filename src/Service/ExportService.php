@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace App\Service;
 
+use App\Dto\ExportTicketOptions;
 use App\Entity\Activity;
 use App\Entity\Customer;
 use App\Entity\Entry;
@@ -16,17 +17,26 @@ use App\Entity\Project;
 use App\Entity\TicketSystem;
 use App\Entity\User;
 use App\Enum\TicketSystemType;
+use App\Exception\ExportTicketDataException;
+use App\Exception\Integration\Jira\JiraApiException;
+use App\Exception\Integration\Jira\JiraApiUnauthorizedException;
 use App\Repository\EntryRepository;
 use App\Repository\UserRepository;
 use App\Service\Integration\Jira\JiraOAuthApiFactory;
 use App\Service\Integration\Jira\JiraOAuthApiService;
+use Doctrine\ORM\EntityNotFoundException;
 use Doctrine\Persistence\ManagerRegistry;
 use Exception;
 use Generator;
+use GuzzleHttp\Exception\GuzzleException;
+use JsonException;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 
 use function array_chunk;
+use function array_filter;
+use function array_unique;
+use function array_values;
 use function assert;
 use function count;
 use function in_array;
@@ -34,6 +44,7 @@ use function is_array;
 use function is_int;
 use function is_object;
 use function is_string;
+use function preg_match;
 use function sprintf;
 
 class ExportService
@@ -46,6 +57,9 @@ class ExportService
      * is a precaution: no limit on the length of a JQL key list was measured.
      */
     private const int TICKET_SEARCH_CHUNK_SIZE = 500;
+
+    /** An issue key as a JQL key list takes it. Jira Server lets its administrator allow more than ASCII letters in the project key. */
+    private const string ISSUE_KEY_PATTERN = '/^[\p{L}\p{N}_]+-\d+$/u';
 
     public function __construct(private readonly ManagerRegistry $managerRegistry, private readonly JiraOAuthApiFactory $jiraOAuthApiFactory, private readonly LoggerInterface $logger = new NullLogger())
     {
@@ -242,51 +256,81 @@ class ExportService
     }
 
     /**
-     * Enrich entries with ticket information from JIRA.
+     * Reads the billable label and the title of the entries' tickets from Jira.
+     *
+     * getBillable() of an entry is true or false where the label is known: an
+     * entry without a ticket in a Jira ticket system that books time has none.
+     * It is null where Jira did not say, because it does not return the ticket
+     * or its search failed.
+     *
+     * With onlyBillable the entries known to be not billable are left out, and a
+     * search that fails ends the export: its billable entries could not be told
+     * from the others.
      *
      * @param Entry[] $entries
      *
+     * @throws EntityNotFoundException      When there is no user with this id
+     * @throws JiraApiUnauthorizedException With onlyBillable, when the user has not authorized TimeTracker in Jira
+     * @throws ExportTicketDataException    With onlyBillable, when a search fails
+     *
      * @return Entry[]
      */
-    public function enrichEntriesWithTicketInformation(int $userId, array $entries, bool $includeBillable = false, bool $includeTicketTitle = false, bool $searchTickets = false): array
+    public function enrichEntriesWithTicketInformation(int $userId, array $entries, ExportTicketOptions $options): array
     {
-        if (!$searchTickets) {
-            return $entries;
-        }
-
-        $entriesByTicketSystem = $this->groupEntriesByTicketSystem($entries);
-
-        // Get user for API calls
-        $objectRepository = $this->managerRegistry->getRepository(User::class);
-        assert($objectRepository instanceof UserRepository);
-        $user = $objectRepository->find($userId);
-        if (null === $user) {
-            return $entries;
-        }
-
-        $fields = [];
-        if ($includeBillable) {
-            $fields[] = 'labels';
-        }
-
-        if ($includeTicketTitle) {
-            $fields[] = 'summary';
-        }
-
+        $fields = $options->jiraFields();
         if ([] === $fields) {
             return $entries;
         }
 
-        // Fetch ticket information from JIRA for each ticket system
-        foreach ($entriesByTicketSystem as $ticketSystemData) {
-            $jiraApi = $this->jiraOAuthApiFactory->create($user, $ticketSystemData['ticketSystem']);
-            $tickets = array_unique($ticketSystemData['tickets']);
-
-            $ticketData = $this->fetchTicketData($jiraApi, $ticketSystemData['ticketSystem'], $tickets, $fields);
-            $this->applyTicketData($ticketSystemData['entries'], $ticketData, $includeBillable, $includeTicketTitle);
+        $objectRepository = $this->managerRegistry->getRepository(User::class);
+        assert($objectRepository instanceof UserRepository);
+        $user = $objectRepository->find($userId);
+        if (!$user instanceof User) {
+            throw EntityNotFoundException::fromClassNameAndIdentifier(User::class, ['id' => (string) $userId]);
         }
 
-        return $entries;
+        if ($options->needsLabels()) {
+            foreach ($entries as $entry) {
+                if (!$this->jiraTicketSystemOf($entry) instanceof TicketSystem) {
+                    $entry->setBillable(false);
+                }
+            }
+        }
+
+        foreach ($this->groupEntriesByTicketSystem($entries) as $ticketSystemData) {
+            $jiraApi = $this->jiraOAuthApiFactory->create($user, $ticketSystemData['ticketSystem']);
+            // The export waits for these searches one after the other.
+            $jiraApi->boundRequests();
+
+            $ticketData = $this->fetchTicketData($jiraApi, $ticketSystemData['ticketSystem'], $ticketSystemData['tickets'], $fields, $options->onlyBillable);
+            $this->applyTicketData($ticketSystemData['entries'], $ticketData, $options);
+        }
+
+        if (!$options->onlyBillable) {
+            return $entries;
+        }
+
+        return array_values(array_filter($entries, static fn (Entry $entry): bool => false !== $entry->getBillable()));
+    }
+
+    /**
+     * The Jira ticket system that books time and holds the entry's ticket, if any.
+     */
+    private function jiraTicketSystemOf(Entry $entry): ?TicketSystem
+    {
+        if ('' === $entry->getTicket()) {
+            return null;
+        }
+
+        $ticketSystem = $entry->getProject()?->getTicketSystem();
+        if (!$ticketSystem instanceof TicketSystem
+            || !$ticketSystem->getBookTime()
+            || TicketSystemType::JIRA !== $ticketSystem->getType()
+        ) {
+            return null;
+        }
+
+        return $ticketSystem;
     }
 
     /**
@@ -300,29 +344,13 @@ class ExportService
     {
         $entriesByTicketSystem = [];
         foreach ($entries as $entry) {
-            if (!$entry instanceof Entry) {
-                continue;
-            }
-            if ('' === $entry->getTicket()) {
-                continue;
-            }
-            if (!$entry->getProject() instanceof Project) {
-                continue;
-            }
-            $ticketSystem = $entry->getProject()->getTicketSystem();
+            $ticketSystem = $this->jiraTicketSystemOf($entry);
             if (!$ticketSystem instanceof TicketSystem) {
                 continue;
             }
-            if (!$ticketSystem->getBookTime()) {
-                continue;
-            }
-            if (TicketSystemType::JIRA !== $ticketSystem->getType()) {
-                continue;
-            }
 
-            $ticketSystemId = $ticketSystem->getId();
-            // PHP 8.5 deprecates null as array offset, convert to empty string
-            $key = $ticketSystemId ?? '';
+            // null is no array offset
+            $key = $ticketSystem->getId() ?? '';
             $entriesByTicketSystem[$key] ??= [
                 'ticketSystem' => $ticketSystem,
                 'entries' => [],
@@ -338,28 +366,34 @@ class ExportService
 
     /**
      * Searches Jira for the given tickets and maps ticket key to its fields object.
-     * A chunk whose search fails is logged and skipped; its tickets keep no
-     * Jira data, the other chunks keep theirs.
+     * A ticket that Jira does not return is missing in the map.
      *
-     * @param array<int, string> $tickets
-     * @param array<int, string> $fields
+     * With $failOnError a failed search throws. Otherwise it is logged and
+     * skipped: its tickets keep no Jira data, the other chunks keep theirs. After
+     * a missing authorization or a connection failure the remaining chunks are
+     * not asked for, as they would fail the same way.
+     *
+     * @param list<string> $tickets
+     * @param list<string> $fields
+     *
+     * @throws JiraApiUnauthorizedException
+     * @throws ExportTicketDataException
      *
      * @return array<int|string, mixed>
      */
-    private function fetchTicketData(JiraOAuthApiService $jiraOAuthApiService, TicketSystem $ticketSystem, array $tickets, array $fields): array
+    private function fetchTicketData(JiraOAuthApiService $jiraOAuthApiService, TicketSystem $ticketSystem, array $tickets, array $fields, bool $failOnError): array
     {
         $ticketData = [];
 
+        // One text that is no issue key makes Jira refuse the search of its whole chunk.
+        $keys = array_filter(array_unique($tickets), static fn (string $ticket): bool => 1 === preg_match(self::ISSUE_KEY_PATTERN, $ticket));
+
         // One search per chunk of keys, each read page by page: Jira Cloud
         // answers maxResults above 5000 with 400 and Jira Server caps a page (#1083).
-        $chunks = array_chunk($tickets, self::TICKET_SEARCH_CHUNK_SIZE);
+        $chunks = array_chunk($keys, self::TICKET_SEARCH_CHUNK_SIZE);
         foreach ($chunks as $index => $chunk) {
-            $jql = sprintf('key in (%s)', implode(',', $chunk));
-
             try {
-                // validateQuery false: Jira Server answers a key list naming a
-                // missing issue with 400 unless told to ignore unknown keys.
-                $issues = $jiraOAuthApiService->searchAllIssues($jql, $fields, self::TICKET_SEARCH_CHUNK_SIZE, false);
+                $ticketData += $this->searchTickets($jiraOAuthApiService, $chunk, $fields);
             } catch (Exception $exception) {
                 $this->logger->warning('Export: could not read the Jira data of one ticket chunk', [
                     'ticketSystemId' => $ticketSystem->getId(),
@@ -369,15 +403,12 @@ class ExportService
                     'exception' => $exception,
                 ]);
 
-                continue;
-            }
+                if ($failOnError) {
+                    throw $exception instanceof JiraApiUnauthorizedException ? $exception : new ExportTicketDataException($ticketSystem->getName(), $exception);
+                }
 
-            foreach ($issues as $issue) {
-                if (property_exists($issue, 'key') && property_exists($issue, 'fields')) {
-                    $key = $issue->key;
-                    if (is_string($key) || is_int($key)) {
-                        $ticketData[$key] = $issue->fields;
-                    }
+                if ($this->failsForEverySearch($exception)) {
+                    break;
                 }
             }
         }
@@ -386,29 +417,66 @@ class ExportService
     }
 
     /**
+     * Searches Jira for one chunk of issue keys and maps ticket key to its fields object.
+     *
+     * @param list<string> $keys
+     * @param list<string> $fields
+     *
+     * @throws JiraApiException
+     * @throws JsonException    when a response body is not JSON
+     *
+     * @return array<int|string, mixed>
+     */
+    private function searchTickets(JiraOAuthApiService $jiraOAuthApiService, array $keys, array $fields): array
+    {
+        // validateQuery false: Jira Server answers a key list naming a
+        // missing issue with 400 unless told to ignore unknown keys.
+        $issues = $jiraOAuthApiService->searchAllIssues(sprintf('key in (%s)', implode(',', $keys)), $fields, self::TICKET_SEARCH_CHUNK_SIZE, false);
+
+        $ticketData = [];
+        foreach ($issues as $issue) {
+            if (!property_exists($issue, 'key') || !property_exists($issue, 'fields')) {
+                continue;
+            }
+
+            $key = $issue->key;
+            if (is_string($key) || is_int($key)) {
+                $ticketData[$key] = $issue->fields;
+            }
+        }
+
+        return $ticketData;
+    }
+
+    /**
+     * Whether Jira asks for an authorization or gave no answer at all. A request
+     * that got an answer fails with its HTTP status as code.
+     */
+    private function failsForEverySearch(Exception $exception): bool
+    {
+        return $exception instanceof JiraApiUnauthorizedException
+            || ($exception->getPrevious() instanceof GuzzleException && 0 === $exception->getCode());
+    }
+
+    /**
      * Updates entries with the fetched ticket information.
      *
      * @param list<Entry>              $entries
      * @param array<int|string, mixed> $ticketData
      */
-    private function applyTicketData(array $entries, array $ticketData, bool $includeBillable, bool $includeTicketTitle): void
+    private function applyTicketData(array $entries, array $ticketData, ExportTicketOptions $options): void
     {
         foreach ($entries as $entry) {
-            $ticket = $entry->getTicket();
-            if (!isset($ticketData[$ticket])) {
-                continue;
-            }
-
-            $fields = $ticketData[$ticket];
+            $fields = $ticketData[$entry->getTicket()] ?? null;
             if (!is_object($fields)) {
                 continue;
             }
 
-            if ($includeBillable) {
+            if ($options->needsLabels()) {
                 $this->applyBillable($entry, $fields);
             }
 
-            if ($includeTicketTitle) {
+            if ($options->ticketTitles) {
                 $this->applyTicketTitle($entry, $fields);
             }
         }

@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace Tests\Performance;
 
+use App\Dto\ExportTicketOptions;
 use App\Entity\Activity;
 use App\Entity\Customer;
 use App\Entity\Entry;
@@ -220,9 +221,7 @@ final class ExportPerformanceTest extends TestCase
         $result = $this->exportService->enrichEntriesWithTicketInformation(
             1,
             $entries,
-            true,  // includeBillable
-            true, // includeTicketTitle
-            true,   // searchTickets
+            new ExportTicketOptions(billableColumn: true, ticketTitles: true),
         );
 
         $memoryAfter = memory_get_usage(true);
@@ -257,9 +256,7 @@ final class ExportPerformanceTest extends TestCase
         $result = $this->exportService->enrichEntriesWithTicketInformation(
             1,
             $entries,
-            true,  // includeBillable
-            true,  // includeTicketTitle
-            true,   // searchTickets
+            new ExportTicketOptions(billableColumn: true, ticketTitles: true),
         );
 
         $memoryAfter = memory_get_usage(true);
@@ -294,9 +291,7 @@ final class ExportPerformanceTest extends TestCase
         $result = $this->exportService->enrichEntriesWithTicketInformation(
             1,
             $entries,
-            false,  // includeBillable
-            false,  // includeTicketTitle
-            false,   // searchTickets - disabled
+            new ExportTicketOptions(),
         );
 
         $memoryAfter = memory_get_usage(true);

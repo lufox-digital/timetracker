@@ -11,11 +11,15 @@ namespace App\Controller\Controlling;
 
 use App\Controller\BaseController;
 use App\Dto\ExportQueryDto;
+use App\Dto\ExportTicketOptions;
 use App\Entity\Activity;
 use App\Entity\Customer;
 use App\Entity\Entry;
 use App\Entity\Project;
+use App\Exception\ExportTicketDataException;
+use App\Exception\Integration\Jira\JiraApiUnauthorizedException;
 use App\Model\Response;
+use App\Response\Error;
 use App\Security\ApiToken\RequireScope;
 use App\Service\ExportService as Export;
 use App\Util\PhpSpreadsheet\LOReadFilter;
@@ -27,6 +31,7 @@ use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Style\NumberFormat;
 use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
+use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Component\Security\Http\Attribute\IsGranted;
@@ -58,7 +63,7 @@ final class ExportAction extends BaseController
     #[RequireScope('reporting:read')]
     #[Route(path: '/controlling/export', name: '_controllingExport_attr_invokable', methods: ['GET'])]
     #[Route(path: '/controlling/export/{userid}/{year}/{month}/{project}/{customer}/{billable}', name: '_controllingExport_bc', requirements: ['year' => '\d+', 'userid' => '\d+'], defaults: ['userid' => 0, 'year' => 0, 'month' => 0, 'project' => 0, 'customer' => 0, 'billable' => 0], methods: ['GET'])]
-    public function __invoke(Request $request): Response
+    public function __invoke(Request $request): Response|JsonResponse
     {
         // Map legacy path parameters to query parameters for backward compatibility
         // This must happen BEFORE creating the DTO (hence we can't use #[MapQueryString])
@@ -77,6 +82,15 @@ final class ExportAction extends BaseController
             return new Response('Year must be between 1900 and 2100', \Symfony\Component\HttpFoundation\Response::HTTP_UNPROCESSABLE_ENTITY);
         }
 
+        $showBillableField = $this->params->has('app_show_billable_field_in_export')
+            && (bool) $this->params->get('app_show_billable_field_in_export');
+
+        // The file of an instance without the billable column would not show that
+        // the filter had no effect.
+        if ($exportQueryDto->billable && !$showBillableField) {
+            return new Error($this->translate('This instance does not read the billable label of tickets (APP_SHOW_BILLABLE_FIELD_IN_EXPORT is off), so the export cannot be limited to billable entries.'), \Symfony\Component\HttpFoundation\Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+
         $service = $this->export;
         /** @var array<int, Entry> $entries */
         $entries = $service->exportEntries(
@@ -92,15 +106,26 @@ final class ExportAction extends BaseController
             ],
         );
 
-        $showBillableField = $this->params->has('app_show_billable_field_in_export')
-            && (bool) $this->params->get('app_show_billable_field_in_export');
-        if ($showBillableField || $exportQueryDto->tickettitles) {
-            $entries = $service->enrichEntriesWithTicketInformation(
-                $this->getUserId($request),
-                $entries,
-                $showBillableField,
-                $exportQueryDto->billable,
-                $exportQueryDto->tickettitles,
+        $ticketOptions = new ExportTicketOptions(
+            billableColumn: $showBillableField,
+            onlyBillable: $exportQueryDto->billable,
+            ticketTitles: $exportQueryDto->tickettitles,
+        );
+
+        // Answered here, not by the ExceptionSubscriber: that one leaves a request
+        // that does not ask for JSON (a script, a link in a new tab) an error 500.
+        try {
+            $entries = $service->enrichEntriesWithTicketInformation($this->getUserId($request), $entries, $ticketOptions);
+        } catch (JiraApiUnauthorizedException $jiraApiUnauthorizedException) {
+            return new JsonResponse([
+                'error' => 'Jira authentication required',
+                'message' => $jiraApiUnauthorizedException->getMessage(),
+                'redirect_url' => $jiraApiUnauthorizedException->getRedirectUrl(),
+            ], \Symfony\Component\HttpFoundation\Response::HTTP_UNAUTHORIZED);
+        } catch (ExportTicketDataException $exportTicketDataException) {
+            return new Error(
+                $this->translate('The billable labels could not be read from "%ticketSystem%", so billable entries could be missing in the export. Please try again later, or export without the billable filter.', ['%ticketSystem%' => $exportTicketDataException->ticketSystem]),
+                \Symfony\Component\HttpFoundation\Response::HTTP_BAD_GATEWAY,
             );
         }
 
@@ -221,8 +246,9 @@ final class ExportAction extends BaseController
         $worksheet->setCellValue('K' . $lineNumber, $entry->getExternalReporter());
         $worksheet->setCellValue('L' . $lineNumber, $entry->getExternalSummary());
         $worksheet->setCellValue('M' . $lineNumber, implode(', ', $entry->getExternalLabels()));
-        if ($showBillableField) {
-            $worksheet->setCellValue('N' . $lineNumber, (int) ((bool) $entry->getBillable()));
+        // An empty cell: Jira did not say whether the ticket is billable.
+        if ($showBillableField && null !== $entry->getBillable()) {
+            $worksheet->setCellValue('N' . $lineNumber, (int) $entry->getBillable());
         }
 
         if ($showTicketTitles) {
