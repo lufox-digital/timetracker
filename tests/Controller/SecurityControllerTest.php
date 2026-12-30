@@ -27,7 +27,7 @@ use function assert;
 final class SecurityControllerTest extends AbstractWebTestCase
 {
     /**
-     * The tests of this class check unauthenticated access.
+     * Each test of this class sets up its own authentication; most run without a login.
      */
     protected function startsLoggedIn(): bool
     {
