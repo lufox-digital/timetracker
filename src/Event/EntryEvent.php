@@ -36,6 +36,9 @@ class EntryEvent extends Event
      */
     private array $ticketSystemsNeedingAuthorization = [];
 
+    /** Why the worklog did not follow the entry; null when nothing failed. */
+    private ?string $worklogFailure = null;
+
     /**
      * @param array<string, mixed>|null $context
      */
@@ -56,6 +59,17 @@ class EntryEvent extends Event
     public function getTicketSystemsNeedingAuthorization(): array
     {
         return array_values($this->ticketSystemsNeedingAuthorization);
+    }
+
+    /** For a caller that goes on only when the ticket system confirmed the change (ADR-031). */
+    public function setWorklogFailure(?string $worklogFailure): void
+    {
+        $this->worklogFailure = $worklogFailure;
+    }
+
+    public function getWorklogFailure(): ?string
+    {
+        return $this->worklogFailure;
     }
 
     public function getEntry(): Entry

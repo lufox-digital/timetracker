@@ -18,7 +18,6 @@ use App\Service\ClockInterface;
 use DateTimeInterface;
 use Doctrine\ORM\EntityManagerInterface;
 
-use function array_any;
 use function array_map;
 use function array_search;
 use function array_sum;
@@ -61,9 +60,8 @@ final readonly class HumanShareCalculator
         $human = $dayIsClosed ? null : $this->humanEntryOf($agentEntry);
         $earlier = $human instanceof Entry ? $this->agentEntriesOf($human) : [];
 
-        // The agent entries keep the full texts, so a text that was shortened here is still known.
-        $isKnownText = array_any($earlier, static fn (Entry $entry): bool => $entry->getDescription() === $agentEntry->getDescription());
-        $text = JoinedText::of($human?->getDescription() ?? '', $isKnownText ? '' : $agentEntry->getDescription(), Entry::DESCRIPTION_MAX_LENGTH);
+        $text = JoinedText::of($human?->getDescription() ?? '', '', Entry::DESCRIPTION_MAX_LENGTH)
+            ->with([$agentEntry->getDescription()], self::textsOf($earlier), Entry::DESCRIPTION_MAX_LENGTH);
 
         return $this->share($human, [...$earlier, $agentEntry], $agentEntry, $text, self::sum($human?->getTouchpoints(), $touchpoints), $dayIsClosed);
     }
@@ -82,12 +80,80 @@ final readonly class HumanShareCalculator
     }
 
     /**
+     * What a human entry has to hold after it took over the agent entries of the others, or by its
+     * own ones without others. It is where its first agent entry is.
+     *
+     * @param non-empty-list<Entry>                     $agentEntries the agent entries of $human
+     * @param list<array{Entry, non-empty-list<Entry>}> $others       the other human entries of the unit, each with its agent entries
+     *
+     * @throws InvalidBookingRuleException
+     */
+    public function forJoined(Entry $human, array $agentEntries, array $others): HumanShare
+    {
+        $place = $this->placeOf($human, $agentEntries);
+        $text = JoinedText::of($human->getDescription(), '', Entry::DESCRIPTION_MAX_LENGTH);
+        $touchpoints = $human->getTouchpoints();
+        foreach ($others as [$other, $itsAgentEntries]) {
+            $text = $text->with(self::textsToTakeOver($other, $itsAgentEntries), self::textsOf($agentEntries), Entry::DESCRIPTION_MAX_LENGTH);
+            $touchpoints = self::sum($touchpoints, $other->getTouchpoints());
+            $agentEntries = [...$agentEntries, ...$itsAgentEntries];
+        }
+
+        return $this->share($human, $agentEntries, $place, $text, $touchpoints, $this->isClosed($place));
+    }
+
+    /**
+     * Whether two human entries belong to one unit, by the agent entries that point to them.
+     *
+     * @param non-empty-list<Entry> $agentEntries the agent entries of $human
+     * @param non-empty-list<Entry> $otherEntries the agent entries of the other human entry
+     *
+     * @throws InvalidBookingRuleException
+     */
+    public function areOneUnit(Entry $human, array $agentEntries, array $otherEntries): bool
+    {
+        return $this->fits(self::inOrderOfStart($otherEntries)[0], $this->placeOf($human, $agentEntries), $agentEntries);
+    }
+
+    /**
+     * The start of the window of a unit, that of its first agent entry.
+     *
+     * @param non-empty-list<Entry> $agentEntries
+     *
+     * @throws InvalidBookingRuleException
+     */
+    public function windowOf(array $agentEntries): string
+    {
+        return self::clockTime($this->bookingRule->startOfWindow(self::minuteOfDay(self::inOrderOfStart($agentEntries)[0]->getStart())));
+    }
+
+    /**
      * Whether the rule may still change a human entry: nobody else changed it, its day is not
      * before yesterday, and its worklog is not parked.
      */
     public function mayChange(Entry $human): bool
     {
-        return $human->isOwnedByRule() && !$this->isClosed($human) && false === $this->entityManager->getConnection()->fetchOne(
+        return $human->isOwnedByRule() && !$this->isClosed($human) && !$this->isParked($human);
+    }
+
+    /**
+     * Whether nobody but an agent wrote a human entry: the rule wrote it last, or it is from before
+     * the rule and still as it was booked.
+     */
+    public function isUntouched(Entry $human): bool
+    {
+        return $human->isOwnedByRule() || (
+            null === $human->getRuleVersion()
+            && 1 === $human->getVersion()
+            && $human->isEstimated()
+            && EntrySource::HUMAN === $human->getSource()
+        );
+    }
+
+    /** Whether a person has to decide about the worklog of an entry first. */
+    public function isParked(Entry $human): bool
+    {
+        return false !== $this->entityManager->getConnection()->fetchOne(
             'SELECT 1 FROM worklog_sync_state WHERE entry_id = ? AND status IN (?, ?)',
             [$human->getId(), WorklogSyncStatus::CONFLICT->value, WorklogSyncStatus::ORPHANED->value],
         );
@@ -129,7 +195,7 @@ final readonly class HumanShareCalculator
      */
     private function share(?Entry $human, array $agentEntries, Entry $place, JoinedText $text, ?array $touchpoints, bool $dayIsClosed): HumanShare
     {
-        usort($agentEntries, static fn (Entry $a, Entry $b): int => self::minuteOfDay($a->getStart()) <=> self::minuteOfDay($b->getStart()));
+        $agentEntries = self::inOrderOfStart($agentEntries);
         $agentMinutes = array_sum(array_map(static fn (Entry $entry): int => $entry->getDuration(), $agentEntries));
         $humanMinutes = min($this->bookingRule->humanMinutes($agentMinutes), self::LAST_MINUTE_OF_DAY);
         // An entry ends on its own day, so a late one starts earlier than its agent did.
@@ -160,6 +226,58 @@ final readonly class HumanShareCalculator
             $text->shortened,
             $dayIsClosed,
         );
+    }
+
+    /**
+     * The entry that names the day, customer, project and ticket of a unit: the human entry, or its
+     * first agent entry when somebody moved that one alone.
+     *
+     * @param non-empty-list<Entry> $agentEntries
+     *
+     * @throws InvalidBookingRuleException
+     */
+    private function placeOf(Entry $human, array $agentEntries): Entry
+    {
+        $first = self::inOrderOfStart($agentEntries)[0];
+
+        return $this->fits($first, $human, $agentEntries) ? $human : $first;
+    }
+
+    /**
+     * @param non-empty-list<Entry> $agentEntries
+     *
+     * @return non-empty-list<Entry>
+     */
+    private static function inOrderOfStart(array $agentEntries): array
+    {
+        usort($agentEntries, static fn (Entry $a, Entry $b): int => self::minuteOfDay($a->getStart()) <=> self::minuteOfDay($b->getStart()));
+
+        return $agentEntries;
+    }
+
+    /**
+     * @param list<Entry> $agentEntries
+     *
+     * @return list<string>
+     */
+    private static function textsOf(array $agentEntries): array
+    {
+        return array_map(static fn (Entry $entry): string => $entry->getDescription(), $agentEntries);
+    }
+
+    /**
+     * The full texts of its agent entries, or the one text that somebody wrote for the human entry.
+     *
+     * @param non-empty-list<Entry> $agentEntries
+     *
+     * @return list<string>
+     */
+    private static function textsToTakeOver(Entry $human, array $agentEntries): array
+    {
+        $texts = self::textsOf($agentEntries);
+        $joined = JoinedText::of('', '', Entry::DESCRIPTION_MAX_LENGTH)->with($texts, [], Entry::DESCRIPTION_MAX_LENGTH);
+
+        return $joined->text === $human->getDescription() ? $texts : [$human->getDescription()];
     }
 
     private function isClosed(Entry $entry): bool

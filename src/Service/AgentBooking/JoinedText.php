@@ -13,6 +13,7 @@ use function array_filter;
 use function count;
 use function explode;
 use function implode;
+use function in_array;
 use function intdiv;
 use function max;
 use function mb_strlen;
@@ -56,6 +57,27 @@ final readonly class JoinedText
         $addedRoom = $room - min($presentRoom, mb_strlen($present));
 
         return new self(self::shorten($present, $presentRoom) . self::SEPARATOR . self::shorten($added, $addedRoom), true);
+    }
+
+    /**
+     * Adds texts one after the other. One of $known is in this text already, though it may be
+     * shortened here; the agent entries keep the full texts.
+     *
+     * @param list<string> $added
+     * @param list<string> $known
+     */
+    public function with(array $added, array $known, int $limit): self
+    {
+        $joined = $this;
+        foreach ($added as $text) {
+            if (!in_array($text, $known, true)) {
+                $known[] = $text;
+                $next = self::of($joined->text, $text, $limit);
+                $joined = new self($next->text, $joined->shortened || $next->shortened);
+            }
+        }
+
+        return $joined;
     }
 
     /**

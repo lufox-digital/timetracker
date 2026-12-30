@@ -132,6 +132,38 @@ final readonly class AgentUnits
     }
 
     /**
+     * Stores the share as an entry of the rule, without an entry event.
+     *
+     * @return bool false when the share is the stored one, so the ticket system has it too
+     */
+    public function store(Entry $human, HumanShare $share): bool
+    {
+        $values = $share->entry;
+        $previousVersion = null === $human->getId() ? null : $human->getVersion();
+        $human->setDay($values->date)
+            ->setStart($values->start)
+            ->setEnd($values->end)
+            ->setDuration($share->humanMinutes)
+            ->setTicket($values->ticket)
+            ->setInternalJiraTicketOriginalKey('' !== $values->extTicket ? $values->extTicket : null)
+            ->setDescription($values->description)
+            ->setTouchpoints($values->touchpoints)
+            ->setProject($this->stored(Project::class, $values->project_id))
+            ->setCustomer($this->stored(Customer::class, $values->customer_id))
+            ->setActivity($this->stored(Activity::class, $values->activity_id));
+        $this->entityManager->persist($human);
+        $this->entityManager->flush();
+        if ($previousVersion === $human->getVersion()) {
+            return false;
+        }
+
+        $human->setRuleVersion($human->getVersion());
+        $this->entityManager->flush();
+
+        return true;
+    }
+
+    /**
      * The agent entries move with a changed ticket, project or customer. The rule keeps an entry
      * with nothing but a new text; a save in the web UI also ends the estimate, so it takes it over.
      *
@@ -241,29 +273,10 @@ final readonly class AgentUnits
     /** Stores the share as an entry of the rule, and announces it after the commit. */
     private function write(Entry $human, HumanShare $share): void
     {
-        $values = $share->entry;
         $previous = null === $human->getId() ? null : clone $human;
-        $human->setDay($values->date)
-            ->setStart($values->start)
-            ->setEnd($values->end)
-            ->setDuration($share->humanMinutes)
-            ->setTicket($values->ticket)
-            ->setInternalJiraTicketOriginalKey('' !== $values->extTicket ? $values->extTicket : null)
-            ->setDescription($values->description)
-            ->setProject($this->stored(Project::class, $values->project_id))
-            ->setCustomer($this->stored(Customer::class, $values->customer_id))
-            ->setActivity($this->stored(Activity::class, $values->activity_id));
-        $this->entityManager->persist($human);
-        $this->entityManager->flush();
-        if ($previous?->getVersion() === $human->getVersion()) {
-            // The share is the stored one, so the ticket system has it too.
-            return;
+        if ($this->store($human, $share)) {
+            $this->announce($previous instanceof Entry ? EntryEvent::UPDATED : EntryEvent::CREATED, $human, $previous);
         }
-
-        $human->setRuleVersion($human->getVersion());
-        $this->entityManager->flush();
-
-        $this->announce($previous instanceof Entry ? EntryEvent::UPDATED : EntryEvent::CREATED, $human, $previous);
     }
 
     /**

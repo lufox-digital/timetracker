@@ -83,6 +83,18 @@ final readonly class BookingRule
     }
 
     /**
+     * The minute of the day at which the window of a minute starts.
+     *
+     * @throws InvalidBookingRuleException
+     */
+    public function startOfWindow(int $minuteOfDay): int
+    {
+        return $this->windowOf($minuteOfDay) * $this->window();
+    }
+
+    /**
+     * The values of the rule; checks each of them, also while the rule is off.
+     *
      * @throws InvalidBookingRuleException
      */
     public function describe(): string

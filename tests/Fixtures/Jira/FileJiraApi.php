@@ -15,8 +15,15 @@ use App\Service\Integration\Jira\JiraOAuthApiService;
 use App\Service\Security\TokenEncryptionService;
 use Doctrine\Persistence\ManagerRegistry;
 use GuzzleHttp\Client;
+use RuntimeException;
 use SensitiveParameter;
 use Symfony\Component\Routing\RouterInterface;
+
+use function array_filter;
+use function array_values;
+use function is_array;
+use function is_int;
+use function sprintf;
 
 /**
  * The Jira API service of the application, with a FileJira behind its requests.
@@ -45,5 +52,20 @@ final class FileJiraApi extends JiraOAuthApiService
     protected function getResponse(string $method, string $url, array $data = [], bool $bounded = false): object
     {
         return $this->fileJira->request($method, $url, $data);
+    }
+
+    /**
+     * @param array<string, mixed> $data
+     *
+     * @return list<object>
+     */
+    protected function getResponseArray(string $url, array $data = []): array
+    {
+        $ids = $data['ids'] ?? null;
+        if ('worklog/list' !== $url || !is_array($ids)) {
+            throw new RuntimeException(sprintf('The file Jira does not serve %s.', $url));
+        }
+
+        return $this->fileJira->worklogsWithId(array_values(array_filter($ids, is_int(...))));
     }
 }

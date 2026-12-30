@@ -109,7 +109,10 @@ final class EntryEventSubscriberTest extends TestCase
         $reconciler->expects(self::once())->method('settle')->with(5, $entry, true)->willReturn([]);
         $this->jiraOAuthApiFactory->expects(self::never())->method('create');
 
-        $this->subscriberWith($reconciler)->onEntryDeleted(new EntryEvent($entry));
+        $entryEvent = new EntryEvent($entry);
+        $this->subscriberWith($reconciler)->onEntryDeleted($entryEvent);
+
+        self::assertNull($entryEvent->getWorklogFailure());
     }
 
     /**
@@ -143,9 +146,11 @@ final class EntryEventSubscriberTest extends TestCase
             $errors[] = $logged;
         });
 
-        $this->subscriberWith($reconciler)->onEntryDeleted(new EntryEvent($entry));
+        $entryEvent = new EntryEvent($entry);
+        $this->subscriberWith($reconciler)->onEntryDeleted($entryEvent);
 
         self::assertSame([$message], $errors);
+        self::assertSame('The ticket system may hold a worklog of an earlier create without an answer.', $entryEvent->getWorklogFailure());
     }
 
     private function subscriberWith(WorklogCreateReconciler $reconciler): EntryEventSubscriber
@@ -538,6 +543,8 @@ final class EntryEventSubscriberTest extends TestCase
 
         $event = new EntryEvent($entry);
         $this->subscriber->onEntryCreated($event);
+
+        self::assertSame('Jira API error', $event->getWorklogFailure());
     }
 
     public function testAJiraThatRefusesTheTokenOnCreateIsReportedOnTheEvent(): void

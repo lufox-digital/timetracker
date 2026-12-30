@@ -9,11 +9,13 @@ declare(strict_types=1);
 
 namespace Tests\Fixtures\Jira;
 
+use App\Exception\Integration\Jira\JiraApiException;
 use App\Exception\Integration\Jira\JiraApiInvalidResourceException;
 use Closure;
 use RuntimeException;
 use stdClass;
 
+use function array_values;
 use function count;
 use function crc32;
 use function fclose;
@@ -21,6 +23,7 @@ use function flock;
 use function fopen;
 use function ftruncate;
 use function fwrite;
+use function in_array;
 use function is_array;
 use function is_int;
 use function is_string;
@@ -40,7 +43,7 @@ use const LOCK_EX;
  * A Jira that several PHP processes share: its issues and worklogs live in one file.
  *
  * @phpstan-type StoredWorklog array{issue: string, comment: string, started: string, timeSpentSeconds: int, updated: string}
- * @phpstan-type State array{sequence: int, worklogs: array<int, StoredWorklog>, issues: array<string, string>, requests: list<string>}
+ * @phpstan-type State array{sequence: int, worklogs: array<int, StoredWorklog>, issues: array<string, string>, requests: list<string>, calls: int, refused: list<string>}
  */
 final readonly class FileJira
 {
@@ -69,6 +72,20 @@ final readonly class FileJira
         return $this->change(static fn (array &$state): array => $state['requests']);
     }
 
+    /** How often Jira was asked, reads included. */
+    public function calls(): int
+    {
+        return $this->change(static fn (array &$state): int => $state['calls']);
+    }
+
+    /** From now on, Jira refuses these writes, named as in requests(), and no other. */
+    public function refuse(string ...$requests): void
+    {
+        $this->change(static function (array &$state) use ($requests): void {
+            $state['refused'] = array_values($requests);
+        });
+    }
+
     /** Changes a worklog as a person in Jira does. */
     public function editWorklog(int $id, string $comment, int $timeSpentSeconds): void
     {
@@ -83,9 +100,11 @@ final readonly class FileJira
      * @param array<string, mixed> $data
      *
      * @throws JiraApiInvalidResourceException when the issue holds no such worklog
+     * @throws JiraApiException                when Jira refuses the request
      */
     public function request(string $method, string $path, array $data): object
     {
+        $this->receive(sprintf('%s %s', $method, $path));
         if ('search/' === $path) {
             return $this->search(self::string($data, 'jql'));
         }
@@ -111,6 +130,44 @@ final readonly class FileJira
         }
 
         throw new RuntimeException(sprintf('The file Jira does not serve %s %s.', $method, $path));
+    }
+
+    /**
+     * The worklogs with these ids, on whichever issue they are.
+     *
+     * @param list<int> $ids
+     *
+     * @return list<object>
+     */
+    public function worklogsWithId(array $ids): array
+    {
+        $this->receive('POST worklog/list');
+
+        return $this->change(static function (array &$state) use ($ids): array {
+            $worklogs = [];
+            foreach ($state['worklogs'] as $id => $worklog) {
+                if (in_array($id, $ids, true)) {
+                    $worklogs[] = self::answer($id, $worklog);
+                }
+            }
+
+            return $worklogs;
+        });
+    }
+
+    /**
+     * @throws JiraApiException
+     */
+    private function receive(string $request): void
+    {
+        $isRefused = $this->change(static function (array &$state) use ($request): bool {
+            ++$state['calls'];
+
+            return in_array($request, $state['refused'], true);
+        });
+        if ($isRefused) {
+            throw new JiraApiException(sprintf('%s is refused.', $request), 403);
+        }
     }
 
     /**
@@ -225,7 +282,7 @@ final readonly class FileJira
             $content = (string) stream_get_contents($handle);
             /** @var State $state */
             $state = '' === $content
-                ? ['sequence' => 0, 'worklogs' => [], 'issues' => [], 'requests' => []]
+                ? ['sequence' => 0, 'worklogs' => [], 'issues' => [], 'requests' => [], 'calls' => 0, 'refused' => []]
                 : json_decode($content, true, 512, JSON_THROW_ON_ERROR);
             $result = $change($state);
             rewind($handle);

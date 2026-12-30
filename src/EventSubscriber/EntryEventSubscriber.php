@@ -85,12 +85,14 @@ class EntryEventSubscriber implements EventSubscriberInterface
         if ($this->shouldAutoSync($entry)) {
             try {
                 $this->syncWorklog($entryEvent, $entry, $previousEntry);
+                $entryEvent->setWorklogFailure(null);
                 $this->logger?->info('Entry auto-synced to JIRA');
             } catch (Exception $e) {
                 if ($this->serialWorklogSender?->repeatsAfter($e) ?? false) {
                     throw $e;
                 }
 
+                $entryEvent->setWorklogFailure($e->getMessage());
                 $this->logger?->error('Auto-sync to JIRA failed', ['exception' => $e]);
             }
         }
@@ -133,12 +135,14 @@ class EntryEventSubscriber implements EventSubscriberInterface
         if ($this->shouldAutoSync($entry)) {
             try {
                 $this->syncWorklog($entryEvent, $entry, $previousEntry);
+                $entryEvent->setWorklogFailure(null);
                 $this->logger?->info('JIRA worklog updated');
             } catch (Exception $e) {
                 if ($this->serialWorklogSender?->repeatsAfter($e) ?? false) {
                     throw $e;
                 }
 
+                $entryEvent->setWorklogFailure($e->getMessage());
                 // Error, not warning: see onEntryDeleted — a warning is swallowed by
                 // prod's fingers_crossed(action_level: error) handler, hiding a failed
                 // Jira sync entirely.
@@ -156,19 +160,27 @@ class EntryEventSubscriber implements EventSubscriberInterface
         // A create whose answer may have been lost (#1110) has its worklog deleted with the
         // entry. The delete never waits for it: what stays open is retried by every sync run,
         // and the import holds the worklog back meanwhile.
-        $this->settleLostCreates($entry, true);
+        if (!$this->settleLostCreates($entry, true)) {
+            $entryEvent->setWorklogFailure('The ticket system may hold a worklog of an earlier create without an answer.');
+        }
 
         // Delete from JIRA if synced
         if ($entry->getSyncedToTicketsystem() && null !== $entry->getWorklogId()) {
             try {
-                $this->deleteWorklog($entryEvent, $entry);
+                if (!$this->deleteWorklog($entryEvent, $entry)) {
+                    $entryEvent->setWorklogFailure('No ticket system confirmed that the worklog is gone.');
+                }
+
                 $this->logger?->info('JIRA worklog deleted');
             } catch (Exception $e) {
+                $entryEvent->setWorklogFailure($e->getMessage());
                 // Error, not warning: prod's fingers_crossed handler only flushes
                 // at error level, so a warning here would leave an orphaned Jira
                 // worklog with no trace while the entry delete still reports success.
                 $this->logger?->error('JIRA worklog deletion failed', ['exception' => $e]);
             }
+        } elseif (null !== $entry->getWorklogId()) {
+            $entryEvent->setWorklogFailure('The entry names a worklog but is not marked as sent, so the worklog is not deleted.');
         }
     }
 
@@ -407,21 +419,28 @@ class EntryEventSubscriber implements EventSubscriberInterface
     /**
      * Decides the entry's creates whose answer may have been lost (#1110). Best effort: what
      * stays open is logged as an error and decided again by the next save or sync run.
+     *
+     * @return bool whether none stays open
      */
-    private function settleLostCreates(Entry $entry, bool $goingAway): void
+    private function settleLostCreates(Entry $entry, bool $goingAway): bool
     {
         $entryId = $entry->getId();
         if (null === $entryId || !$this->worklogCreateReconciler instanceof WorklogCreateReconciler) {
-            return;
+            return true;
         }
 
         try {
-            foreach ($this->worklogCreateReconciler->settle($entryId, $entry, $goingAway) as [$attempt, $reason]) {
+            $open = $this->worklogCreateReconciler->settle($entryId, $entry, $goingAway);
+            foreach ($open as [$attempt, $reason]) {
                 $this->logger?->error('Worklog create whose answer may have been lost is not resolved', ['entry' => $entryId, 'issue' => $attempt->issueKey, 'reason' => $reason->message()]);
             }
         } catch (Exception $exception) {
             $this->logger?->error('Worklog create whose answer may have been lost could not be checked', ['entry' => $entryId, 'exception' => $exception]);
+
+            return false;
         }
+
+        return [] === $open;
     }
 
     private function agentWalltimeStillBooked(Entry $entry, Entry $previousEntry): bool

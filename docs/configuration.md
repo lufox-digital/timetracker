@@ -75,6 +75,47 @@ except for that deletion. The instructions of the MCP server name the present
 values, or the wrong variable. See
 [Variables compose.yml does not forward](#variables-composeyml-does-not-forward).
 
+#### Applying the rule to a day that is booked already
+
+`tt:recalculate-agent-bookings` applies the rule to the agent sessions that one
+person booked on one day, also on an old one. Without `--apply` it only shows
+the old and the new human entries, and it works while the rule is off:
+
+```bash
+docker compose exec app php bin/console tt:recalculate-agent-bookings --user=jdoe --date=2026-07-14
+```
+
+With `--apply` it writes them. The rule has to be on, and `--old-values` names a
+new file inside the container. The command stores every entry of the person on
+that day there with all its columns, before the first change, so that you can
+restore them; copy the file out of the container:
+
+```bash
+docker compose exec app php bin/console tt:recalculate-agent-bookings --user=jdoe --date=2026-07-14 --apply --old-values=/tmp/jdoe-2026-07-14.json
+docker compose cp app:/tmp/jdoe-2026-07-14.json .
+```
+
+The oldest human entry of a unit stays and takes over the agent entries of the
+others. Each other one is deleted, but only after the ticket system confirmed
+that its worklog is gone. The worklog of the entry that stays is sent once at the
+end, with the Jira connection of that person. Agent entries keep their values.
+
+These entries stay as they are and are listed:
+
+- an agent entry without a human entry,
+- a human entry that somebody changed since it was booked. One that was booked
+  while the rule was off and mirrored into an internal Jira counts as changed
+  too, because the mirroring rewrites its ticket,
+- a human entry whose worklog is parked (see [Worklog sync](worklog-sync.md)),
+- a human entry that is linked with an entry of another day or person,
+- a human entry whose worklog the ticket system did not delete.
+
+Run the command again after a refusal or an interruption: it goes on with what is
+left. When nothing is left, it changes nothing and asks no ticket system.
+`--format=json` prints the same as one JSON document. The exit code is 0 when
+everything is done, 1 when an entry was refused or failed, and 2 when the call or
+a setting is wrong.
+
 ### Variables compose.yml does not forward
 
 The bundled `compose.yml` does not forward `REQUIRE_TWO_FACTOR`,

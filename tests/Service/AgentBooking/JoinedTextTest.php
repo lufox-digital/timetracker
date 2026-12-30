@@ -54,6 +54,31 @@ final class JoinedTextTest extends TestCase
     }
 
     /**
+     * @return iterable<string, array{string, list<string>, list<string>, int, string, bool}>
+     */
+    public static function severalTextsProvider(): iterable
+    {
+        yield 'one after the other' => ['one', ['two', 'three'], ['one'], 40, 'one; two; three', false];
+        yield 'none' => ['one', [], ['one'], 40, 'one', false];
+        yield 'each only once' => ['', ['one', 'one'], [], 40, 'one', false];
+        yield 'one that is shortened in it already' => ['alpha…; one', ['alpha beta gamma', 'two'], ['alpha beta gamma', 'one'], 40, 'alpha…; one; two', false];
+        yield 'one of the new texts that was shortened just now' => ['', ['alpha beta gamma delta', 'one', 'alpha beta gamma delta'], [], 22, 'alpha beta gamma…; one', true];
+        yield 'shortened before the last one' => ['', ['alpha beta gamma delta', 'one', 'one'], [], 22, 'alpha beta gamma…; one', true];
+    }
+
+    /**
+     * @param list<string> $added
+     * @param list<string> $known
+     */
+    #[DataProvider('severalTextsProvider')]
+    public function testWith(string $present, array $added, array $known, int $limit, string $expected, bool $shortened): void
+    {
+        $joined = JoinedText::of($present, '', $limit)->with($added, $known, $limit);
+
+        self::assertSame([$expected, $shortened], [$joined->text, $joined->shortened]);
+    }
+
+    /**
      * @return iterable<string, array{string, string, string, int, string}>
      */
     public static function replacementProvider(): iterable
