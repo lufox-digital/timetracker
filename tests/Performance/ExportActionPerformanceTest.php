@@ -16,6 +16,8 @@ use App\Entity\Entry;
 use App\Entity\Project;
 use App\Entity\User;
 use App\Service\ExportService;
+use App\Service\Integration\Jira\JiraRequestDeadline;
+use App\Service\SystemClock;
 use DateTime;
 use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
 use PHPUnit\Framework\TestCase;
@@ -364,6 +366,7 @@ final class ExportActionPerformanceTest extends TestCase
             ->willReturn('perftest');
 
         $exportAction->setExportService($exportService);
+        $exportAction->setJiraRequestDeadline(new JiraRequestDeadline(new SystemClock()));
 
         // Mock kernel for template file path
         $kernel = $this->createMock(KernelInterface::class);

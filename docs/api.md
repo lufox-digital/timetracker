@@ -1230,14 +1230,14 @@ Date,Start,End,Duration,Customer,Project,Activity,Description,Ticket
 - `billable`: Only billable entries (0/1), needs `APP_SHOW_BILLABLE_FIELD_IN_EXPORT`. Leaves out every entry that is known to be not billable: its ticket has no `billable` label, or it has no ticket in a Jira ticket system that books time. An entry whose ticket Jira does not return (deleted, moved, not visible to you) stays, with an empty billable column
 - `tickettitles`: Include ticket titles (0/1)
 
-With `APP_SHOW_BILLABLE_FIELD_IN_EXPORT` the file has a billable column: 1, 0, or empty where Jira did not say. Labels and titles are read from Jira with the authorization of the calling user, in one search per 500 tickets, each read page by page. Without `billable` a search that fails leaves only its own tickets without label and title, and after a missing authorization or a connection failure the ticket system is not asked again; on Jira Server, ticket keys that do not exist in Jira are ignored (not measured on Jira Cloud)
+With `APP_SHOW_BILLABLE_FIELD_IN_EXPORT` the file has a billable column: 1, 0, or empty where Jira did not say. Labels and titles are read from Jira with the authorization of the calling user, in one search per 500 tickets, each read page by page. Without `billable` a search that fails leaves only its own tickets without label and title, and after a missing authorization or a connection failure the ticket system is not asked again; on Jira Server, ticket keys that do not exist in Jira are ignored (not measured on Jira Cloud). All searches of one export together get 15 seconds and each request at most 10, because PHP ends the export after 30; what is not read by then counts as a failed search
 
 **Response (200 OK)**: XLSX file
 
 **Errors**:
 - `401` with `redirect_url`: `billable=1`, and the calling user has not authorized TimeTracker in Jira. Open `redirect_url` to do so
 - `422`: `year` or `month` out of range, or `billable=1` while `APP_SHOW_BILLABLE_FIELD_IN_EXPORT` is off
-- `502`: `billable=1`, and a search in Jira failed. There is no file, because billable entries could be missing in it
+- `502`: `billable=1`, and a search in Jira failed or was not answered in time. There is no file, because billable entries could be missing in it
 
 *A positional legacy route also exists: `GET /controlling/export/{userid}/{year}/{month}/{project}/{customer}/{billable}`.*
 

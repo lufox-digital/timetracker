@@ -22,6 +22,7 @@ use App\Model\Response;
 use App\Response\Error;
 use App\Security\ApiToken\RequireScope;
 use App\Service\ExportService as Export;
+use App\Service\Integration\Jira\JiraRequestDeadline;
 use App\Util\PhpSpreadsheet\LOReadFilter;
 use DateTimeInterface;
 use InvalidArgumentException;
@@ -43,12 +44,23 @@ use const STR_PAD_LEFT;
 
 final class ExportAction extends BaseController
 {
+    /** Seconds an export waits for all its requests to Jira; PHP ends it after 30, and the file is built after them. */
+    public const int JIRA_SECONDS = 15;
+
     private Export $export;
+
+    private JiraRequestDeadline $jiraRequestDeadline;
 
     #[Required]
     public function setExportService(Export $export): void
     {
         $this->export = $export;
+    }
+
+    #[Required]
+    public function setJiraRequestDeadline(JiraRequestDeadline $jiraRequestDeadline): void
+    {
+        $this->jiraRequestDeadline = $jiraRequestDeadline;
     }
 
     /**
@@ -112,6 +124,8 @@ final class ExportAction extends BaseController
             ticketTitles: $exportQueryDto->tickettitles,
         );
 
+        $this->jiraRequestDeadline->start(self::JIRA_SECONDS);
+
         // Answered here, not by the ExceptionSubscriber: that one leaves a request
         // that does not ask for JSON (a script, a link in a new tab) an error 500.
         try {
@@ -124,7 +138,7 @@ final class ExportAction extends BaseController
             ], \Symfony\Component\HttpFoundation\Response::HTTP_UNAUTHORIZED);
         } catch (ExportTicketDataException $exportTicketDataException) {
             return new Error(
-                $this->translate('The billable labels could not be read from "%ticketSystem%", so billable entries could be missing in the export. Please try again later, or export without the billable filter.', ['%ticketSystem%' => $exportTicketDataException->ticketSystem]),
+                $this->translate('The billable labels could not be read from "%ticketSystem%", so billable entries could be missing in the export. Please try again later, choose a shorter period, or export without the billable filter.', ['%ticketSystem%' => $exportTicketDataException->ticketSystem]),
                 \Symfony\Component\HttpFoundation\Response::HTTP_BAD_GATEWAY,
             );
         }

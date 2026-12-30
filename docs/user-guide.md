@@ -327,6 +327,8 @@ workbook for controlling/invoicing:
    title and label; the other tickets keep theirs. On Jira Server, a ticket
    that does not exist in Jira does not make its search fail; it only gets no
    title. How Jira Cloud answers a search with such a ticket is not measured.
+   All searches together get 15 seconds: where tickets lack their title in a
+   large export, export a shorter period.
 4. **Export** downloads the file. If the server cannot create it, the page shows
    the reason.
 

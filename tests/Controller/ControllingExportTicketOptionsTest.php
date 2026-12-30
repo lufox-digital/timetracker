@@ -20,6 +20,7 @@ use App\Exception\Integration\Jira\JiraApiException;
 use App\Exception\Integration\Jira\JiraApiUnauthorizedException;
 use App\Service\Integration\Jira\JiraOAuthApiFactory;
 use App\Service\Integration\Jira\JiraOAuthApiService;
+use App\Service\Integration\Jira\JiraRequestDeadline;
 use App\Util\PhpSpreadsheet\LOReadFilter;
 use DateTime;
 use Doctrine\ORM\EntityManagerInterface;
@@ -213,6 +214,28 @@ final class ControllingExportTicketOptionsTest extends AbstractWebTestCase
         yield 'a script without an Accept header' => [null];
         yield 'a link opened in a new tab' => ['text/html,application/xhtml+xml'];
         yield 'the page' => ['application/json, */*'];
+    }
+
+    /** PHP ends the request after 30 seconds, so the searches must not take all of them. */
+    public function testTheSearchesOfAnExportHaveATimeLimit(): void
+    {
+        $this->useSetting(true);
+        $userId = $this->createEntries();
+        $deadline = self::getContainer()->get(JiraRequestDeadline::class);
+        self::assertInstanceOf(JiraRequestDeadline::class, $deadline);
+        $seconds = [];
+        $jira = self::createStub(JiraOAuthApiService::class);
+        $jira->method('searchAllIssues')->willReturnCallback(static function () use ($deadline, &$seconds): array {
+            $seconds[] = $deadline->requestSeconds();
+
+            return [];
+        });
+        $this->useJira($jira);
+
+        $this->requestExport($userId, false, true);
+
+        $this->assertStatusCode(200);
+        self::assertSame([JiraRequestDeadline::REQUEST_SECONDS], $seconds);
     }
 
     /** Without the filter no entry can get lost: the file says what is not known. */
