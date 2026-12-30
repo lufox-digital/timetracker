@@ -47,10 +47,14 @@ Four boundaries carry untrusted data: the browser, the MCP client, and the two o
 **Controls** — every route except the login endpoints requires authentication. There are three ways in, and `LoginFormAuthenticator` routes each user to exactly one of them: an LDAP bind against the corporate directory, a local password verified against an `auto` hash on the user row (ADR-018 D1), or a passkey over WebAuthn as a login of its own (ADR-018 D3), not as a second factor. `login_throttling` caps a username plus IP at five attempts. `UserChecker` refuses a deactivated account on every path. The second factor is TOTP (ADR-018 D2): it challenges only users with an enrolled secret. With `REQUIRE_TWO_FACTOR` on, `LoginFormAuthenticator` refuses the password login of a user whose only factor is a passkey, after the credentials are verified, so that user signs in with the passkey. A remember-me cookie is signed over the password hash and `users.two_factor_version`, which changes whenever the user's second factors change (TOTP enrolled or turned off, a passkey added or removed, the admin reset); either change invalidates the cookies issued before it, so a cookie from a password-only login does not outlive the user enrolling a factor.
 **Residual risk** — three. Two are deployment decisions. Local accounts put offline-crackable password hashes in the database, which an LDAP-only deployment would not have; the firewall configuration says as much where it explains the throttling. And `REQUIRE_TWO_FACTOR` ships as `false`, so unless a deployment turns it on and users enrol, an account is as strong as its single factor. The third: a factor change invalidates remember-me cookies only. A live session established before the change keeps running until it ends, and an API token minted from a password-only session (before the user enrolled, or before the flag was turned on) stays valid; a token created without an expiry date never expires. Such tokens are revoked by hand in Settings → API tokens.
 
-### 2. LDAP injection during authentication
+### 2. LDAP injection and a false directory during authentication
 
 **Threat** — a crafted username altering the LDAP filter to bind as somebody else.
 **Control** — username escaping in `LdapClientService` before the filter is built; see [`security.md`](security.md), *LoginFormAuthenticator*.
+
+**Threat** — the application sends the passwords to a server that is not the directory.
+**Control** — with `LDAP_USESSL=true`, `LdapTlsOptions` makes every connection depend on the certificate of the server: validity, CA and host name.
+**Residual risk** — two deployment decisions. `LDAP_USESSL` ships as `false`, and `LDAP_TLS_SKIP_VERIFY=true` switches the check off with a warning in the log.
 
 ### 3. Horizontal privilege escalation between users
 

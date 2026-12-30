@@ -75,14 +75,22 @@ LDAP settings are managed via environment variables:
 ```yaml
 # Example LDAP configuration
 ldap_host: "ldap.example.com"
-ldap_port: 389
+ldap_port: 636
 ldap_usessl: true
+ldap_tls_ca_file: ""         # PEM file of a private CA
+ldap_tls_skip_verify: false
 ldap_readuser: "cn=readonly,dc=example,dc=com"
 ldap_readpass: "password"
 ldap_basedn: "ou=users,dc=example,dc=com"
 ldap_usernamefield: "sAMAccountName"
 ldap_create_user: true
 ```
+
+With `ldap_usessl`, the certificate of the LDAP server is checked before a
+password is sent: validity, CA and host name. `ldap_tls_skip_verify` is the only
+way to switch the check off, and it writes a warning at each login. Neither
+`LDAPTLS_REQCERT` nor an `ldap.conf` does. See
+[Certificate of the LDAP server](configuration.md#certificate-of-the-ldap-server).
 
 ### User Creation Process
 
@@ -366,7 +374,7 @@ idempotent console command `bin/console tt:encrypt-jira-tokens`
 - Secure credential handling
 
 **Security Features:**
-- SSL/TLS support for LDAP connections
+- LDAPS with a check of the server certificate (`LdapTlsOptions`)
 - Secure credential storage
 - LDAP injection prevention
 - DN construction security
@@ -450,8 +458,10 @@ The test environment uses simplified authentication:
 ```env
 # LDAP Configuration
 LDAP_HOST=ldap.example.com
-LDAP_PORT=389
+LDAP_PORT=636
 LDAP_USESSL=true
+# Only for a private CA
+LDAP_TLS_CA_FILE=/run/ldap-ca.pem
 LDAP_READUSER=cn=readonly,dc=example,dc=com
 LDAP_READPASS=password
 LDAP_BASEDN=ou=users,dc=example,dc=com
@@ -521,6 +531,8 @@ public function getPassword(): ?string
 - Generic error messages to prevent information leakage
 - Detailed logging for security events
 - No sensitive data in user-facing errors
+- A directory that cannot be asked (unreachable, certificate refused) gets one
+  message of its own; it names neither the server nor the fault, only the log does
 
 ```php
 catch (\Laminas\Ldap\Exception\LdapException $ldapException) {

@@ -108,7 +108,7 @@ make reset-test-db
 Login always goes through [`src/Security/LoginFormAuthenticator.php`](../src/Security/LoginFormAuthenticator.php), which binds against LDAP via `App\Service\Ldap\LdapClientService` (the class was renamed; its log lines still say `LdapAuthenticator`).
 
 1. **Check the `LDAP_*` variables** (`.env` / `.env.local`): `LDAP_HOST`,
-   `LDAP_PORT`, `LDAP_USESSL`, `LDAP_READUSER`, `LDAP_READPASS`, `LDAP_BASEDN`,
+   `LDAP_PORT`, `LDAP_USESSL`, `LDAP_TLS_CA_FILE`, `LDAP_READUSER`, `LDAP_READPASS`, `LDAP_BASEDN`,
    `LDAP_USERNAMEFIELD` (use `sAMAccountName` for Active Directory, `uid`
    otherwise), `LDAP_CREATE_USER`.
 2. **Local development** ships an OpenLDAP server (`ldap-dev` service) with
@@ -139,6 +139,32 @@ Login always goes through [`src/Security/LoginFormAuthenticator.php`](../src/Sec
    password of a local account, a deactivated account (step 4) and, with
    `LDAP_HOST` empty, a login to a non-local account are not written.
    An LDAP error is written with the debug context of the request.
+7. **"Signing in with a password is not possible at the moment":** the directory
+   could not be asked, so the password was not checked. The log line
+   `LDAP connection failed` names the reason: the server is unreachable, refuses
+   `LDAP_READUSER`, or its [certificate was refused](#ldap-certificate-refused).
+
+### LDAP certificate refused
+
+With `LDAP_USESSL=true` the certificate of the LDAP server is checked. The log
+line `LDAP: The certificate of the LDAP server was refused.` holds the reason in
+`error` and the CA that was used in `trustedCa`:
+
+| `error` contains | Cause | Repair |
+|------------------|-------|--------|
+| `self-signed certificate`, `unable to get local issuer certificate` | The CA is not trusted | Name the certificate of the private CA in `LDAP_TLS_CA_FILE` |
+| `signature failure`, or another error without `SSL routines` | `LDAP_TLS_CA_FILE` holds a CA of the same name with another key, for example the one before a renewal | Replace the file with the present CA certificate |
+| `hostname does not match` | `LDAP_HOST` is not a name in the certificate | Set `LDAP_HOST` to a name in the certificate; an IP address works only if the certificate contains it |
+| `certificate has expired` | The certificate, or the one of its CA, is too old | Renew it on the LDAP server |
+
+`LDAP_TLS_CA_FILE cannot be read` or `holds no certificate in PEM format` in the
+line `LDAP connection failed`: check the mount, the file permissions (the
+container runs as uid 1000) and the format.
+`openssl x509 -inform der -in ca.cer -out ldap-ca.pem` converts a DER file.
+
+Settings: [Certificate of the LDAP server](configuration.md#certificate-of-the-ldap-server).
+The command in [BREAKING-CHANGES.md](BREAKING-CHANGES.md#v800-the-certificate-of-the-ldap-server-is-checked)
+tests a server without a login.
 
 ## Frontend build issues (blank UI, 404 on /build-ui assets)
 

@@ -162,7 +162,7 @@ The most important variables:
 | Variable | Purpose |
 |----------|---------|
 | `DATABASE_URL` | MariaDB connection string |
-| `LDAP_HOST`, `LDAP_BASEDN`, … | LDAP/AD connection (8 variables) |
+| `LDAP_HOST`, `LDAP_BASEDN`, … | LDAP/AD connection (10 variables) |
 | `LDAP_CREATE_USER` | Auto-create accounts on first successful login |
 | `APP_TITLE`, `APP_LOGO_URL` | Branding |
 | `APP_LOCALE` | Default language (`en`/`de`) |

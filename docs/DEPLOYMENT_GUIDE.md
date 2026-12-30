@@ -114,10 +114,11 @@ or set them in a compose override. The relevant ones:
 
 `REQUIRE_TWO_FACTOR`, `WEBAUTHN_RP_ID`, `WEBAUTHN_ALLOWED_ORIGINS`,
 `WEBAUTHN_LEGACY_RP_ID`, `WEBAUTHN_LEGACY_RP_ID_DEADLINE`, `MCP_ALLOWED_HOSTS`,
-`OAUTH_CLIENT_HOSTS` and the four `AGENT_BOOKING_*` variables are **not** passed
-through; set them on the `app` service in an override file. Without them the app
+`OAUTH_CLIENT_HOSTS`, `LDAP_TLS_CA_FILE`, `LDAP_TLS_SKIP_VERIFY` and the four
+`AGENT_BOOKING_*` variables are **not** passed through; set them on the `app` service in an override file. Without them the app
 starts with 2FA optional, every passkey rejected, MCP limited to local host
-names, OAuth clients of `claude.ai` accepted and no booking rule. See
+names, OAuth clients of `claude.ai` accepted, LDAPS certificates checked against
+the CA list of the image and no booking rule. See
 [configuration.md](configuration.md#variables-composeyml-does-not-forward).
 
 ### LDAP authentication
@@ -126,7 +127,9 @@ names, OAuth clients of `claude.ai` accepted and no booking rule. See
 |----------|---------|---------|
 | `LDAP_HOST` | `ldap.example.com` | LDAP/AD server |
 | `LDAP_PORT` | `389` | `636` for LDAPS |
-| `LDAP_USESSL` | `false` | Set `true` in production |
+| `LDAP_USESSL` | `false` | Set `true` in production; the [certificate of the server is checked](configuration.md#certificate-of-the-ldap-server) |
+| `LDAP_TLS_CA_FILE` | `/run/ldap-ca.pem` | Only for a private CA: its certificate as a PEM file, mounted into the container. Set it in an override file |
+| `LDAP_TLS_SKIP_VERIFY` | `false` | `true` switches the check off; not for production. Set it in an override file |
 | `LDAP_READUSER` / `LDAP_READPASS` | `cn=readonly,…` | Read-only bind user for the user search |
 | `LDAP_BASEDN` | `dc=example,dc=com` | Search base |
 | `LDAP_USERNAMEFIELD` | `uid` | Use `sAMAccountName` for Active Directory |
@@ -314,7 +317,7 @@ profiles live in the container cache and vanish when it is swapped back.
 - [ ] Strong, unique `APP_SECRET` (`openssl rand -base64 32`)
 - [ ] `APP_ENCRYPTION_KEY` set (encryption of Jira and MCP OAuth tokens independent of `APP_SECRET`)
 - [ ] Non-default `DB_ROOT_PASSWORD` / `DB_PASSWORD`, matching `DATABASE_URL`
-- [ ] `LDAP_USESSL=true` (or LDAPS port 636) for production LDAP
+- [ ] `LDAP_USESSL=true` and `LDAP_PORT=636` for production LDAP, `LDAP_TLS_CA_FILE` for a private CA, `LDAP_TLS_SKIP_VERIFY` not set
 - [ ] HTTPS terminated at a reverse proxy; `TRUSTED_PROXY_LIST` set
 - [ ] `sql/testdata.sql` mount removed for the production `db`
 - [ ] Database backups scheduled and restore tested

@@ -1,5 +1,67 @@
 # Breaking Changes
 
+## v8.0.0: the certificate of the LDAP server is checked
+
+With `LDAP_USESSL=true`, TimeTracker connects only to an LDAP server whose certificate is valid today, signed by a CA it trusts and issued for the name in `LDAP_HOST`. If your directory has a certificate of a private CA, do the steps below **before the update**. Until they are done, nobody can sign in with a directory password; local accounts and passkeys keep working.
+
+Nothing changes with `LDAP_USESSL=false` or an empty `LDAP_HOST`.
+
+### Migration
+
+**1. Ask the installation that runs now.** Copy the command and replace only the host name at its end with your `LDAP_HOST`. If `LDAP_PORT` is not 636, append it: `ldap.example.com:3269`. The command changes nothing and sends no password.
+
+```bash
+docker compose exec app php -r '
+  ldap_set_option(null, LDAP_OPT_X_TLS_REQUIRE_CERT, LDAP_OPT_X_TLS_DEMAND);
+  ldap_set_option(null, LDAP_OPT_X_TLS_CACERTFILE, $argv[2] ?? "");
+  ldap_set_option(null, LDAP_OPT_X_TLS_CACERTDIR, "");
+  ldap_set_option(null, LDAP_OPT_NETWORK_TIMEOUT, 5);
+  $c = ldap_connect("ldaps://$argv[1]");
+  @ldap_bind($c);
+  ldap_get_option($c, LDAP_OPT_DIAGNOSTIC_MESSAGE, $m);
+  echo ldap_errno($c) < 0 ? "NOT ACCEPTED: " . ($m ?: ldap_error($c)) : "ACCEPTED", "\n";
+' ldap.example.com
+```
+
+| Answer | What to do |
+|--------|------------|
+| `ACCEPTED` | Nothing. Update without a new setting |
+| `… self-signed certificate …` or `… unable to get local issuer certificate` | Private CA: step 2 |
+| `… hostname does not match …` | Set `LDAP_HOST` to a name that the certificate contains, and run the command with that name. An IP address works only if the certificate contains it |
+| `… certificate has expired` | Renew the certificate of the LDAP server |
+| `Can't contact LDAP server` | Not about the certificate: wrong name or port, or no TLS on this port |
+
+**2. Name the private CA.** Get its root certificate as a PEM file from the people who run the directory, not from the connection itself: a connection shows whatever certificate the other end sends. `openssl x509 -inform der -in ca.cer -out ldap-ca.pem` converts a DER file. Then test it with the command of step 1 and the path as a second argument:
+
+```bash
+docker compose cp ldap-ca.pem app:/tmp/ldap-ca.pem
+# the command of step 1, ending in: ' ldap.example.com /tmp/ldap-ca.pem
+```
+
+When the answer is `ACCEPTED`, mount the file and set the variable in `compose.override.yml`. The file has to be readable for the user of the container (`chmod 644 ldap-ca.pem`; a CA certificate is not a secret).
+
+```yaml
+services:
+  app:
+    environment:
+      LDAP_TLS_CA_FILE: /run/ldap-ca.pem
+    volumes:
+      - ./ldap-ca.pem:/run/ldap-ca.pem:ro
+```
+
+**3. Update**, and recreate the `app-cache` volume as in every [upgrade](DEPLOYMENT_GUIDE.md#upgrades). Sign in with a directory account.
+
+**If the certificate cannot be repaired in time**, `LDAP_TLS_SKIP_VERIFY: "true"` in the same place switches the check off. Nothing then proves that the passwords go to your directory, so use it only until the certificate is right. Each login writes a warning to the log.
+
+### Impact
+
+- `LDAPTLS_REQCERT`, `LDAPTLS_CACERT`, `LDAPTLS_CACERTDIR` and an `ldap.conf` have no effect on the check: the two settings of TimeTracker decide. See [Certificate of the LDAP server](configuration.md#certificate-of-the-ldap-server).
+- When the directory cannot be asked, the login page no longer says that the username or the password is wrong. An XHR login gets `"passwordLoginUnavailable": true` with status 401. The log names the reason, see [LDAP certificate refused](TROUBLESHOOTING.md#ldap-certificate-refused).
+
+### Reason
+
+TLS keeps a password secret only from those who are not the other end. Without the check of the certificate, the other end can be anybody.
+
 ## 2026-12-31 — v8.0.0: the text columns of the billing export are always text
 
 - **Before**: a customer, project, activity, description, ticket, abbreviation, external ticket field or ticket title that looks like a number was a number in the file of `GET /controlling/export`: `1.50` became `1.5`, and `1E5` became `100000`.

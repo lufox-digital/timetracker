@@ -153,13 +153,15 @@ and any proxy in front of it then need a read timeout of at least the same lengt
 The bundled `compose.yml` does not forward `REQUIRE_TWO_FACTOR`,
 `WEBAUTHN_RP_ID`, `WEBAUTHN_ALLOWED_ORIGINS`, `WEBAUTHN_LEGACY_RP_ID`,
 `WEBAUTHN_LEGACY_RP_ID_DEADLINE`, `MCP_ALLOWED_HOSTS`, `OAUTH_CLIENT_HOSTS`,
-`APP_THEME_STYLESHEET_URL`, `APP_LOGIN_NOTICE` and the four `AGENT_BOOKING_*`
+`APP_THEME_STYLESHEET_URL`, `APP_LOGIN_NOTICE`, `LDAP_TLS_CA_FILE`,
+`LDAP_TLS_SKIP_VERIFY` and the four `AGENT_BOOKING_*`
 variables to the production `app` service. Setting one of them in the Compose `.env` or in the
 shell has no effect there. When they are missing from the container, the
 defaults in [config/services.yaml](../config/services.yaml) apply: no mandatory
 2FA, RP ID `localhost`, no passkey origin (every passkey is rejected), no legacy
 RP ID, MCP on
-local host names only, OAuth clients of `claude.ai` only, and no booking rule.
+local host names only, OAuth clients of `claude.ai` only, the CA list of the
+system for LDAPS, and no booking rule.
 
 Set them on the `app` service in `compose.override.yml`:
 
@@ -333,8 +335,46 @@ Defaults in [.env](../.env) target the bundled `ldap-dev` container:
 | `LDAP_READPASS` | `readuser` | Read/bind user password |
 | `LDAP_BASEDN` | `dc=dev,dc=local` | Search base DN |
 | `LDAP_USERNAMEFIELD` | `uid` | Username attribute (`sAMAccountName` for Active Directory) |
-| `LDAP_USESSL` | `false` | Use SSL (legacy LDAPS) |
+| `LDAP_USESSL` | `false` | Use LDAPS. The [certificate of the LDAP server](#certificate-of-the-ldap-server) is checked |
+| `LDAP_TLS_CA_FILE` | empty | PEM file with the CA certificate(s) to trust instead of the CA list of the system; needed for a private CA. See [Variables compose.yml does not forward](#variables-composeyml-does-not-forward) |
+| `LDAP_TLS_SKIP_VERIFY` | `false` | `true` accepts every certificate. See [Variables compose.yml does not forward](#variables-composeyml-does-not-forward) |
 | `LDAP_CREATE_USER` | `true` | Auto-create TimeTracker users after successful LDAP authentication |
+
+#### Certificate of the LDAP server
+
+With `LDAP_USESSL=true`, a connection is made only when the certificate of the
+server is valid today, signed by a trusted CA and issued for the name in
+`LDAP_HOST`. Otherwise no password is sent, the login page asks the user to
+contact the administrator, and the log names the reason
+([LDAP certificate refused](TROUBLESHOOTING.md#ldap-certificate-refused)).
+
+- **Public CA:** no setting. The CA list of the image is used.
+- **Private CA:** mount its root certificate as a PEM file into the container and
+  name the path in `LDAP_TLS_CA_FILE`. The file replaces the CA list of the
+  system for LDAP; it can hold several certificates. A file that is missing,
+  unreadable or not PEM refuses every directory login.
+
+  ```yaml
+  services:
+    app:
+      environment:
+        LDAP_TLS_CA_FILE: /run/ldap-ca.pem
+      volumes:
+        - ./ldap-ca.pem:/run/ldap-ca.pem:ro
+  ```
+
+- **No check:** `LDAP_TLS_SKIP_VERIFY=true`. The connection is encrypted, but
+  nothing proves that the other end is your directory, and it receives the
+  passwords. Each login writes a warning to the log. A value that is no boolean
+  keeps the check on.
+
+These two settings win over the variables of the LDAP library:
+`LDAPTLS_REQCERT`, `LDAPTLS_CACERT`, `LDAPTLS_CACERTDIR` and the same options in
+an `ldap.conf` neither switch the check off nor add a CA. Its other options, for
+example `LDAPTLS_CIPHER_SUITE`, still apply.
+
+To test a server before you change a setting, use the command in
+[BREAKING-CHANGES.md](BREAKING-CHANGES.md#v800-the-certificate-of-the-ldap-server-is-checked).
 
 ## Jira / ticket systems (admin UI, not env vars)
 
