@@ -44,12 +44,14 @@
             people: 'Personen',
         },
     };
-    const t = navigator.language.startsWith('de') ? texts.de : texts.en;
+    const language = navigator.language.startsWith('de') ? 'de' : 'en';
+    const t = texts[language];
 
     const panel = document.createElement('section');
+    panel.lang = language;
     panel.setAttribute('aria-label', 'TimeTracker');
     panel.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:400;max-width:320px;max-height:50vh;'
-        + 'overflow:auto;padding:12px;border-radius:4px;background:#fff;color:#172b4d;'
+        + 'color-scheme:light;overflow:auto;padding:12px;border-radius:4px;background:#fff;color:#172b4d;'
         + 'box-shadow:0 2px 8px rgba(9,30,66,.35);font:14px/1.5 sans-serif';
 
     const button = element('button', t.load);
@@ -105,7 +107,7 @@
     }
 
     function ticketKey() {
-        return location.pathname.match(/^\/browse\/([A-Z][A-Z0-9_]*-\d+)/)?.[1] ?? null;
+        return /^\/browse\/([A-Z][A-Z0-9_]*-\d+)/.exec(location.pathname)?.[1] ?? null;
     }
 
     function followAddress() {
@@ -159,6 +161,7 @@
         link.href = baseUrl;
         link.target = '_blank';
         link.rel = 'noopener noreferrer';
+        link.style.cssText = 'color:#0052cc;text-decoration:underline';
 
         return link;
     }
