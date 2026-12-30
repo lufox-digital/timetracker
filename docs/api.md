@@ -44,7 +44,7 @@ The TimeTracker application provides RESTful endpoints organized by functional d
 ## Authentication & Authorization
 
 ### Authentication Methods
-- **Form login**: `POST /login` is handled by `App\Security\LdapAuthenticator` (custom authenticator on the `main` firewall). Credentials are validated against LDAP; on success a local `User` is created/updated (see `App\Security\UserChecker`, which refuses deactivated accounts).
+- **Form login**: `POST /login` is handled by `App\Security\LoginFormAuthenticator` (custom authenticator on the `main` firewall). An account with a local password is checked against its password hash, any other account against LDAP; the first LDAP login can create the local `User`. `App\Security\UserChecker` refuses deactivated accounts.
 - **Session-based**: Cookie session after login, plus optional "remember me" (30-day lifetime).
 - **CSRF**: Stateless CSRF protection is enabled (`config/packages/framework.yaml` → `csrf_protection.stateless_token_ids: ['authenticate', 'logout']`). The login form submits `_csrf_token`, validated against the `authenticate` token id (`CsrfTokenBadge('authenticate', …)`); logout is likewise CSRF-protected via the `logout` token id.
 - **Impersonation**: `switch_user` is enabled via the `simulateUserId` parameter for users holding `ROLE_ALLOWED_TO_SWITCH`.
@@ -75,7 +75,7 @@ A page that is opened in the browser redirects to `/login` (`302 Found`) instead
 | 2 | `Accept` contains `json` | `401` |
 | 3 | `Accept` contains `text/html` (each browser sends it when it opens an address) | `302` |
 | 4 | `Content-Type` contains `json` | `401` |
-| 5 | None of these, and the address is a page: `/`, `/login`, `/ui/*`, `/2fa`, `/2fa_check`, `/jira/connect/*`, `/jiraoauthcallback` | `302` |
+| 5 | None of these, and the address is a page: `/`, `/login`, `/login_check`, `/ui/*`, `/2fa`, `/2fa_check`, `/jira/connect/*`, `/jiraoauthcallback` | `302` |
 | 6 | None of these, and any other address (`curl` without options, for example) | `401` |
 
 Send `Accept: application/json` to be independent of the defaults of your HTTP library; one that sends `text/html` gets the redirect.
@@ -85,6 +85,7 @@ The steps of the login itself follow the same rules, see [POST /login](#post-log
 There are other answers with status `401`. Read the body before you sign in again:
 - `"message": "The API token is not valid."`, with `error="invalid_token"` in the header: the request carried a TimeTracker token (`Bearer tt_pat_…`) that is unknown, expired or revoked. Any other `Bearer` value counts as no login (`You need to login.`)
 - `"twoFactorRequired": true`: the password was accepted, the second factor is missing
+- `"ok": false` with an `error`: [POST /login](#post-login) or [POST /2fa_check](#post-2fa_check) refused the login
 - `"error": "Jira authentication required"` with a `redirect_url`: Jira refused the person's Jira token. The TimeTracker login is valid, and a new one does not help. This answer has no `WWW-Authenticate` header
 
 `/mcp` and `/oauth/authorize` have answers of their own ([ADR-030](adr/ADR-030-oauth-server-for-mcp-clients.md)).
@@ -1193,7 +1194,18 @@ Date,Start,End,Duration,Customer,Project,Activity,Description,Ticket
 **Form Data**:
 - `_username`: Username
 - `_password`: Password
-- `_csrf_token`: Stateless CSRF token (validated against the `authenticate` token id)
+- `_csrf_token`: The value of the field in the login form, always `csrf-token`
+- `_remember_me` (optional): `on` keeps the login for 30 days
+
+**Header**: `Origin` with the address of the TimeTracker. The [CSRF check](security.md#stateless-csrf-implementation) compares it with the host of the request. A browser sends it by itself; a program that sends neither `Origin` nor `Referer` is refused with `Invalid CSRF token.`, also with the right password.
+
+```bash
+curl -c cookies.txt -H 'Accept: application/json' -H 'Origin: https://timetracker.example.com' \
+  -d '_csrf_token=csrf-token' --data-urlencode '_username=john.doe' --data-urlencode "_password=$PASSWORD" \
+  https://timetracker.example.com/login
+```
+
+For a script, a personal access token is the simpler way: it needs neither cookie nor second factor.
 
 **Response**: the [rules for a page and a program](#requests-without-a-valid-login) decide the form. A form post of the browser is redirected, a program that sends `Accept: application/json` gets JSON; the session cookie comes with both. `curl` without options is answered like the form.
 
@@ -1203,6 +1215,10 @@ Date,Start,End,Duration,Customer,Project,Activity,Description,Ticket
 | password right, second factor missing | `401` `{"ok": false, "twoFactorRequired": true}` | `302` to `/2fa` |
 | refused | `401` `{"ok": false, "error": "…"}` | `302` to `/login`, which shows the error |
 
+`error` is an English text. Two more fields can come with it:
+- `retryAfterMinutes`: too many failed logins; the number of minutes to wait, or `null` when it is not known
+- `passkeyRequired: true`: the password is right, but the account has to sign in with its passkey
+
 *The `_login`/`_logout` routes are defined in `config/routes.yaml` (no `#[Route]` attribute on `SecurityController`).*
 
 ### POST /2fa_check
@@ -1211,7 +1227,7 @@ Date,Start,End,Duration,Customer,Project,Activity,Description,Ticket
 **Form Data**:
 - `_auth_code`: Code of the authenticator app, or a backup code
 
-**Response**: as for `POST /login`; a wrong code answers a program with `401` `{"ok": false, "error": "…"}` and sends a form post back to `/2fa`.
+**Response**: as for `POST /login`; a wrong code answers a program with `401` `{"ok": false, "error": "…"}`, with `retryAfterMinutes` after too many wrong codes, and sends a form post back to `/2fa`.
 
 ### GET /logout
 **Purpose**: Logout current user (intercepted by the firewall's logout handler; CSRF-protected via the `logout` token id, session invalidated)

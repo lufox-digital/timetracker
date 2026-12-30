@@ -1885,6 +1885,7 @@ paths:
      post:
       security: []   # public: this is where a session is established
       summary: login
+      description: The request needs the header `Origin` (or `Referer`) with the address of the TimeTracker. A browser sends it by itself; a program without it is refused with `Invalid CSRF token.`
       tags:
         - User
       requestBody:
@@ -1904,6 +1905,7 @@ paths:
                 _csrf_token:
                   type: string
                   description: The value of the field in the login form
+                  example: csrf-token
                 _remember_me:
                   type: string
                   description: "`on` keeps the login for 30 days"
@@ -1943,7 +1945,14 @@ paths:
                     description: Only when the password was accepted and the code is missing
                   error:
                     type: string
-                    description: Only when the login was refused
+                    description: Only when the login was refused, the reason in English
+                  retryAfterMinutes:
+                    type: integer
+                    nullable: true
+                    description: Only after too many failed logins, the minutes to wait, or null when not known
+                  passkeyRequired:
+                    type: boolean
+                    description: Only when the password is right and the account has to sign in with its passkey
 
   /logout:
     get:

@@ -17,7 +17,7 @@ This replaces two older statements in this file: the `302` of 2025-08-28 and the
 
 ### Impact
 
-A program that recognises a missing login by the `302` or by the HTML of the login page has to look for the status `401`. One that signs in with `POST /login` and `Accept: application/json` and waits for the `302` has to look for `200` and `"ok": true`. The web interface and pages opened in the browser behave as before.
+A program that recognises a missing login by the `302` or by the HTML of the login page has to look for the status `401`. One that signs in with `POST /login` and `Accept: application/json` and waits for the `302` has to look for `200` and `"ok": true`. As before, such a login needs the header `Origin` or `Referer` (see [POST /login](api.md#post-login)). The web interface and pages opened in the browser behave as before.
 
 ### Migration
 
