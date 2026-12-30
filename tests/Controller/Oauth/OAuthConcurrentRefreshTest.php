@@ -27,6 +27,7 @@ use Doctrine\DBAL\Tools\DsnParser;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\Event\PostLoadEventArgs;
 use Doctrine\ORM\Events;
+use Override;
 use PHPUnit\Framework\Attributes\CoversClass;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -50,6 +51,7 @@ final class OAuthConcurrentRefreshTest extends AbstractWebTestCase
 {
     private const string CLIENT_ID = 'https://claude.ai/oauth/concurrent-refresh-test';
 
+    #[Override]
     protected bool $useTransactions = false;
 
     protected function tearDown(): void

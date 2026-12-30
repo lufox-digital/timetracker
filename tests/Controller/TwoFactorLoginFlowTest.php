@@ -11,6 +11,7 @@ namespace Tests\Controller;
 
 use App\Entity\User;
 use OTPHP\TOTP;
+use Symfony\Component\Clock\NativeClock;
 use Symfony\Component\HttpFoundation\Request;
 use Tests\AbstractWebTestCase;
 use Tests\Traits\LocalPasswordTestTrait;
@@ -75,7 +76,7 @@ final class TwoFactorLoginFlowTest extends AbstractWebTestCase
         self::assertFalse($this->getJsonResponse($this->client->getResponse())['ok'] ?? true);
 
         // 3) The valid current code completes the login…
-        $this->requestJson(Request::METHOD_POST, self::CHECK_PATH, ['_auth_code' => TOTP::createFromSecret($secret)->now()]);
+        $this->requestJson(Request::METHOD_POST, self::CHECK_PATH, ['_auth_code' => TOTP::createFromSecret($secret, new NativeClock())->now()]);
         $this->assertStatusCode(200);
         $success = $this->getJsonResponse($this->client->getResponse());
         self::assertTrue($success['ok'] ?? false);

@@ -17,7 +17,6 @@ use Doctrine\Persistence\ManagerRegistry;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
 use stdClass;
-use Symfony\Component\HttpFoundation\InputBag;
 use Symfony\Component\HttpFoundation\Request;
 
 /**
@@ -261,9 +260,6 @@ final class RequestEntityHelperTest extends TestCase
 
     private function createRequestWithValue(string $key, mixed $value): Request
     {
-        $request = new Request();
-        $request->request = new InputBag([$key => $value]);
-
-        return $request;
+        return new Request(request: [$key => $value]);
     }
 }

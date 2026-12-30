@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace Tests\Traits;
 
 use OTPHP\TOTP;
+use Symfony\Component\Clock\NativeClock;
 use Symfony\Component\HttpFoundation\Request;
 
 use function preg_match;
@@ -70,7 +71,7 @@ trait SpaLoginTestTrait
         self::assertIsString($secret);
         self::assertNotSame('', $secret);
 
-        $this->client->request(Request::METHOD_POST, '/settings/2fa/totp/confirm', ['code' => TOTP::createFromSecret($secret)->now()], [], ['HTTP_ACCEPT' => 'application/json']);
+        $this->client->request(Request::METHOD_POST, '/settings/2fa/totp/confirm', ['code' => TOTP::createFromSecret($secret, new NativeClock())->now()], [], ['HTTP_ACCEPT' => 'application/json']);
         $this->assertStatusCode(200);
         $codes = $this->getJsonResponse($this->client->getResponse())['backupCodes'] ?? null;
         self::assertIsArray($codes);

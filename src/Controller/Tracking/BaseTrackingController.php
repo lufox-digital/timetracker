@@ -17,6 +17,7 @@ use DateTime;
 use Exception;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
+use Symfony\Component\DependencyInjection\Attribute\Target;
 use Symfony\Contracts\Service\Attribute\Required;
 
 use function sprintf;
@@ -33,7 +34,7 @@ abstract class BaseTrackingController extends BaseController
     }
 
     #[Required]
-    public function setLogger(LoggerInterface $trackingLogger): void
+    public function setLogger(#[Target('tracking')] LoggerInterface $trackingLogger): void
     {
         $this->logger = $trackingLogger;
     }
