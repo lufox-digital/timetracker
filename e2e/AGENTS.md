@@ -20,7 +20,7 @@ Node 26 (`.nvmrc`); the Playwright tooling is the only npm usage at the repo roo
 - A fresh checkout needs three more things `make e2e-up` does not do: `var/` writable
   for `www-data` (`chmod -R a+rwX var`, else every page answers 500 with
   `Failed to open stream: Permission denied` on `var/log/test.log`), `vendor/`
-  (`composer install`; the repo is bind-mounted) and `public/build-ui`
+  (`make composer-install`; the repo is bind-mounted) and `public/build-ui`
   (`cd frontend && bun run build`). `make e2e-up` stops waiting after 60 s
   without failing; a 500 from `/login` is most often one of these, not a slow
   start — for any other cause read `docker compose --profile e2e logs app-e2e`

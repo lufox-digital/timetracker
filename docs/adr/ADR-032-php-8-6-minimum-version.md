@@ -7,7 +7,7 @@
 
 The images, CI and the Composer platform (`config.platform.php`) run PHP 8.6, and so does every test. `require.php` still allowed 8.5, a version that no job tests. The README already names PHP 8.6 as the requirement for an installation without the image.
 
-Every documented install command passed `--ignore-platform-req=php`, because `laminas/laminas-ldap` 2.20.0 does not allow PHP 8.6. That flag also weakens the check that Composer generates in `vendor/composer/platform_check.php`: it accepted every PHP from 8.3 on.
+The image build, CI and the README passed `--ignore-platform-req=php`, because `laminas/laminas-ldap` 2.20.0 does not allow PHP 8.6. That flag also weakens the check that Composer generates in `vendor/composer/platform_check.php`: it accepted every PHP from 8.3 on.
 
 ## Decision
 
