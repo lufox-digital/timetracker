@@ -21,6 +21,10 @@ export interface AppConfig {
   /** True when an active Personio config exists admin-side. Without one the
    *  attendance export can't run, so the per-user opt-in is greyed out. */
   personioConfigured: boolean
+  /** Whether the billing export reads the billable label of the tickets
+   *  (APP_SHOW_BILLABLE_FIELD_IN_EXPORT). Without it the server refuses the
+   *  "billable entries only" filter, so the page does not offer it. */
+  billableExportEnabled: boolean
   /** Whether TOTP two-factor is already enrolled — toggles the Security section's
    *  enable-vs-disable UI. */
   totpEnabled: boolean

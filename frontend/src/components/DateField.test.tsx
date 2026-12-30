@@ -12,7 +12,7 @@ import { DateField, LabeledDateField } from './DateField'
 
 const appConfigStub: AppConfig = {
   locale: 'de', userId: 1, userName: 'x', appTitle: '', roles: [],
-  showEmptyLine: false, suggestTime: false, showFuture: false, minEntryDuration: 5, personioSyncEnabled: false, personioConfigured: false, logoutUrl: '',
+  showEmptyLine: false, suggestTime: false, showFuture: false, minEntryDuration: 5, personioSyncEnabled: false, personioConfigured: false, billableExportEnabled: false, logoutUrl: '',
   csrfToken: '', loginPath: '/login', totpEnabled: false, localAccount: true,
   twoFactorRequired: false, hasTwoFactor: false,
 }

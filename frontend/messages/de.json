@@ -141,6 +141,8 @@
   "billing_billable_only": "Nur abrechenbare Einträge exportieren",
   "billing_ticket_titles": "Tickettitel einfügen",
   "billing_export": "Exportieren",
+  "billing_exporting": "Export läuft…",
+  "billing_export_failed": "Der Export ist fehlgeschlagen.",
   "help_title": "Hilfe",
   "help_full": "Vollständige Hilfe",
   "help_popover_label": "Hilfe: {topic}",

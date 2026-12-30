@@ -141,6 +141,8 @@
   "billing_billable_only": "Limit export to billable entries",
   "billing_ticket_titles": "Insert ticket titles",
   "billing_export": "Export",
+  "billing_exporting": "Exporting…",
+  "billing_export_failed": "The export failed.",
   "help_title": "Help",
   "help_full": "Full help",
   "help_popover_label": "Help: {topic}",

@@ -141,6 +141,8 @@
   "billing_billable_only": "Limitar la exportación a entradas facturables",
   "billing_ticket_titles": "Insertar los títulos de los tickets",
   "billing_export": "Exportar",
+  "billing_exporting": "Exportando…",
+  "billing_export_failed": "La exportación ha fallado.",
   "help_title": "Ayuda",
   "help_full": "Ayuda completa",
   "help_popover_label": "Ayuda: {topic}",

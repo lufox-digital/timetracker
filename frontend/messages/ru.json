@@ -143,6 +143,8 @@
   "billing_billable_only": "Экспортировать только оплачиваемые записи",
   "billing_ticket_titles": "Вставлять названия тикетов",
   "billing_export": "Экспортировать",
+  "billing_exporting": "Экспорт выполняется…",
+  "billing_export_failed": "Не удалось выполнить экспорт.",
   "help_title": "Справка",
   "help_full": "Полная справка",
   "help_popover_label": "Справка: {topic}",

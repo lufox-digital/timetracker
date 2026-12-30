@@ -114,6 +114,35 @@ describe('api/client', () => {
     })
   })
 
+  describe('getFile refusals', () => {
+    it('asks for a JSON refusal and gives its message', async () => {
+      const fetchMock = mockFetch({ status: 502, body: '{"error":"Jira API error","message":"Could not read the label"}' })
+
+      await expect(getFile('/controlling/export', 'The export failed.')).rejects.toMatchObject({ status: 502, message: 'Could not read the label' })
+      expect(fetchMock.mock.calls[0]![1].headers.Accept).toContain('application/json')
+    })
+
+    it('gives the caller\'s text for a gateway\'s error page, never its HTML', async () => {
+      mockFetch({ status: 504, contentType: 'text/html', body: '<html>504 Gateway Time-out</html>' })
+
+      await expect(getFile('/controlling/export', 'The export failed.')).rejects.toMatchObject({ status: 504, message: 'The export failed.' })
+    })
+
+    it('is a JiraAuthorizationRequiredError, not a lost session, when Jira wants an authorization', async () => {
+      mockFetch({ status: 401, body: '{"error":"Jira authentication required","redirect_url":"https://timetracker.example.test/connect"}' })
+
+      await expect(getFile('/controlling/export')).rejects.toBeInstanceOf(JiraAuthorizationRequiredError)
+      expect(sessionExpired()).toBe(false)
+    })
+
+    it('raises session-expired on a bare 401', async () => {
+      mockFetch({ status: 401, contentType: 'text/plain', body: 'You need to login.' })
+
+      await expect(getFile('/controlling/export')).rejects.toBeInstanceOf(SessionExpiredError)
+      expect(sessionExpired()).toBe(true)
+    })
+  })
+
   describe('postForm', () => {
     it('url-encodes the body and posts as form-urlencoded', async () => {
       const fetchMock = mockFetch({ body: 'ok' })

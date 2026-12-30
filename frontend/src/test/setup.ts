@@ -86,6 +86,7 @@ window.APP_CONFIG = {
   minEntryDuration: 5,
   personioSyncEnabled: false,
   personioConfigured: true,
+  billableExportEnabled: true,
   totpEnabled: false,
   localAccount: true,
   twoFactorRequired: false,

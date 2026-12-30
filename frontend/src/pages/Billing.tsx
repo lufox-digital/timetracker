@@ -6,14 +6,16 @@
 import { useQuery } from '@tanstack/solid-query'
 import { createMemo, createSignal, For, Show } from 'solid-js'
 
+import { apiErrorMessage, getFile, SessionExpiredError } from '../api/client'
 import { customersQuery, projectsQuery, usersQuery } from '../api/queries'
 import { OptionSelect } from '../components/OptionSelect'
 import { appConfig } from '../config'
+import { downloadBlob } from '../lib/downloadBlob'
 import { m } from '../paraglide/messages.js'
 
 const MONTH_VALUES = Array.from({ length: 12 }, (_, i) => i + 1)
 
-/** Builds the same-origin export URL; the browser handles the XLSX download. */
+/** Builds the same-origin export URL. */
 function exportHref(params: Record<string, string | number>): string {
   const query = new URLSearchParams()
   for (const [key, value] of Object.entries(params)) {
@@ -38,6 +40,8 @@ export default function Billing() {
   const [month, setMonth] = createSignal(defaultMonth)
   const [billable, setBillable] = createSignal(false)
   const [ticketTitles, setTicketTitles] = createSignal(false)
+  const [exporting, setExporting] = createSignal(false)
+  const [error, setError] = createSignal('')
 
   const users = useQuery(usersQuery)
   const projects = useQuery(projectsQuery)
@@ -67,6 +71,24 @@ export default function Billing() {
   // The selects are disabled until their reference data resolves; block the
   // export the same way so it can't fire against a half-loaded form.
   const referencesPending = () => users.isPending || projects.isPending || customers.isPending
+  const exportBlocked = () => referencesPending() || exporting()
+
+  // Fetched and handed to the browser as a download: behind a plain download link
+  // the reason of a refusal (Jira cannot be read, not authorized) stays unseen.
+  async function downloadExport(): Promise<void> {
+    setError('')
+    setExporting(true)
+    try {
+      const { blob, filename } = await getFile(href(), m.billing_export_failed())
+      downloadBlob(blob, filename)
+    } catch (caught) {
+      if (!(caught instanceof SessionExpiredError)) {
+        setError(apiErrorMessage(caught, m.billing_export_failed()))
+      }
+    } finally {
+      setExporting(false)
+    }
+  }
 
   return (
     <section class="form-page">
@@ -117,30 +139,46 @@ export default function Billing() {
           </select>
         </label>
 
-        <label class="field-check">
-          <input type="checkbox" checked={billable()} onInput={(e) => setBillable(e.currentTarget.checked)} />
-          <span>{m.billing_billable_only()}</span>
-        </label>
+        {/* The server refuses the filter on an instance that does not read the label. */}
+        <Show when={config.billableExportEnabled}>
+          <label class="field-check">
+            <input type="checkbox" checked={billable()} onInput={(e) => setBillable(e.currentTarget.checked)} />
+            <span>{m.billing_billable_only()}</span>
+          </label>
+        </Show>
         <label class="field-check">
           <input type="checkbox" checked={ticketTitles()} onInput={(e) => setTicketTitles(e.currentTarget.checked)} />
           <span>{m.billing_ticket_titles()}</span>
         </label>
 
         <div class="form-actions">
-          {/* A real navigation (anchor with download), not fetch, so the
-              browser saves the attachment from the XLSX response. */}
+          {/* A link, so its address can be copied for a script or opened in a new tab. */}
           <a
             class="primary-button"
-            classList={{ 'is-disabled': referencesPending() }}
+            classList={{ 'is-disabled': exportBlocked() }}
             href={href()}
             download=""
-            aria-disabled={referencesPending() ? 'true' : undefined}
+            aria-disabled={exportBlocked() ? 'true' : undefined}
             onClick={(event) => {
-              if (referencesPending()) event.preventDefault()
+              if (exportBlocked()) {
+                event.preventDefault()
+
+                return
+              }
+              // A modified click (new tab or window, middle button) stays the
+              // browser's: it requests the export itself, as a plain link would.
+              if (event.ctrlKey || event.metaKey || event.shiftKey || event.button !== 0) {
+                return
+              }
+              event.preventDefault()
+              void downloadExport()
             }}
           >
-            {m.billing_export()}
+            {exporting() ? m.billing_exporting() : m.billing_export()}
           </a>
+          <Show when={error()}>
+            <p class="form-status is-error" role="alert">{error()}</p>
+          </Show>
         </div>
       </form>
     </section>

@@ -93,6 +93,17 @@ async function rejectJiraAuthorization(response: Response): Promise<void> {
   }
 }
 
+/** The {message} of a JSON error body, or undefined where the body has none. */
+function jsonMessage(text: string): string | undefined {
+  try {
+    const parsed = JSON.parse(text) as { message?: unknown } | null
+
+    return typeof parsed?.message === 'string' ? parsed.message : undefined
+  } catch {
+    return undefined
+  }
+}
+
 export async function getJson<T>(
   path: string,
   params: Record<string, string | number> = {},
@@ -121,13 +132,20 @@ export async function getJson<T>(
 }
 
 /**
- * GETs a file the server sends as an attachment (the worklog's CSV export).
- * Fetched rather than navigated to, so an expired session raises the in-place
- * re-login like any data call, instead of the browser saving the login page
- * under the file's name. Returns the body and the server's file name.
+ * GETs a file the server sends as an attachment (the worklog's CSV export, the
+ * billing export). Fetched rather than navigated to, so an expired session
+ * raises the in-place re-login like any data call, instead of the browser saving
+ * the login page under the file's name. Returns the body and the server's file
+ * name. A refusal carries the server's {message}, or failureText where the
+ * answer has none (a gateway's error page).
  */
-export async function getFile(path: string): Promise<{ blob: Blob; filename: string }> {
-  const response = await fetch(new URL(path, window.location.origin), { credentials: 'same-origin' })
+export async function getFile(path: string, failureText?: string): Promise<{ blob: Blob; filename: string }> {
+  const response = await fetch(new URL(path, window.location.origin), {
+    // A refusal comes as JSON; the file itself has a type of its own.
+    headers: { Accept: 'application/json, */*' },
+    credentials: 'same-origin',
+  })
+  await rejectJiraAuthorization(response)
   // A page where a file is expected is where the firewall sent the request: the
   // login form, or the 2FA challenge of a session waiting for its second factor
   // (getJson's rule for an answer that is not JSON).
@@ -135,7 +153,7 @@ export async function getFile(path: string): Promise<{ blob: Blob; filename: str
     raiseSessionExpired()
   }
   if (!response.ok) {
-    throw new ApiError(response.status, `${path}: HTTP ${response.status}`)
+    throw new ApiError(response.status, jsonMessage(await response.text()) ?? failureText ?? `${path}: HTTP ${response.status}`)
   }
   const disposition = response.headers.get('content-disposition') ?? ''
   const filename = /filename="?([^";]+)"?/i.exec(disposition)?.[1] ?? 'export.csv'
@@ -267,16 +285,8 @@ async function sendJson<T>(
 
   const text = await response.text()
   if (!response.ok) {
-    let message = text
-    try {
-      const parsed = JSON.parse(text) as { message?: string }
-      if (typeof parsed.message === 'string') {
-        message = parsed.message
-      }
-    } catch {
-      // Plain-text body — use it verbatim.
-    }
-    throw new ApiError(response.status, message || `${path}: HTTP ${response.status}`)
+    // A body without a {message} is plain text — use it verbatim.
+    throw new ApiError(response.status, (jsonMessage(text) ?? text) || `${path}: HTTP ${response.status}`)
   }
 
   return (text ? JSON.parse(text) : null) as T
@@ -303,16 +313,8 @@ export async function postMultipart(path: string, form: FormData): Promise<strin
 
   const text = await response.text()
   if (!response.ok) {
-    let message = text
-    try {
-      const parsed = JSON.parse(text) as { message?: string }
-      if (typeof parsed.message === 'string') {
-        message = parsed.message
-      }
-    } catch {
-      // Plain-text body — use it verbatim.
-    }
-    throw new ApiError(response.status, message || `${path}: HTTP ${response.status}`)
+    // A body without a {message} is plain text — use it verbatim.
+    throw new ApiError(response.status, (jsonMessage(text) ?? text) || `${path}: HTTP ${response.status}`)
   }
 
   return text
