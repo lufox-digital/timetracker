@@ -74,6 +74,9 @@ async function readFirstSheet(page: import('@playwright/test').Page, file: strin
 /** The date of an Excel day number, whose day 25569 is 1970-01-01. */
 const excelDate = (serial: string): string => new Date((Number(serial) - 25569) * 86_400_000).toISOString().slice(0, 10);
 
+/** The time of day of an Excel cell, which holds it as a fraction of a day. */
+const excelTime = (fraction: string): string => new Date(Math.round(Number(fraction) * 1440) * 60_000).toISOString().slice(11, 16);
+
 test.describe('Controlling Export', () => {
   test('should export entries with all filters set to "all" (no filtering)', async ({ page }) => {
     // Login as PL user who has access to the billing/controlling export
@@ -129,14 +132,19 @@ test.describe('Controlling Export', () => {
     // or project, and no entry of another month.
     const rows: string[][] = [];
     for (let row = 3; cells[`A${row}`]; row += 1) {
-      rows.push([excelDate(cells[`A${row}`]), ...['D', 'E', 'F', 'G', 'H', 'J'].map((column) => cells[`${column}${row}`])]);
+      rows.push([
+        excelDate(cells[`A${row}`]),
+        excelTime(cells[`B${row}`]),
+        excelTime(cells[`C${row}`]),
+        ...['D', 'E', 'F', 'G', 'H', 'J'].map((column) => cells[`${column}${row}`]),
+      ]);
     }
     expect(rows).toEqual([
-      ['2026-01-15', 'Dark Net Society', 'Phreaking', 'Hacken', 'Phreaking session', 'PHR-50', 'IMY'],
-      ['2026-01-10', 'Freizeit', 'Frei haben', 'Urlauben', 'Ausruhen', '', 'IMY'],
-      ['2026-01-10', 'Der Bäcker von nebenan', 'Bienenstich', 'Kneten', 'Neuer Bienenstich', 'BS-99', 'IMY'],
-      ['2026-01-05', 'Dark Net Society', 'Server attack', 'Hacken', 'Server hardening 2026', 'SA-100', 'IMY'],
-      ['2026-01-05', 'Der Bäcker von nebenan', 'Lebkuchen', 'Backen', 'Lebkuchen für 2026', 'LK-50', 'IMY'],
+      ['2026-01-15', '09:00', '11:00', 'Dark Net Society', 'Phreaking', 'Hacken', 'Phreaking session', 'PHR-50', 'IMY'],
+      ['2026-01-10', '10:30', '12:30', 'Freizeit', 'Frei haben', 'Urlauben', 'Ausruhen', '', 'IMY'],
+      ['2026-01-10', '08:00', '10:00', 'Der Bäcker von nebenan', 'Bienenstich', 'Kneten', 'Neuer Bienenstich', 'BS-99', 'IMY'],
+      ['2026-01-05', '13:00', '17:00', 'Dark Net Society', 'Server attack', 'Hacken', 'Server hardening 2026', 'SA-100', 'IMY'],
+      ['2026-01-05', '09:00', '12:00', 'Der Bäcker von nebenan', 'Lebkuchen', 'Backen', 'Lebkuchen für 2026', 'LK-50', 'IMY'],
     ]);
 
     // J1 is the total in hours: the sum of end minus start over all rows.
