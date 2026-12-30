@@ -68,6 +68,7 @@ final class UpdateEntryTimesTest extends AbstractWebTestCase
         yield 'the shown start' => [$stored, ['description' => 'new', 'start' => '10:05'], $stored];
         yield 'the shown end, and the duration is not the time between' => [['08:00:30', '09:00:00', 60], ['end' => '09:00'], ['08:00:30', '09:00:00', 60]];
         yield 'the shown start and a duration' => [$sameSeconds, ['start' => '10:05', 'durationMinutes' => 30], ['10:05:20', '10:35:20', 30]];
+        yield 'the shown end with one digit for the hour' => [['09:05:20', '09:16:20', 11], ['description' => 'new', 'end' => '9:16'], ['09:05:20', '09:16:20', 11]];
         yield 'the shown end with other seconds' => [$sameSeconds, ['end' => '10:16:00'], ['10:05:20', '10:16:00', 10]];
     }
 

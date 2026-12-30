@@ -19,6 +19,7 @@ use DateTimeInterface;
 use InvalidArgumentException;
 
 use function explode;
+use function in_array;
 use function intdiv;
 use function preg_match;
 use function sprintf;
@@ -122,11 +123,11 @@ final readonly class EntryUpdateService
     }
 
     /**
-     * The time, or null when it is the stored one as the API shows it.
+     * The time, or null when it is the stored one as the API shows it, also with one digit for the hour.
      */
     private function unlessShown(?string $time, DateTimeInterface $stored): ?string
     {
-        return null !== $time && trim($time) === $stored->format('H:i') ? null : $time;
+        return null !== $time && in_array(trim($time), [$stored->format('H:i'), $stored->format('G:i')], true) ? null : $time;
     }
 
     /**
