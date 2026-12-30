@@ -12,7 +12,6 @@ namespace Tests\Dto;
 use App\Dto\ProjectSaveDto;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
-use Symfony\Component\HttpFoundation\InputBag;
 use Symfony\Component\HttpFoundation\Request;
 
 /**
@@ -216,9 +215,6 @@ final class ProjectSaveDtoTest extends TestCase
      */
     private function createRequestWithData(array $data): Request
     {
-        $request = new Request();
-        $request->request = new InputBag($data);
-
-        return $request;
+        return new Request(request: $data);
     }
 }

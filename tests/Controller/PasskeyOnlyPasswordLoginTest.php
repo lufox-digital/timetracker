@@ -11,6 +11,7 @@ namespace Tests\Controller;
 
 use OTPHP\TOTP;
 use Override;
+use Symfony\Component\Clock\NativeClock;
 use Symfony\Component\HttpFoundation\Request;
 use Tests\AbstractWebTestCase;
 use Tests\Traits\LocalPasswordTestTrait;
@@ -121,7 +122,7 @@ final class PasskeyOnlyPasswordLoginTest extends AbstractWebTestCase
         $this->assertStatusCode(401);
         self::assertTrue($this->getJsonResponse($this->client->getResponse())['twoFactorRequired'] ?? false);
 
-        $this->requestJson(Request::METHOD_POST, '/2fa_check', ['_auth_code' => TOTP::createFromSecret($secret)->now()]);
+        $this->requestJson(Request::METHOD_POST, '/2fa_check', ['_auth_code' => TOTP::createFromSecret($secret, new NativeClock())->now()]);
         $this->assertStatusCode(200);
 
         $this->requestJson(Request::METHOD_GET, self::PROBE_PATH);

@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace Tests\Controller;
 
 use OTPHP\TOTP;
+use Symfony\Component\Clock\NativeClock;
 use Symfony\Component\HttpFoundation\Request;
 use Tests\AbstractWebTestCase;
 
@@ -43,7 +44,7 @@ final class TwoFactorEnrollmentTest extends AbstractWebTestCase
 
         // 2) confirm with a valid code derived from that secret (±1 period leeway
         //    absorbs a clock tick between generating and verifying).
-        $code = TOTP::createFromSecret($secret)->now();
+        $code = TOTP::createFromSecret($secret, new NativeClock())->now();
         $this->client->request(Request::METHOD_POST, '/settings/2fa/totp/confirm', ['code' => $code], [], ['HTTP_ACCEPT' => 'application/json']);
         $this->assertStatusCode(200);
         $confirm = $this->jsonBody();
@@ -61,7 +62,7 @@ final class TwoFactorEnrollmentTest extends AbstractWebTestCase
         self::assertNotNull($this->storedTotpSecret(1));
 
         // 3b) disable with a fresh code → cleared.
-        $disableCode = TOTP::createFromSecret($secret)->now();
+        $disableCode = TOTP::createFromSecret($secret, new NativeClock())->now();
         $this->client->request(Request::METHOD_POST, '/settings/2fa/disable', ['code' => $disableCode], [], ['HTTP_ACCEPT' => 'application/json']);
         $this->assertStatusCode(200);
         self::assertFalse($this->jsonBody()['enabled'] ?? true);

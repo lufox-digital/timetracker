@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace Tests\Controller;
 
 use OTPHP\TOTP;
+use Symfony\Component\Clock\NativeClock;
 use Symfony\Component\HttpFoundation\Request;
 use Tests\AbstractWebTestCase;
 
@@ -138,7 +139,7 @@ final class ResetUserTwoFactorTest extends AbstractWebTestCase
             self::fail('start endpoint did not return a secret');
         }
 
-        $code = TOTP::createFromSecret($secret)->now();
+        $code = TOTP::createFromSecret($secret, new NativeClock())->now();
         $this->client->request(Request::METHOD_POST, '/settings/2fa/totp/confirm', ['code' => $code], [], ['HTTP_ACCEPT' => 'application/json']);
         $this->assertStatusCode(200);
     }

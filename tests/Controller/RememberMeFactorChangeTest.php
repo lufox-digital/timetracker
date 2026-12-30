@@ -14,6 +14,7 @@ use App\Entity\WebauthnCredential;
 use App\Repository\WebauthnCredentialRepository;
 use OTPHP\TOTP;
 use Symfony\Component\BrowserKit\Cookie as BrowserKitCookie;
+use Symfony\Component\Clock\NativeClock;
 use Symfony\Component\HttpFoundation\Cookie;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\Uid\Uuid;
@@ -70,7 +71,7 @@ final class RememberMeFactorChangeTest extends AbstractWebTestCase
         $this->postLogin(self::VALID_LOGIN, 'unittest', true);
         $this->assertStatusCode(401);
         self::assertTrue($this->getJsonResponse($this->client->getResponse())['twoFactorRequired'] ?? false);
-        $this->requestJson(Request::METHOD_POST, '/2fa_check', ['_auth_code' => TOTP::createFromSecret($secret)->now()]);
+        $this->requestJson(Request::METHOD_POST, '/2fa_check', ['_auth_code' => TOTP::createFromSecret($secret, new NativeClock())->now()]);
         $this->assertStatusCode(200);
         $this->assertCookieAccepted($this->issuedCookie());
     }
