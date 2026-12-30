@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace Tests\Controller;
 
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\Routing\Route;
@@ -52,6 +53,8 @@ final class AnonymousAccessTest extends AbstractWebTestCase
         'well_known_oauth_protected_resource',
         'well_known_oauth_protected_resource_mcp',
         'well_known_security_txt',
+        '_getTicketTimeSummaryJs_attr',
+        '_getTicketTimeSummaryUserJs_attr',
         'Webauthn\Bundle\Controller\AllowedOriginsController',
         'webauthn.controller.security.main.request.options',
         'webauthn.controller.security.main.request.result',
@@ -141,6 +144,22 @@ final class AnonymousAccessTest extends AbstractWebTestCase
         // This address has an answer of its own, the redirect of the entry point (ADR-030).
         $this->client->request(Request::METHOD_GET, '/oauth/authorize?simulateUserId=2', [], [], ['HTTP_ACCEPT' => 'application/json']);
         self::assertTrue($this->client->getResponse()->isRedirect('http://localhost/login'), (string) $this->client->getResponse()->getContent());
+    }
+
+    /**
+     * A script manager downloads the userscript for Jira Cloud without a session,
+     * and what it accepts must not matter.
+     */
+    #[TestWith(['/scripts/timeSummaryForJira'])]
+    #[TestWith(['/scripts/timeSummaryForJira.user.js'])]
+    public function testTheUserscriptNeedsNoLogin(string $path): void
+    {
+        foreach (['application/json', 'text/html', '*/*', ''] as $accept) {
+            $this->client->request(Request::METHOD_GET, $path, [], [], ['HTTP_ACCEPT' => $accept]);
+
+            $this->assertStatusCode(200);
+            self::assertStringStartsWith('text/javascript', (string) $this->client->getResponse()->headers->get('Content-Type'));
+        }
     }
 
     public function testTheAnswerMayNotBeStoredByASharedCache(): void
