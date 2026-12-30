@@ -18,6 +18,7 @@ use App\Enum\EntrySource;
 use App\Enum\WorklogCreateAttemptReason;
 use App\Enum\WorklogSyncStatus;
 use App\Enum\WriteOutcome;
+use App\Exception\Integration\Jira\JiraTicketNotFoundException;
 use App\Exception\Integration\Jira\JiraWorklogCreateOpenException;
 use App\Service\Integration\Jira\JiraOAuthApiFactory;
 use App\Service\Integration\Jira\JiraOAuthApiService;
@@ -57,6 +58,12 @@ class ConflictResolutionService
      * (#1142); a translation id of the messages catalog.
      */
     public const string CREATE_IN_FLIGHT = 'A worklog create of this entry is being sent or checked right now, or waits for an answer Jira may have lost. Please try again in a few minutes.';
+
+    /**
+     * The refusal of "local wins" for an entry whose ticket Jira does not have (#1251); a
+     * translation id of the messages catalog.
+     */
+    public const string TICKET_NOT_FOUND = 'The ticket of this entry does not exist in the ticket system, or the connected user may not see it, so no worklog was booked. Please correct the ticket and save the entry.';
 
     /**
      * What "local wins" tells after closing an open create of the entry (#1130); %reason% is why
@@ -191,7 +198,12 @@ class ConflictResolutionService
 
     private function pushLocal(JiraOAuthApiService $api, WorklogSyncState $state, Entry $entry, TicketSystem $ticketSystem, bool $wasOrphaned): ResolutionResult
     {
-        $outcome = $this->worklogWriteService->forcePush($api, $entry, $ticketSystem);
+        try {
+            $outcome = $this->worklogWriteService->forcePush($api, $entry, $ticketSystem);
+        } catch (JiraTicketNotFoundException) {
+            return new ResolutionResult(false, '', self::TICKET_NOT_FOUND);
+        }
+
         if (WriteOutcome::WRITTEN !== $outcome) {
             return new ResolutionResult(false, '', WriteOutcome::LINKED_ELSEWHERE === $outcome
                 ? 'entry linked to another worklog meanwhile; conflict remains parked — re-run resolution'

@@ -17,7 +17,9 @@ use App\Enum\EntrySource;
 use App\Enum\WorklogSyncStatus;
 use App\Enum\WriteOutcome;
 use App\Exception\Integration\Jira\JiraApiException;
+use App\Exception\Integration\Jira\JiraApiInvalidResourceException;
 use App\Exception\Integration\Jira\JiraApiUnauthorizedException;
+use App\Exception\Integration\Jira\JiraTicketNotFoundException;
 use App\Repository\WorklogSyncStateRepository;
 use App\Service\Integration\Jira\JiraOAuthApiService;
 use App\Service\Sync\RemoteWorklogNormalizer;
@@ -190,6 +192,75 @@ final class WorklogWriteServiceTest extends TestCase
         self::assertSame(WriteOutcome::WRITTEN, $outcome);
         self::assertSame($this->ticketSystem, $state->getTicketSystem());
         self::assertSame('U1', $state->getBaseUpdatedAt());
+    }
+
+    /**
+     * @return iterable<string, array{bool}>
+     */
+    public static function forcedOrNot(): iterable
+    {
+        yield 'a push' => [false];
+        yield 'a forced push' => [true];
+    }
+
+    /**
+     * #1251: nothing is booked on a ticket Jira does not have, and the caller hears that. The save
+     * deleted the worklog of the ticket before, so the row must lose its id and count as not sent,
+     * or no later push takes the entry up.
+     */
+    #[DataProvider('forcedOrNot')]
+    public function testAMissingTicketIsToldAfterTheRowLostTheWorklogOfTheTicketBefore(bool $forced): void
+    {
+        $entry = $this->entry('ABC-404', null)->setId(42)->setSyncedToTicketsystem(true);
+        $calls = [];
+        $this->recordStoredLinks($calls);
+        $notFound = new JiraTicketNotFoundException('ABC-404', new JiraApiInvalidResourceException('404', 404));
+        $this->api->method('updateEntryJiraWorkLog')->willThrowException($notFound);
+
+        $thrown = null;
+        try {
+            $forced
+                ? $this->service->forcePush($this->api, $entry, $this->ticketSystem)
+                : $this->service->push($this->api, $entry, $this->ticketSystem);
+        } catch (JiraTicketNotFoundException $jiraTicketNotFoundException) {
+            $thrown = $jiraTicketNotFoundException;
+        }
+
+        self::assertSame($notFound, $thrown);
+        self::assertSame(['store id NULL'], $calls);
+        self::assertFalse($entry->getSyncedToTicketsystem());
+    }
+
+    /** An entry that still names a worklog keeps it and stays marked as sent: Jira may hide the ticket only for now. */
+    public function testAMissingTicketKeepsTheWorklogTheEntryNames(): void
+    {
+        $entry = $this->entry('ABC-404', 77)->setSyncedToTicketsystem(true);
+        $this->api->method('updateEntryJiraWorkLog')->willThrowException(new JiraTicketNotFoundException('ABC-404', new JiraApiInvalidResourceException('404', 404)));
+
+        try {
+            $this->service->forcePush($this->api, $entry, $this->ticketSystem);
+            self::fail('The missing ticket must be told.');
+        } catch (JiraTicketNotFoundException) {
+            self::assertSame(77, $entry->getWorklogId());
+            self::assertTrue($entry->getSyncedToTicketsystem());
+        }
+    }
+
+    /** Another request linked the entry meanwhile: its worklog counts, not the ticket this push asked for. */
+    public function testAMissingTicketOfAnEntryLinkedElsewhereMeanwhileIsNotTold(): void
+    {
+        $entry = $this->entry('ABC-404', null)->setId(42);
+        $connection = $this->createMock(Connection::class);
+        $connection->method('transactional')->willReturnCallback(static fn (callable $work): mixed => $work($connection));
+        $connection->method('executeStatement')->willReturn(0);
+        $connection->method('fetchAssociative')->willReturn(['worklog_id' => 88, 'synced_to_ticketsystem' => 1]);
+        $this->entityManager->method('getConnection')->willReturn($connection);
+        $this->api->method('updateEntryJiraWorkLog')->willThrowException(new JiraTicketNotFoundException('ABC-404', new JiraApiInvalidResourceException('404', 404)));
+
+        $outcome = $this->service->push($this->api, $entry, $this->ticketSystem);
+
+        self::assertSame(WriteOutcome::LINKED_ELSEWHERE, $outcome);
+        self::assertSame(88, $entry->getWorklogId());
     }
 
     public function testLeaseLostParksConflict(): void

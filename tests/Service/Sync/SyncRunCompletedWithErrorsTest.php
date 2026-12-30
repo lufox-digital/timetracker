@@ -20,7 +20,9 @@ use App\Entity\User;
 use App\Enum\SyncItemKind;
 use App\Enum\SyncRunStatus;
 use App\Exception\Integration\Jira\JiraApiException;
+use App\Exception\Integration\Jira\JiraApiInvalidResourceException;
 use App\Exception\Integration\Jira\JiraApiUnauthorizedException;
+use App\Exception\Integration\Jira\JiraTicketNotFoundException;
 use App\Service\Integration\Jira\JiraOAuthApiFactory;
 use App\Service\Integration\Jira\JiraOAuthApiService;
 use App\Service\Sync\EntryWorklogProjector;
@@ -184,6 +186,32 @@ final class SyncRunCompletedWithErrorsTest extends AbstractWebTestCase
         self::assertSame(self::DAY, $errors[0]->getDay());
         // Jira's own words, not Guzzle's shortened summary of the request and body.
         self::assertSame('Jira: You cannot log work on a closed issue.', $errors[0]->getReason());
+    }
+
+    /** #1251: a ticket Jira does not have is an error of the run in Jira's words, not a transferred entry. */
+    public function testATicketJiraDoesNotHaveIsAnErrorAndNotTransferred(): void
+    {
+        $entry = $this->createSyncEntry($this->developer, self::DAY)->setTicket('TIM-404');
+        $this->entityManager->flush();
+        $this->rejectedIssue = 'TIM-404';
+        $this->rejection = new JiraTicketNotFoundException('TIM-404', new JiraApiInvalidResourceException(
+            '404 - Resource is not available: (issue/TIM-404)',
+            404,
+            null,
+            RequestException::create(new Request('GET', 'https://jira.example.invalid/rest/api/2/issue/TIM-404'), new Response(404, [], '{"errorMessages":["Issue Does Not Exist"],"errors":{}}')),
+        ));
+
+        $run = $this->sync();
+
+        self::assertSame(SyncRunStatus::COMPLETED_WITH_ERRORS, $run->getStatus(), self::describe($run));
+        self::assertSame(1, $run->getCounters()['errors'] ?? 0);
+        self::assertArrayNotHasKey('pushed', $run->getCounters());
+        $errors = array_values(array_filter($run->getItems()->toArray(), static fn (SyncRunItem $item): bool => SyncItemKind::ERROR === $item->getKind()));
+        self::assertCount(1, $errors);
+        self::assertSame('TIM-404', $errors[0]->getIssueKey());
+        self::assertSame('Jira: Issue Does Not Exist', $errors[0]->getReason());
+        self::assertSame($entry->getId(), $errors[0]->getEntry()?->getId());
+        self::assertSame(0, $this->createdInJira);
     }
 
     /**

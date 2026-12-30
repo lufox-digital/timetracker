@@ -19,6 +19,8 @@ use App\Enum\EntrySource;
 use App\Enum\TicketSystemType;
 use App\Enum\WorklogSyncStatus;
 use App\Enum\WriteOutcome;
+use App\Exception\Integration\Jira\JiraApiInvalidResourceException;
+use App\Exception\Integration\Jira\JiraTicketNotFoundException;
 use App\Service\Integration\Jira\JiraOAuthApiFactory;
 use App\Service\Integration\Jira\JiraOAuthApiService;
 use App\Service\Sync\ConflictResolutionService;
@@ -40,6 +42,7 @@ use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\MockObject\Stub;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Clock\MockClock;
+use Symfony\Component\Yaml\Yaml;
 
 #[CoversClass(ConflictResolutionService::class)]
 #[AllowMockObjectsWithoutExpectations]
@@ -271,6 +274,25 @@ final class ConflictResolutionServiceTest extends TestCase
 
         self::assertTrue($result->resolved);
         self::assertSame('recreated_local', $result->action);
+    }
+
+    /** #1251: the refusal names the ticket as the cause, in the language of the user, and the conflict stays. */
+    public function testLocalWinsOnATicketJiraDoesNotHaveNamesTheTicket(): void
+    {
+        $state = $this->parkedState(WorklogSyncStatus::ORPHANED);
+        $this->worklogWriteService->method('forcePush')
+            ->willThrowException(new JiraTicketNotFoundException('TIM-1', new JiraApiInvalidResourceException('404', 404)));
+
+        $result = $this->service->resolve($state, 'local', $this->actor);
+
+        self::assertFalse($result->resolved);
+        self::assertSame(ConflictResolutionService::TICKET_NOT_FOUND, $result->reason);
+        self::assertSame(WorklogSyncStatus::ORPHANED, $state->getStatus());
+        foreach (['de', 'en', 'es', 'fr', 'ru'] as $locale) {
+            $messages = Yaml::parseFile(__DIR__ . '/../../../translations/messages.' . $locale . '.yml');
+            self::assertIsArray($messages);
+            self::assertArrayHasKey(ConflictResolutionService::TICKET_NOT_FOUND, $messages, $locale);
+        }
     }
 
     public function testLocalWinsWithFailedBaseRefreshStaysParked(): void

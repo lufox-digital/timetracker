@@ -25,6 +25,7 @@ use App\Enum\DeploymentType;
 use App\Exception\Integration\Jira\JiraApiException;
 use App\Exception\Integration\Jira\JiraApiInvalidResourceException;
 use App\Exception\Integration\Jira\JiraApiUnauthorizedException;
+use App\Exception\Integration\Jira\JiraTicketNotFoundException;
 use App\Repository\EntryRepository;
 use App\Repository\UserTicketsystemRepository;
 use App\Service\Security\TokenEncryptionService;
@@ -428,6 +429,7 @@ class JiraOAuthApiService
      * Create or update Jira work log entry.
      *
      * @throws JiraApiException
+     * @throws JiraTicketNotFoundException     when Jira answers that it has no such ticket (#1251)
      * @throws JiraApiInvalidResourceException
      * @throws JsonException                   when a response body is not JSON
      */
@@ -442,11 +444,7 @@ class JiraOAuthApiService
             return;
         }
 
-        $issue = $this->readIssue($sTicket);
-        if (!$issue instanceof JiraIssue) {
-            return;
-        }
-
+        $issue = $this->requireIssue($sTicket);
         if (0 === $entry->getDuration()) {
             // delete possible old work log entry
             $this->deleteEntryJiraWorkLog($entry);
@@ -609,10 +607,37 @@ class JiraOAuthApiService
     private function readIssue(string $issueKey): ?JiraIssue
     {
         try {
-            $response = $this->get(sprintf('issue/%s', $issueKey));
+            return $this->fetchIssue($issueKey);
         } catch (JiraApiInvalidResourceException) {
             return null;
         }
+    }
+
+    /**
+     * The issue a worklog is to be booked on.
+     *
+     * @throws JiraApiException
+     * @throws JiraTicketNotFoundException     when Jira answers that it has no such ticket
+     * @throws JiraApiInvalidResourceException on a 404 that is no answer of Jira
+     * @throws JsonException                   when a response body is not JSON
+     */
+    private function requireIssue(string $issueKey): JiraIssue
+    {
+        try {
+            return $this->fetchIssue($issueKey);
+        } catch (JiraApiInvalidResourceException $jiraApiInvalidResourceException) {
+            throw [] === JiraErrorMessages::of($jiraApiInvalidResourceException) ? $jiraApiInvalidResourceException : new JiraTicketNotFoundException($issueKey, $jiraApiInvalidResourceException);
+        }
+    }
+
+    /**
+     * @throws JiraApiException
+     * @throws JiraApiInvalidResourceException
+     * @throws JsonException                   when a response body is not JSON
+     */
+    private function fetchIssue(string $issueKey): JiraIssue
+    {
+        $response = $this->get(sprintf('issue/%s', $issueKey));
 
         return is_object($response) ? JiraIssue::fromApiResponse($response) : new JiraIssue();
     }

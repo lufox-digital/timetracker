@@ -18,20 +18,14 @@ use App\Enum\SyncRunStatus;
 use App\Exception\Integration\Jira\JiraApiException;
 use App\Exception\Integration\Jira\JiraApiUnauthorizedException;
 use App\Exception\SyncRunAbortedException;
+use App\Service\Integration\Jira\JiraErrorMessages;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
-use GuzzleHttp\Exception\ResponseException;
-use JsonException;
 use Psr\Clock\ClockInterface;
 use Throwable;
 
 use function implode;
-use function is_array;
-use function is_string;
-use function json_decode;
 use function mb_substr;
-
-use const JSON_THROW_ON_ERROR;
 
 /**
  * Shared scaffold for worklog sync runs (ADR-023 §4): run lifecycle and item recording.
@@ -74,46 +68,12 @@ abstract class AbstractSyncRunService
             return self::UNAUTHORIZED_REASON;
         }
 
-        $previous = $jiraApiException->getPrevious();
-        $messages = $previous instanceof ResponseException
-            ? $this->jiraErrorMessages((string) $previous->getResponse()->getBody())
-            : [];
-
+        $messages = JiraErrorMessages::of($jiraApiException);
         if ([] !== $messages) {
             return mb_substr('Jira: ' . implode(' ', $messages), 0, 255);
         }
 
         return mb_substr($jiraApiException->getMessage(), 0, 255);
-    }
-
-    /**
-     * The non-empty texts of the errorMessages list and the errors map of a Jira error
-     * answer, in that order. None for an answer that is no JSON object.
-     *
-     * @return list<string>
-     */
-    protected function jiraErrorMessages(string $body): array
-    {
-        try {
-            $decoded = json_decode($body, true, 8, JSON_THROW_ON_ERROR);
-        } catch (JsonException) {
-            return [];
-        }
-
-        if (!is_array($decoded)) {
-            return [];
-        }
-
-        $messages = [];
-        foreach ([$decoded['errorMessages'] ?? [], $decoded['errors'] ?? []] as $list) {
-            foreach (is_array($list) ? $list : [] as $message) {
-                if (is_string($message) && '' !== $message) {
-                    $messages[] = $message;
-                }
-            }
-        }
-
-        return $messages;
     }
 
     /**

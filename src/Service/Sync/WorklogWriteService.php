@@ -20,6 +20,7 @@ use App\Enum\WriteOutcome;
 use App\Exception\Integration\Jira\JiraApiException;
 use App\Exception\Integration\Jira\JiraApiInvalidResourceException;
 use App\Exception\Integration\Jira\JiraApiUnauthorizedException;
+use App\Exception\Integration\Jira\JiraTicketNotFoundException;
 use App\Exception\Integration\Jira\JiraWorklogLeftUnauthorizedException;
 use App\Repository\WorklogSyncStateRepository;
 use App\Service\Integration\Jira\JiraOAuthApiService;
@@ -57,6 +58,7 @@ class WorklogWriteService
 
     /**
      * @throws JiraApiException
+     * @throws JiraTicketNotFoundException     when Jira has no such ticket; the entry's link is stored by then
      * @throws JiraApiInvalidResourceException
      * @throws JsonException                   when a response body is not JSON
      */
@@ -110,6 +112,7 @@ class WorklogWriteService
      * so this also covers orphaned recreation.
      *
      * @throws JiraApiException
+     * @throws JiraTicketNotFoundException     when Jira has no such ticket; the entry's link is stored by then
      * @throws JiraApiInvalidResourceException
      * @throws JsonException                   when a response body is not JSON
      */
@@ -263,9 +266,16 @@ class WorklogWriteService
      * When another request linked the entry meanwhile, the entry keeps that link, and a
      * worklog this write booked is deleted again, or Jira holds the time twice.
      *
-     * @throws JiraApiException when the write fails, or a worklog it booked for an entry
-     *                          linked elsewhere cannot be deleted again
-     * @throws JsonException    when a response body is not JSON
+     * A ticket Jira does not have books nothing (#1251). The entry's link is stored all the
+     * same: the caller may have deleted the worklog of the ticket before, whose id must not
+     * stay in the row, and an entry without a worklog must not count as sent, or no later push
+     * takes it up.
+     *
+     * @throws JiraApiException            when the write fails, or a worklog it booked for an entry
+     *                                     linked elsewhere cannot be deleted again
+     * @throws JiraTicketNotFoundException when Jira has no such ticket and the entry was not
+     *                                     linked elsewhere meanwhile
+     * @throws JsonException               when a response body is not JSON
      *
      * @return bool whether the entry names the written worklog
      */
@@ -274,10 +284,17 @@ class WorklogWriteService
         $worklogId = $entry->getWorklogId();
         $synced = $entry->getSyncedToTicketsystem();
         $ticket = $entry->getTicket();
-        $api->updateEntryJiraWorkLog($entry);
+        $ticketNotFound = null;
+        try {
+            $api->updateEntryJiraWorkLog($entry);
+        } catch (JiraTicketNotFoundException $jiraTicketNotFoundException) {
+            $ticketNotFound = $jiraTicketNotFoundException;
+            $entry->setSyncedToTicketsystem($synced && null !== $entry->getWorklogId());
+        }
+
         $writtenId = $entry->getWorklogId();
         if ($this->storeLink($entry, $worklogId, $synced)) {
-            return true;
+            return $ticketNotFound instanceof JiraTicketNotFoundException ? throw $ticketNotFound : true;
         }
 
         if (null !== $writtenId && $writtenId !== $worklogId) {

@@ -16,6 +16,8 @@ use App\Entity\User;
 use App\Entity\UserTicketsystem;
 use App\Enum\DeploymentType;
 use App\Exception\Integration\Jira\JiraApiException;
+use App\Exception\Integration\Jira\JiraApiInvalidResourceException;
+use App\Exception\Integration\Jira\JiraTicketNotFoundException;
 use App\Repository\EntryRepository;
 use App\Repository\UserTicketsystemRepository;
 use App\Service\Integration\Jira\JiraOAuthApiService;
@@ -638,6 +640,53 @@ final class JiraOAuthApiServiceTest extends TestCase
         self::assertNull($untouched->getWorklogId());
         self::assertFalse($untouched->getSyncedToTicketsystem());
         self::assertSame(['GET issue/GONE-1', 'GET issue/TEST-2', 'POST issue/TEST-2/worklog'], $requests);
+    }
+
+    /**
+     * @return iterable<string, array{string, class-string<JiraApiException>, string}> the body of the 404,
+     *                                                                                 what it means, and what the message holds
+     */
+    public static function issueNotFoundProvider(): iterable
+    {
+        yield 'Jira has no such ticket, or the user may not see it' => ['{"errorMessages":["Issue does not exist or you do not have permission to see it."],"errors":{}}', JiraTicketNotFoundException::class, 'TEST-404'];
+        yield 'a web server without a Jira behind it' => ['<html><title>404 Not Found</title></html>', JiraApiInvalidResourceException::class, 'issue/TEST-404'];
+        yield 'a gateway that answers JSON' => ['{"type":"about:blank","title":"Not Found","status":404}', JiraApiInvalidResourceException::class, 'issue/TEST-404'];
+        yield 'an empty answer' => ['', JiraApiInvalidResourceException::class, 'issue/TEST-404'];
+    }
+
+    /**
+     * #1251: a worklog for a ticket Jira does not have is refused by name, and only Jira's own answer
+     * says so: a proxy or a wrong address answers 404 for every ticket.
+     *
+     * @param class-string<JiraApiException> $expected
+     */
+    #[DataProvider('issueNotFoundProvider')]
+    public function testAWorklogForATicketThatIsNotFoundIsRefused(string $body, string $expected, string $named): void
+    {
+        $this->managerRegistry->method('getRepository')->willReturn(self::createStub(EntityRepository::class));
+        $this->ticketSystem->method('getBookTime')->willReturn(true);
+        $requests = [];
+        $answer = new ClientException('Not found', new Request('GET', 'issue/TEST-404'), new Response(404, [], $body));
+        $client = self::createStub(Client::class);
+        $client->method('request')->willReturnCallback(static function (string $method, string $url) use (&$requests, $answer): never {
+            $requests[] = $method . ' ' . $url;
+
+            throw $answer;
+        });
+        $entry = $this->pendingEntry(1, 'TEST-404');
+
+        try {
+            $this->createServiceWithClient($client)->updateEntryJiraWorkLog($entry);
+            self::fail('The worklog must be refused.');
+        } catch (JiraApiException $jiraApiException) {
+            self::assertSame($expected, $jiraApiException::class);
+            self::assertSame(404, $jiraApiException->getCode());
+            self::assertStringContainsString($named, $jiraApiException->getMessage());
+            self::assertSame($answer, $jiraApiException->getPrevious(), 'a sync run reads the words of Jira from it');
+        }
+
+        self::assertSame(['GET issue/TEST-404'], $requests);
+        self::assertNull($entry->getWorklogId());
     }
 
     /**
