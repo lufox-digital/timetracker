@@ -55,6 +55,9 @@ final class ClientExpectationTest extends TestCase
         yield 'json sent without a preference' => [['Accept' => '*/*', 'Content-Type' => 'application/json'], '_start', false];
         yield 'any type, page' => [['Accept' => '*/*'], 'ui_spa', true];
         yield 'any type, data' => [['Accept' => '*/*'], '_getUsers_attr', false];
+        yield 'any type, login form' => [['Accept' => '*/*', 'Content-Type' => 'application/x-www-form-urlencoded'], '_login', true];
+        yield 'any type, older address of the login form' => [['Accept' => '*/*'], 'login_check', true];
+        yield 'json accepted, login form' => [['Accept' => 'application/json', 'Content-Type' => 'application/x-www-form-urlencoded'], '_login', false];
         yield 'no header, page' => [[], '_start', true];
         yield 'no header, data' => [[], '_getUsers_attr', false];
         yield 'other type accepted, data' => [['Accept' => 'text/csv'], '_export_attr', false];

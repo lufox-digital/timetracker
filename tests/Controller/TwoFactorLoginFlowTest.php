@@ -11,6 +11,7 @@ namespace Tests\Controller;
 
 use App\Entity\User;
 use OTPHP\TOTP;
+use PHPUnit\Framework\Attributes\TestWith;
 use Symfony\Component\Clock\NativeClock;
 use Symfony\Component\HttpFoundation\Request;
 use Tests\AbstractWebTestCase;
@@ -102,6 +103,57 @@ final class TwoFactorLoginFlowTest extends AbstractWebTestCase
         self::assertResponseRedirects('/2fa');
     }
 
+    /**
+     * Each step of the login answers a program that names JSON with a status
+     * code, without X-Requested-With.
+     */
+    public function testAProgramSignsInWithJsonAnswers(): void
+    {
+        $secret = $this->enrolInTotp()['secret'];
+        $this->client->getCookieJar()->clear();
+
+        $this->postLoginAccepting('application/json', 'wrong password');
+        $this->assertStatusCode(401);
+        self::assertFalse($this->getJsonResponse($this->client->getResponse())['ok'] ?? true);
+
+        $this->postLoginAccepting('application/json', self::VALID_LOGIN);
+        $this->assertStatusCode(401);
+        self::assertSame(['ok' => false, 'twoFactorRequired' => true], $this->getJsonResponse($this->client->getResponse()));
+        self::assertSame('Bearer realm="TimeTracker"', $this->client->getResponse()->headers->get('WWW-Authenticate'));
+
+        $this->client->request(Request::METHOD_POST, self::CHECK_PATH, ['_auth_code' => '000000'], [], ['HTTP_ACCEPT' => 'application/json']);
+        $this->assertStatusCode(401);
+        self::assertFalse($this->getJsonResponse($this->client->getResponse())['ok'] ?? true);
+
+        $this->client->request(Request::METHOD_POST, self::CHECK_PATH, ['_auth_code' => TOTP::createFromSecret($secret, new NativeClock())->now()], [], ['HTTP_ACCEPT' => 'application/json']);
+        $this->assertStatusCode(200);
+        self::assertSame(['ok' => true, 'redirect' => '/'], $this->getJsonResponse($this->client->getResponse()));
+    }
+
+    /**
+     * The form works without JavaScript. curl without options accepts any type
+     * and is answered like the form.
+     */
+    #[TestWith(['text/html,application/xhtml+xml,*/*;q=0.8'])]
+    #[TestWith(['*/*'])]
+    public function testAFormPostKeepsItsRedirects(string $accept): void
+    {
+        $secret = $this->enrolInTotp()['secret'];
+        $this->client->getCookieJar()->clear();
+
+        $this->postLoginAccepting($accept, 'wrong password');
+        self::assertResponseRedirects('/login');
+
+        $this->postLoginAccepting($accept, self::VALID_LOGIN);
+        self::assertResponseRedirects('/2fa');
+
+        $this->client->request(Request::METHOD_POST, self::CHECK_PATH, ['_auth_code' => '000000'], [], ['HTTP_ACCEPT' => $accept]);
+        self::assertResponseRedirects('/2fa');
+
+        $this->client->request(Request::METHOD_POST, self::CHECK_PATH, ['_auth_code' => TOTP::createFromSecret($secret, new NativeClock())->now()], [], ['HTTP_ACCEPT' => $accept]);
+        self::assertResponseRedirects('/');
+    }
+
     public function testBackupCodeCompletesTheChallenge(): void
     {
         $backupCodes = $this->enrolInTotp()['backupCodes'];
@@ -133,6 +185,16 @@ final class TwoFactorLoginFlowTest extends AbstractWebTestCase
 
         $this->requestJson(Request::METHOD_GET, self::PROBE_PATH);
         $this->assertStatusCode(200);
+
+        // The same for a program that names JSON, and the redirect for a form post.
+        $this->client->getCookieJar()->clear();
+        $this->postLoginAccepting('application/json', self::VALID_LOGIN);
+        $this->assertStatusCode(200);
+        self::assertSame(['ok' => true, 'redirect' => '/'], $this->getJsonResponse($this->client->getResponse()));
+
+        $this->client->getCookieJar()->clear();
+        $this->postLoginAccepting('text/html', self::VALID_LOGIN);
+        self::assertResponseRedirects('/');
     }
 
     /**

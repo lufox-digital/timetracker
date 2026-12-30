@@ -123,6 +123,22 @@ final class AnonymousAccessTest extends AbstractWebTestCase
         yield 'empty header' => [''];
     }
 
+    /**
+     * The switch to another user fails before the access check when nobody is signed in.
+     */
+    public function testTheSwitchToAnotherUserNeedsALogin(): void
+    {
+        foreach (['application/json', '*/*'] as $accept) {
+            foreach (['/getUsers?simulateUserId=2', '/api/v2/day?simulateUserId=x'] as $path) {
+                $this->client->request(Request::METHOD_GET, $path, [], [], ['HTTP_ACCEPT' => $accept]);
+                self::assertTrue($this->isUnauthorizedJson($this->client->getResponse()), $accept . ' ' . $path);
+            }
+        }
+
+        $this->client->request(Request::METHOD_GET, '/getUsers?simulateUserId=2', [], [], ['HTTP_ACCEPT' => 'text/html']);
+        self::assertResponseRedirects('/login');
+    }
+
     public function testTheAnswerMayNotBeStoredByASharedCache(): void
     {
         $this->client->request(Request::METHOD_GET, '/getUsers', [], [], ['HTTP_ACCEPT' => 'application/json']);

@@ -22,8 +22,8 @@ use function strtolower;
  */
 final class ClientExpectation
 {
-    /** @var list<string> the protected routes that a person opens in the browser */
-    private const array PAGE_ROUTES = ['_start', 'ui_spa', 'jiraConnect', 'jiraOAuthCallback', 'oauth_authorize', '2fa_login', '2fa_login_check'];
+    /** @var list<string> the routes that a person opens in the browser or posts a form to */
+    private const array PAGE_ROUTES = ['_login', 'login_check', '_start', 'ui_spa', 'jiraConnect', 'jiraOAuthCallback', 'oauth_authorize', '2fa_login', '2fa_login_check'];
 
     /**
      * The first rule that matches decides. Without a preference the route does,
