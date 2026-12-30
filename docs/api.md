@@ -83,7 +83,7 @@ Send `Accept: application/json` to be independent of the defaults of your HTTP l
 The steps of the login itself follow the same rules, see [POST /login](#post-login).
 
 There are other answers with status `401`. Read the body before you sign in again:
-- `"message": "The API token is not valid."`, with `error="invalid_token"` in the header: the request carried a TimeTracker token (`Bearer tt_pat_…`) that is unknown, expired or revoked. Any other `Bearer` value counts as no login (`You need to login.`)
+- `"message": "The API token is not valid."`, with `error="invalid_token"` in the header: the request carried a personal access token (`Bearer tt_pat_…`) that is unknown, expired or revoked, or an OAuth access token (`Bearer tt_oat_…`), which is valid only on `/mcp`. A `Bearer` value of another kind counts as no login (`You need to login.`)
 - `"twoFactorRequired": true`: the password was accepted, the second factor is missing
 - `"ok": false` with an `error`: [POST /login](#post-login) or [POST /2fa_check](#post-2fa_check) refused the login
 - `"error": "Jira authentication required"` with a `redirect_url`: Jira refused the person's Jira token. The TimeTracker login is valid, and a new one does not help. This answer has no `WWW-Authenticate` header

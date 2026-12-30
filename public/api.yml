@@ -3583,9 +3583,10 @@ components:
       description: >-
         The body of a 401. When the login is missing, the header
         `WWW-Authenticate: Bearer realm="TimeTracker"` comes with it, with
-        `error="invalid_token"` when the request carried a TimeTracker token
-        (`tt_pat_…`) that is unknown, expired or revoked. Any other `Bearer` value
-        counts as no login. A 401 with `error: Jira authentication required` and a
+        `error="invalid_token"` when the request carried a personal access token
+        (`tt_pat_…`) that is unknown, expired or revoked, or an OAuth access token
+        (`tt_oat_…`), which is valid only on `/mcp`. A `Bearer` value of another
+        kind counts as no login. A 401 with `error: Jira authentication required` and a
         `redirect_url` has no such header and is not about the login: Jira refused
         the person's Jira token.
       properties:
