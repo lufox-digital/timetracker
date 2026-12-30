@@ -15,7 +15,7 @@ const failed: WorklogNotBooked = { ...missing, entryId: 2, reason: 'failed', tic
 const shown = (notice: WorklogNotBooked, savedId = notice.entryId): ShownWorklogNotice => ({ ...notice, savedId })
 
 const MISSING_TEXT = 'Entry saved, but no worklog was booked: Acme Jira has no ticket ABC-999, or your account may not see it. Check the ticket number.'
-const FAILED_TEXT = 'Entry saved, but Acme Jira did not confirm the worklog for ticket ABC-2: it refused the request or gave no usable answer. Check the worklog there.'
+const FAILED_TEXT = 'Entry saved, but the worklog for ticket ABC-2 in Acme Jira is not confirmed: the request failed, or the worklog was changed or removed there. Check the worklog there.'
 
 afterEach(() => cleanup())
 
@@ -54,6 +54,7 @@ describe('WorklogNotBookedNotice (#1251)', () => {
 describe('worklogNoticeText', () => {
   it('joins the texts and is empty without notices', () => {
     expect(worklogNoticeText([missing, failed])).toBe(`${MISSING_TEXT} ${FAILED_TEXT}`)
+    expect(worklogNoticeText([{ ...failed, reason: 'parked' }])).toBe(FAILED_TEXT)
     expect(worklogNoticeText(undefined)).toBe('')
   })
 })

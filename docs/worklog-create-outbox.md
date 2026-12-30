@@ -95,19 +95,23 @@ The ORM's flush writes `entries` (and `worklog_sync_state`) but no outbox row. `
 
 ## Time limits of a save
 
-The answer of a save waits for the ticket system, so every Jira request of a save is limited as a create is: 10 s to connect, 60 s in all (`EntryEventSubscriber::jiraApi()`, the remap in `InternalTicketRemapper::remap()`). The deletion of an entry uses the same client. After the first request without an answer the push stops, the entry stays saved, and the answer names the worklog (`worklogNotBooked`, reason `failed`). The other requests of a sync run keep no limit, as a search or a page of worklogs may take long.
+The answer of a save waits for the ticket system, but not without end: PHP ends a request after 30 s (`max_execution_time`; the thread-safe PHP of the image counts the time it waits, too), and nginx gives up on an answer after 60 s. The page would then show an error although the entry is stored. So all Jira requests of a save together get 20 s, counted from its start, and each one at most 10 s (`JiraRequestDeadline`; `tests/Docker/SaveTimeLimitTest.php` compares it with `docker/php/production.ini` and `docker/nginx/default.conf`). They share the time whichever client sends them: the remap, the booking, the clean-up on the other ticket system, the decision about a lost create, the token refresh of Jira Cloud, and the other entries that the save sends. With less than 3 s left no request is sent, and a create opens no row. A proxy in front of the installation needs a read timeout of 30 s or more. Any other web request that waits for Jira can use the same deadline: its action starts it with a number of seconds, and its clients call `boundRequests()`. A console command and a sync run start none and keep the plain limits.
+
+A deletion of an entry has no such total: its requests are limited as a create is, 10 s to connect and 60 s in all, because the worklog of a deleted entry is not asked for again. When PHP ends the deletion after 30 s, the entry stays and can be deleted again.
+
+After the first request without an answer the push stops, the entry stays saved, and the answer names the worklog (`worklogNotBooked`, reason `failed`). A save that parks the entry names it too (reason `parked`). The other requests of a sync run keep no limit, as a search or a page of worklogs may take long.
 
 A request that TimeTracker gave up can still reach Jira. None of them books time twice:
 
 | Request given up | When Jira carries it out later | What the next save does |
 |---|---|---|
 | Any read (the issue, a worklog, `worklog/list`, `myself`, the search for a mirror issue) | nothing changes | starts afresh |
-| POST of the worklog | the worklog exists | the outbox: the row stays leased for 150 s, then a decision finds the worklog. This request was limited before all others were |
-| PUT of the entry's worklog | the worklog has the values of that save | finds `updated` other than its base and parks the entry as a conflict, as for any edit in Jira; an entry without a base is written again |
-| DELETE of the worklog on the ticket before | the worklog is gone; a new one is booked only after an answered DELETE, and has another id | the row still names the worklog. If it is still there, it is moved to the entry's ticket (#941); if not, the entry is parked as orphaned |
+| POST of the worklog | the worklog exists | the outbox: the row stays leased for 150 s, then a decision finds the worklog. |
+| PUT of the entry's worklog | the worklog has the values of that save | finds `updated` other than its base, parks the entry as a conflict, as for any edit in Jira, and says so (`parked`); an entry without a base is written again |
+| DELETE of the worklog on the ticket before | the worklog is gone; a new one is booked only after an answered DELETE, and has another id | the row still names the worklog. If it is still there, it is moved to the entry's ticket (#941); if not, the entry is parked as orphaned, and the save says so (`parked`). While the lookup by id (`worklog/list`) fails, nothing is parked, and the save answers `failed` |
 | POST of a mirror issue | the issue exists in the internal Jira | finds the issue by its summary. If the search does not list it yet, a second mirror issue is created, and the oldest one is used from then on; the entry has one worklog |
 
-The limits do not weaken the lease either. The requests between `open()` and the stored link are the POST, and the DELETE of a worklog booked for an entry linked elsewhere meanwhile: 60 s each, inside the 150 s of the lease.
+The limits do not weaken the lease either: a save only shortens a request. The requests between `open()` and the stored link are the POST, and the DELETE of a worklog booked for an entry linked elsewhere meanwhile: 60 s each, inside the 150 s of the lease.
 
 ## What a run reports
 

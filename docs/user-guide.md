@@ -537,13 +537,13 @@ projects:
   old ticket is cleaned up. The worklog is sent right after the entry is
   stored, while the save is still answering: your entry always saves in
   TimeTracker even if Jira is unreachable, but a slow Jira makes the answer
-  slow, for a minute at most for each request.
+  slow. After 20 seconds TimeTracker stops asking Jira.
 - **A worklog that was not booked is shown.** The entry is saved, and the
   Worklog shows a notice that stays until you dismiss it, or until a later save
   of the entry books its worklog. It says one of two things. Jira has no ticket
   with this number, or your account may not see it: check the ticket number.
-  Or Jira did not confirm the worklog, because it refused the request or gave
-  no usable answer: check the worklog in Jira.
+  Or the worklog is not confirmed, because the request to Jira failed, or
+  because somebody changed or removed the worklog in Jira: check it there.
 - **Authorization is per user and per ticket system.** TimeTracker acts on
   your behalf via OAuth. Connect under *Settings → Synchronization → Jira
   connection* (**Connect Jira**, or **Reconnect Jira** once a token is stored).

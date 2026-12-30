@@ -1312,7 +1312,7 @@ describe('Tracking (Worklog grid)', () => {
   it('keeps a notice while the worklog of a saved entry is not booked, and drops it once it is (#1251)', async () => {
     mockApi()
     const missingText = 'Entry saved, but no worklog was booked: Acme Jira has no ticket XYZ-9, or your account may not see it. Check the ticket number.'
-    const failedText = 'Entry saved, but Acme Jira did not confirm the worklog for ticket XYZ-8: it refused the request or gave no usable answer. Check the worklog there.'
+    const failedText = 'Entry saved, but the worklog for ticket XYZ-8 in Acme Jira is not confirmed: the request failed, or the worklog was changed or removed there. Check the worklog there.'
     const reasons: Record<string, string> = { 'XYZ-9': 'ticket_not_found', 'XYZ-8': 'failed' }
     postJson.mockImplementation((_path: string, payload: Record<string, unknown>) => {
       const ticket = String(payload.ticket).toUpperCase()

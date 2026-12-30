@@ -78,7 +78,7 @@ class WorklogWriteService
         $remote = $api->getIssueWorklog($ticket, $worklogId);
 
         if (!$remote instanceof JiraWorkLog) {
-            $moved = $this->moveToTicket($api, $entry, $state);
+            $moved = $this->moveToTicket($api, $entry, $state, $requestPath);
             if (null !== $moved) {
                 return $this->written($api, $entry, $ticketSystem, $moved);
             }
@@ -189,19 +189,22 @@ class WorklogWriteService
      * for a pre-ADR entry, there is no lease to check), and only when this user writes
      * worklogs to this Jira at all, or the write after the delete would book nothing.
      *
+     * A lookup that fails says nothing about the worklog. A save passes the failure on, so its
+     * answer names it and the next save looks again; a sync run parks the entry.
+     *
      * Every path that cannot finish before the delete keeps the worklog id. Pending changes
      * are flushed before the delete, so a failing flush surfaces while the old id still
      * holds. After the delete the old id names nothing: it is cleared and flushed before the new write, so
      * when that write fails the stored entry has no id and the next save or sync books it
      * anew instead of parking the deleted id as orphaned.
      *
-     * @throws JiraApiException                when the delete or the new write fails
+     * @throws JiraApiException                when the delete or the new write fails, or the lookup of a save
      * @throws JiraApiInvalidResourceException
      * @throws JsonException                   when a response body is not JSON
      *
      * @return bool|null null when the worklog was not moved; otherwise whether the entry names the new one
      */
-    private function moveToTicket(JiraOAuthApiService $api, Entry $entry, ?WorklogSyncState $state): ?bool
+    private function moveToTicket(JiraOAuthApiService $api, Entry $entry, ?WorklogSyncState $state, bool $requestPath): ?bool
     {
         $worklogId = (int) $entry->getWorklogId();
         if (!$api->canWriteWorklogs()) {
@@ -214,6 +217,10 @@ class WorklogWriteService
             // A refused token is not a missing worklog: the caller asks for a reconnect.
             throw $jiraApiUnauthorizedException;
         } catch (JiraApiException|JsonException $exception) {
+            if ($requestPath) {
+                throw $exception;
+            }
+
             $this->logger?->error('Worklog lookup failed; worklog stays parked as missing', ['entry' => $entry->getId(), 'worklog' => $worklogId, 'exception' => $exception]);
 
             return null;

@@ -11,6 +11,7 @@ namespace Tests\Controller\Tracking;
 
 use App\Controller\Tracking\SaveEntryAction;
 use App\EventSubscriber\EntryEventSubscriber;
+use App\Service\Integration\Jira\JiraRequestDeadline;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\HttpFoundation\Request;
@@ -119,6 +120,106 @@ final class SaveEntryWorklogNotBookedTest extends AbstractWebTestCase
         self::assertSame(['SA-2'], array_values(array_column($this->jira->worklogs(), 'issue')));
     }
 
+    /**
+     * The same when the worklog of the first ticket was gone before the change: this Jira is the only one
+     * that can hold it, and it does not know it.
+     */
+    public function testAWorklogGoneBeforeAFailedTicketChangeIsBookedByTheNextSave(): void
+    {
+        $saved = $this->saved(['ticket' => 'SA-1']);
+        $this->jira->request('DELETE', $this->worklogOf($saved['id'], 'SA-1'), []);
+        $this->jira->refuse('GET issue/SA-2');
+        $answer = $this->save($saved + ['ticket' => 'SA-2']);
+        self::assertSame([$this->notBooked($saved['id'], 'failed', 'SA-2')], $answer['worklogNotBooked'] ?? null);
+
+        $this->jira->refuse();
+        $answer = $this->save(['id' => $saved['id'], 'ticket' => 'SA-2']);
+
+        self::assertArrayNotHasKey('worklogNotBooked', $answer);
+        self::assertSame(['SA-2'], array_values(array_column($this->jira->worklogs(), 'issue')));
+    }
+
+    /**
+     * A save that parks the entry for a decision writes nothing to Jira, so the answer says so and the
+     * notice of an earlier save does not disappear.
+     */
+    public function testASaveThatParksTheEntryIsNamed(): void
+    {
+        $saved = $this->saved(['ticket' => 'SA-1']);
+        $worklogId = $this->linkOf($saved['id'])[1];
+        self::assertIsInt($worklogId);
+        $this->jira->editWorklog($worklogId, 'by somebody in Jira', 60);
+
+        $answer = $this->save($saved + ['ticket' => 'SA-1', 'end' => '11:00:00']);
+
+        self::assertSame([$this->notBooked($saved['id'], 'parked', 'SA-1')], $answer['worklogNotBooked'] ?? null);
+        self::assertSame('conflict', $this->syncStatusOf($saved['id']));
+        self::assertSame([60], array_values(array_column($this->jira->worklogs(), 'timeSpentSeconds')));
+    }
+
+    public function testASaveOnATicketThatVanishedAfterTheBookingIsNamed(): void
+    {
+        $saved = $this->saved(['ticket' => 'SA-1']);
+        $this->jira->lacks('SA-1');
+
+        $answer = $this->save($saved + ['ticket' => 'SA-1', 'end' => '11:00:00']);
+
+        self::assertSame([$this->notBooked($saved['id'], 'parked', 'SA-1')], $answer['worklogNotBooked'] ?? null);
+        self::assertSame('orphaned', $this->syncStatusOf($saved['id']));
+    }
+
+    /** Jira refuses to delete the worklog of the first ticket, and the second one is missing: every save says so. */
+    public function testEverySaveIsNamedWhileTheWorklogStaysOnTheFirstTicket(): void
+    {
+        $saved = $this->saved(['ticket' => 'SA-1']);
+        $this->jira->lacks('SA-404');
+        $this->jira->refuse('DELETE ' . $this->worklogOf($saved['id'], 'SA-1'));
+        $answer = $this->save($saved + ['ticket' => 'SA-404']);
+        self::assertSame([$this->notBooked($saved['id'], 'failed', 'SA-404')], $answer['worklogNotBooked'] ?? null);
+
+        $this->jira->refuse();
+        $answer = $this->save(['id' => $saved['id'], 'ticket' => 'SA-404', 'description' => 'another text']);
+
+        self::assertSame([$this->notBooked($saved['id'], 'parked', 'SA-404')], $answer['worklogNotBooked'] ?? null);
+        self::assertSame(['SA-1'], array_values(array_column($this->jira->worklogs(), 'issue')));
+    }
+
+    /** A lookup without an answer says nothing about the worklog: the entry is not parked, and the next save moves it. */
+    public function testALookupThatFailsDoesNotParkTheEntry(): void
+    {
+        $saved = $this->saved(['ticket' => 'SA-1']);
+        $delete = 'DELETE ' . $this->worklogOf($saved['id'], 'SA-1');
+        $this->jira->refuse($delete);
+        $this->save($saved + ['ticket' => 'SA-2']);
+
+        $this->jira->refuse('POST worklog/list');
+        $answer = $this->save(['id' => $saved['id'], 'ticket' => 'SA-2']);
+        self::assertSame([$this->notBooked($saved['id'], 'failed', 'SA-2')], $answer['worklogNotBooked'] ?? null);
+        self::assertSame('in_sync', $this->syncStatusOf($saved['id']));
+    }
+
+    /** The internal Jira of a mirrored project fails before the entry has a ticket there. */
+    public function testAFailedRemapIsNamedForTheInternalTicketSystem(): void
+    {
+        $this->mirrorProjectOne();
+        $this->jira->refuse('POST search/');
+
+        $answer = $this->save(['ticket' => 'EXT-1']);
+
+        $this->assertStatusCode(200);
+        self::assertSame([$this->notBooked($this->idIn($answer), 'failed', 'EXT-1')], $answer['worklogNotBooked'] ?? null);
+    }
+
+    /** The time limit counts from the start of the save, whatever client asks Jira. */
+    public function testASaveStartsTheTimeItHasForJira(): void
+    {
+        $this->save(['ticket' => 'SA-1']);
+
+        $deadline = self::getContainer()->get(JiraRequestDeadline::class);
+        self::assertInstanceOf(JiraRequestDeadline::class, $deadline);
+        self::assertSame(JiraRequestDeadline::REQUEST_SECONDS, $deadline->requestSeconds());
+    }
+
     public function testACorrectedTicketIsBookedAndNamedNoMore(): void
     {
         $this->jira->lacks('SA-404');
@@ -198,6 +299,20 @@ final class SaveEntryWorklogNotBookedTest extends AbstractWebTestCase
     private function notBooked(int $entryId, string $reason, string $ticket): array
     {
         return ['entryId' => $entryId, 'reason' => $reason, 'ticket' => $ticket, 'ticketSystemId' => 1, 'ticketSystemName' => 'testSystem'];
+    }
+
+    /** The path of the entry's worklog in Jira. */
+    private function worklogOf(int $entryId, string $issue): string
+    {
+        $worklogId = $this->linkOf($entryId)[1];
+        self::assertIsInt($worklogId);
+
+        return sprintf('issue/%s/worklog/%d', $issue, $worklogId);
+    }
+
+    private function syncStatusOf(int $entryId): mixed
+    {
+        return $this->database()->fetchOne('SELECT status FROM worklog_sync_state WHERE entry_id = ?', [$entryId]);
     }
 
     /**

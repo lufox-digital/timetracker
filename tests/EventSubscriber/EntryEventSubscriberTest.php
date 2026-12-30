@@ -49,6 +49,7 @@ use PHPUnit\Framework\MockObject\Stub;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
 
+use function array_filter;
 use function array_map;
 use function in_array;
 
@@ -748,6 +749,47 @@ final class EntryEventSubscriberTest extends TestCase
         [$booked] = $this->createSyncableEntry(synced: true, worklogId: 12345);
         $this->subscriber->onEntryDeleted(new EntryEvent($booked));
         self::assertSame([3, 3], [$created, $bounded]);
+    }
+
+    /** The own Jira is asked too when the ticket changed from an external to an internal one. */
+    public function testTheCleanupOnTheOwnTicketSystemHasTheTimeLimitsToo(): void
+    {
+        [$entry] = $this->createInternalProjectEntry('OPSACME-5');
+        $entry->setWorklogId(77);
+        [, $calls] = $this->withBookingOwnTicketSystem($entry, '9');
+        $bounded = 0;
+        $this->jiraOAuthApiService->method('boundRequests')->willReturnCallback(function () use (&$bounded): JiraOAuthApiService {
+            ++$bounded;
+
+            return $this->jiraOAuthApiService;
+        });
+        $previousEntry = new Entry();
+        $previousEntry->setTicket('ABC-5');
+        $previousEntry->setWorklogId(77);
+
+        $this->subscriber->onEntryUpdated(new EntryEvent($entry, ['previous' => $previousEntry]));
+
+        $clients = array_filter($calls->getArrayCopy(), static fn (mixed $call): bool => $call instanceof TicketSystem);
+        self::assertCount(2, $clients);
+        self::assertSame(2, $bounded);
+    }
+
+    /**
+     * Neither Jira has the worklog of the ticket before, but only one of the two was asked: the row keeps
+     * its id until the new worklog is booked.
+     */
+    public function testAWorklogMissingOnOneOfTwoTicketSystemsIsNotStoredAsGone(): void
+    {
+        [$entry] = $this->createInternalProjectEntry('OPSACME-5');
+        $entry->setWorklogId(77);
+        $this->withBookingOwnTicketSystem($entry, '9');
+        $previousEntry = new Entry();
+        $previousEntry->setTicket('ABC-5');
+        $previousEntry->setWorklogId(77);
+
+        $this->worklogWriteService->expects(self::never())->method('storeWithdrawal');
+
+        $this->subscriber->onEntryUpdated(new EntryEvent($entry, ['previous' => $previousEntry]));
     }
 
     private static function ticketNotFound(): JiraTicketNotFoundException
@@ -1913,6 +1955,7 @@ final class EntryEventSubscriberTest extends TestCase
             static fn (string $message): bool => str_contains($message, 'parked as conflict'),
         ));
         self::assertCount(1, $parked);
+        self::assertSame([['parked', 'ABC-123']], $this->notBookedOn($event));
     }
 
     public function testRemoteMissingLogsOrphaned(): void
@@ -1940,5 +1983,6 @@ final class EntryEventSubscriberTest extends TestCase
             static fn (string $message): bool => str_contains($message, 'orphaned'),
         ));
         self::assertCount(1, $orphaned);
+        self::assertSame([['parked', 'ABC-123']], $this->notBookedOn($event));
     }
 }

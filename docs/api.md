@@ -143,7 +143,8 @@ A static OpenAPI 3.0 specification ships at `public/api.yml` (title "Time Tracke
 ```
 
   - `reason` `ticket_not_found`: the ticket system answered that it has no such ticket. It answers the same for a ticket the user may not see
-  - `reason` `failed`: the ticket system refused a request, did not answer in time, or gave an answer that cannot be read. It can hold the worklog all the same; the next save of the entry looks for it
+  - `reason` `failed`: the ticket system refused a request, did not answer in time, or gave an answer that cannot be read. It can hold the worklog all the same; the next save of the entry looks for it. All requests of a save together get 20 s
+  - `reason` `parked`: the worklog was changed or removed in the ticket system since the last booking, so the save did not write it. It stays that way, and each save says so, until a person decides which version holds ([what gets parked](worklog-sync.md#what-gets-parked-and-where-to-see-it))
   - `entryId` is the entry whose worklog it is. For an agent entry of a unit that is its human entry
 
 Nothing is told when no worklog is due: an entry without a ticket, a ticket system without time booking, or a user who denied the connection.

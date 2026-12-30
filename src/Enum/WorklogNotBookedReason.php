@@ -22,4 +22,10 @@ enum WorklogNotBookedReason: string
      * same: a request without an answer may have reached it.
      */
     case FAILED = 'failed';
+
+    /**
+     * The worklog was changed or removed in the ticket system since the last booking, so the save did
+     * not write it: a person decides which version holds (ADR-023).
+     */
+    case PARKED = 'parked';
 }

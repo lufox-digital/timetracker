@@ -450,7 +450,7 @@ final class WorklogWriteServiceTest extends TestCase
     public static function unmovableWorklogs(): iterable
     {
         yield 'not listed by Jira' => ['absent'];
-        yield 'lookup fails' => ['lookupFails'];
+        yield 'lookup of a sync run fails' => ['lookupFails'];
         yield 'found, but changed since the base (lease lost)' => ['leaseLost'];
         yield 'found, but the entry\'s ticket does not exist' => ['noTicket'];
         yield 'found, but the user does not write worklogs to this Jira' => ['noWrites'];
@@ -479,7 +479,7 @@ final class WorklogWriteServiceTest extends TestCase
         $this->api->expects(self::never())->method('deleteIssueWorklog');
         $this->api->expects(self::never())->method('updateEntryJiraWorkLog');
 
-        $outcome = $this->service->push($this->api, $entry, $this->ticketSystem);
+        $outcome = $this->service->push($this->api, $entry, $this->ticketSystem, 'lookupFails' !== $case);
 
         self::assertSame(WriteOutcome::REMOTE_MISSING, $outcome);
         self::assertSame(WorklogSyncStatus::ORPHANED, $state->getStatus());
@@ -529,7 +529,7 @@ final class WorklogWriteServiceTest extends TestCase
     }
 
     /**
-     * A failed lookup is logged at error: production's fingers_crossed handler drops
+     * A failed lookup of a sync run is logged at error: production's fingers_crossed handler drops
      * anything below error unless an error follows in the same request.
      */
     public function testAFailedLookupIsLoggedAtError(): void
@@ -543,7 +543,7 @@ final class WorklogWriteServiceTest extends TestCase
         $this->api->method('canWriteWorklogs')->willReturn(true);
         $this->api->method('findEntryWorklog')->willThrowException(new JiraApiException('boom', 500));
 
-        self::assertSame(WriteOutcome::REMOTE_MISSING, $service->push($this->api, $this->entry('ABC-1', 77), $this->ticketSystem));
+        self::assertSame(WriteOutcome::REMOTE_MISSING, $service->push($this->api, $this->entry('ABC-1', 77), $this->ticketSystem, false));
     }
 
     /**

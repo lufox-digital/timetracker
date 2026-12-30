@@ -2867,11 +2867,13 @@ components:
             example: 42
           reason:
             type: string
-            enum: [ticket_not_found, failed]
+            enum: [ticket_not_found, failed, parked]
             description: >-
               ticket_not_found: the ticket system has no such ticket, or the user may not see it.
               failed: it refused a request, did not answer in time, or gave an answer that cannot be read;
               it can hold the worklog all the same.
+              parked: the worklog was changed or removed there since the last booking, so the save did not
+              write it; a person decides which version holds.
           ticket:
             type: string
             example: PHR-999

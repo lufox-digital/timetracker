@@ -36,6 +36,7 @@ use Psr\Log\LoggerInterface;
 use Symfony\Component\EventDispatcher\EventSubscriberInterface;
 use Throwable;
 
+use function count;
 use function in_array;
 use function spl_object_id;
 
@@ -263,6 +264,7 @@ class EntryEventSubscriber implements EventSubscriberInterface
                 // its worklog is not booked under the external key either.
                 if (!$this->internalTicketRemapper->remap($entry, $project, $user, $internalTicketSystem)) {
                     $remapLeft = true;
+                    $entryEvent->reportWorklogNotBooked(new WorklogNotBooked($entry, $internalTicketSystem, WorklogNotBookedReason::FAILED));
 
                     return;
                 }
@@ -557,6 +559,13 @@ class EntryEventSubscriber implements EventSubscriberInterface
         return InternalTicketRemapper::booksWorklogs($ticketSystem);
     }
 
+    private function hasOneBookableTicketSystem(Entry $entry): bool
+    {
+        $project = $entry->getProject();
+
+        return $project instanceof Project && 1 === count($this->bookableTicketSystems($project));
+    }
+
     private function namesWorklog(Entry $entry): bool
     {
         return null !== $entry->getWorklogId();
@@ -585,9 +594,9 @@ class EntryEventSubscriber implements EventSubscriberInterface
             $withdrawn = $previousEntry->getWorklogId();
             if ($this->worklogWriteService->delete($api, $previousEntry) && $entry->getWorklogId() === $withdrawn) {
                 $entry->setWorklogId(null);
-                // Deleted for certain: a worklog that this Jira does not have keeps its id in the
-                // snapshot, as it can be on another ticket system.
-                if (!$this->namesWorklog($previousEntry)) {
+                // Gone for certain: deleted, or missing on the only ticket system that can hold it.
+                // Missing on one of two, it keeps its id in the row, as it can be on the other.
+                if (!$this->namesWorklog($previousEntry) || $this->hasOneBookableTicketSystem($entry)) {
                     $this->worklogWriteService->storeWithdrawal($entry, $withdrawn);
                 }
             }
@@ -602,6 +611,10 @@ class EntryEventSubscriber implements EventSubscriberInterface
             $entryEvent->reportWorklogNotBooked(new WorklogNotBooked($entry, $ticketSystem, WorklogNotBookedReason::TICKET_NOT_FOUND));
             $entryEvent->setWorklogFailure($jiraTicketNotFoundException->getMessage());
             $this->logger?->info('Worklog not booked: the ticket system has no such ticket, or the user may not see it', ['entry' => $entry->getId()]);
+        }
+
+        if (in_array($outcome, [WriteOutcome::LEASE_LOST, WriteOutcome::REMOTE_MISSING], true)) {
+            $entryEvent->reportWorklogNotBooked(new WorklogNotBooked($entry, $ticketSystem, WorklogNotBookedReason::PARKED));
         }
 
         if (WriteOutcome::LEASE_LOST === $outcome) {

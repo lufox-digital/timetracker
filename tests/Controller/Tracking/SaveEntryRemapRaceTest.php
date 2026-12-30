@@ -19,6 +19,7 @@ use stdClass;
 use Tests\AbstractWebTestCase;
 use Tests\Traits\SavesTrackingEntries;
 
+use function array_column;
 use function sprintf;
 
 /**
@@ -61,6 +62,8 @@ final class SaveEntryRemapRaceTest extends AbstractWebTestCase
         self::assertFalse($entry->hasInternalJiraTicketOriginalKey());
         self::assertSame($created['version'] + 2, $entry->getVersion());
         self::assertSame(0, $this->worklogWrites, 'no worklog is booked on the internal Jira under the external key');
+        self::assertIsArray($data['worklogNotBooked'] ?? null, 'and the answer says so');
+        self::assertSame(['failed'], array_column($data['worklogNotBooked'], 'reason'));
     }
 
     /**
