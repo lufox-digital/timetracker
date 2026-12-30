@@ -79,7 +79,7 @@ What currently happens (for bugs)
 
 ## Environment
 - OS: [e.g. Ubuntu 22.04]
-- PHP: [e.g. 8.5.1]  
+- PHP: [e.g. 8.6.1]  
 - Browser: [e.g. Chrome 120]
 
 ## Additional Context

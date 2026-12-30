@@ -138,8 +138,8 @@ jobs:
         env:
           COMPOSE_PROFILES: e2e
         run: |
-          # --ignore-platform-req=php needed until laminas-ldap declares PHP 8.6 support
-          docker compose run --rm app-e2e composer install --no-interaction --prefer-dist --ignore-platform-req=php
+          # php+ (the upper bound only) until laminas-ldap declares PHP 8.6 support
+          docker compose run --rm app-e2e composer install --no-interaction --prefer-dist --ignore-platform-req=php+
 
       - name: Warmup Symfony cache
         env:
@@ -243,8 +243,8 @@ jobs:
         env:
           COMPOSE_PROFILES: e2e
         run: |
-          # --ignore-platform-req=php needed until laminas-ldap declares PHP 8.6 support
-          docker compose run --rm app-e2e composer install --no-interaction --prefer-dist --ignore-platform-req=php
+          # php+ (the upper bound only) until laminas-ldap declares PHP 8.6 support
+          docker compose run --rm app-e2e composer install --no-interaction --prefer-dist --ignore-platform-req=php+
 
       - name: Warmup Symfony cache
         env:
@@ -319,7 +319,7 @@ jobs:
       - name: Install PHP dependencies
         env:
           COMPOSE_PROFILES: e2e
-        run: docker compose run --rm app-e2e composer install --no-interaction --prefer-dist --ignore-platform-req=php
+        run: docker compose run --rm app-e2e composer install --no-interaction --prefer-dist --ignore-platform-req=php+
 
       # The throwaway database gets a per-run password, so none is written down
       # here. compose reads UNITTEST_DB_ROOT_PASSWORD for db_unittest's root, and
@@ -395,8 +395,8 @@ jobs:
         env:
           COMPOSE_PROFILES: e2e
         run: |
-          # --ignore-platform-req=php needed until laminas-ldap declares PHP 8.6 support
-          docker compose run --rm app-e2e composer install --no-interaction --prefer-dist --ignore-platform-req=php
+          # php+ (the upper bound only) until laminas-ldap declares PHP 8.6 support
+          docker compose run --rm app-e2e composer install --no-interaction --prefer-dist --ignore-platform-req=php+
 
       - name: Warmup Symfony cache
         env:
@@ -477,8 +477,8 @@ jobs:
         env:
           COMPOSE_PROFILES: e2e
         run: |
-          # --ignore-platform-req=php needed until laminas-ldap declares PHP 8.6 support
-          docker compose run --rm app-e2e composer install --no-interaction --prefer-dist --ignore-platform-req=php
+          # php+ (the upper bound only) until laminas-ldap declares PHP 8.6 support
+          docker compose run --rm app-e2e composer install --no-interaction --prefer-dist --ignore-platform-req=php+
 
       - name: Build SolidJS UI assets (Vite)
         env:

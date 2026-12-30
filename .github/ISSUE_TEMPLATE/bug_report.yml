@@ -62,7 +62,7 @@ body:
     attributes:
       label: PHP Version
       description: What PHP version are you running?
-      placeholder: "8.5.0"
+      placeholder: "8.6.1"
     validations:
       required: false
 

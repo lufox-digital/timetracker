@@ -1,6 +1,6 @@
 # ADR-015: PHP 8.5 and Symfony 8 Upgrade
 
-**Status:** Accepted
+**Status:** Accepted; PHP version superseded by [ADR-032](ADR-032-php-8-6-minimum-version.md)
 **Date:** 2026-01-17
 **Supersedes:** [ADR-001](ADR-001-php-8-4-symfony-7-3-selection.md)
 
