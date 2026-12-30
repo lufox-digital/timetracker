@@ -943,6 +943,27 @@ describe('Tracking (Worklog grid)', () => {
     unmount()
   })
 
+  it('orders the customer cards by their names, not by their IDs', async () => {
+    localStorage.setItem('tt-worklog-view', 'grouped')
+    localStorage.setItem('tt-worklog-sort', 'context')
+    mockTracking({
+      entries: [
+        { entry: { ...DEFAULT_ENTRY, id: 1, customer: 1, project: 4 } },
+        { entry: { ...DEFAULT_ENTRY, id: 2, customer: 9, project: 5 } },
+        { entry: { ...DEFAULT_ENTRY, id: 3, customer: 1, project: 4 } },
+        { entry: { ...DEFAULT_ENTRY, id: 4, customer: 1, project: 6 } },
+      ],
+      customers: [{ customer: { id: 1, name: 'Zeta' } }, { customer: { id: 9, name: 'Alpha' } }],
+      projects: [{ project: { id: 4, name: 'Shop', customer: 1 } }, { project: { id: 5, name: 'Site', customer: 9 } }, { project: { id: 6, name: 'App', customer: 1 } }],
+    })
+    const { container, unmount } = renderTracking()
+
+    await waitFor(() => expect([...container.querySelectorAll('.worklog-day-date')].map((heading) => heading.textContent)).toEqual(['Alpha · Site', 'Zeta · App', 'Zeta · Shop']))
+    expect([...container.querySelectorAll('tbody.worklog-day')].map((card) => card.querySelectorAll('tr.tracking-row').length)).toEqual([1, 1, 2])
+
+    unmount()
+  })
+
   it('a new row offers customer and project even when the cards are customers', async () => {
     // Ordered by customer, the block column shows the day and the activity — the
     // card names the rest. A row that has never been saved belongs to no card, so
@@ -1736,6 +1757,31 @@ describe('Tracking (Worklog grid)', () => {
 
       expect(document.querySelector('.combobox-input')).toBe(picker)
       expect(picker.value).toBe('D')
+
+      unmount()
+    })
+
+    it.each([['flat', 'time'], ['grouped', 'time'], ['grouped', 'context']])('keeps the text typed in the next picker when the project of the row gets a new name (%s view, order by %s)', async (view, order) => {
+      localStorage.setItem('tt-worklog-view', view)
+      localStorage.setItem('tt-worklog-sort', order)
+      const list = mockLaterList({ ...ENTRY, customer: 7, project: 9 })
+      const { container, unmount } = await renderAfterAMinute()
+
+      fireEvent.dblClick(container.querySelector(view === 'flat' ? 'td[data-col-key="ticket"]' : '.worklog-ticket')!)
+      const field = container.querySelector<HTMLInputElement>('td input')!
+      fireEvent.input(field, { target: { value: 'foreign-9' } })
+      fireEvent.keyDown(field, { key: 'Tab' })
+      await waitFor(() => expect(document.querySelector('.combobox-content .combobox-item')).not.toBeNull())
+      const picker = document.querySelector<HTMLInputElement>('.combobox-input')!
+      fireEvent.input(picker, { target: { value: 'D' } })
+      list.answer([{ project: { ...prefixOwner.project, name: 'Renamed' } }, ownerWith('')])
+      await waitFor(() => expect(container.textContent).toContain('Renamed'))
+
+      expect(document.querySelector('.combobox-input')).toBe(picker)
+      expect(picker.value).toBe('D')
+      if (order === 'context') {
+        expect(container.querySelector('.worklog-day-date')).toHaveTextContent('A · Renamed')
+      }
 
       unmount()
     })
