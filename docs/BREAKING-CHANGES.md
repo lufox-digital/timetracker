@@ -2,9 +2,9 @@
 
 ## v8.0.0: the certificate of the LDAP server is checked
 
-With `LDAP_USESSL=true`, TimeTracker connects only to an LDAP server whose certificate is valid today, signed by a CA it trusts and issued for the name in `LDAP_HOST`. If your directory has a certificate of a private CA, do the steps below **before the update**. Until they are done, nobody can sign in with a directory password; local accounts and passkeys keep working.
+With `LDAP_USESSL=true`, TimeTracker connects only to an LDAP server whose certificate is valid today, signed by a CA it trusts and issued for the name in `LDAP_HOST`. If your directory has a certificate of a private CA, do the steps below **before the update**. Until they are done, nobody can sign in with a directory password. Local accounts and passkeys do not need the directory, but they share the [login limit](TROUBLESHOOTING.md#login-limit-while-the-directory-is-down): after 25 refused logins within a minute from one address, every login from there waits for up to a minute.
 
-Nothing changes with `LDAP_USESSL=false` or an empty `LDAP_HOST`.
+With `LDAP_USESSL=false` no certificate is checked and no step is needed; only the answer for a directory that cannot be asked changes, see Impact. An empty `LDAP_HOST` is not affected.
 
 ### Migration
 
@@ -16,7 +16,7 @@ docker compose exec app php -r '
   ldap_set_option(null, LDAP_OPT_X_TLS_CACERTFILE, $argv[2] ?? "");
   ldap_set_option(null, LDAP_OPT_X_TLS_CACERTDIR, "");
   ldap_set_option(null, LDAP_OPT_NETWORK_TIMEOUT, 5);
-  $c = ldap_connect("ldaps://$argv[1]");
+  $c = @ldap_connect("ldaps://$argv[1]") or exit((isset($argv[2]) ? "CA FILE" : "HOST NAME") . " NOT USABLE\n");
   @ldap_bind($c);
   ldap_get_option($c, LDAP_OPT_DIAGNOSTIC_MESSAGE, $m);
   echo ldap_errno($c) < 0 ? "NOT ACCEPTED: " . ($m ?: ldap_error($c)) : "ACCEPTED", "\n";
@@ -26,19 +26,26 @@ docker compose exec app php -r '
 | Answer | What to do |
 |--------|------------|
 | `ACCEPTED` | Nothing. Update without a new setting |
-| `… self-signed certificate …` or `… unable to get local issuer certificate` | Private CA: step 2 |
+| `… self-signed certificate …` or `… unable to get local issuer certificate` | Private CA: step 2. If the answer comes with the CA file, the file holds another CA, or the issuing CA is missing in it |
+| `… unable to get issuer certificate` | The root certificate is missing in the CA file: step 2 |
+| `CA FILE NOT USABLE` | The path is wrong, the file is not readable for the user of the container, or it is not PEM: step 2 |
 | `… hostname does not match …` | Set `LDAP_HOST` to a name that the certificate contains, and run the command with that name. An IP address works only if the certificate contains it |
 | `… certificate has expired` | Renew the certificate of the LDAP server |
-| `Can't contact LDAP server` | Not about the certificate: wrong name or port, or no TLS on this port |
+| `Can't contact LDAP server` or `HOST NAME NOT USABLE` | Not about the certificate: wrong name or port, or no TLS on this port |
 
-**2. Name the private CA.** Get its root certificate as a PEM file from the people who run the directory, not from the connection itself: a connection shows whatever certificate the other end sends. `openssl x509 -inform der -in ca.cer -out ldap-ca.pem` converts a DER file. Then test it with the command of step 1 and the path as a second argument:
+**2. Name the private CA.** Get its root certificate as a PEM file from the people who run the directory, not from the connection itself: a connection shows whatever certificate the other end sends. `openssl x509 -inform der -in ca.cer -out ldap-ca.pem` converts a DER file.
+
+If a second CA below the root issued the certificate of the server, put both into one file. A server that does not send the certificate of its issuing CA is accepted only this way: `cat root-ca.pem issuing-ca.pem > ldap-ca.pem`.
+
+Then test the file with the command of step 1 and its path as a second argument. It has to be readable for the user of the container; a CA certificate is not a secret.
 
 ```bash
+chmod 644 ldap-ca.pem
 docker compose cp ldap-ca.pem app:/tmp/ldap-ca.pem
 # the command of step 1, ending in: ' ldap.example.com /tmp/ldap-ca.pem
 ```
 
-When the answer is `ACCEPTED`, mount the file and set the variable in `compose.override.yml`. The file has to be readable for the user of the container (`chmod 644 ldap-ca.pem`; a CA certificate is not a secret).
+When the answer is `ACCEPTED`, mount the file and set the variable in `compose.override.yml`:
 
 ```yaml
 services:

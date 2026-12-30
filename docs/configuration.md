@@ -351,8 +351,10 @@ contact the administrator, and the log names the reason
 - **Public CA:** no setting. The CA list of the image is used.
 - **Private CA:** mount its root certificate as a PEM file into the container and
   name the path in `LDAP_TLS_CA_FILE`. The file replaces the CA list of the
-  system for LDAP; it can hold several certificates. A file that is missing,
-  unreadable or not PEM refuses every directory login.
+  system for LDAP. If a second CA below the root issued the certificate of the
+  server, put both into the file, one after the other; the root alone is enough
+  only when the server sends the certificate of the issuing CA. A file that is
+  missing, unreadable or not PEM refuses every directory login.
 
   ```yaml
   services:
@@ -365,8 +367,8 @@ contact the administrator, and the log names the reason
 
 - **No check:** `LDAP_TLS_SKIP_VERIFY=true`. The connection is encrypted, but
   nothing proves that the other end is your directory, and it receives the
-  passwords. Each login writes a warning to the log. A value that is no boolean
-  keeps the check on.
+  passwords. Each login writes a warning to the log. `1`, `yes`, `on` and every
+  other number except 0 mean `true` as well; any other text keeps the check on.
 
 These two settings win over the variables of the LDAP library:
 `LDAPTLS_REQCERT`, `LDAPTLS_CACERT`, `LDAPTLS_CACERTDIR` and the same options in

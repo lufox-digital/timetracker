@@ -142,7 +142,21 @@ Login always goes through [`src/Security/LoginFormAuthenticator.php`](../src/Sec
 7. **"Signing in with a password is not possible at the moment":** the directory
    could not be asked, so the password was not checked. The log line
    `LDAP connection failed` names the reason: the server is unreachable, refuses
-   `LDAP_READUSER`, or its [certificate was refused](#ldap-certificate-refused).
+   `LDAP_READUSER` or the search below `LDAP_BASEDN`, or its
+   [certificate was refused](#ldap-certificate-refused). See also the
+   [login limit](#login-limit-while-the-directory-is-down).
+
+### Login limit while the directory is down
+
+A login that fails because of the directory counts like one with a wrong
+password. After 5 of them within a minute for one username, or 25 for all
+usernames together from one client address, the next login from there gets "Too
+many failed login attempts" for up to a minute. The limit of the address holds
+for local accounts and passkeys too. An office behind one public address can
+reach it, and so can a whole installation whose reverse proxy is not in
+`TRUSTED_PROXY_LIST`. An administrator who needs a local account for the repair
+signs in from another address or waits a minute without further attempts from
+this one.
 
 ### LDAP certificate refused
 
@@ -152,14 +166,15 @@ line `LDAP: The certificate of the LDAP server was refused.` holds the reason in
 
 | `error` contains | Cause | Repair |
 |------------------|-------|--------|
-| `self-signed certificate`, `unable to get local issuer certificate` | The CA is not trusted | Name the certificate of the private CA in `LDAP_TLS_CA_FILE` |
+| `self-signed certificate`, `unable to get local issuer certificate` | The CA is not trusted | Name the certificate of the private CA in `LDAP_TLS_CA_FILE`. If it is there already, the file holds another CA, or the certificate of the issuing CA is missing in it |
+| `unable to get issuer certificate` | `LDAP_TLS_CA_FILE` holds the issuing CA without the root | Put the root certificate into the file too |
 | `signature failure`, or another error without `SSL routines` | `LDAP_TLS_CA_FILE` holds a CA of the same name with another key, for example the one before a renewal | Replace the file with the present CA certificate |
 | `hostname does not match` | `LDAP_HOST` is not a name in the certificate | Set `LDAP_HOST` to a name in the certificate; an IP address works only if the certificate contains it |
 | `certificate has expired` | The certificate, or the one of its CA, is too old | Renew it on the LDAP server |
 
-`LDAP_TLS_CA_FILE cannot be read` or `holds no certificate in PEM format` in the
-line `LDAP connection failed`: check the mount, the file permissions (the
-container runs as uid 1000) and the format.
+`LDAP_TLS_CA_FILE cannot be read`, `holds no certificate in PEM format` or
+`check LDAP_TLS_CA_FILE` in the line `LDAP connection failed`: look at the
+mount, the file permissions (the container runs as uid 1000) and the format.
 `openssl x509 -inform der -in ca.cer -out ldap-ca.pem` converts a DER file.
 
 Settings: [Certificate of the LDAP server](configuration.md#certificate-of-the-ldap-server).
