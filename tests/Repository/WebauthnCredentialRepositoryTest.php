@@ -11,7 +11,9 @@ namespace Tests\Repository;
 
 use App\Entity\WebauthnCredential;
 use App\Repository\WebauthnCredentialRepository;
+use App\Service\Security\PasskeyRpIds;
 use Doctrine\ORM\EntityManagerInterface;
+use PHPUnit\Framework\Attributes\TestWith;
 use RuntimeException;
 use Symfony\Component\Uid\Uuid;
 use Tests\AbstractWebTestCase;
@@ -52,7 +54,10 @@ final class WebauthnCredentialRepositoryTest extends AbstractWebTestCase
         $this->repository = $repository;
     }
 
-    public function testSavingABaseCredentialRecordPersistsItAsTheEntity(): void
+    /** The RP ID of the record is stored; a record without one gets the current RP ID. */
+    #[TestWith([null], 'without an RP ID')]
+    #[TestWith(['registered.example.org'], 'with an RP ID')]
+    public function testSavingABaseCredentialRecordPersistsItAsTheEntity(?string $rpId): void
     {
         $credentialId = random_bytes(32);
         $userHandle = Uuid::v4()->toRfc4122();
@@ -68,6 +73,7 @@ final class WebauthnCredentialRepositoryTest extends AbstractWebTestCase
             'test-public-key',
             $userHandle,
             0,
+            rpId: $rpId,
         );
 
         $this->repository->saveCredentialRecord($record);
@@ -78,6 +84,7 @@ final class WebauthnCredentialRepositoryTest extends AbstractWebTestCase
         self::assertInstanceOf(WebauthnCredential::class, $found);
         self::assertNotNull($found->getId());
         self::assertSame($userHandle, $found->userHandle);
+        self::assertSame($rpId ?? $this->currentRpId(), $found->getRpId());
         self::assertSame(1, $this->repository->countByUserHandle($userHandle));
     }
 
@@ -110,5 +117,13 @@ final class WebauthnCredentialRepositoryTest extends AbstractWebTestCase
         self::assertInstanceOf(WebauthnCredential::class, $reloaded);
         self::assertSame(7, $reloaded->counter, 'the counter update is persisted');
         self::assertSame(1, $this->repository->countByUserHandle($userHandle), 'no duplicate row was created');
+    }
+
+    private function currentRpId(): string
+    {
+        $rpIds = $this->serviceContainer?->get(PasskeyRpIds::class);
+        self::assertInstanceOf(PasskeyRpIds::class, $rpIds);
+
+        return $rpIds->current();
     }
 }
