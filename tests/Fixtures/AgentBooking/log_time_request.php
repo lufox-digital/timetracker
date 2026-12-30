@@ -29,7 +29,7 @@ use Symfony\Component\Security\Core\Authentication\Token\Storage\TokenStorageInt
 use Tests\Fixtures\Jira\FileJira;
 use Tests\Fixtures\Jira\FileJiraApiFactory;
 
-require dirname(__DIR__, 2) . '/bootstrap.php';
+require_once dirname(__DIR__, 2) . '/bootstrap.php';
 
 $arguments = $_SERVER['argv'] ?? null;
 assert(is_array($arguments));

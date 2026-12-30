@@ -282,8 +282,20 @@ final class SaveEntryAction extends BaseTrackingController
             return $durationError;
         }
 
+        $unauthorized = $this->storeOrFail($entry, $previousEntry, $user, $expectedVersion, $inUnit);
+
+        return $unauthorized instanceof Error ? $unauthorized : ['entry' => $entry, 'unauthorized' => $unauthorized];
+    }
+
+    /**
+     * @throws InvalidBookingRuleException
+     *
+     * @return list<TicketSystem>|Error as store(), with an Error for everything that failed
+     */
+    private function storeOrFail(Entry $entry, ?Entry $previousEntry, User $user, ?int $expectedVersion, bool $inUnit): array|Error
+    {
         try {
-            $unauthorized = $this->store($entry, $previousEntry, $user, $expectedVersion, $inUnit);
+            return $this->store($entry, $previousEntry, $user, $expectedVersion, $inUnit);
         } catch (InvalidBookingRuleException $invalidBookingRuleException) {
             throw $invalidBookingRuleException;
         } catch (Throwable $throwable) {
@@ -294,8 +306,6 @@ final class SaveEntryAction extends BaseTrackingController
 
             return $this->saveFailure($throwable);
         }
-
-        return $unauthorized instanceof Error ? $unauthorized : ['entry' => $entry, 'unauthorized' => $unauthorized];
     }
 
     private function saveFailure(Throwable $throwable): Error
@@ -778,58 +788,71 @@ final class SaveEntryAction extends BaseTrackingController
      */
     private function store(Entry $entry, ?Entry $previousEntry, User $user, ?int $expectedVersion, bool $inUnit): array|Error
     {
-        $isNewEntry = !$previousEntry instanceof Entry;
-        if (!$isNewEntry && null !== $expectedVersion && $expectedVersion !== $entry->getVersion()) {
-            if (!$this->isStoredContent($entry)) {
-                return $this->conflictError();
-            }
-
-            // The content is compared with the row as this request loaded it:
-            // another writer may have stored newer content since, which the
-            // Jira sync below must not overwrite with this request's. The read
-            // takes the row lock, as the check of a save does, so it waits for
-            // a write still running instead of reading the version before it.
-            $entityManager = $this->managerRegistry->getManager();
-            assert($entityManager instanceof EntityManagerInterface);
-            try {
-                $stored = $this->storedVersion($entityManager->getConnection(), (int) $entry->getId(), true);
-            } catch (LockWaitTimeoutException) {
-                return $this->conflictError();
-            }
-
-            $refused = $this->versionError($stored, $entry->getVersion());
-            if ($refused instanceof Error) {
-                return $refused;
-            }
-
-            // A resend of the stored content: its first attempt committed, and
-            // may have stopped before the steps after the commit (the Jira
-            // sync, the remap, the day classes). They run again; the sync
-            // updates a booked worklog instead of booking a second one.
-            $unauthorizedTicketSystems = $this->dispatchEntryEvent($entry, false, $previousEntry);
-        } else {
-            // A booking under the rule writes its entries itself, so the limits are not for it.
-            $refusal = $this->isAgentChannel() && ($inUnit || !$this->bookingTransaction->isRunning()) ? $this->tokenLimits->refusal($previousEntry, $entry) : null;
-            if (null !== $refusal) {
-                return new Error($this->translate($refusal), Response::HTTP_UNPROCESSABLE_ENTITY);
-            }
-
-            $entityManager = $this->managerRegistry->getManager();
-            assert($entityManager instanceof EntityManagerInterface);
-            $changed = $inUnit ? EntryContent::changedFields($entityManager, $entry) : [];
-            $unauthorizedTicketSystems = $this->persistEntry($entry, $isNewEntry, $previousEntry, $expectedVersion);
-            if ($unauthorizedTicketSystems instanceof Error) {
-                return $unauthorizedTicketSystems;
-            }
-
-            if ($inUnit && $previousEntry instanceof Entry) {
-                $this->agentUnits->follow($entry, $previousEntry, $changed);
-            }
+        $unauthorizedTicketSystems = $previousEntry instanceof Entry && null !== $expectedVersion && $expectedVersion !== $entry->getVersion()
+            ? $this->sendStoredAgain($entry, $previousEntry)
+            : $this->write($entry, $previousEntry, $expectedVersion, $inUnit);
+        if ($unauthorizedTicketSystems instanceof Error) {
+            return $unauthorizedTicketSystems;
         }
 
         // v4 parity: recalculate the day-break/pause/overlap rendering
         // classes of the affected day(s)
         $this->recalculateDayClasses($entry, $previousEntry, $user);
+
+        return $unauthorizedTicketSystems;
+    }
+
+    /**
+     * Handles a save whose version is old: only a resend of the stored content passes.
+     *
+     * @return list<TicketSystem>|Error as persistEntry()
+     */
+    private function sendStoredAgain(Entry $entry, Entry $previousEntry): array|Error
+    {
+        if (!$this->isStoredContent($entry)) {
+            return $this->conflictError();
+        }
+
+        // The content is compared with the row as this request loaded it:
+        // another writer may have stored newer content since, which the
+        // Jira sync below must not overwrite with this request's. The read
+        // takes the row lock, as the check of a save does, so it waits for
+        // a write still running instead of reading the version before it.
+        $entityManager = $this->managerRegistry->getManager();
+        assert($entityManager instanceof EntityManagerInterface);
+        try {
+            $stored = $this->storedVersion($entityManager->getConnection(), (int) $entry->getId(), true);
+        } catch (LockWaitTimeoutException) {
+            return $this->conflictError();
+        }
+
+        // A resend of the stored content: its first attempt committed, and
+        // may have stopped before the steps after the commit (the Jira
+        // sync, the remap, the day classes). They run again; the sync
+        // updates a booked worklog instead of booking a second one.
+        return $this->versionError($stored, $entry->getVersion()) ?? $this->dispatchEntryEvent($entry, false, $previousEntry);
+    }
+
+    /**
+     * @throws InvalidBookingRuleException
+     *
+     * @return list<TicketSystem>|Error as persistEntry()
+     */
+    private function write(Entry $entry, ?Entry $previousEntry, ?int $expectedVersion, bool $inUnit): array|Error
+    {
+        // A booking under the rule writes its entries itself, so the limits are not for it.
+        $refusal = $this->isAgentChannel() && ($inUnit || !$this->bookingTransaction->isRunning()) ? $this->tokenLimits->refusal($previousEntry, $entry) : null;
+        if (null !== $refusal) {
+            return new Error($this->translate($refusal), Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+
+        $entityManager = $this->managerRegistry->getManager();
+        assert($entityManager instanceof EntityManagerInterface);
+        $changed = $inUnit ? EntryContent::changedFields($entityManager, $entry) : [];
+        $unauthorizedTicketSystems = $this->persistEntry($entry, !$previousEntry instanceof Entry, $previousEntry, $expectedVersion);
+        if ($inUnit && $previousEntry instanceof Entry && !$unauthorizedTicketSystems instanceof Error) {
+            $this->agentUnits->follow($entry, $previousEntry, $changed);
+        }
 
         return $unauthorizedTicketSystems;
     }
