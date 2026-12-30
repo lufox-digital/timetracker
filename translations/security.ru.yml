@@ -1,0 +1,3 @@
+# Refusals of LoginFormAuthenticator on the login page without JavaScript. The
+# SPA words them itself (frontend/messages/, login_password_unavailable).
+"Signing in with a password is not possible at the moment. Your username and password are not the cause. Please contact your administrator. If you have set up a passkey, you can sign in with it.": "Вход по паролю сейчас невозможен. Имя пользователя и пароль здесь ни при чём. Обратитесь к администратору. Если у вас настроен passkey, вы можете войти с его помощью."

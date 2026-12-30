@@ -20,6 +20,8 @@ parameters:
     env(AGENT_BOOKING_WINDOW): '60'
     env(APP_THEME_STYLESHEET_URL): ''
     env(APP_LOGIN_NOTICE): ''
+    env(LDAP_TLS_CA_FILE): ''
+    env(LDAP_TLS_SKIP_VERIFY): 'false'
     locale: 'en'
     # Transactions a caller may hold open around a worklog create's outbox row (#1110):
     # none, or the row is not committed before the create is sent. services_test.yaml
@@ -58,6 +60,10 @@ parameters:
     ldap_basedn: '%env(LDAP_BASEDN)%'
     ldap_usernamefield: '%env(LDAP_USERNAMEFIELD)%'
     ldap_usessl: '%env(bool:LDAP_USESSL)%'
+    # PEM file with the CA certificates to trust; empty for the CA list of the system
+    ldap_tls_ca_file: '%env(LDAP_TLS_CA_FILE)%'
+    # Accept every certificate. A value that is no boolean keeps the check on
+    ldap_tls_skip_verify: '%env(bool:LDAP_TLS_SKIP_VERIFY)%'
     ldap_create_user: '%env(bool:LDAP_CREATE_USER)%'
 
 imports:

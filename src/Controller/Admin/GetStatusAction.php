@@ -319,6 +319,8 @@ final class GetStatusAction extends BaseController
                     // Raw param (bool) so the client renders Yes/No, matching the
                     // main config section — stringParam would coerce it to "1"/"0".
                     'ldap_ssl' => $this->param('ldap_usessl'),
+                    'ldap_tls_ca_file' => $this->stringParam('ldap_tls_ca_file'),
+                    'ldap_tls_skip_verify' => $this->param('ldap_tls_skip_verify'),
                 ],
                 'adr' => null,
             ],

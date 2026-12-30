@@ -12,6 +12,7 @@ namespace App\Security;
 use App\Entity\Team;
 use App\Entity\User;
 use App\Exception\Ldap\LdapAuthenticationException;
+use App\Exception\Ldap\LdapConnectionException;
 use App\Service\Ldap\LdapClientService;
 use App\Service\Security\TwoFactorStatusService;
 use App\Util\ClientExpectation;
@@ -64,6 +65,13 @@ class LoginFormAuthenticator extends AbstractLoginFormAuthenticator
 
     /** Refusal for a password login that must use the account's passkey (mandatory 2FA). */
     private const string PASSKEY_REQUIRED = 'Sign in with your passkey.';
+
+    /**
+     * Refusal when the directory could not be asked. It is shown to people who
+     * are not signed in, so it names neither the directory nor the fault; the
+     * log does.
+     */
+    private const string DIRECTORY_UNAVAILABLE = 'Signing in with a password is not possible at the moment. Your username and password are not the cause. Please contact your administrator. If you have set up a passkey, you can sign in with it.';
 
     /** Lazily hashed dummy, reused to burn constant time on the no-such-account path. */
     private static ?string $dummyHash = null;
@@ -206,10 +214,19 @@ class LoginFormAuthenticator extends AbstractLoginFormAuthenticator
 
             // Don't expose LDAP-specific errors to the user
             throw new CustomUserMessageAuthenticationException('Authentication failed. Please check your credentials.', [], $ldapException->getCode(), $ldapException);
+        } catch (LdapConnectionException $connectionException) {
+            // Unreachable, a refused certificate or a refused read-only account:
+            // nothing the user typed was checked.
+            $this->logger->error('LDAP connection failed', [
+                'username' => substr($userIdentifier, 0, 3) . '***',
+                'error' => $connectionException->getMessage(),
+            ]);
+
+            throw new CustomUserMessageAuthenticationException(self::DIRECTORY_UNAVAILABLE, [], $connectionException->getCode(), $connectionException);
         } catch (LdapAuthenticationException $authenticationException) {
             // Usually an unknown username or a refused password; LdapClientService
-            // reports any other failed user bind the same way. One answer for all,
-            // so the response does not tell which of them it was.
+            // reports any other user bind the directory refused the same way. One
+            // answer for all, so the response does not tell which of them it was.
             $this->logger->warning('LDAP authentication refused', [
                 'username' => substr($userIdentifier, 0, 3) . '***',
                 'error_type' => $authenticationException::class,
@@ -250,6 +267,8 @@ class LoginFormAuthenticator extends AbstractLoginFormAuthenticator
             ->setUserName($this->sanitizeLdapInput($userIdentifier))
             ->setUserPass($this->currentPassword ?? '')
             ->setUseSSL((bool) ($this->parameterBag->get('ldap_usessl') ?? false))
+            ->setTlsCaFile((string) (is_scalar($this->parameterBag->get('ldap_tls_ca_file')) ? $this->parameterBag->get('ldap_tls_ca_file') : ''))
+            ->setTlsSkipVerify(true === $this->parameterBag->get('ldap_tls_skip_verify'))
             ->setUserNameField((string) (is_scalar($this->parameterBag->get('ldap_usernamefield')) ? $this->parameterBag->get('ldap_usernamefield') : ''));
     }
 
@@ -361,6 +380,9 @@ class LoginFormAuthenticator extends AbstractLoginFormAuthenticator
             if (self::PASSKEY_REQUIRED === $exception->getMessageKey()) {
                 // The SPA shows its own translated hint for this case.
                 $body['passkeyRequired'] = true;
+            }
+            if (self::DIRECTORY_UNAVAILABLE === $exception->getMessageKey()) {
+                $body['passwordLoginUnavailable'] = true;
             }
 
             return new JsonResponse($body, Response::HTTP_UNAUTHORIZED, ['WWW-Authenticate' => BearerChallenge::LOGIN_REQUIRED]);
