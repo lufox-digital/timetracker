@@ -306,19 +306,31 @@ class EntryEventSubscriber implements EventSubscriberInterface
             && !$project->isInternalJiraTicket($previousEntry->getTicket())
         ) {
             $this->noticeUnauthorized($entryEvent, $ownTicketSystem, function () use ($entryEvent, $entry, $previousEntry, $user, $ownTicketSystem): void {
-                $withdrawn = (int) $previousEntry->getWorklogId();
-                if (!$this->worklogWriteService->delete($this->jiraApi($user, $ownTicketSystem), $previousEntry)) {
-                    $this->logger?->warning('Worklog on the own ticket system not removed after a change to an internal ticket; it may be booked twice', [
-                        'entry' => $previousEntry->getId(),
-                        'worklog' => $previousEntry->getWorklogId(),
-                    ]);
-                } elseif (!$this->namesWorklog($previousEntry) && [] !== $entryEvent->getWorklogsNotBooked() && $entry->getWorklogId() === $withdrawn) {
-                    // Deleted, and the internal Jira booked nothing instead. The id alone does not tell
-                    // that: a worklog that the internal Jira booked can have the same one.
-                    $entry->setWorklogId(null);
-                    $this->worklogWriteService->storeWithdrawal($entry, $withdrawn);
-                }
+                $this->deleteOnOwnTicketSystem($entryEvent, $entry, $previousEntry, $user, $ownTicketSystem);
             });
+        }
+    }
+
+    /**
+     * Deletes the worklog that the ticket before left on the project's own Jira, after the entry
+     * changed to a ticket of the internal one.
+     *
+     * @throws JiraApiException
+     * @throws JsonException    when a response body is not JSON
+     */
+    private function deleteOnOwnTicketSystem(EntryEvent $entryEvent, Entry $entry, Entry $previousEntry, User $user, TicketSystem $ownTicketSystem): void
+    {
+        $withdrawn = (int) $previousEntry->getWorklogId();
+        if (!$this->worklogWriteService->delete($this->jiraApi($user, $ownTicketSystem), $previousEntry)) {
+            $this->logger?->warning('Worklog on the own ticket system not removed after a change to an internal ticket; it may be booked twice', [
+                'entry' => $previousEntry->getId(),
+                'worklog' => $previousEntry->getWorklogId(),
+            ]);
+        } elseif (!$this->namesWorklog($previousEntry) && [] !== $entryEvent->getWorklogsNotBooked() && $entry->getWorklogId() === $withdrawn) {
+            // Deleted, and the internal Jira booked nothing instead. The id alone does not tell
+            // that: a worklog that the internal Jira booked can have the same one.
+            $entry->setWorklogId(null);
+            $this->worklogWriteService->storeWithdrawal($entry, $withdrawn);
         }
     }
 
