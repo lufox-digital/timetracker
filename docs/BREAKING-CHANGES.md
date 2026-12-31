@@ -28,6 +28,7 @@ docker compose exec app php -r '
 | `ACCEPTED` | Nothing. Update without a new setting |
 | `… self-signed certificate …` or `… unable to get local issuer certificate` | Private CA: step 2. If the answer comes with the CA file, the file holds another CA, or the issuing CA is missing in it |
 | `… unable to get issuer certificate` | The root certificate is missing in the CA file: step 2 |
+| `… signature failure`, or another error without `SSL routines` | The CA file holds a CA of the same name with another key, for example the one before a renewal. Get the present one: step 2 |
 | `CA FILE NOT USABLE` | The path is wrong, the file is not readable for the user of the container, or it is not PEM: step 2 |
 | `… hostname does not match …` | Set `LDAP_HOST` to a name that the certificate contains, and run the command with that name. An IP address works only if the certificate contains it |
 | `… hostname does not match …` for `localhost` | The LDAP library does not look for `localhost` in the certificate but for the host name of the machine, here the container. Use a name from the certificate that leads to the same address, for example with `extra_hosts: ["ldap.example.com:127.0.0.1"]` |
