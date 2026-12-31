@@ -25,8 +25,8 @@ use const PASSWORD_DEFAULT;
  * the browser-session cookie is gone after a restart — re-authenticates the
  * next request instead of bouncing the user to the login form. Sensitive
  * endpoints (ADR-018 re-auth posture) still demand a full login, but reaching
- * them with a remembered session must redirect to /login WITHOUT destroying
- * the remembered session.
+ * them with a remembered session must ask for the sign-in (a page: redirect to
+ * /login, a data request: 401) WITHOUT destroying the remembered session.
  *
  * @internal
  *
@@ -86,22 +86,20 @@ final class RememberMeFlowTest extends AbstractWebTestCase
         self::assertRememberMeCookieNotCleared($this->client->getResponse()->headers->getCookies());
     }
 
-    public function testSensitiveEndpointRedirectsRememberedUserToLoginWithoutDestroyingCookie(): void
+    public function testSensitiveEndpointAsksARememberedUserToSignInAgainWithoutDestroyingCookie(): void
     {
         $rememberMe = $this->loginWithRememberMe();
 
         $this->simulateBrowserRestart($rememberMe);
 
         // /settings/* carries the ADR-018 re-auth posture: a remembered session
-        // must re-enter credentials. The response is the form_login entry
-        // point's redirect — NOT a logout, so the REMEMBERME cookie survives
-        // and day-to-day routes keep working afterwards.
+        // must re-enter credentials. The 401 opens the SPA's sign-in overlay —
+        // NOT a logout, so the REMEMBERME cookie survives and day-to-day routes
+        // keep working afterwards.
         $this->client->request(Request::METHOD_GET, '/settings/api-tokens', [], [], self::jsonHeaders());
 
-        self::assertResponseRedirects();
-        $location = $this->client->getResponse()->headers->get('Location');
-        self::assertNotNull($location);
-        self::assertStringContainsString(self::PATH_LOGIN, $location);
+        $this->assertStatusCode(401);
+        self::assertSame('Bearer realm="TimeTracker"', $this->client->getResponse()->headers->get('WWW-Authenticate'));
 
         self::assertRememberMeCookieNotCleared($this->client->getResponse()->headers->getCookies());
 
@@ -128,12 +126,11 @@ final class RememberMeFlowTest extends AbstractWebTestCase
 
         $this->simulateBrowserRestart($rememberMe);
 
-        // A remembered session's request to a keep-FULLY endpoint 302s to
-        // /login. FOLLOWING that redirect must render the login form — the
-        // step-up the SPA's overlay and a manual navigation both depend on.
+        // A remembered session that opens a keep-FULLY address in the browser
+        // 302s to /login. FOLLOWING that redirect must render the login form.
         // (/login used to bounce any authenticated user, remembered included,
         // to the start page, making every FULLY endpoint a dead end, #587.)
-        $this->client->request(Request::METHOD_GET, '/settings/api-tokens');
+        $this->client->request(Request::METHOD_GET, '/settings/api-tokens', [], [], ['HTTP_ACCEPT' => 'text/html']);
         self::assertResponseRedirects();
 
         $this->client->followRedirect();
@@ -166,14 +163,16 @@ final class RememberMeFlowTest extends AbstractWebTestCase
         // (ROLE_ADMIN, no ROLE_ALLOWED_TO_SWITCH) the firewall's role check
         // denies the switch; for a remembered super-admin the
         // RequireFullAuthForImpersonationSubscriber does (unit-tested).
-        // Either way the remembered user must land on the step-up redirect
-        // below — never a completed switch, never a logout.
+        // Either way the remembered user must sign in again — never a
+        // completed switch, never a logout.
         $this->client->request(Request::METHOD_GET, self::PROBE_PATH . '?simulateUserId=2', [], [], self::jsonHeaders());
 
+        $this->assertStatusCode(401);
+
+        $this->client->request(Request::METHOD_GET, self::PROBE_PATH . '?simulateUserId=2', [], [], ['HTTP_ACCEPT' => 'text/html']);
+
         self::assertResponseRedirects();
-        $location = $this->client->getResponse()->headers->get('Location');
-        self::assertNotNull($location);
-        self::assertStringContainsString(self::PATH_LOGIN, $location);
+        self::assertStringContainsString(self::PATH_LOGIN, (string) $this->client->getResponse()->headers->get('Location'));
 
         self::assertRememberMeCookieNotCleared($this->client->getResponse()->headers->getCookies());
     }

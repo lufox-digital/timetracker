@@ -24,8 +24,8 @@ use Symfony\Component\Security\Http\SecurityEvents;
  * catch-all access rule accepts remembered sessions (#587), a stolen 30-day
  * cookie of an admin would otherwise be enough to act as any other user. The
  * thrown exception surfaces as an AccessDeniedException BEFORE the switch
- * token is stored, and Symfony's ExceptionListener then sends the remembered
- * admin to the login form for a fresh authentication.
+ * token is stored, and the remembered admin has to sign in again: a page goes to
+ * the login form, a data request gets a 401 (AccessDeniedSubscriber).
  */
 final readonly class RequireFullAuthForImpersonationSubscriber implements EventSubscriberInterface
 {

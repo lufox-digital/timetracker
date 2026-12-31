@@ -16,7 +16,7 @@ import { clickHeaderNav } from './helpers/navigation';
  * - invalid payloads are rejected with a 4xx
  * - unknown routes 404
  * - a successful settings save shows the inline success status (SolidJS UI)
- * - a request with no session is rejected / redirected to login
+ * - with no session a data request gets a 401 and a page redirects to login
  * - an authenticated same-origin POST needs no CSRF token (SameSite=Lax)
  */
 
@@ -114,12 +114,11 @@ test.describe('Session Handling', () => {
     // Clear cookies to simulate session expiry
     await page.context().clearCookies();
 
-    // A protected API with no session must not return data — the firewall
-    // 302-redirects it to /login (verified). maxRedirects:0 captures that 3xx
-    // rather than following it to the 200 login-page HTML.
+    // A protected API with no session must not return data. page.request sends
+    // "Accept: */*", so this is a program and gets a 401, no redirect.
     const response = await page.request.get('/getData', { maxRedirects: 0 });
-    expect(response.status()).toBeGreaterThanOrEqual(300);
-    expect(response.status()).toBeLessThan(400);
+    expect(response.status()).toBe(401);
+    expect(response.headers()['www-authenticate']).toBe('Bearer realm="TimeTracker"');
 
     // Navigating to the main page redirects to the login form.
     await page.goto('/');

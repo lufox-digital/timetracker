@@ -186,7 +186,7 @@ describe('Auswertung', () => {
 
 // #1073: a developer (ROLE_USER only) may not read the admin catalogues. The
 // page must take its filter options from the endpoints open to every user and
-// never request an admin-only one; a 403 there, or the 302 a remembered session
+// never request an admin-only one; a 403 there, or the 401 a remembered session
 // gets, used to break the page.
 describe('Auswertung for a non-admin (#1073)', () => {
   const ADMIN_ONLY = ['/getAllCustomers', '/getAllTeams', '/getAllUsers']

@@ -9,6 +9,8 @@ declare(strict_types=1);
 
 namespace App\Security\TwoFactor;
 
+use App\Security\BearerChallenge;
+use App\Util\ClientExpectation;
 use Scheb\TwoFactorBundle\Security\Http\Authentication\AuthenticationRequiredHandlerInterface;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\RedirectResponse;
@@ -19,8 +21,8 @@ use Symfony\Component\Security\Core\Authentication\Token\TokenInterface;
 
 /**
  * Invoked while a login is half-done (password ok, TOTP code outstanding) and the
- * client requests a protected resource. The SPA talks fetch/XHR and needs a JSON
- * signal it can branch on; the no-JS fallback is redirected to the scheb-rendered
+ * client requests a protected resource. The SPA and other programs need a JSON
+ * signal they can branch on; a page request is redirected to the scheb-rendered
  * /2fa form (ADR-018 D2, increment 3).
  */
 final readonly class TwoFactorJsonRequiredHandler implements AuthenticationRequiredHandlerInterface
@@ -31,10 +33,14 @@ final readonly class TwoFactorJsonRequiredHandler implements AuthenticationRequi
 
     public function onAuthenticationRequired(Request $request, TokenInterface $token): Response
     {
-        if ($request->isXmlHttpRequest()) {
-            return new JsonResponse(['ok' => false, 'twoFactorRequired' => true], Response::HTTP_UNAUTHORIZED);
+        if (ClientExpectation::isPage($request)) {
+            return new RedirectResponse($this->router->generate('2fa_login'));
         }
 
-        return new RedirectResponse($this->router->generate('2fa_login'));
+        return new JsonResponse(
+            ['ok' => false, 'twoFactorRequired' => true],
+            Response::HTTP_UNAUTHORIZED,
+            ['WWW-Authenticate' => BearerChallenge::LOGIN_REQUIRED],
+        );
     }
 }

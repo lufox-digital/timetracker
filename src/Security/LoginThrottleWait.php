@@ -13,6 +13,8 @@ use Symfony\Component\Security\Core\Exception\AuthenticationException;
 use Symfony\Component\Security\Core\Exception\TooManyLoginAttemptsAuthenticationException;
 
 use function is_int;
+use function is_scalar;
+use function strtr;
 
 /**
  * The wait of a throttled login, for the JSON failure body of an XHR login.
@@ -24,6 +26,26 @@ use function is_int;
  */
 final class LoginThrottleWait
 {
+    /**
+     * The JSON body of a refused login: the message key of the exception with its
+     * values filled in, and the wait of a throttled one. The key is an English
+     * sentence, except for a wrong second factor, where it is a fixed key of the
+     * 2FA bundle (code_invalid, code_reused).
+     *
+     * @return array{ok: false, error: string, retryAfterMinutes?: int|null}
+     */
+    public static function failureBody(AuthenticationException $exception): array
+    {
+        $values = [];
+        foreach ($exception->getMessageData() as $placeholder => $value) {
+            if (is_scalar($value)) {
+                $values[(string) $placeholder] = (string) $value;
+            }
+        }
+
+        return ['ok' => false, 'error' => strtr($exception->getMessageKey(), $values)] + self::forJson($exception);
+    }
+
     /**
      * @return array{retryAfterMinutes?: int|null} the wait in minutes for a
      *                                             throttled login (null when

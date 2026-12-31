@@ -84,8 +84,8 @@ final class RememberMeRedirectTest extends AbstractWebTestCase
     }
 
     /**
-     * A remembered session reaching an IS_AUTHENTICATED_FULLY endpoint (ADR-018
-     * re-auth posture) is redirected to /login by the form_login entry point —
+     * A remembered session that opens an IS_AUTHENTICATED_FULLY address in the
+     * browser (ADR-018 re-auth posture) is redirected to /login by the form_login entry point —
      * a step-up prompt, NOT a logout: the session cookie and REMEMBERME cookie
      * stay untouched, so day-to-day routes keep working afterwards.
      */
@@ -93,7 +93,7 @@ final class RememberMeRedirectTest extends AbstractWebTestCase
     {
         $this->authenticateViaRememberMeToken();
 
-        $this->client->request('GET', '/settings/api-tokens');
+        $this->client->request('GET', '/settings/api-tokens', [], [], ['HTTP_ACCEPT' => 'text/html']);
 
         self::assertResponseRedirects();
         $location = $this->client->getResponse()->headers->get('Location');

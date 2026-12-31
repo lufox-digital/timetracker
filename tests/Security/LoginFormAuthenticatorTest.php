@@ -456,7 +456,7 @@ final class LoginFormAuthenticatorTest extends TestCase
         $session = new Session(new MockArraySessionStorage());
         $session->set('_security.main.target_path', '/dashboard');
 
-        $request = new Request();
+        $request = new Request(attributes: ['_route' => '_login']);
         $request->setSession($session);
 
         $user = self::createStub(User::class);
@@ -478,7 +478,7 @@ final class LoginFormAuthenticatorTest extends TestCase
         $authenticator = $this->makeSubject();
 
         $session = new Session(new MockArraySessionStorage());
-        $request = new Request();
+        $request = new Request(attributes: ['_route' => '_login']);
         $request->setSession($session);
 
         $user = self::createStub(User::class);
@@ -541,7 +541,7 @@ final class LoginFormAuthenticatorTest extends TestCase
 
         $authenticator = $this->makeSubject();
 
-        $request = new Request();
+        $request = new Request(attributes: ['_route' => '_login']);
         $request->setSession(new Session(new MockArraySessionStorage()));
 
         $token = self::createStub(\Scheb\TwoFactorBundle\Security\Authentication\Token\TwoFactorTokenInterface::class);
@@ -589,6 +589,8 @@ final class LoginFormAuthenticatorTest extends TestCase
         // A number, not a sentence: the SPA words it in the language it shows.
         self::assertSame(3, $payload['retryAfterMinutes']);
         self::assertArrayNotHasKey('message', $payload);
+        // A program that shows the reason needs it without placeholders.
+        self::assertSame('Too many failed login attempts, please try again in 3 minutes.', $payload['error']);
     }
 
     // ==================== getLoginUrl() tests ====================

@@ -30,21 +30,48 @@ trait SpaLoginTestTrait
      */
     private function postLogin(string $password, string $username = 'unittest', bool $rememberMe = false): void
     {
-        $this->client->request(Request::METHOD_GET, '/login');
-        $html = $this->client->getResponse()->getContent();
-        self::assertIsString($html);
-        self::assertSame(1, preg_match('/name="_csrf_token" value="([^"]+)"/', $html, $matches), 'login page must render the CSRF token');
-
-        $parameters = [
-            '_username' => $username,
-            '_password' => $password,
-            '_csrf_token' => $matches[1],
-        ];
+        $parameters = $this->loginParameters($password, $username);
         if ($rememberMe) {
             $parameters['_remember_me'] = 'on';
         }
 
         $this->requestJson(Request::METHOD_POST, '/login', $parameters);
+    }
+
+    /**
+     * POST the password step with an Accept header and without X-Requested-With,
+     * as a program or a form post of the browser does. The test client takes a
+     * Referer from its history, which a program does not send. So the history is
+     * cleared, and the stateless CSRF check sees the given Origin only.
+     */
+    private function postLoginAccepting(string $accept, string $password, ?string $origin = 'http://localhost'): void
+    {
+        $parameters = $this->loginParameters($password, 'unittest');
+        $this->client->getHistory()->clear();
+
+        $server = ['HTTP_ACCEPT' => $accept];
+        if (null !== $origin) {
+            $server['HTTP_ORIGIN'] = $origin;
+        }
+
+        $this->client->request(Request::METHOD_POST, '/login', $parameters, [], $server);
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    private function loginParameters(string $password, string $username): array
+    {
+        $this->client->request(Request::METHOD_GET, '/login');
+        $html = $this->client->getResponse()->getContent();
+        self::assertIsString($html);
+        self::assertSame(1, preg_match('/name="_csrf_token" value="([^"]+)"/', $html, $matches), 'login page must render the CSRF token');
+
+        return [
+            '_username' => $username,
+            '_password' => $password,
+            '_csrf_token' => $matches[1],
+        ];
     }
 
     /**

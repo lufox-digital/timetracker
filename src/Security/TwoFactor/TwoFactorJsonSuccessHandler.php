@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace App\Security\TwoFactor;
 
+use App\Util\ClientExpectation;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\RedirectResponse;
 use Symfony\Component\HttpFoundation\Request;
@@ -35,7 +36,7 @@ final class TwoFactorJsonSuccessHandler implements AuthenticationSuccessHandlerI
             : null;
         $redirect = null !== $targetPath && '' !== $targetPath ? $targetPath : '/';
 
-        if ($request->isXmlHttpRequest()) {
+        if (!ClientExpectation::isPage($request)) {
             return new JsonResponse(['ok' => true, 'redirect' => $redirect]);
         }
 

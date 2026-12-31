@@ -44,7 +44,7 @@ The TimeTracker application provides RESTful endpoints organized by functional d
 ## Authentication & Authorization
 
 ### Authentication Methods
-- **Form login**: `POST /login` is handled by `App\Security\LdapAuthenticator` (custom authenticator on the `main` firewall). Credentials are validated against LDAP; on success a local `User` is created/updated (see `App\Security\UserChecker`, which refuses deactivated accounts).
+- **Form login**: `POST /login` is handled by `App\Security\LoginFormAuthenticator` (custom authenticator on the `main` firewall). An account with a local password is checked against its password hash, any other account against LDAP; the first LDAP login can create the local `User`. `App\Security\UserChecker` refuses deactivated accounts.
 - **Session-based**: Cookie session after login, plus optional "remember me" (30-day lifetime).
 - **CSRF**: Stateless CSRF protection is enabled (`config/packages/framework.yaml` → `csrf_protection.stateless_token_ids: ['authenticate', 'logout']`). The login form submits `_csrf_token`, validated against the `authenticate` token id (`CsrfTokenBadge('authenticate', …)`); logout is likewise CSRF-protected via the `logout` token id.
 - **Impersonation**: `switch_user` is enabled via the `simulateUserId` parameter for users holding `ROLE_ALLOWED_TO_SWITCH`.
@@ -59,6 +59,37 @@ User types are defined in `App\Enum\UserType` (`USER`, `DEV`, `PL`, `ADMIN`; `UN
 | `ADMIN` | `ROLE_USER`, `ROLE_ADMIN` |
 
 Resource-management endpoints are guarded with `#[IsGranted('ROLE_ADMIN')]`, so both `PL` and `ADMIN` users can reach them. Regular endpoints use `#[IsGranted('IS_AUTHENTICATED_FULLY')]` (or `ROLE_USER`).
+
+### Requests without a valid login
+A protected address answers a program with `401 Unauthorized`, a JSON body and the header `WWW-Authenticate: Bearer realm="TimeTracker"`:
+
+```json
+{"error": "Unauthorized", "message": "You need to login."}
+```
+
+A page that is opened in the browser redirects to `/login` (`302 Found`) instead. The first rule that matches the request decides which of the two it is:
+
+| # | Request | Answer |
+|---|---------|--------|
+| 1 | `X-Requested-With: XMLHttpRequest` | `401` |
+| 2 | `Accept` contains `json` | `401` |
+| 3 | `Accept` contains `text/html` (each browser sends it when it opens an address) | `302` |
+| 4 | `Content-Type` contains `json` | `401` |
+| 5 | None of these, and the address is a page: `/`, `/login`, `/login_check`, `/ui/*`, `/2fa`, `/2fa_check`, `/jira/connect/*`, `/jiraoauthcallback` | `302` |
+| 6 | None of these, and any other address (`curl` without options, for example) | `401` |
+
+Send `Accept: application/json` to be independent of the defaults of your HTTP library; one that sends `text/html` gets the redirect.
+
+The steps of the login itself follow the same rules, see [POST /login](#post-login).
+
+There are other answers with status `401`. Read the body before you sign in again:
+- `"message": "The API token is not valid."`, with `error="invalid_token"` in the header: the request carried a personal access token (`Bearer tt_pat_…`) that is unknown, expired or revoked, or an OAuth access token (`Bearer tt_oat_…`), which is valid only on `/mcp`. A `Bearer` value of another kind counts as no login (`You need to login.`)
+- `"twoFactorRequired": true`: the password was accepted, the second factor is missing
+- `"ok": false` with an `error`: [POST /login](#post-login) or [POST /2fa_check](#post-2fa_check) refused the login
+- `"error": "passkey_authentication_failed"`: `POST /login/passkey` refused the passkey, with `retryAfterMinutes` after too many failed logins. This answer has no `WWW-Authenticate` header
+- `"error": "Jira authentication required"` with a `redirect_url`: Jira refused the person's Jira token. The TimeTracker login is valid, and a new one does not help. This answer has no `WWW-Authenticate` header
+
+`/mcp` and `/oauth/authorize` have answers of their own ([ADR-030](adr/ADR-030-oauth-server-for-mcp-clients.md)).
 
 ### Protected Endpoints
 Access control (`config/packages/security.yaml`) grants `PUBLIC_ACCESS` to:
@@ -1159,18 +1190,45 @@ Date,Start,End,Duration,Customer,Project,Activity,Description,Ticket
 **Response (200 OK)**: HTML login page
 
 ### POST /login
-**Purpose**: Authenticate user (handled by `App\Security\LdapAuthenticator`)
+**Purpose**: Authenticate user (handled by `App\Security\LoginFormAuthenticator`)
 
 **Form Data**:
 - `_username`: Username
 - `_password`: Password
-- `_csrf_token`: Stateless CSRF token (validated against the `authenticate` token id)
+- `_csrf_token`: The value of the field in the login form, always `csrf-token`
+- `_remember_me` (optional): `on` keeps the login for 30 days
 
-**Response**:
-- `302 Found`: Redirect to the start page on success
-- `200 OK`: Login form with error message on failure
+**Header**: `Origin` with the address of the TimeTracker. The [CSRF check](security.md#stateless-csrf-implementation) compares scheme, host and port with the address as the application sees it. Behind a proxy that ends TLS, the application sees `https` only when `TRUSTED_PROXY_LIST` or `TRUSTED_PROXY_ALL` is set, see [Reverse proxy and TLS](DEPLOYMENT_GUIDE.md#reverse-proxy-and-tls). A browser sends the header by itself; a program that sends neither a matching `Origin` nor a matching `Referer` is refused with `Invalid CSRF token.`, also with the right password.
+
+```bash
+curl -c cookies.txt -H 'Accept: application/json' -H 'Origin: https://timetracker.example.com' \
+  -d '_csrf_token=csrf-token' --data-urlencode '_username=john.doe' --data-urlencode "_password=$PASSWORD" \
+  https://timetracker.example.com/login
+```
+
+For a script, a personal access token is the simpler way: it needs neither cookie nor second factor.
+
+**Response**: the [rules for a page and a program](#requests-without-a-valid-login) decide the form. A form post of the browser is redirected, a program that sends `Accept: application/json` gets JSON; the session cookie comes with both. `curl` without options is answered like the form.
+
+| Result | Program | Form post |
+|--------|---------|-----------|
+| signed in | `200` `{"ok": true, "redirect": "/"}` | `302` to the start page, or to the page that was asked for |
+| password right, second factor missing | `401` `{"ok": false, "twoFactorRequired": true}` | `302` to `/2fa` |
+| refused | `401` `{"ok": false, "error": "…"}` | `302` to `/login`, which shows the error |
+
+`error` is an English text. Two more fields can come with it:
+- `retryAfterMinutes`: too many failed logins; the number of minutes to wait, or `null` when it is not known
+- `passkeyRequired: true`: the password is right, but the account has to sign in with its passkey
 
 *The `_login`/`_logout` routes are defined in `config/routes.yaml` (no `#[Route]` attribute on `SecurityController`).*
+
+### POST /2fa_check
+**Purpose**: Second step of the login, with the session cookie of the first one
+
+**Form Data**:
+- `_auth_code`: Code of the authenticator app, or a backup code
+
+**Response**: as for `POST /login`; a wrong code sends a form post back to `/2fa` and answers a program with `401` and a fixed key in `error`: `{"ok": false, "error": "code_invalid"}`, or `code_reused` for a code that was used before. After too many wrong codes `error` is an English text, with `retryAfterMinutes`.
 
 ### GET /logout
 **Purpose**: Logout current user (intercepted by the firewall's logout handler; CSRF-protected via the `logout` token id, session invalidated)
@@ -1221,9 +1279,9 @@ Date,Start,End,Duration,Customer,Project,Activity,Description,Ticket
 
 ### Common Error Scenarios
 
-1. **Authentication Errors**:
-   - Missing session: `401 Unauthorized`
-   - Expired session: Redirect to `/login`
+1. **Authentication Errors** ([which request gets which answer](#requests-without-a-valid-login)):
+   - Missing or expired session, program: `401 Unauthorized`
+   - Missing or expired session, page in the browser: redirect to `/login`
 
 2. **Authorization Errors**:
    - PL permission required: `403 Forbidden`

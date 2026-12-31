@@ -19,7 +19,10 @@ use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Event\ExceptionEvent;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 use Symfony\Component\HttpKernel\KernelEvents;
+use Symfony\Component\Security\Core\Authentication\Token\Storage\TokenStorageInterface;
+use Symfony\Component\Security\Core\Authentication\Token\TokenInterface;
 use Symfony\Component\Security\Core\Exception\AccessDeniedException;
+use Symfony\Component\Security\Core\Exception\AuthenticationCredentialsNotFoundException;
 use Throwable;
 
 /**
@@ -32,6 +35,7 @@ class ExceptionSubscriber implements EventSubscriberInterface
     public function __construct(
         private readonly LoggerInterface $logger = new NullLogger(),
         private readonly string $environment = 'prod',
+        private readonly ?TokenStorageInterface $tokenStorage = null,
     ) {
     }
 
@@ -52,6 +56,14 @@ class ExceptionSubscriber implements EventSubscriberInterface
         // listener (1). Converting them here would turn e.g. the "2FA code
         // outstanding" state into a misleading 500.
         if ($throwable instanceof AccessDeniedException) {
+            return;
+        }
+
+        // ?simulateUserId= throws this one without a login, and the entry point of the
+        // firewall answers where AccessDeniedSubscriber does not. It throws it as well
+        // when a person who is signed in ends a switch that is not active
+        // (?simulateUserId=_exit). A redirect to the login would be wrong for that one.
+        if ($throwable instanceof AuthenticationCredentialsNotFoundException && !$this->tokenStorage?->getToken() instanceof TokenInterface) {
             return;
         }
 

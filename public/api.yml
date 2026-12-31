@@ -13,6 +13,10 @@ info:
       `Authorization: Bearer tt_pat_…`. Tokens are user-bound and created in
       Settings → Security → API tokens; only their SHA-256 hash is stored.
 
+    Without valid credentials a protected operation answers a program with
+    `401` and `UnauthorizedResponse`. A request that asks for `text/html` gets a
+    redirect to `/login` instead, so send `Accept: application/json`.
+
     ### Scopes
 
     A token carries `resource:action` scopes (e.g. `entries:read`, `projects:read`,
@@ -1881,6 +1885,7 @@ paths:
      post:
       security: []   # public: this is where a session is established
       summary: login
+      description: The request needs the header `Origin` (or `Referer`) with the address of the TimeTracker. A browser sends it by itself; a program without it is refused with `Invalid CSRF token.`
       tags:
         - User
       requestBody:
@@ -1890,22 +1895,64 @@ paths:
             schema:
               type: object
               properties:
-                username:
+                _username:
                   type: string
                   example: tinatest
-                password:
+                _password:
                   type: string
                   format: password
                   example: abc1234
-                loginCookie:
-                  type: boolean
-                  example: true
+                _csrf_token:
+                  type: string
+                  description: The value of the field in the login form
+                  example: csrf-token
+                _remember_me:
+                  type: string
+                  description: "`on` keeps the login for 30 days"
+                  example: "on"
               required:
-                - username
-                - password
+                - _username
+                - _password
+                - _csrf_token
       responses:
         '200':
-          description: OK
+          description: "Signed in, for a program that sends `Accept: application/json`"
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    example: true
+                  redirect:
+                    type: string
+                    example: /
+        '302':
+          description: The answer to a form post, to the start page, to /2fa when the second factor is missing, or back to /login
+        '401':
+          description: Refused, or the second factor is missing, for a program
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    example: false
+                  twoFactorRequired:
+                    type: boolean
+                    description: Only when the password was accepted and the code is missing
+                  error:
+                    type: string
+                    description: Only when the login was refused, the reason in English
+                  retryAfterMinutes:
+                    type: integer
+                    nullable: true
+                    description: Only after too many failed logins, the minutes to wait, or null when not known
+                  passkeyRequired:
+                    type: boolean
+                    description: Only when the password is right and the account has to sign in with its passkey
 
   /logout:
     get:
@@ -3533,10 +3580,25 @@ components:
 
     UnauthorizedResponse:
       type: object
+      description: >-
+        The body of a 401. When the login is missing, the header
+        `WWW-Authenticate: Bearer realm="TimeTracker"` comes with it, with
+        `error="invalid_token"` when the request carried a personal access token
+        (`tt_pat_…`) that is unknown, expired or revoked, or an OAuth access token
+        (`tt_oat_…`), which is valid only on `/mcp`. A `Bearer` value of another
+        kind counts as no login. A 401 with `error: Jira authentication required` and a
+        `redirect_url` has no such header and is not about the login: Jira refused
+        the person's Jira token.
       properties:
+        error:
+          type: string
+          example: Unauthorized
         message:
           type: string
           example: You need to login.
+        redirect_url:
+          type: string
+          description: Only when Jira refused the person's Jira token
 
     NoEntryForId:
       type: object

@@ -14,6 +14,7 @@ use App\Entity\User;
 use App\Exception\Ldap\LdapAuthenticationException;
 use App\Service\Ldap\LdapClientService;
 use App\Service\Security\TwoFactorStatusService;
+use App\Util\ClientExpectation;
 use BackedEnum;
 use Doctrine\ORM\EntityManagerInterface;
 use Exception;
@@ -320,44 +321,49 @@ class LoginFormAuthenticator extends AbstractLoginFormAuthenticator
             ? $targetPath
             : $this->router->generate('_start');
 
-        // The SolidJS login form submits via fetch (X-Requested-With) and expects
-        // JSON so it can redirect without a full-page reload; the session and
-        // remember-me cookies are still attached to this response by the firewall.
-        if ($request->isXmlHttpRequest()) {
+        // The SolidJS login form submits via fetch and expects JSON so it can
+        // redirect without a full-page reload, and a program reads JSON as well;
+        // the session and remember-me cookies are still attached to this response
+        // by the firewall.
+        if (!ClientExpectation::isPage($request)) {
             return new JsonResponse(['ok' => true, 'redirect' => $redirect]);
         }
 
         return new RedirectResponse($redirect);
     }
 
-    /** The "second factor outstanding" answer: JSON signal for the SPA, /2fa for no-JS. */
+    /** The "second factor outstanding" answer: JSON signal for the SPA and programs, /2fa for a form post. */
     private function twoFactorRequiredResponse(Request $request): Response
     {
-        if ($request->isXmlHttpRequest()) {
-            return new JsonResponse(['ok' => false, 'twoFactorRequired' => true], Response::HTTP_UNAUTHORIZED);
+        if (!ClientExpectation::isPage($request)) {
+            return new JsonResponse(
+                ['ok' => false, 'twoFactorRequired' => true],
+                Response::HTTP_UNAUTHORIZED,
+                ['WWW-Authenticate' => BearerChallenge::LOGIN_REQUIRED],
+            );
         }
 
         return new RedirectResponse($this->router->generate('2fa_login'));
     }
 
     /**
-     * For XHR logins return a 401 with a JSON body so the SolidJS form can show
-     * an inline error; otherwise fall back to the default redirect-to-login flow
-     * (which stores the error in the session for a server-rendered re-display).
+     * The SolidJS form and programs get a 401 with a JSON body, so the form can
+     * show an inline error; a form post of the browser gets the default
+     * redirect-to-login flow (which stores the error in the session for a
+     * server-rendered re-display).
      */
     #[Override]
     public function onAuthenticationFailure(Request $request, AuthenticationException $exception): Response
     {
-        if ($request->isXmlHttpRequest()) {
-            $body = ['ok' => false, 'error' => $exception->getMessageKey()];
+        if (!ClientExpectation::isPage($request)) {
+            // A throttled login carries the wait the SPA cannot know.
+            $body = LoginThrottleWait::failureBody($exception);
             if (self::PASSKEY_REQUIRED === $exception->getMessageKey()) {
                 // The SPA shows its own translated hint for this case.
                 $body['passkeyRequired'] = true;
             }
-            // A throttled login carries the wait the SPA cannot know.
-            $body += LoginThrottleWait::forJson($exception);
 
-            return new JsonResponse($body, Response::HTTP_UNAUTHORIZED);
+            return new JsonResponse($body, Response::HTTP_UNAUTHORIZED, ['WWW-Authenticate' => BearerChallenge::LOGIN_REQUIRED]);
         }
 
         return parent::onAuthenticationFailure($request, $exception);

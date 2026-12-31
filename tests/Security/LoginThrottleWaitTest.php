@@ -80,6 +80,7 @@ final class LoginThrottleWaitTest extends TestCase
 
         self::assertFalse($body['ok']);
         self::assertSame(2, $body['retryAfterMinutes']);
+        self::assertSame('Too many failed login attempts, please try again in 2 minutes.', $body['error']);
     }
 
     public function testCodeStepKeepsAWrongCodeWithoutWait(): void
