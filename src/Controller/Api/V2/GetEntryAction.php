@@ -17,7 +17,6 @@ use App\Security\ApiToken\RequireScope;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\Routing\Attribute\Route;
-use Symfony\Component\Security\Core\Authorization\AuthorizationCheckerInterface;
 use Symfony\Component\Security\Http\Attribute\CurrentUser;
 use Symfony\Contracts\Translation\TranslatorInterface;
 
@@ -30,7 +29,6 @@ final readonly class GetEntryAction
 {
     public function __construct(
         private EntryRepository $entryRepository,
-        private AuthorizationCheckerInterface $authorizationChecker,
         private TranslatorInterface $translator,
     ) {
     }
@@ -53,7 +51,6 @@ final readonly class GetEntryAction
 
     private function mayRead(Entry $entry, User $user): bool
     {
-        // Project leads carry ROLE_ADMIN too (UserType::getRoles()).
-        return $entry->getUserId() === $user->getId() || $this->authorizationChecker->isGranted('ROLE_ADMIN');
+        return $entry->getUserId() === $user->getId() || $user->getType()->maySeeOtherUsers();
     }
 }
