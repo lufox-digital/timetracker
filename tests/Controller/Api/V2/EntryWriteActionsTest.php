@@ -117,7 +117,7 @@ final class EntryWriteActionsTest extends AbstractWebTestCase
 
         $this->assertStatusCode($status);
         if (422 === $status) {
-            self::assertStringContainsString('Lass duration_minutes weg', (string) $this->client->getResponse()->getContent());
+            self::assertStringContainsString('Lassen Sie duration_minutes weg', (string) $this->client->getResponse()->getContent());
         }
 
         $this->client->request(Request::METHOD_GET, $path);

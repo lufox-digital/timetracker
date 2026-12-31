@@ -172,7 +172,7 @@ More changes at the same address, which break no client that worked:
 
 Read `durationString` where you need the text, and send `GET` with the same query string.
 
-## 2026-12-30 — next release: recreate the `app-cache` volume (#1275)
+## 2026-12-30 — v8.0.0: recreate the `app-cache` volume (#1275)
 
 The update to `sentry/sentry-symfony` 6 removes classes that the compiled Symfony container of the older version refers to. The `app-cache` volume keeps that container when the image changes.
 
@@ -184,7 +184,7 @@ With the old volume, every request and every console command fails with `Attempt
 
 Recreate the `app-pub` and `app-cache` volumes at this upgrade, and also at a rollback behind it: see [Upgrades](DEPLOYMENT_GUIDE.md#upgrades) and [Rollback](DEPLOYMENT_GUIDE.md#rollback).
 
-## 2026-12-30 — next release: a full subticket sync covers only active Jira projects (#1222, #1245, #1250)
+## 2026-12-30 — v8.0.0: a full subticket sync covers only active Jira projects (#1222, #1245, #1250)
 
 *Sync all subtickets*, `POST /projects/syncsubtickets` and `tt:sync-subtickets` without an argument sync the same projects: the active ones that have a ticket number and a ticket system of type Jira. A project that fails does not stop the run. See [subticket-sync.md](subticket-sync.md#which-projects-a-full-run-covers).
 
@@ -202,7 +202,7 @@ Recreate the `app-pub` and `app-cache` volumes at this upgrade, and also at a ro
 
 Sync an inactive project by its ID or name: `tt:sync-subtickets 42`. A client that calls `POST /projects/syncsubtickets` calls `POST /projects/{project}/syncsubtickets` for each project under `not_tried`, or uses the command.
 
-## 2026-12-30 — next release: PHP 8.6 required
+## 2026-12-30 — v8.0.0: PHP 8.6 required
 
 `composer.json` requires PHP `^8.6` ([ADR-032](adr/ADR-032-php-8-6-minimum-version.md)). It allowed 8.5 before, which no test covered.
 
@@ -214,7 +214,7 @@ The published images are unaffected; they run PHP 8.6. An installation without t
 
 Install PHP 8.6 with the extensions listed in the [README](../README.md#requirements), then run `composer install --ignore-platform-req=php+`. With the older flag `--ignore-platform-req=php` the generated check accepts PHP 8.3 and newer, although only 8.6 is tested.
 
-## 2026-12-30 — next release: `/scripts/timeSummaryForJira` returns the userscript (#1254)
+## 2026-12-30 — v8.0.0: `/scripts/timeSummaryForJira` returns the userscript (#1254)
 
 Before, `GET /scripts/timeSummaryForJira` required a login and returned the address of `/getTicketTimeSummary/` as a JSON string. Now it returns the complete userscript for Jira Cloud as JavaScript, without a login and with the address of the installation filled in; `/scripts/timeSummaryForJira.user.js` returns the same.
 
@@ -229,7 +229,7 @@ Before, `GET /scripts/timeSummaryForJira` required a login and returned the addr
 - Recreate the `app-pub` and `app-cache` volumes with the update, see [Upgrades](DEPLOYMENT_GUIDE.md#upgrades). An old `app-pub` keeps the script of the older version: both paths then answer 500, and the log names the file. An old `app-cache` keeps the routes and access rules of the older version.
 - Everybody who uses the userscript removes the old one in the script manager first and then installs it as described in [features.md](features.md#jira-cloud-time-display-userscript). Otherwise both scripts can run.
 
-## 2026-12-30 — next release: the billable filter of the billing export works or refuses (#1248)
+## 2026-12-30 — v8.0.0: the billable filter of the billing export works or refuses (#1248)
 
 Before: `GET /controlling/export` with `billable=1` ignored the filter and answered 200 with every entry, and the billable column could say 0 for a billable ticket.
 
@@ -246,7 +246,7 @@ Now: the file holds what was asked for; `billable=1` answers `422` when `APP_SHO
 
 Leave `billable` out on an instance that does not use the label. See [the parameters and errors](api.md#get-controllingexport).
 
-## 2026-12-30 — next release: the billing export covers all years and refuses what does not fit (#1247)
+## 2026-12-30 — v8.0.0: the billing export covers all years and refuses what does not fit (#1247)
 
 Before: `GET /controlling/export` with `year=0` answered 422, and an export that was too large ended in an error 500 when PHP had no memory left.
 
