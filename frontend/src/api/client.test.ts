@@ -110,6 +110,16 @@ describe('api/client', () => {
       expect((await getFile('/export/3')).filename).toBe('developer-2026-12.csv')
     })
 
+    it.each([
+      ["attachment; filename=max.m_ller.csv; filename*=UTF-8''max.m%C3%BCller.csv", 'max.müller.csv'],
+      ["attachment; filename=plain.csv; filename*=UTF-8''broken%C3", 'plain.csv'],
+      ['attachment; filename=2026_11_developer.xlsx', '2026_11_developer.xlsx'],
+    ])('reads the file name of %s', async (disposition, filename) => {
+      mockFetch({ contentType: 'text/csv', disposition, body: 'a;b' })
+
+      expect((await getFile('/export/3')).filename).toBe(filename)
+    })
+
     it('passes the headers on, for what the server says about the file', async () => {
       mockFetch({ contentType: 'application/x-xlsx', ticketsWithoutTitle: '12', body: 'xlsx' })
 
@@ -137,6 +147,12 @@ describe('api/client', () => {
       mockFetch({ status: 504, contentType: 'text/html', body: '<html>504 Gateway Time-out</html>' })
 
       await expect(getFile('/controlling/export', 'The export failed.')).rejects.toMatchObject({ status: 504, message: 'The export failed.' })
+    })
+
+    it('gives the caller\'s text for an unexpected error, whose message is English for everybody', async () => {
+      mockFetch({ status: 500, body: '{"error":"Internal server error","message":"An unexpected error occurred. Please try again later."}' })
+
+      await expect(getFile('/controlling/export', 'Der Export ist fehlgeschlagen.')).rejects.toMatchObject({ status: 500, message: 'Der Export ist fehlgeschlagen.' })
     })
 
     it('is a JiraAuthorizationRequiredError, not a lost session, when Jira wants an authorization', async () => {
