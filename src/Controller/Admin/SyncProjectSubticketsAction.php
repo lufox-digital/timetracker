@@ -11,6 +11,7 @@ namespace App\Controller\Admin;
 
 use App\Controller\BaseController;
 use App\Dto\AdminSyncDto;
+use App\Exception\SubticketSyncException;
 use App\Model\JsonResponse;
 use App\Model\Response as ModelResponse;
 use App\Response\Error;
@@ -33,6 +34,9 @@ final class SyncProjectSubticketsAction extends BaseController
         $this->subticketSyncService = $subticketSyncService;
     }
 
+    /**
+     * @throws Exception
+     */
     #[Route(path: '/projects/{project}/syncsubtickets', name: 'syncProjectSubtickets_attr_invokable', methods: ['POST'])]
     #[IsGranted('ROLE_ADMIN')]
     #[IsGranted('IS_AUTHENTICATED_FULLY')]
@@ -47,6 +51,8 @@ final class SyncProjectSubticketsAction extends BaseController
         $adminSyncDto = AdminSyncDto::fromRequest($request);
         $projectId = $adminSyncDto->project;
 
+        $this->subticketSyncService->limitToWebRequest();
+
         try {
             $subtickets = $this->subticketSyncService->syncProjectSubtickets($projectId);
 
@@ -56,8 +62,8 @@ final class SyncProjectSubticketsAction extends BaseController
                     'subtickets' => $subtickets,
                 ],
             );
-        } catch (Exception $exception) {
-            return new Error($exception->getMessage(), (int) (0 !== $exception->getCode() ? $exception->getCode() : 500));
+        } catch (SubticketSyncException $subticketSyncException) {
+            return new Error($this->translate($subticketSyncException->messageId, $subticketSyncException->parameters), $subticketSyncException->getCode());
         }
     }
 }

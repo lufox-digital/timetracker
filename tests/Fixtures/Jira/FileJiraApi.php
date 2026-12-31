@@ -51,6 +51,8 @@ final class FileJiraApi extends JiraOAuthApiService
      */
     protected function getResponse(string $method, string $url, array $data = [], bool $bounded = false): object
     {
+        $this->timeLimits($bounded); // Refuses a request that the deadline of the web request has no time for.
+
         return $this->fileJira->request($method, $url, $data);
     }
 
@@ -65,6 +67,8 @@ final class FileJiraApi extends JiraOAuthApiService
         if ('worklog/list' !== $url || !is_array($ids)) {
             throw new RuntimeException(sprintf('The file Jira does not serve %s.', $url));
         }
+
+        $this->timeLimits();
 
         return $this->fileJira->worklogsWithId(array_values(array_filter($ids, is_int(...))));
     }

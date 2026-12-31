@@ -10,12 +10,28 @@ declare(strict_types=1);
 namespace App\Exception;
 
 use Exception;
+use Throwable;
+
+use function strtr;
 
 /**
- * Thrown when project subtickets cannot be synchronized from the ticket system.
+ * Thrown when the subtickets of a project cannot be synchronized from Jira.
  *
- * Exception codes are sensible HTTP status codes.
+ * The code is the HTTP status that a route answers with. The message is a fixed text that
+ * people may read: what Jira or the database said is only in the previous exception.
+ * $messageId and $parameters let a route translate it (domain "messages").
  */
 final class SubticketSyncException extends Exception
 {
+    /**
+     * @param array<string, string> $parameters
+     */
+    public function __construct(
+        public readonly string $messageId,
+        int $code,
+        public readonly array $parameters = [],
+        ?Throwable $previous = null,
+    ) {
+        parent::__construct(strtr($messageId, $parameters), $code, $previous);
+    }
 }
