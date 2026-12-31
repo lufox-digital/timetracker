@@ -17,7 +17,9 @@ use App\Enum\EntrySource;
 use App\Enum\WorklogSyncStatus;
 use App\Enum\WriteOutcome;
 use App\Exception\Integration\Jira\JiraApiException;
+use App\Exception\Integration\Jira\JiraApiInvalidResourceException;
 use App\Exception\Integration\Jira\JiraApiUnauthorizedException;
+use App\Exception\Integration\Jira\JiraTicketNotFoundException;
 use App\Repository\WorklogSyncStateRepository;
 use App\Service\Integration\Jira\JiraOAuthApiService;
 use App\Service\Sync\RemoteWorklogNormalizer;
@@ -192,6 +194,75 @@ final class WorklogWriteServiceTest extends TestCase
         self::assertSame('U1', $state->getBaseUpdatedAt());
     }
 
+    /**
+     * @return iterable<string, array{bool}>
+     */
+    public static function forcedOrNot(): iterable
+    {
+        yield 'a push' => [false];
+        yield 'a forced push' => [true];
+    }
+
+    /**
+     * #1251: nothing is booked on a ticket Jira does not have, and the caller hears that. The save
+     * deleted the worklog of the ticket before, so the row must lose its id and count as not sent,
+     * or no later push takes the entry up.
+     */
+    #[DataProvider('forcedOrNot')]
+    public function testAMissingTicketIsToldAfterTheRowLostTheWorklogOfTheTicketBefore(bool $forced): void
+    {
+        $entry = $this->entry('ABC-404', null)->setId(42)->setSyncedToTicketsystem(true);
+        $calls = [];
+        $this->recordStoredLinks($calls);
+        $notFound = new JiraTicketNotFoundException('ABC-404', new JiraApiInvalidResourceException('404', 404));
+        $this->api->method('updateEntryJiraWorkLog')->willThrowException($notFound);
+
+        $thrown = null;
+        try {
+            $forced
+                ? $this->service->forcePush($this->api, $entry, $this->ticketSystem)
+                : $this->service->push($this->api, $entry, $this->ticketSystem);
+        } catch (JiraTicketNotFoundException $jiraTicketNotFoundException) {
+            $thrown = $jiraTicketNotFoundException;
+        }
+
+        self::assertSame($notFound, $thrown);
+        self::assertSame(['store id NULL'], $calls);
+        self::assertFalse($entry->getSyncedToTicketsystem());
+    }
+
+    /** An entry that still names a worklog keeps it and stays marked as sent: Jira may hide the ticket only for now. */
+    public function testAMissingTicketKeepsTheWorklogTheEntryNames(): void
+    {
+        $entry = $this->entry('ABC-404', 77)->setSyncedToTicketsystem(true);
+        $this->api->method('updateEntryJiraWorkLog')->willThrowException(new JiraTicketNotFoundException('ABC-404', new JiraApiInvalidResourceException('404', 404)));
+
+        try {
+            $this->service->forcePush($this->api, $entry, $this->ticketSystem);
+            self::fail('The missing ticket must be told.');
+        } catch (JiraTicketNotFoundException) {
+            self::assertSame(77, $entry->getWorklogId());
+            self::assertTrue($entry->getSyncedToTicketsystem());
+        }
+    }
+
+    /** Another request linked the entry meanwhile: its worklog counts, not the ticket this push asked for. */
+    public function testAMissingTicketOfAnEntryLinkedElsewhereMeanwhileIsNotTold(): void
+    {
+        $entry = $this->entry('ABC-404', null)->setId(42);
+        $connection = $this->createMock(Connection::class);
+        $connection->method('transactional')->willReturnCallback(static fn (callable $work): mixed => $work($connection));
+        $connection->method('executeStatement')->willReturn(0);
+        $connection->method('fetchAssociative')->willReturn(['worklog_id' => 88, 'synced_to_ticketsystem' => 1]);
+        $this->entityManager->method('getConnection')->willReturn($connection);
+        $this->api->method('updateEntryJiraWorkLog')->willThrowException(new JiraTicketNotFoundException('ABC-404', new JiraApiInvalidResourceException('404', 404)));
+
+        $outcome = $this->service->push($this->api, $entry, $this->ticketSystem);
+
+        self::assertSame(WriteOutcome::LINKED_ELSEWHERE, $outcome);
+        self::assertSame(88, $entry->getWorklogId());
+    }
+
     public function testLeaseLostParksConflict(): void
     {
         $entry = $this->entry('ABC-1', 77);
@@ -228,6 +299,101 @@ final class WorklogWriteServiceTest extends TestCase
         self::assertSame(WriteOutcome::WRITTEN, $outcome);
         self::assertSame('U2', $state->getBaseUpdatedAt());
         self::assertSame(WorklogSyncStatus::IN_SYNC, $state->getStatus());
+    }
+
+    /** The answer of the write is the new base, so nothing that happens to a later read can leave the old one. */
+    public function testTheAnswerOfTheWriteIsTheNewBase(): void
+    {
+        $entry = $this->entry('ABC-1', 77);
+        $state = new WorklogSyncState()->setBaseUpdatedAt('U1');
+        $this->syncStateRepository->method('findOneBy')->willReturn($state);
+        $this->api->expects(self::once())->method('getIssueWorklog')->willReturn($this->remote('U1'));
+        $this->api->expects(self::once())->method('updateEntryJiraWorkLog')->willReturn($this->remote('U2'));
+
+        $outcome = $this->service->push($this->api, $entry, $this->ticketSystem);
+
+        self::assertSame(WriteOutcome::WRITTEN, $outcome);
+        self::assertSame('U2', $state->getBaseUpdatedAt());
+        self::assertSame(60, $state->getBasePayload()['duration_minutes'] ?? null);
+    }
+
+    /** Jira's answer to a create can hold milliseconds that no later read has, so the stored worklog is read. */
+    public function testTheAnswerToACreateIsNotTheBase(): void
+    {
+        $this->syncStateRepository->method('findOneBy')->willReturn(null);
+        $this->api->method('updateEntryJiraWorkLog')->willReturnCallback(function (Entry $written): JiraWorkLog {
+            $written->setWorklogId(77);
+
+            return $this->remote('2026-06-15T10:00:00.537+0200');
+        });
+        $this->api->expects(self::once())->method('getIssueWorklog')->with('ABC-1', 77)->willReturn($this->remote('2026-06-15T10:00:00.000+0200'));
+
+        $this->service->push($this->api, $this->entry('ABC-1', null), $this->ticketSystem);
+
+        self::assertInstanceOf(WorklogSyncState::class, $this->persisted[0] ?? null);
+        self::assertSame('2026-06-15T10:00:00.000+0200', $this->persisted[0]->getBaseUpdatedAt());
+    }
+
+    /** "Keep local" by a user who denied the connection sends nothing: the conflict is still to be resolved. */
+    public function testAForcedPushThatSendsNothingKeepsTheConflict(): void
+    {
+        $state = new WorklogSyncState()->setBaseUpdatedAt('U1')->setStatus(WorklogSyncStatus::CONFLICT);
+        $this->syncStateRepository->method('findOneBy')->willReturn($state);
+        $this->api->method('updateEntryJiraWorkLog')->willReturn(null);
+        $refused = new JiraApiUnauthorizedException('401', 401, 'https://tt.example.com/jira/connect/7');
+        $this->api->method('getIssueWorklog')->willThrowException($refused);
+        $this->entityManager->expects(self::never())->method('remove');
+
+        $thrown = null;
+        try {
+            $this->service->forcePush($this->api, $this->entry('ABC-1', 77), $this->ticketSystem);
+        } catch (JiraApiUnauthorizedException $jiraApiUnauthorizedException) {
+            $thrown = $jiraApiUnauthorizedException;
+        }
+
+        self::assertSame($refused, $thrown);
+        self::assertSame(['U1', WorklogSyncStatus::CONFLICT], [$state->getBaseUpdatedAt(), $state->getStatus()]);
+    }
+
+    /**
+     * @return iterable<string, array{JiraWorkLog}>
+     */
+    public static function answersWithoutABase(): iterable
+    {
+        yield 'no time of the change' => [new JiraWorkLog(id: 77, started: '2026-06-15T09:00:00.000+0200', timeSpentSeconds: 3600)];
+        yield 'no start' => [new JiraWorkLog(id: 77, timeSpentSeconds: 3600, updated: 'U2')];
+    }
+
+    /**
+     * Without a base in the answer Jira is read. When that fails too, the base from before the write goes:
+     * the next push would take this write for an edit in Jira and park the entry.
+     */
+    #[DataProvider('answersWithoutABase')]
+    public function testABaseThatIsOutdatedAndCannotBeReadIsDropped(JiraWorkLog $answer): void
+    {
+        $state = new WorklogSyncState()->setBaseUpdatedAt('U1');
+        $this->syncStateRepository->method('findOneBy')->willReturn($state);
+        $reads = 0;
+        $this->api->method('getIssueWorklog')->willReturnCallback(function () use (&$reads): JiraWorkLog {
+            return 0 === $reads++ ? $this->remote('U1') : throw new JiraApiException('no time left', 0);
+        });
+        $this->api->method('updateEntryJiraWorkLog')->willReturn($answer);
+        $calls = [];
+        $this->entityManager->method('remove')->willReturnCallback(static function (object $removed) use (&$calls, $state): void {
+            $calls[] = $removed === $state ? 'remove the state' : 'remove something else';
+        });
+        $this->entityManager->method('flush')->willReturnCallback(static function () use (&$calls): void {
+            $calls[] = 'flush';
+        });
+
+        try {
+            $this->service->push($this->api, $this->entry('ABC-1', 77), $this->ticketSystem);
+            self::fail('The failed read must reach the caller.');
+        } catch (JiraApiException $jiraApiException) {
+            self::assertSame('Jira: no time left', $jiraApiException->getMessage());
+        }
+
+        self::assertSame(['remove the state', 'flush'], $calls);
     }
 
     /**
@@ -379,7 +545,7 @@ final class WorklogWriteServiceTest extends TestCase
     public static function unmovableWorklogs(): iterable
     {
         yield 'not listed by Jira' => ['absent'];
-        yield 'lookup fails' => ['lookupFails'];
+        yield 'lookup of a sync run fails' => ['lookupFails'];
         yield 'found, but changed since the base (lease lost)' => ['leaseLost'];
         yield 'found, but the entry\'s ticket does not exist' => ['noTicket'];
         yield 'found, but the user does not write worklogs to this Jira' => ['noWrites'];
@@ -408,7 +574,7 @@ final class WorklogWriteServiceTest extends TestCase
         $this->api->expects(self::never())->method('deleteIssueWorklog');
         $this->api->expects(self::never())->method('updateEntryJiraWorkLog');
 
-        $outcome = $this->service->push($this->api, $entry, $this->ticketSystem);
+        $outcome = $this->service->push($this->api, $entry, $this->ticketSystem, 'lookupFails' !== $case);
 
         self::assertSame(WriteOutcome::REMOTE_MISSING, $outcome);
         self::assertSame(WorklogSyncStatus::ORPHANED, $state->getStatus());
@@ -458,7 +624,7 @@ final class WorklogWriteServiceTest extends TestCase
     }
 
     /**
-     * A failed lookup is logged at error: production's fingers_crossed handler drops
+     * A failed lookup of a sync run is logged at error: production's fingers_crossed handler drops
      * anything below error unless an error follows in the same request.
      */
     public function testAFailedLookupIsLoggedAtError(): void
@@ -472,7 +638,7 @@ final class WorklogWriteServiceTest extends TestCase
         $this->api->method('canWriteWorklogs')->willReturn(true);
         $this->api->method('findEntryWorklog')->willThrowException(new JiraApiException('boom', 500));
 
-        self::assertSame(WriteOutcome::REMOTE_MISSING, $service->push($this->api, $this->entry('ABC-1', 77), $this->ticketSystem));
+        self::assertSame(WriteOutcome::REMOTE_MISSING, $service->push($this->api, $this->entry('ABC-1', 77), $this->ticketSystem, false));
     }
 
     /**

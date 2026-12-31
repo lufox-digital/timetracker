@@ -12,6 +12,9 @@ namespace Tests\Fixtures\Jira;
 use App\Exception\Integration\Jira\JiraApiException;
 use App\Exception\Integration\Jira\JiraApiInvalidResourceException;
 use Closure;
+use GuzzleHttp\Exception\ClientException;
+use GuzzleHttp\Psr7\Request;
+use GuzzleHttp\Psr7\Response;
 use RuntimeException;
 use stdClass;
 
@@ -24,6 +27,7 @@ use function fopen;
 use function ftruncate;
 use function fwrite;
 use function in_array;
+use function intdiv;
 use function is_array;
 use function is_int;
 use function is_string;
@@ -33,6 +37,7 @@ use function preg_match;
 use function rewind;
 use function sprintf;
 use function str_contains;
+use function str_replace;
 use function stream_get_contents;
 use function usleep;
 
@@ -43,7 +48,7 @@ use const LOCK_EX;
  * A Jira that several PHP processes share: its issues and worklogs live in one file.
  *
  * @phpstan-type StoredWorklog array{issue: string, comment: string, started: string, timeSpentSeconds: int, updated: string}
- * @phpstan-type State array{sequence: int, worklogs: array<int, StoredWorklog>, issues: array<string, string>, requests: list<string>, calls: int, refused: list<string>}
+ * @phpstan-type State array{sequence: int, worklogs: array<int, StoredWorklog>, issues: array<string, string>, requests: list<string>, calls: int, refused: list<string>, missing: list<string>}
  */
 final readonly class FileJira
 {
@@ -86,6 +91,14 @@ final readonly class FileJira
         });
     }
 
+    /** From now on, Jira has no issue with one of these keys, or does not show it to the user, and has every other one. */
+    public function lacks(string ...$issueKeys): void
+    {
+        $this->change(static function (array &$state) use ($issueKeys): void {
+            $state['missing'] = array_values($issueKeys);
+        });
+    }
+
     /** Changes a worklog as a person in Jira does. */
     public function editWorklog(int $id, string $comment, int $timeSpentSeconds): void
     {
@@ -105,6 +118,10 @@ final readonly class FileJira
     public function request(string $method, string $path, array $data): object
     {
         $this->receive(sprintf('%s %s', $method, $path));
+        if (1 === preg_match('~^issue/([^/?]+)~', $path, $match) && $this->isMissing($match[1])) {
+            throw self::noSuchIssue($method, $path);
+        }
+
         if ('search/' === $path) {
             return $this->search(self::string($data, 'jql'));
         }
@@ -170,6 +187,24 @@ final readonly class FileJira
         }
     }
 
+    private function isMissing(string $issueKey): bool
+    {
+        return $this->change(static fn (array &$state): bool => in_array($issueKey, $state['missing'], true));
+    }
+
+    /** The refusal as JiraOAuthApiService builds it from the answer of a Jira. */
+    private static function noSuchIssue(string $method, string $path): JiraApiInvalidResourceException
+    {
+        $body = '{"errorMessages":["Issue does not exist or you do not have permission to see it."],"errors":{}}';
+
+        return new JiraApiInvalidResourceException(
+            sprintf('404 - Resource is not available: (%s)', $path),
+            404,
+            null,
+            new ClientException('404 Not Found', new Request($method, $path), new Response(404, ['Content-Type' => 'application/json'], $body)),
+        );
+    }
+
     /**
      * @param array<string, mixed> $data
      */
@@ -180,7 +215,8 @@ final readonly class FileJira
             $state['worklogs'][$id] = self::stored($issue, $data, $id);
             $state['requests'][] = sprintf('POST issue/%s/worklog', $issue);
 
-            return self::answer($id, $state['worklogs'][$id]);
+            // A Jira Server on MySQL answers a create with milliseconds that its database does not keep.
+            return self::answer($id, ['updated' => str_replace('.000', '.537', $state['worklogs'][$id]['updated'])] + $state['worklogs'][$id]);
         });
         usleep($this->createDelay * 1000);
 
@@ -209,7 +245,9 @@ final readonly class FileJira
     private function worklog(string $method, string $issue, int $id, array $data): object
     {
         return $this->change(static function (array &$state) use ($method, $issue, $id, $data): object {
-            if (($state['worklogs'][$id]['issue'] ?? null) !== $issue) {
+            // Jira takes the key of an issue and its id.
+            $holder = $state['worklogs'][$id]['issue'] ?? null;
+            if (null === $holder || !in_array($issue, [$holder, (string) crc32($holder)], true)) {
                 throw new JiraApiInvalidResourceException(sprintf('404 - no worklog %d on %s', $id, $issue), 404);
             }
 
@@ -282,7 +320,7 @@ final readonly class FileJira
             $content = (string) stream_get_contents($handle);
             /** @var State $state */
             $state = '' === $content
-                ? ['sequence' => 0, 'worklogs' => [], 'issues' => [], 'requests' => [], 'calls' => 0, 'refused' => []]
+                ? ['sequence' => 0, 'worklogs' => [], 'issues' => [], 'requests' => [], 'calls' => 0, 'refused' => [], 'missing' => []]
                 : json_decode($content, true, 512, JSON_THROW_ON_ERROR);
             $result = $change($state);
             rewind($handle);
@@ -328,7 +366,7 @@ final readonly class FileJira
     /** Every write gets its own moment, as the lease compares the text of it. */
     private static function moment(int $sequence): string
     {
-        return sprintf('2023-10-24T12:00:00.%03d+0000', $sequence);
+        return sprintf('2023-10-24T12:%02d:%02d.000+0000', intdiv($sequence, 60), $sequence % 60);
     }
 
     /**

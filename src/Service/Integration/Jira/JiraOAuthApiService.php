@@ -25,6 +25,7 @@ use App\Enum\DeploymentType;
 use App\Exception\Integration\Jira\JiraApiException;
 use App\Exception\Integration\Jira\JiraApiInvalidResourceException;
 use App\Exception\Integration\Jira\JiraApiUnauthorizedException;
+use App\Exception\Integration\Jira\JiraTicketNotFoundException;
 use App\Repository\EntryRepository;
 use App\Repository\UserTicketsystemRepository;
 use App\Service\Security\TokenEncryptionService;
@@ -79,19 +80,23 @@ class JiraOAuthApiService
 
     /**
      * Seconds to connect to Jira for a time-bounded request: a worklog create, and the requests
-     * of an API in bounded mode (boundRequests()). Other requests keep Guzzle's default of no
-     * limit, as a search or a page of 1000 worklogs may legitimately take long.
+     * of an API in bounded mode (boundRequests()), as the save of an entry uses. Other requests
+     * keep Guzzle's default of no limit, as a search or a page of 1000 worklogs may legitimately
+     * take long.
      */
     public const int CONNECT_TIMEOUT = 10;
 
     /** Seconds for a whole time-bounded request, connect included (#1110: a lease outlives it). */
     public const int REQUEST_TIMEOUT = 60;
 
-    /** Whether every getResponse() request carries the time limits (boundRequests()). */
+    /** Whether every getResponse() and getResponseArray() request carries the time limits (boundRequests()). */
     private bool $boundRequests = false;
 
     /** Outbox of worklog creates (#1110); null for an API not built by JiraOAuthApiFactory. */
     protected ?WorklogCreateAttempts $worklogCreateAttempts = null;
+
+    /** Limits the time-bounded requests of a web request further; null for an API not built by JiraOAuthApiFactory. */
+    private ?JiraRequestDeadline $jiraRequestDeadline = null;
 
     protected string $oAuthCallbackUrl;
 
@@ -428,31 +433,30 @@ class JiraOAuthApiService
      * Create or update Jira work log entry.
      *
      * @throws JiraApiException
+     * @throws JiraTicketNotFoundException     when Jira answers that it has no such ticket (#1251)
      * @throws JiraApiInvalidResourceException
      * @throws JsonException                   when a response body is not JSON
+     *
+     * @return JiraWorkLog|null what Jira answered to the write; null when none was sent
      */
-    public function updateEntryJiraWorkLog(Entry $entry): void
+    public function updateEntryJiraWorkLog(Entry $entry): ?JiraWorkLog
     {
         $sTicket = $entry->getTicket();
         if ('' === $sTicket || '0' === $sTicket) {
-            return;
+            return null;
         }
 
         if (!$this->checkUserTicketSystem()) {
-            return;
+            return null;
         }
 
-        $issue = $this->readIssue($sTicket);
-        if (!$issue instanceof JiraIssue) {
-            return;
-        }
-
+        $issue = $this->requireIssue($sTicket);
         if (0 === $entry->getDuration()) {
             // delete possible old work log entry
             $this->deleteEntryJiraWorkLog($entry);
 
             // without duration we do not add any work log entry as Jira complains
-            return;
+            return null;
         }
 
         // The link as this request loaded it, before a stale id is cleared below (#1110).
@@ -478,6 +482,8 @@ class JiraOAuthApiService
         if (null === $workLogId) {
             $this->rememberOwnAccountId($workLog->authorAccountId);
         }
+
+        return $workLog;
     }
 
     /**
@@ -515,8 +521,10 @@ class JiraOAuthApiService
         }
 
         // The client first: a Jira Cloud token refresh is a request of its own and must not use
-        // up the lease of the create.
+        // up the lease of the create. The time limits too: a create without time left is not sent,
+        // so it opens no row.
         $this->getClient();
+        $this->timeLimits(true);
         [$attemptId, $leaseToken] = $this->worklogCreateAttempts->open($entry, $this->ticketSystemId(), $issueKey, $issueId, $this->user->getId(), $loadedLink);
 
         try {
@@ -600,6 +608,12 @@ class JiraOAuthApiService
         $this->worklogCreateAttempts = $worklogCreateAttempts;
     }
 
+    /** JiraOAuthApiFactory does it for every API it builds. */
+    public function setJiraRequestDeadline(?JiraRequestDeadline $jiraRequestDeadline): void
+    {
+        $this->jiraRequestDeadline = $jiraRequestDeadline;
+    }
+
     /**
      * The issue, or null when this Jira does not have it.
      *
@@ -609,10 +623,37 @@ class JiraOAuthApiService
     private function readIssue(string $issueKey): ?JiraIssue
     {
         try {
-            $response = $this->get(sprintf('issue/%s', $issueKey));
+            return $this->fetchIssue($issueKey);
         } catch (JiraApiInvalidResourceException) {
             return null;
         }
+    }
+
+    /**
+     * The issue a worklog is to be booked on.
+     *
+     * @throws JiraApiException
+     * @throws JiraTicketNotFoundException     when Jira answers that it has no such ticket
+     * @throws JiraApiInvalidResourceException on a 404 that is no answer of Jira
+     * @throws JsonException                   when a response body is not JSON
+     */
+    private function requireIssue(string $issueKey): JiraIssue
+    {
+        try {
+            return $this->fetchIssue($issueKey);
+        } catch (JiraApiInvalidResourceException $jiraApiInvalidResourceException) {
+            throw [] === JiraErrorMessages::of($jiraApiInvalidResourceException) ? $jiraApiInvalidResourceException : new JiraTicketNotFoundException($issueKey, $jiraApiInvalidResourceException);
+        }
+    }
+
+    /**
+     * @throws JiraApiException
+     * @throws JiraApiInvalidResourceException
+     * @throws JsonException                   when a response body is not JSON
+     */
+    private function fetchIssue(string $issueKey): JiraIssue
+    {
+        $response = $this->get(sprintf('issue/%s', $issueKey));
 
         return is_object($response) ? JiraIssue::fromApiResponse($response) : new JiraIssue();
     }
@@ -1362,9 +1403,11 @@ class JiraOAuthApiService
     }
 
     /**
-     * Puts every later getResponse() request of this API (the GET, POST, PUT and DELETE of the
-     * REST resources) under CONNECT_TIMEOUT and REQUEST_TIMEOUT, for a caller working under a
-     * lease (#1110: the reconciler of lost worklog creates).
+     * Puts every later getResponse() and getResponseArray() request of this API (the GET, POST,
+     * PUT and DELETE of the REST resources) under CONNECT_TIMEOUT and REQUEST_TIMEOUT, for a
+     * caller working under a lease (#1110: the reconciler of lost worklog creates) and for the
+     * save of an entry, whose answer waits for Jira. While a JiraRequestDeadline runs, a request has
+     * less time than REQUEST_TIMEOUT.
      */
     public function boundRequests(): static
     {
@@ -1376,11 +1419,17 @@ class JiraOAuthApiService
     /**
      * The request options limiting its time, when bounded.
      *
+     * @throws JiraApiException when the web request has no time left for one
+     *
      * @return array{connect_timeout?: int, timeout?: int}
      */
-    private function timeLimits(bool $bounded = false): array
+    protected function timeLimits(bool $bounded = false): array
     {
-        return $bounded || $this->boundRequests ? ['connect_timeout' => self::CONNECT_TIMEOUT, 'timeout' => self::REQUEST_TIMEOUT] : [];
+        if (!$bounded && !$this->boundRequests) {
+            return [];
+        }
+
+        return ['connect_timeout' => self::CONNECT_TIMEOUT, 'timeout' => $this->jiraRequestDeadline?->requestSeconds() ?? self::REQUEST_TIMEOUT];
     }
 
     /**
@@ -1444,9 +1493,9 @@ class JiraOAuthApiService
      */
     protected function getResponse(string $method, string $url, array $data = [], bool $bounded = false): object
     {
-        $additionalParameter = $this->timeLimits($bounded);
+        $additionalParameter = [];
         if ([] !== $data) {
-            $additionalParameter += [
+            $additionalParameter = [
                 'headers' => [
                     'Content-Type' => 'application/json',
                 ],
@@ -1455,7 +1504,9 @@ class JiraOAuthApiService
         }
 
         try {
-            $response = $this->getClient()->request($method, $url, $additionalParameter);
+            // The client first: a Jira Cloud token refresh takes from the time of JiraRequestDeadline.
+            $client = $this->getClient();
+            $response = $client->request($method, $url, $this->timeLimits($bounded) + $additionalParameter);
         } catch (GuzzleException $guzzleException) {
             if (401 === $guzzleException->getCode()) {
                 $this->throwUnauthorizedRedirect();
@@ -1508,7 +1559,8 @@ class JiraOAuthApiService
         }
 
         try {
-            $response = $this->getClient()->request('POST', $url, $additionalParameter);
+            $client = $this->getClient();
+            $response = $client->request('POST', $url, $this->timeLimits() + $additionalParameter);
         } catch (GuzzleException $guzzleException) {
             if (401 === $guzzleException->getCode()) {
                 $this->throwUnauthorizedRedirect();

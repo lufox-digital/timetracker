@@ -20,6 +20,7 @@ use App\Enum\WriteOutcome;
 use App\Exception\Integration\Jira\JiraApiException;
 use App\Exception\Integration\Jira\JiraApiInvalidResourceException;
 use App\Exception\Integration\Jira\JiraApiUnauthorizedException;
+use App\Exception\Integration\Jira\JiraTicketNotFoundException;
 use App\Exception\Integration\Jira\JiraWorklogLeftUnauthorizedException;
 use App\Repository\WorklogSyncStateRepository;
 use App\Service\Integration\Jira\JiraOAuthApiService;
@@ -32,6 +33,7 @@ use Psr\Clock\ClockInterface;
 use Psr\Log\LoggerInterface;
 
 use function array_find;
+use function in_array;
 use function is_int;
 use function is_numeric;
 use function spl_object_id;
@@ -57,6 +59,7 @@ class WorklogWriteService
 
     /**
      * @throws JiraApiException
+     * @throws JiraTicketNotFoundException     when Jira has no such ticket; the entry's link is stored by then
      * @throws JiraApiInvalidResourceException
      * @throws JsonException                   when a response body is not JSON
      */
@@ -69,14 +72,14 @@ class WorklogWriteService
 
         $worklogId = $entry->getWorklogId();
         if (null === $worklogId || $worklogId <= 0) {
-            return $this->written($api, $entry, $ticketSystem, $this->settleLostCreates($api, $entry, $requestPath) || $this->writeAndStoreId($api, $entry));
+            return $this->written($api, $entry, $ticketSystem, $this->settleLostCreates($api, $entry, $requestPath) ? true : $this->writeAndStoreId($api, $entry));
         }
 
         $state = $this->worklogSyncStateRepository->findOneBy(['entry' => $entry]);
         $remote = $api->getIssueWorklog($ticket, $worklogId);
 
         if (!$remote instanceof JiraWorkLog) {
-            $moved = $this->moveToTicket($api, $entry, $state);
+            $moved = $this->moveToTicket($api, $entry, $state, $requestPath);
             if (null !== $moved) {
                 return $this->written($api, $entry, $ticketSystem, $moved);
             }
@@ -110,6 +113,7 @@ class WorklogWriteService
      * so this also covers orphaned recreation.
      *
      * @throws JiraApiException
+     * @throws JiraTicketNotFoundException     when Jira has no such ticket; the entry's link is stored by then
      * @throws JiraApiInvalidResourceException
      * @throws JsonException                   when a response body is not JSON
      */
@@ -120,7 +124,7 @@ class WorklogWriteService
             return WriteOutcome::SKIPPED;
         }
 
-        return $this->written($api, $entry, $ticketSystem, $this->settleLostCreates($api, $entry, true) || $this->writeAndStoreId($api, $entry));
+        return $this->written($api, $entry, $ticketSystem, $this->settleLostCreates($api, $entry, true) ? true : $this->writeAndStoreId($api, $entry));
     }
 
     /**
@@ -163,16 +167,18 @@ class WorklogWriteService
      * The outcome of a write: the base is refreshed for the worklog the entry names,
      * never for one another request unlinked it from meanwhile.
      *
+     * @param JiraWorkLog|bool $linked see writeWorklog()
+     *
      * @throws JiraApiException
      * @throws JsonException    when a response body is not JSON
      */
-    private function written(JiraOAuthApiService $api, Entry $entry, TicketSystem $ticketSystem, bool $linked): WriteOutcome
+    private function written(JiraOAuthApiService $api, Entry $entry, TicketSystem $ticketSystem, JiraWorkLog|bool $linked): WriteOutcome
     {
-        if (!$linked) {
+        if (false === $linked) {
             return WriteOutcome::LINKED_ELSEWHERE;
         }
 
-        $this->refreshBase($api, $entry, $ticketSystem);
+        $this->refreshBase($api, $entry, $ticketSystem, $linked instanceof JiraWorkLog ? $linked : null);
 
         return WriteOutcome::WRITTEN;
     }
@@ -186,19 +192,22 @@ class WorklogWriteService
      * for a pre-ADR entry, there is no lease to check), and only when this user writes
      * worklogs to this Jira at all, or the write after the delete would book nothing.
      *
+     * A lookup that fails says nothing about the worklog. A save passes the failure on, so its
+     * answer names it and the next save looks again; a sync run parks the entry.
+     *
      * Every path that cannot finish before the delete keeps the worklog id. Pending changes
      * are flushed before the delete, so a failing flush surfaces while the old id still
      * holds. After the delete the old id names nothing: it is cleared and flushed before the new write, so
      * when that write fails the stored entry has no id and the next save or sync books it
      * anew instead of parking the deleted id as orphaned.
      *
-     * @throws JiraApiException                when the delete or the new write fails
+     * @throws JiraApiException                when the delete or the new write fails, or the lookup of a save
      * @throws JiraApiInvalidResourceException
      * @throws JsonException                   when a response body is not JSON
      *
-     * @return bool|null null when the worklog was not moved; otherwise whether the entry names the new one
+     * @return JiraWorkLog|bool|null null when the worklog was not moved; otherwise as writeWorklog()
      */
-    private function moveToTicket(JiraOAuthApiService $api, Entry $entry, ?WorklogSyncState $state): ?bool
+    private function moveToTicket(JiraOAuthApiService $api, Entry $entry, ?WorklogSyncState $state, bool $requestPath): JiraWorkLog|bool|null
     {
         $worklogId = (int) $entry->getWorklogId();
         if (!$api->canWriteWorklogs()) {
@@ -211,6 +220,10 @@ class WorklogWriteService
             // A refused token is not a missing worklog: the caller asks for a reconnect.
             throw $jiraApiUnauthorizedException;
         } catch (JiraApiException|JsonException $exception) {
+            if ($requestPath) {
+                throw $exception;
+            }
+
             $this->logger?->error('Worklog lookup failed; worklog stays parked as missing', ['entry' => $entry->getId(), 'worklog' => $worklogId, 'exception' => $exception]);
 
             return null;
@@ -232,23 +245,23 @@ class WorklogWriteService
         $cleared = $this->storeLink($entry, $worklogId, $synced);
         $this->entityManager->flush();
         // Linked elsewhere meanwhile: the entry names that worklog, none is booked.
-        $linked = $cleared && $this->writeAndStoreId($api, $entry);
+        $linked = $cleared ? $this->writeAndStoreId($api, $entry) : false;
         $this->logger?->info('Worklog moved to the entry\'s ticket', ['entry' => $entry->getId(), 'worklog' => $worklogId, 'fromIssueId' => $found->issueId]);
 
         return $linked;
     }
 
     /**
-     * Writes the worklog and stores the id Jira returned at once. The base read that
+     * Writes the worklog and stores the id Jira returned at once. A base read that
      * follows can fail; without this flush the save path never reaches its own flush,
      * the new id is lost, and the next save creates a second worklog.
      *
      * @throws JiraApiException
      * @throws JsonException    when a response body is not JSON
      *
-     * @return bool whether the entry names the written worklog (see writeWorklog)
+     * @return JiraWorkLog|bool see writeWorklog()
      */
-    private function writeAndStoreId(JiraOAuthApiService $api, Entry $entry): bool
+    private function writeAndStoreId(JiraOAuthApiService $api, Entry $entry): JiraWorkLog|bool
     {
         $linked = $this->writeWorklog($api, $entry);
         $this->entityManager->flush();
@@ -263,21 +276,51 @@ class WorklogWriteService
      * When another request linked the entry meanwhile, the entry keeps that link, and a
      * worklog this write booked is deleted again, or Jira holds the time twice.
      *
-     * @throws JiraApiException when the write fails, or a worklog it booked for an entry
-     *                          linked elsewhere cannot be deleted again
-     * @throws JsonException    when a response body is not JSON
+     * A ticket Jira does not have books nothing (#1251). The row keeps the worklog it names: the
+     * caller clears the id in memory also when this Jira only did not find the worklog, which can
+     * then be on the Jira of the project before. One that is deleted leaves the row through
+     * storeWithdrawal(). An entry without a worklog must not count as sent, or no later push
+     * takes it up.
      *
-     * @return bool whether the entry names the written worklog
+     * @throws JiraApiException            when the write fails, or a worklog it booked for an entry
+     *                                     linked elsewhere cannot be deleted again
+     * @throws JiraTicketNotFoundException when Jira has no such ticket and the entry was not
+     *                                     linked elsewhere meanwhile
+     * @throws JsonException               when a response body is not JSON
+     *
+     * @return JiraWorkLog|bool false when the entry does not name the written worklog, true when nothing was
+     *                          sent, otherwise the worklog as Jira answered to an update; of a new one only
+     *                          the id, as the answer to a create can hold a time of the change that differs
+     *                          from the stored one (milliseconds, on a Jira Server with MySQL)
      */
-    private function writeWorklog(JiraOAuthApiService $api, Entry $entry): bool
+    private function writeWorklog(JiraOAuthApiService $api, Entry $entry): JiraWorkLog|bool
     {
         $worklogId = $entry->getWorklogId();
         $synced = $entry->getSyncedToTicketsystem();
         $ticket = $entry->getTicket();
-        $api->updateEntryJiraWorkLog($entry);
+        $ticketNotFound = null;
+        $answer = null;
+        try {
+            $answer = $api->updateEntryJiraWorkLog($entry);
+        } catch (JiraTicketNotFoundException $jiraTicketNotFoundException) {
+            $ticketNotFound = $jiraTicketNotFoundException;
+            [$rowWorklogId, $rowSynced] = $this->loadedLink($entry, $worklogId, $synced);
+            $worklogId ??= $rowWorklogId;
+            $entry->setWorklogId($worklogId);
+            $entry->setSyncedToTicketsystem($rowSynced && null !== $worklogId);
+        }
+
         $writtenId = $entry->getWorklogId();
         if ($this->storeLink($entry, $worklogId, $synced)) {
-            return true;
+            if ($ticketNotFound instanceof JiraTicketNotFoundException) {
+                throw $ticketNotFound;
+            }
+
+            if (!$answer instanceof JiraWorkLog) {
+                return true;
+            }
+
+            return $writtenId === $worklogId ? $answer : new JiraWorkLog(id: $writtenId);
         }
 
         if (null !== $writtenId && $writtenId !== $worklogId) {
@@ -464,6 +507,20 @@ class WorklogWriteService
     }
 
     /**
+     * Stores that the entry's worklog is deleted, before a new one is booked. When that booking fails,
+     * the row then names no worklog, so the next save books the entry instead of parking the deleted
+     * worklog as orphaned. An entry linked to another worklog meanwhile takes that link.
+     *
+     * @param Entry $entry without the id of the deleted worklog
+     */
+    public function storeWithdrawal(Entry $entry, int $deletedWorklogId): void
+    {
+        $synced = $entry->getSyncedToTicketsystem();
+        $entry->setSyncedToTicketsystem(false);
+        $this->storeLink($entry, $deletedWorklogId, $synced);
+    }
+
+    /**
      * @throws JiraApiException
      * @throws JsonException    when a response body is not JSON
      *
@@ -475,17 +532,25 @@ class WorklogWriteService
     }
 
     /**
+     * Stores the worklog as Jira holds it after the write: the next push compares with it. The
+     * answer to an update says so itself; Jira is read only when the answer does not.
+     *
+     * @param JiraWorkLog|null $answer null when this push wrote nothing: nothing was sent, or the entry took
+     *                                 over the worklog of a lost create, which has its base already
+     *
      * @throws JiraApiException
      * @throws JsonException    when a response body is not JSON
      */
-    private function refreshBase(JiraOAuthApiService $api, Entry $entry, TicketSystem $ticketSystem): void
+    private function refreshBase(JiraOAuthApiService $api, Entry $entry, TicketSystem $ticketSystem, ?JiraWorkLog $answer): void
     {
         $worklogId = $entry->getWorklogId();
         if (null === $worklogId || $worklogId <= 0) {
             return;
         }
 
-        $fresh = $api->getIssueWorklog($entry->getTicket(), $worklogId);
+        $fresh = $answer instanceof JiraWorkLog && !in_array($answer->started, [null, ''], true) && !in_array($answer->updated, [null, ''], true)
+            ? $answer
+            : $this->readWritten($api, $entry, $worklogId, $answer instanceof JiraWorkLog);
         if (!$fresh instanceof JiraWorkLog) {
             return;
         }
@@ -505,5 +570,27 @@ class WorklogWriteService
             ->setBaseUpdatedAt($fresh->updated ?? '')
             ->setConflictRemotePayload(null)
             ->setLastSyncedAt(DateTimeImmutable::createFromInterface($this->clock->now()));
+    }
+
+    /**
+     * Reads the worklog of the entry. When that fails after a write, the base from before the write
+     * goes: with it, the next push would take this write for an edit in Jira and park the entry.
+     *
+     * @throws JiraApiException
+     * @throws JsonException    when a response body is not JSON
+     */
+    private function readWritten(JiraOAuthApiService $api, Entry $entry, int $worklogId, bool $written): ?JiraWorkLog
+    {
+        try {
+            return $api->getIssueWorklog($entry->getTicket(), $worklogId);
+        } catch (JiraApiException|JsonException $exception) {
+            $state = $written ? $this->worklogSyncStateRepository->findOneBy(['entry' => $entry]) : null;
+            if ($state instanceof WorklogSyncState) {
+                $this->entityManager->remove($state);
+                $this->entityManager->flush();
+            }
+
+            throw $exception;
+        }
     }
 }

@@ -27,6 +27,9 @@ use function assert;
  */
 final class FileJiraApiFactory extends JiraOAuthApiFactory
 {
+    /** @var array<int, FileJira> the Jiras of other ticket systems, by the id of the ticket system */
+    private array $others = [];
+
     public function __construct(private readonly FileJira $fileJira)
     {
     }
@@ -51,9 +54,14 @@ final class FileJiraApiFactory extends JiraOAuthApiFactory
         return $factory;
     }
 
+    public function setJiraOf(int $ticketSystemId, FileJira $fileJira): void
+    {
+        $this->others[$ticketSystemId] = $fileJira;
+    }
+
     public function create(User $user, TicketSystem $ticketSystem): JiraOAuthApiService
     {
-        $api = new FileJiraApi($user, $ticketSystem, $this->managerRegistry, $this->router, $this->tokenEncryptionService, $this->fileJira);
+        $api = new FileJiraApi($user, $ticketSystem, $this->managerRegistry, $this->router, $this->tokenEncryptionService, $this->others[(int) $ticketSystem->getId()] ?? $this->fileJira);
         $api->setWorklogCreateAttempts($this->worklogCreateAttempts);
 
         return $api;

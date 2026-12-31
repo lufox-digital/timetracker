@@ -1024,7 +1024,7 @@ paths:
         '422':
           description: Validation failure, or a change by a token that the booking rule for agent work does not allow (ADR-031)
         '200':
-          description: The updated entry
+          description: The updated entry, answered as by POST /tracking/save, with jiraAuthorization and worklogNotBooked when its worklog was not booked
 
   /api/v2/bulk-entries:
     post:
@@ -2726,6 +2726,10 @@ paths:
                       extTicket:
                         type: string
                         example: ""
+                  jiraAuthorization:
+                    $ref: '#/components/schemas/JiraAuthorization'
+                  worklogNotBooked:
+                    $ref: '#/components/schemas/WorklogNotBooked'
                   alert:
                     type: string
                     nullable: true
@@ -2861,6 +2865,53 @@ components:
       name: PHPSESSID
       description: Session cookie used by the SPA (full role-based access).
   schemas:
+
+    JiraAuthorization:
+      type: array
+      description: The Jira ticket systems that refused the user's token when the saved entry was sent. Absent when none did.
+      items:
+        type: object
+        properties:
+          ticketSystemId:
+            type: integer
+            example: 3
+          ticketSystemName:
+            type: string
+            example: Acme Jira
+          url:
+            type: string
+            description: Starts the authorization
+            example: /jira/connect/3
+
+    WorklogNotBooked:
+      type: array
+      description: The worklogs a ticket system did not take for another reason than the user's token. The entry is saved all the same. Absent when there is none.
+      items:
+        type: object
+        properties:
+          entryId:
+            type: integer
+            description: The entry whose worklog it is; for an agent entry of a unit its human entry
+            example: 42
+          reason:
+            type: string
+            enum: [ticket_not_found, failed, parked]
+            description: >-
+              ticket_not_found: the ticket system has no such ticket, or the user may not see it.
+              failed: it refused a request, did not answer in time, or gave an answer that cannot be read;
+              it can hold the worklog all the same.
+              parked: the save wrote nothing, because the worklog was changed or removed there, or is still
+              on the ticket before while there is no ticket with the new number. It stays so until the ticket
+              is corrected, or a sync run or a person settles which version holds.
+          ticket:
+            type: string
+            example: PHR-999
+          ticketSystemId:
+            type: integer
+            example: 3
+          ticketSystemName:
+            type: string
+            example: Acme Jira
 
     ChartDataSuccessResponse:
       type: object

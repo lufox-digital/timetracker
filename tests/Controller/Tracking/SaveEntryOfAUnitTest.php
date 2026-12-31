@@ -300,6 +300,25 @@ final class SaveEntryOfAUnitTest extends AbstractWebTestCase
         self::assertEqualsCanonicalizing(['SA-1', 'SA-2'], array_column($jira->worklogs(), 'issue'));
     }
 
+    /** #1251: the worklog of the entry that stays is sent once more, and the answer names that it was not booked. */
+    public function testAHumanEntryThatStaysOnAMissingTicketIsNamed(): void
+    {
+        $jira = $this->useFileJira();
+        $this->bookProjectOneOnJira();
+        $alone = $this->book(['start' => '10:05', 'ticket' => 'SA-1', 'description' => 'one']);
+        $this->book(['start' => '10:10', 'ticket' => 'SA-2', 'description' => 'two']);
+        $dispatcher = self::getContainer()->get('event_dispatcher');
+        self::assertInstanceOf(EventDispatcherInterface::class, $dispatcher);
+        $dispatcher->addListener(EntryEvent::DELETED, function () use ($alone, $jira): void {
+            $this->database()->executeStatement("UPDATE entries SET description = 'by a person', version = version + 1 WHERE id = ?", [$alone['human']]);
+            $jira->lacks('SA-1');
+        }, -100);
+
+        $answer = $this->update($alone['agent'], ['ticket' => 'SA-2']);
+
+        self::assertSame([['entryId' => $alone['human'], 'reason' => 'ticket_not_found', 'ticket' => 'SA-1', 'ticketSystemId' => 1, 'ticketSystemName' => 'testSystem']], $answer['worklogNotBooked'] ?? null);
+    }
+
     /** The client did not get the answer of its first save, and the ticket system refused the worklog. */
     public function testAResentAgentEntrySendsTheWorklogOfItsHumanEntryAgain(): void
     {
@@ -639,6 +658,19 @@ final class SaveEntryOfAUnitTest extends AbstractWebTestCase
         self::assertSame(31, $this->storedRow($unit['human'])['duration']);
     }
 
+    /** #1251: the notice names the human entry, whose worklog it is, not the agent entry that was saved. */
+    public function testTheAnswerNamesTheHumanEntryWhoseWorklogWasNotBooked(): void
+    {
+        $this->useFileJira()->lacks('SA-1');
+        $this->bookProjectOneOnJira();
+        $unit = $this->storeUnit();
+
+        $answer = $this->saveInTheGrid($unit['first'], ['end' => '14:05:00'] + self::FIRST);
+
+        self::assertSame([['entryId' => $unit['human'], 'reason' => 'ticket_not_found', 'ticket' => 'SA-1', 'ticketSystemId' => 1, 'ticketSystemName' => 'testSystem']], $answer['worklogNotBooked'] ?? null);
+        self::assertSame(31, $this->storedRow($unit['human'])['duration']);
+    }
+
     /** A setting that is wrong stops the saves that need the rule, and no other one. */
     public function testAWrongSettingRefusesOnlyTheSaveOfAUnit(): void
     {
@@ -682,14 +714,17 @@ final class SaveEntryOfAUnitTest extends AbstractWebTestCase
      * Changes an entry with update_entry.
      *
      * @param array{description?: string, ticket?: string, durationMinutes?: int} $changes
+     *
+     * @return array<array-key, mixed> the answer
      */
-    private function update(int $id, array $changes): void
+    private function update(int $id, array $changes): array
     {
         $this->entityManager()->clear();
         $this->useToken(['entries:write', 'reporting:read']);
         $tool = self::getContainer()->get(UpdateEntryTool::class);
         self::assertInstanceOf(UpdateEntryTool::class, $tool);
-        $tool->updateEntry($id, ...$changes);
+
+        return $tool->updateEntry($id, ...$changes);
     }
 
     /** Saves the stored values of an entry with another source, as a client with a token can. */

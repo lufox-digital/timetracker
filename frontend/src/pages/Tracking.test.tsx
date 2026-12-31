@@ -1330,6 +1330,80 @@ describe('Tracking (Worklog grid)', () => {
     unmount()
   })
 
+  it('keeps a notice while the worklog of a saved entry is not booked, and drops it once it is (#1251)', async () => {
+    mockApi()
+    const missingText = 'Entry saved, but no worklog was booked: Acme Jira has no ticket XYZ-9, or your account may not see it. Check the ticket number.'
+    const failedText = 'Entry saved, but the worklog for ticket XYZ-8 in Acme Jira is not confirmed: the request failed, or the worklog was changed or removed there. Check the worklog there.'
+    const reasons: Record<string, string> = { 'XYZ-9': 'ticket_not_found', 'XYZ-8': 'failed' }
+    postJson.mockImplementation((_path: string, payload: Record<string, unknown>) => {
+      const ticket = String(payload.ticket).toUpperCase()
+
+      return Promise.resolve({
+        result: { ...DEFAULT_ENTRY, date: '2026-06-16', ticket },
+        ...(reasons[ticket] === undefined ? {} : { worklogNotBooked: [{ entryId: 1, reason: reasons[ticket], ticket, ticketSystemId: 3, ticketSystemName: 'Acme Jira' }] }),
+      })
+    })
+    const { getByRole, container, unmount } = renderTracking()
+    await waitFor(() => expect(getByRole('gridcell', { name: 'ABC-1' })).toBeInTheDocument())
+    const noticeTexts = (): string[] => [...container.querySelectorAll('.worklog-not-booked-notice p')].map((p) => p.textContent ?? '')
+    const saveTicket = async (ticket: string, calls: number): Promise<void> => {
+      const editor = editCell(container, 'ticket')
+      fireEvent.input(editor, { target: { value: ticket } })
+      fireEvent.keyDown(editor, { key: 'Enter' })
+      await waitFor(() => expect(saveCalls()).toHaveLength(calls))
+    }
+
+    await saveTicket('xyz-9', 1)
+    await waitFor(() => expect(noticeTexts()).toEqual([missingText]))
+    // The page has one live region, and it says the same in place of "Entry saved".
+    const liveRegions = container.querySelectorAll('[role="status"], [aria-live]')
+    expect(liveRegions).toHaveLength(1)
+    await waitFor(() => expect(liveRegions[0]?.textContent).toBe(missingText))
+
+    // The next save fails in another way: nothing is booked, so a notice stays.
+    await saveTicket('xyz-8', 2)
+    await waitFor(() => expect(noticeTexts()).toEqual([failedText]))
+    await waitFor(() => expect(liveRegions[0]?.textContent).toBe(failedText))
+
+    await saveTicket('xyz-7', 3)
+    await waitFor(() => expect(noticeTexts()).toEqual([]))
+    await waitFor(() => expect(liveRegions[0]?.textContent).toBe('Entry saved'))
+
+    unmount()
+  })
+
+  it('tells after a prolong that no worklog was booked, until dismissed or the entry is deleted (#1251)', async () => {
+    mockApi()
+    postJson.mockResolvedValue({
+      result: { ...DEFAULT_ENTRY, date: '2026-06-16', end: '12:00' },
+      worklogNotBooked: [{ entryId: 1, reason: 'ticket_not_found', ticket: 'ABC-1', ticketSystemId: 3, ticketSystemName: 'Acme Jira' }],
+    })
+    const { getByRole, container, unmount } = renderTracking()
+    await waitFor(() => expect(getByRole('gridcell', { name: 'ABC-1' })).toBeInTheDocument())
+    const notice = (): Element | null => container.querySelector('.worklog-not-booked-notice')
+
+    fireEvent.click(getByRole('button', { name: 'Prolong' }))
+    await waitFor(() => expect(notice()).not.toBeNull())
+    await waitFor(() => expect(container.querySelector('[role="status"]')?.textContent).toBe(
+      'End time set to now. Entry saved, but no worklog was booked: Acme Jira has no ticket ABC-1, or your account may not see it. Check the ticket number.',
+    ))
+
+    const dismiss = getByRole('button', { name: 'Dismiss' })
+    dismiss.focus() // a real click focuses the button; fireEvent.click does not
+    fireEvent.click(dismiss)
+    expect(notice()).toBeNull()
+    expect(document.activeElement?.closest('[role="grid"]')).not.toBeNull()
+
+    fireEvent.click(getByRole('button', { name: 'Prolong' }))
+    await waitFor(() => expect(notice()).not.toBeNull())
+    postForm.mockResolvedValue('{"success":true}')
+    fireEvent.click(getByRole('button', { name: 'Delete' }))
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete' }))
+    await waitFor(() => expect(notice()).toBeNull())
+
+    unmount()
+  })
+
   it('announces each row its own Jira result when two rows save at once (#911)', async () => {
     const second = { ...DEFAULT_ENTRY, id: 2, start: '11:00', end: '12:00', ticket: 'DEF-2', description: 'Other' }
     mockApiWith([{ entry: DEFAULT_ENTRY }, { entry: second }])

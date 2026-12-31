@@ -16,6 +16,7 @@ use App\Entity\Customer;
 use App\Entity\Entry;
 use App\Entity\Project;
 use App\Entity\User;
+use App\Event\WorklogNotBooked;
 use App\Exception\InvalidBookingRuleException;
 use App\Mcp\DecodesActionResponse;
 use App\Mcp\ScopeGuard;
@@ -40,6 +41,7 @@ use Mcp\Schema\ToolAnnotations;
 use Symfony\Component\HttpFoundation\Response;
 use Throwable;
 
+use function array_map;
 use function ctype_digit;
 use function in_array;
 use function intdiv;
@@ -420,6 +422,12 @@ final readonly class LogTimeTool
         $needingAuthorization = $this->deferredEntryEvents?->ticketSystemsNeedingAuthorization() ?? [];
         if ([] !== $needingAuthorization) {
             $result['jiraAuthorization'] = $this->saveEntryAction->jiraAuthorizationLinks($needingAuthorization);
+        }
+
+        // The worklogs a ticket system did not take (#1251), as in a save response.
+        $notBooked = $this->deferredEntryEvents?->worklogsNotBooked() ?? [];
+        if ([] !== $notBooked) {
+            $result['worklogNotBooked'] = array_map(static fn (WorklogNotBooked $worklogNotBooked): array => $worklogNotBooked->toArray(), $notBooked);
         }
 
         $result['day'] = $this->daySummaryService->forUser($user, $date)->jsonSerialize();

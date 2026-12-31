@@ -566,7 +566,7 @@ class JiraCloudApiService extends JiraOAuthApiService
     protected function requestTokenEndpoint(#[SensitiveParameter] array $payload): array
     {
         try {
-            $response = $this->getAuthClient()->request('POST', '/oauth/token', ['json' => $payload]);
+            $response = $this->getAuthClient()->request('POST', '/oauth/token', ['json' => $payload] + $this->timeLimits());
             $data = json_decode((string) $response->getBody(), true, 8, JSON_THROW_ON_ERROR);
         } catch (GuzzleException $guzzleException) {
             throw new JiraApiException('Atlassian token endpoint rejected the request: ' . $guzzleException->getMessage(), $guzzleException->getCode(), null, $guzzleException);
@@ -604,7 +604,7 @@ class JiraCloudApiService extends JiraOAuthApiService
                     'Authorization' => 'Bearer ' . $accessToken,
                     'Accept' => self::MEDIA_TYPE_JSON,
                 ],
-            ])->request('GET', '/oauth/token/accessible-resources');
+            ])->request('GET', '/oauth/token/accessible-resources', $this->timeLimits());
             $resources = json_decode((string) $response->getBody(), true, 16, JSON_THROW_ON_ERROR);
         } catch (GuzzleException $guzzleException) {
             throw new JiraApiException('Could not list accessible Atlassian sites: ' . $guzzleException->getMessage(), $guzzleException->getCode(), null, $guzzleException);

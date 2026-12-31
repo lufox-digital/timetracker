@@ -534,8 +534,22 @@ projects:
 - **Worklog sync is automatic.** Saving, editing or deleting an entry with a
   ticket mirrors the change as a Jira worklog on that ticket — there is no
   per-entry sync checkbox. If you change an entry's ticket, the worklog on the
-  old ticket is cleaned up. Sync runs in the background: your entry always
-  saves in TimeTracker even if Jira is unreachable.
+  old ticket is cleaned up. The worklog is sent right after the entry is
+  stored, while the save is still answering: your entry always saves in
+  TimeTracker even if Jira is unreachable, but a slow Jira makes the answer
+  slow. After 20 seconds TimeTracker stops asking Jira.
+- **A worklog that was not booked is shown.** The entry is saved, and the
+  Worklog shows a notice that stays until you dismiss it, or until a later save
+  of the entry books its worklog. It says one of two things. Jira has no ticket
+  with this number, or your account may not see it: check the ticket number.
+  Or the worklog is not confirmed, because the request to Jira failed, or
+  because somebody changed or removed the worklog in Jira: check it there. A
+  worklog changed or removed in Jira stays unconfirmed at every save until this
+  is settled. If your worklogs are synced, the next run does it: it takes over
+  what changed in Jira where you did not change the same field, and it deletes
+  an entry whose worklog was removed in Jira when you have not changed the entry
+  since it was sent. For the rest, an administrator decides under
+  *Administration → Worklog sync* which version holds.
 - **Authorization is per user and per ticket system.** TimeTracker acts on
   your behalf via OAuth. Connect under *Settings → Synchronization → Jira
   connection* (**Connect Jira**, or **Reconnect Jira** once a token is stored).

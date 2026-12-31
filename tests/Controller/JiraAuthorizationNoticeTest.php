@@ -57,6 +57,7 @@ final class JiraAuthorizationNoticeTest extends AbstractWebTestCase
             'ticketSystemName' => 'testSystem',
             'url' => '/jira/connect/1',
         ]], $data['jiraAuthorization'] ?? null);
+        self::assertArrayNotHasKey('worklogNotBooked', $data, 'a refused token has its own notice');
     }
 
     public function testASaveWithoutAJiraRefusalCarriesNoAuthorizationNotice(): void

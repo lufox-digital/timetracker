@@ -108,6 +108,8 @@ Server/Cloud differences remain in the ADR-017 `DeploymentType` branch; paginati
 
 **Writes: one path.** A new lease-checked `WorklogWriteService` performs all remote writes. `EntryEventSubscriber`'s inline push is upgraded to delegate to it: on lease failure the local save still succeeds, but instead of overwriting Jira the entry is left for the next sync (pull or parked conflict). One write discipline across UI saves, MCP edits, and sync runs.
 
+Implementation note (#1251): a save never depends on the ticket system, and what the ticket system answered is reported. The push runs after the commit, inside the save request, so the answer of the save names a worklog that was not booked (`worklogNotBooked`), and the Worklog shows it. A ticket that does not exist is no reason to refuse the save: Jira answers the same 404 for a ticket the user may not see, and time on such a ticket could then not be recorded at all. Only a 404 with Jira's own error text counts as a missing ticket, as a proxy or a wrong address answers 404 for every ticket. No request is sent only to check a ticket, so nothing is known, or told, about a ticket of a ticket system without time booking.
+
 **Token selection:**
 
 - On-demand import/verify → the **triggering user's** token (a PO import runs under the PO's Jira visibility — the correct authorization boundary).

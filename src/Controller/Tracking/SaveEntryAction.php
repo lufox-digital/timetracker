@@ -18,6 +18,8 @@ use App\Entity\TicketSystem;
 use App\Entity\User;
 use App\Enum\EntrySource;
 use App\Event\EntryEvent;
+use App\Event\WorklogNotBooked;
+use App\Event\WorklogNotices;
 use App\Exception\InvalidBookingRuleException;
 use App\Exception\SaveRefusedException;
 use App\Model\JsonResponse;
@@ -33,6 +35,7 @@ use App\Service\AgentBooking\AgentUnits;
 use App\Service\AgentBooking\BookingRule;
 use App\Service\AgentBooking\BookingTransaction;
 use App\Service\AgentBooking\TokenLimits;
+use App\Service\Integration\Jira\JiraRequestDeadline;
 use App\Service\Tracking\DeferredEntryEvents;
 use App\Service\Tracking\EntryContent;
 use App\Service\Util\TicketService;
@@ -67,12 +70,17 @@ use function sprintf;
 
 final class SaveEntryAction extends BaseTrackingController
 {
+    /** Seconds that a save waits for all its requests to Jira (docs/worklog-create-outbox.md, "Time limits of a save"). */
+    public const int JIRA_SECONDS = 20;
+
     /** The fields the remap of a mirrored project rewrites. */
     private const array REMAPPED_TICKET = ['ticket', 'internalJiraTicketOriginalKey'];
 
     private ?EventDispatcherInterface $eventDispatcher = null;
 
     private ?DeferredEntryEvents $deferredEntryEvents = null;
+
+    private JiraRequestDeadline $jiraRequestDeadline;
 
     private BookingTransaction $bookingTransaction;
 
@@ -98,6 +106,12 @@ final class SaveEntryAction extends BaseTrackingController
     public function setDeferredEntryEvents(DeferredEntryEvents $deferredEntryEvents): void
     {
         $this->deferredEntryEvents = $deferredEntryEvents;
+    }
+
+    #[Required]
+    public function setJiraRequestDeadline(JiraRequestDeadline $jiraRequestDeadline): void
+    {
+        $this->jiraRequestDeadline = $jiraRequestDeadline;
     }
 
     #[Required]
@@ -156,6 +170,8 @@ final class SaveEntryAction extends BaseTrackingController
         #[CurrentUser]
         User $user,
     ): Response|JsonResponse|Error {
+        $this->jiraRequestDeadline->start(self::JIRA_SECONDS);
+
         // #[MapRequestPayload] validates only during HTTP argument resolution;
         // direct invocations (MCP LogTimeTool, EntryUpdateService) bypass it, so
         // the constraints must be enforced here too — otherwise an invalid value
@@ -177,7 +193,7 @@ final class SaveEntryAction extends BaseTrackingController
             return new Error($exception->getMessage(), Response::HTTP_UNPROCESSABLE_ENTITY);
         }
 
-        return is_array($saved) ? $this->buildEntryResponse($saved['entry'], $entrySaveDto, $saved['unauthorized']) : $saved;
+        return is_array($saved) ? $this->buildEntryResponse($saved['entry'], $entrySaveDto, $saved['notices']) : $saved;
     }
 
     /**
@@ -202,7 +218,10 @@ final class SaveEntryAction extends BaseTrackingController
             return $this->saveFailure($throwable);
         }
 
-        return $this->buildEntryResponse($entry, $entrySaveDto, $this->deferredEntryEvents?->ticketSystemsNeedingAuthorization() ?? []);
+        return $this->buildEntryResponse($entry, $entrySaveDto, new WorklogNotices(
+            $this->deferredEntryEvents?->ticketSystemsNeedingAuthorization() ?? [],
+            $this->deferredEntryEvents?->worklogsNotBooked() ?? [],
+        ));
     }
 
     /**
@@ -211,9 +230,8 @@ final class SaveEntryAction extends BaseTrackingController
      *
      * @throws InvalidBookingRuleException when the rule decides about the save and a setting is wrong
      *
-     * @return array{entry: Entry, unauthorized: list<TicketSystem>}|Response|JsonResponse|Error the saved entry and the Jira
-     *                                                                                           ticket systems that refused the
-     *                                                                                           user's token, or the refusal
+     * @return array{entry: Entry, notices: WorklogNotices}|Response|JsonResponse|Error the saved entry and what to tell
+     *                                                                                  about its worklog, or the refusal
      */
     private function save(EntrySaveDto $entrySaveDto, User $user, ?int $expectedVersion, bool $inUnit): array|Response|JsonResponse|Error
     {
@@ -282,17 +300,17 @@ final class SaveEntryAction extends BaseTrackingController
             return $durationError;
         }
 
-        $unauthorized = $this->storeOrFail($entry, $previousEntry, $user, $expectedVersion, $inUnit);
+        $notices = $this->storeOrFail($entry, $previousEntry, $user, $expectedVersion, $inUnit);
 
-        return $unauthorized instanceof Error ? $unauthorized : ['entry' => $entry, 'unauthorized' => $unauthorized];
+        return $notices instanceof Error ? $notices : ['entry' => $entry, 'notices' => $notices];
     }
 
     /**
      * @throws InvalidBookingRuleException
      *
-     * @return list<TicketSystem>|Error as store(), with an Error for everything that failed
+     * @return WorklogNotices|Error as store(), with an Error for everything that failed
      */
-    private function storeOrFail(Entry $entry, ?Entry $previousEntry, User $user, ?int $expectedVersion, bool $inUnit): array|Error
+    private function storeOrFail(Entry $entry, ?Entry $previousEntry, User $user, ?int $expectedVersion, bool $inUnit): WorklogNotices|Error
     {
         try {
             return $this->store($entry, $previousEntry, $user, $expectedVersion, $inUnit);
@@ -710,10 +728,10 @@ final class SaveEntryAction extends BaseTrackingController
     }
 
     /**
-     * @return list<TicketSystem>|Error the Jira ticket systems that refused the user's token during the sync,
-     *                                  or the conflict when the entry changed since the client read it
+     * @return WorklogNotices|Error what to tell about the worklogs the sync sent, or the conflict when
+     *                              the entry changed since the client read it
      */
-    private function persistEntry(Entry $entry, bool $isNewEntry, ?Entry $previousEntry, ?int $expectedVersion): array|Error
+    private function persistEntry(Entry $entry, bool $isNewEntry, ?Entry $previousEntry, ?int $expectedVersion): WorklogNotices|Error
     {
         $entityManager = $this->managerRegistry->getManager();
         assert($entityManager instanceof EntityManagerInterface);
@@ -754,12 +772,12 @@ final class SaveEntryAction extends BaseTrackingController
     /**
      * Dispatches the entry event for the Jira sync (worklog, internal remap).
      *
-     * @return list<TicketSystem> the Jira ticket systems that refused the user's token
+     * @return WorklogNotices what to tell about the worklogs the sync sent; nothing yet when it waits for a commit
      */
-    private function dispatchEntryEvent(Entry $entry, bool $isNewEntry, ?Entry $previousEntry): array
+    private function dispatchEntryEvent(Entry $entry, bool $isNewEntry, ?Entry $previousEntry): WorklogNotices
     {
         if (!$this->eventDispatcher instanceof EventDispatcherInterface) {
-            return [];
+            return new WorklogNotices();
         }
 
         $entryEvent = new EntryEvent($entry, ['previous' => $previousEntry]);
@@ -767,47 +785,47 @@ final class SaveEntryAction extends BaseTrackingController
         $eventDispatcher = $this->eventDispatcher;
 
         // Inside a caller's transaction (the MCP log_time pair) the event waits for its
-        // commit (#1110); the caller offers the reconnect links (jiraAuthorizationLinks()).
-        if ($this->deferredEntryEvents?->defer(static function () use ($eventDispatcher, $entryEvent, $eventName): array {
+        // commit (#1110); the caller tells what the DeferredEntryEvents then hold.
+        if ($this->deferredEntryEvents?->defer(static function () use ($eventDispatcher, $entryEvent, $eventName): EntryEvent {
             $eventDispatcher->dispatch($entryEvent, $eventName);
 
-            return $entryEvent->getTicketSystemsNeedingAuthorization();
+            return $entryEvent;
         }) ?? false) {
-            return [];
+            return new WorklogNotices();
         }
 
         $eventDispatcher->dispatch($entryEvent, $eventName);
 
-        return $entryEvent->getTicketSystemsNeedingAuthorization();
+        return $entryEvent->getWorklogNotices();
     }
 
     /**
      * @throws InvalidBookingRuleException
      *
-     * @return list<TicketSystem>|Error as persistEntry()
+     * @return WorklogNotices|Error as persistEntry()
      */
-    private function store(Entry $entry, ?Entry $previousEntry, User $user, ?int $expectedVersion, bool $inUnit): array|Error
+    private function store(Entry $entry, ?Entry $previousEntry, User $user, ?int $expectedVersion, bool $inUnit): WorklogNotices|Error
     {
-        $unauthorizedTicketSystems = $previousEntry instanceof Entry && null !== $expectedVersion && $expectedVersion !== $entry->getVersion()
+        $notices = $previousEntry instanceof Entry && null !== $expectedVersion && $expectedVersion !== $entry->getVersion()
             ? $this->sendStoredAgain($entry, $previousEntry, $inUnit)
             : $this->write($entry, $previousEntry, $expectedVersion, $inUnit);
-        if ($unauthorizedTicketSystems instanceof Error) {
-            return $unauthorizedTicketSystems;
+        if ($notices instanceof Error) {
+            return $notices;
         }
 
         // v4 parity: recalculate the day-break/pause/overlap rendering
         // classes of the affected day(s)
         $this->recalculateDayClasses($entry, $previousEntry, $user);
 
-        return $unauthorizedTicketSystems;
+        return $notices;
     }
 
     /**
      * Handles a save whose version is old: only a resend of the stored content passes.
      *
-     * @return list<TicketSystem>|Error as persistEntry()
+     * @return WorklogNotices|Error as persistEntry()
      */
-    private function sendStoredAgain(Entry $entry, Entry $previousEntry, bool $inUnit): array|Error
+    private function sendStoredAgain(Entry $entry, Entry $previousEntry, bool $inUnit): WorklogNotices|Error
     {
         if (!$this->isStoredContent($entry)) {
             return $this->conflictError();
@@ -845,9 +863,9 @@ final class SaveEntryAction extends BaseTrackingController
     /**
      * @throws InvalidBookingRuleException
      *
-     * @return list<TicketSystem>|Error as persistEntry()
+     * @return WorklogNotices|Error as persistEntry()
      */
-    private function write(Entry $entry, ?Entry $previousEntry, ?int $expectedVersion, bool $inUnit): array|Error
+    private function write(Entry $entry, ?Entry $previousEntry, ?int $expectedVersion, bool $inUnit): WorklogNotices|Error
     {
         // A booking under the rule writes its entries itself, so the limits are not for it.
         $refusal = $this->isAgentChannel() && ($inUnit || !$this->bookingTransaction->isRunning()) ? $this->tokenLimits->refusal($previousEntry, $entry) : null;
@@ -858,9 +876,9 @@ final class SaveEntryAction extends BaseTrackingController
         $entityManager = $this->managerRegistry->getManager();
         assert($entityManager instanceof EntityManagerInterface);
         $changed = $inUnit ? EntryContent::changedFields($entityManager, $entry) : [];
-        $unauthorizedTicketSystems = $this->persistEntry($entry, !$previousEntry instanceof Entry, $previousEntry, $expectedVersion);
-        if (!$previousEntry instanceof Entry || $unauthorizedTicketSystems instanceof Error) {
-            return $unauthorizedTicketSystems;
+        $notices = $this->persistEntry($entry, !$previousEntry instanceof Entry, $previousEntry, $expectedVersion);
+        if (!$previousEntry instanceof Entry || $notices instanceof Error) {
+            return $notices;
         }
 
         if ($inUnit) {
@@ -869,7 +887,7 @@ final class SaveEntryAction extends BaseTrackingController
             $this->agentUnits->release($entry, $previousEntry);
         }
 
-        return $unauthorizedTicketSystems;
+        return $notices;
     }
 
     private function recalculateDayClasses(Entry $entry, ?Entry $previousEntry, User $user): void
@@ -889,10 +907,7 @@ final class SaveEntryAction extends BaseTrackingController
         }
     }
 
-    /**
-     * @param list<TicketSystem> $unauthorizedTicketSystems
-     */
-    private function buildEntryResponse(Entry $entry, EntrySaveDto $entrySaveDto, array $unauthorizedTicketSystems = []): JsonResponse|Error
+    private function buildEntryResponse(Entry $entry, EntrySaveDto $entrySaveDto, WorklogNotices $worklogNotices): JsonResponse|Error
     {
         $day = $entry->getDay();
         $start = $entry->getStart();
@@ -945,8 +960,13 @@ final class SaveEntryAction extends BaseTrackingController
         // The entry is saved, but its worklog did not reach Jira because Jira
         // refused the user's token (#911): tell the UI where to (re)connect.
         // A sibling of `result`, which the UI writes into its cache as-is.
-        if ([] !== $unauthorizedTicketSystems) {
-            $data['jiraAuthorization'] = $this->jiraAuthorizationLinks($unauthorizedTicketSystems);
+        if ([] !== $worklogNotices->ticketSystemsNeedingAuthorization) {
+            $data['jiraAuthorization'] = $this->jiraAuthorizationLinks($worklogNotices->ticketSystemsNeedingAuthorization);
+        }
+
+        // Saved as well, but the ticket system has no such ticket, or failed (#1251).
+        if ([] !== $worklogNotices->worklogsNotBooked) {
+            $data['worklogNotBooked'] = array_map(static fn (WorklogNotBooked $worklogNotBooked): array => $worklogNotBooked->toArray(), $worklogNotices->worklogsNotBooked);
         }
 
         return new JsonResponse($data);

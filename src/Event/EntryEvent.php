@@ -36,6 +36,14 @@ class EntryEvent extends Event
      */
     private array $ticketSystemsNeedingAuthorization = [];
 
+    /**
+     * Worklogs of the entry that a ticket system did not take during the last send, keyed by the
+     * id of the ticket system.
+     *
+     * @var array<int, WorklogNotBooked>
+     */
+    private array $worklogsNotBooked = [];
+
     /** Why the worklog did not follow the entry; null when nothing failed. */
     private ?string $worklogFailure = null;
 
@@ -59,6 +67,32 @@ class EntryEvent extends Event
     public function getTicketSystemsNeedingAuthorization(): array
     {
         return array_values($this->ticketSystemsNeedingAuthorization);
+    }
+
+    /** The first reason of a ticket system stays: what fails after it is a consequence. */
+    public function reportWorklogNotBooked(WorklogNotBooked $worklogNotBooked): void
+    {
+        $this->worklogsNotBooked[(int) $worklogNotBooked->ticketSystem->getId()] ??= $worklogNotBooked;
+    }
+
+    /**
+     * @return list<WorklogNotBooked>
+     */
+    public function getWorklogsNotBooked(): array
+    {
+        return array_values($this->worklogsNotBooked);
+    }
+
+    public function getWorklogNotices(): WorklogNotices
+    {
+        return new WorklogNotices($this->getTicketSystemsNeedingAuthorization(), $this->getWorklogsNotBooked());
+    }
+
+    /** One event can send its entry several times (ADR-031); what an earlier send left is settled by the next. */
+    public function startSend(): void
+    {
+        $this->worklogsNotBooked = [];
+        $this->worklogFailure = null;
     }
 
     /** For a caller that goes on only when the ticket system confirmed the change (ADR-031). */

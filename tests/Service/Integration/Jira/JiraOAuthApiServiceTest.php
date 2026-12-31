@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace Tests\Service\Integration\Jira;
 
+use App\Dto\Jira\JiraWorkLog;
 use App\Entity\Activity;
 use App\Entity\Entry;
 use App\Entity\TicketSystem;
@@ -16,11 +17,15 @@ use App\Entity\User;
 use App\Entity\UserTicketsystem;
 use App\Enum\DeploymentType;
 use App\Exception\Integration\Jira\JiraApiException;
+use App\Exception\Integration\Jira\JiraApiInvalidResourceException;
+use App\Exception\Integration\Jira\JiraTicketNotFoundException;
 use App\Repository\EntryRepository;
 use App\Repository\UserTicketsystemRepository;
 use App\Service\Integration\Jira\JiraOAuthApiService;
+use App\Service\Integration\Jira\JiraRequestDeadline;
 use App\Service\Security\TokenEncryptionService;
 use App\Service\Sync\WorklogCreateAttempts;
+use ArrayObject;
 use Closure;
 use DateTime;
 use Doctrine\ORM\EntityManagerInterface;
@@ -42,6 +47,7 @@ use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\ResponseInterface;
 use ReflectionClass;
 use Symfony\Component\Routing\RouterInterface;
+use Tests\Service\TestClock;
 use Tests\Traits\TokenEncryptionTestTrait;
 use Throwable;
 
@@ -641,6 +647,166 @@ final class JiraOAuthApiServiceTest extends TestCase
     }
 
     /**
+     * @return iterable<string, array{string, class-string<JiraApiException>, string}> the body of the 404,
+     *                                                                                 what it means, and what the message holds
+     */
+    public static function issueNotFoundProvider(): iterable
+    {
+        yield 'Jira has no such ticket, or the user may not see it' => ['{"errorMessages":["Issue does not exist or you do not have permission to see it."],"errors":{}}', JiraTicketNotFoundException::class, 'TEST-404'];
+        yield 'a web server without a Jira behind it' => ['<html><title>404 Not Found</title></html>', JiraApiInvalidResourceException::class, 'issue/TEST-404'];
+        yield 'a gateway that answers JSON' => ['{"type":"about:blank","title":"Not Found","status":404}', JiraApiInvalidResourceException::class, 'issue/TEST-404'];
+        yield 'an empty answer' => ['', JiraApiInvalidResourceException::class, 'issue/TEST-404'];
+    }
+
+    /**
+     * #1251: a worklog for a ticket Jira does not have is refused by name, and only Jira's own answer
+     * says so: a proxy or a wrong address answers 404 for every ticket.
+     *
+     * @param class-string<JiraApiException> $expected
+     */
+    #[DataProvider('issueNotFoundProvider')]
+    public function testAWorklogForATicketThatIsNotFoundIsRefused(string $body, string $expected, string $named): void
+    {
+        $this->managerRegistry->method('getRepository')->willReturn(self::createStub(EntityRepository::class));
+        $this->ticketSystem->method('getBookTime')->willReturn(true);
+        $requests = [];
+        $answer = new ClientException('Not found', new Request('GET', 'issue/TEST-404'), new Response(404, [], $body));
+        $client = self::createStub(Client::class);
+        $client->method('request')->willReturnCallback(static function (string $method, string $url) use (&$requests, $answer): never {
+            $requests[] = $method . ' ' . $url;
+
+            throw $answer;
+        });
+        $entry = $this->pendingEntry(1, 'TEST-404');
+
+        try {
+            $this->createServiceWithClient($client)->updateEntryJiraWorkLog($entry);
+            self::fail('The worklog must be refused.');
+        } catch (JiraApiException $jiraApiException) {
+            self::assertSame($expected, $jiraApiException::class);
+            self::assertSame(404, $jiraApiException->getCode());
+            self::assertStringContainsString($named, $jiraApiException->getMessage());
+            self::assertSame($answer, $jiraApiException->getPrevious(), 'a sync run reads the words of Jira from it');
+        }
+
+        self::assertSame(['GET issue/TEST-404'], $requests);
+        self::assertNull($entry->getWorklogId());
+    }
+
+    /** The save of an entry waits for its requests, so each of them has a time limit, the lookup by id too. */
+    public function testABoundedApiLimitsTheTimeOfEveryRequest(): void
+    {
+        /** @var ArrayObject<int, array{string, mixed, mixed}> $requests */
+        $requests = new ArrayObject();
+        $client = self::createStub(Client::class);
+        $client->method('request')->willReturnCallback(static function (string $method, string $url, array $options) use ($requests): ResponseInterface {
+            $requests[] = [$method . ' ' . $url, $options['connect_timeout'] ?? null, $options['timeout'] ?? null];
+
+            return new Response(200, [], 'worklog/list' === $url ? '[]' : '{}');
+        });
+        $service = $this->createServiceWithClient($client);
+
+        $service->findEntryWorklog(new Entry()->setTicket('TEST-1')->setWorklogId(77));
+        $service->boundRequests();
+        $service->findEntryWorklog(new Entry()->setTicket('TEST-1')->setWorklogId(77));
+        $service->getIssueWorklog('TEST-1', 77);
+
+        self::assertSame([
+            ['POST worklog/list', null, null],
+            ['POST worklog/list', JiraOAuthApiService::CONNECT_TIMEOUT, JiraOAuthApiService::REQUEST_TIMEOUT],
+            ['GET issue/TEST-1/worklog/77', JiraOAuthApiService::CONNECT_TIMEOUT, JiraOAuthApiService::REQUEST_TIMEOUT],
+        ], $requests->getArrayCopy());
+    }
+
+    /** While an entry is saved, all bounded requests share its time; one of another kind keeps no limit. */
+    public function testDuringASaveABoundedRequestGetsTheTimeThatIsLeft(): void
+    {
+        /** @var ArrayObject<int, mixed> $timeouts */
+        $timeouts = new ArrayObject();
+        $client = self::createStub(Client::class);
+        $client->method('request')->willReturnCallback(static function (string $method, string $url, array $options) use ($timeouts): ResponseInterface {
+            $timeouts[] = $options['timeout'] ?? null;
+
+            return new Response(200, [], 'worklog/list' === $url ? '[]' : '{}');
+        });
+        $clock = new TestClock();
+        $deadline = new JiraRequestDeadline($clock);
+        $deadline->start(20);
+        $service = $this->createServiceWithClient($client);
+        $service->setJiraRequestDeadline($deadline);
+
+        $service->getIssueWorklog('TEST-1', 77);
+        $service->boundRequests();
+        $service->getIssueWorklog('TEST-1', 77);
+        $clock->setTestNow($clock->now()->modify('+13 seconds'));
+        $service->findEntryWorklog(new Entry()->setTicket('TEST-1')->setWorklogId(77));
+
+        self::assertSame([null, 10, 7], $timeouts->getArrayCopy());
+    }
+
+    /** Building the client can refresh the token of a Jira Cloud; what that takes is not left for the request. */
+    public function testTheTimeOfARequestCountsFromTheClient(): void
+    {
+        $timeouts = [];
+        $client = self::createStub(Client::class);
+        $client->method('request')->willReturnCallback(static function (string $method, string $url, array $options) use (&$timeouts): ResponseInterface {
+            $timeouts[] = $options['timeout'] ?? null;
+
+            return new Response(200, [], 'worklog/list' === $url ? '[]' : '{}');
+        });
+        $clock = new TestClock();
+        $deadline = new JiraRequestDeadline($clock);
+        $deadline->start(15);
+        $service = new class($this->user, $this->ticketSystem, $this->managerRegistry, $this->router, $this->tokenEncryptionService, $client, $clock) extends JiraOAuthApiService {
+            public function __construct(User $user, TicketSystem $ticketSystem, ManagerRegistry $managerRegistry, RouterInterface $router, TokenEncryptionService $tokenEncryptionService, private Client $mockClient, private TestClock $clock)
+            {
+                parent::__construct($user, $ticketSystem, $managerRegistry, $router, $tokenEncryptionService);
+            }
+
+            protected function getClient(string $tokenMode = 'user', ?string $oAuthToken = null): Client
+            {
+                $this->clock->setTestNow($this->clock->now()->modify('+6 seconds'));
+
+                return $this->mockClient;
+            }
+        };
+        $service->setJiraRequestDeadline($deadline);
+        $service->boundRequests();
+
+        $service->getIssueWorklog('TEST-1', 77);
+        $service->findEntryWorklog(new Entry()->setTicket('TEST-1')->setWorklogId(77));
+
+        self::assertSame([9, 3], $timeouts);
+    }
+
+    /** The caller can tell that nothing was sent. */
+    public function testATicketSystemThatBooksNoTimeGivesNoAnswer(): void
+    {
+        self::assertNull($this->createServiceWithMockedClient()->updateEntryJiraWorkLog($this->pendingEntry(2, 'TEST-2')));
+    }
+
+    /** Without time left the create is not sent, so nothing is left to resolve in the outbox. */
+    public function testACreateASaveHasNoTimeForOpensNoRowInTheOutbox(): void
+    {
+        $clock = new TestClock();
+        $deadline = new JiraRequestDeadline($clock);
+        $deadline->start(20);
+        $clock->setTestNow($clock->now()->modify('+18 seconds'));
+        $attempts = $this->createMock(WorklogCreateAttempts::class);
+        $attempts->expects(self::never())->method('open');
+        $log = [];
+
+        try {
+            $this->createThroughTheOutbox($this->pendingEntry(2, 'TEST-2'), $attempts, new Response(201, [], '{"id":"777"}'), $log, $deadline);
+            self::fail('The create must not be sent.');
+        } catch (JiraApiException $jiraApiException) {
+            self::assertStringContainsString('the request was not sent', $jiraApiException->getMessage());
+        }
+
+        self::assertSame(['client', 'GET issue/TEST-2', 'client'], $log);
+    }
+
+    /**
      * #1110: a create goes to the outbox before it is sent and is marked answered with the
      * worklog Jira booked. The client is built first: a Jira Cloud token refresh is a request
      * of its own and must not run inside the create's lease.
@@ -664,9 +830,10 @@ final class JiraOAuthApiServiceTest extends TestCase
         $attempts->expects(self::never())->method('refused');
         $entry = $this->pendingEntry(2, 'TEST-2');
 
-        $this->createThroughTheOutbox($entry, $attempts, new Response(201, [], (string) json_encode((object) ['id' => '777'])), $log);
+        $answer = $this->createThroughTheOutbox($entry, $attempts, new Response(201, [], (string) json_encode((object) ['id' => '777', 'updated' => 'U1'])), $log);
 
         self::assertSame(777, $entry->getWorklogId());
+        self::assertSame([777, 'U1'], [$answer?->id, $answer?->updated], 'the caller gets what Jira answered');
         self::assertSame(['client', 'GET issue/TEST-2', 'client', 'open', 'client', 'POST issue/TEST-2/worklog', 'answered'], $log);
     }
 
@@ -787,7 +954,7 @@ final class JiraOAuthApiServiceTest extends TestCase
      *
      * @param list<string> $log
      */
-    private function createThroughTheOutbox(Entry $entry, WorklogCreateAttempts $attempts, ResponseInterface|Throwable $answer, array &$log): void
+    private function createThroughTheOutbox(Entry $entry, WorklogCreateAttempts $attempts, ResponseInterface|Throwable $answer, array &$log, ?JiraRequestDeadline $deadline = null): ?JiraWorkLog
     {
         $this->user->method('getId')->willReturn(7);
         $this->ticketSystem->method('getDeploymentType')->willReturn(DeploymentType::SERVER);
@@ -827,8 +994,9 @@ final class JiraOAuthApiServiceTest extends TestCase
             }
         };
         $service->setWorklogCreateAttempts($attempts);
+        $service->setJiraRequestDeadline($deadline);
 
-        $service->updateEntryJiraWorkLog($entry);
+        return $service->updateEntryJiraWorkLog($entry);
     }
 
     /**
