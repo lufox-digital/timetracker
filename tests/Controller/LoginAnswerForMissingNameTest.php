@@ -14,6 +14,7 @@ use PHPUnit\Framework\Attributes\TestWith;
 use Symfony\Component\HttpFoundation\Request;
 use Tests\AbstractWebTestCase;
 use Tests\Fixtures\Ldap\TlsDirectory;
+use Tests\Traits\LocalPasswordTestTrait;
 use Tests\Traits\RemovesEnvironmentVariablesTrait;
 use Tests\Traits\SpaLoginTestTrait;
 
@@ -35,6 +36,7 @@ use const PASSWORD_DEFAULT;
  */
 final class LoginAnswerForMissingNameTest extends AbstractWebTestCase
 {
+    use LocalPasswordTestTrait;
     use RemovesEnvironmentVariablesTrait;
     use SpaLoginTestTrait;
 
@@ -45,6 +47,11 @@ final class LoginAnswerForMissingNameTest extends AbstractWebTestCase
     private const string MISSING = 'nosuchname';
 
     private const string LOCAL = 'i.myself';
+
+    private const int LOCAL_ID = 3;
+
+    /** Throwaway fixture value for the seeded test user's local login. */
+    private const string LOCAL_LOGIN = 'Str0ng-Horse-Battery-42';
 
     private TlsDirectory $directory;
 
@@ -111,16 +118,58 @@ final class LoginAnswerForMissingNameTest extends AbstractWebTestCase
         self::assertSame($page, $this->page(self::LOCAL, $password));
     }
 
+    #[TestWith(['de', 'Anmeldung fehlgeschlagen. Bitte prüfen Sie Ihre Zugangsdaten.'])]
+    #[TestWith(['en', 'Authentication failed. Please check your credentials.'])]
+    #[TestWith(['es', 'Error al iniciar sesión. Compruebe sus credenciales.'])]
+    #[TestWith(['fr', 'Échec de la connexion. Veuillez vérifier vos identifiants.'])]
+    #[TestWith(['ru', 'Не удалось войти. Проверьте имя пользователя и пароль.'])]
+    public function testAWrongPasswordLooksTheSameForEveryName(string $language, string $text): void
+    {
+        $this->useDirectory($this->directory->serve($this->directory->certificate()));
+
+        $this->assertOneAnswer($language, $text);
+    }
+
+    public function testAWrongPasswordLooksTheSameForEveryNameWithoutADirectory(): void
+    {
+        $this->useSettings(['LDAP_HOST' => '']);
+
+        $this->assertOneAnswer('en', 'Authentication failed. Please check your credentials.');
+    }
+
+    private function assertOneAnswer(string $language, string $text): void
+    {
+        $this->client->setServerParameter('HTTP_ACCEPT_LANGUAGE', $language);
+        $pages = [];
+        foreach ([self::EXISTING, self::MISSING, self::LOCAL] as $name) {
+            self::assertSame(self::GENERAL_ANSWER, $this->jsonAnswer($name, 'wrong password'), $name);
+            $pages[$name] = $this->page($name, 'wrong password');
+        }
+
+        self::assertStringContainsString('<p class="form-status is-error" role="alert">' . $text . '</p>', $pages[self::EXISTING]);
+        self::assertSame($pages[self::EXISTING], $pages[self::MISSING]);
+        self::assertSame($pages[self::EXISTING], $pages[self::LOCAL]);
+    }
+
     /** Starts a kernel whose LDAP server is the TLS end at the port. */
     private function useDirectory(int $port): void
     {
-        $settings = [
+        $this->useSettings([
             'LDAP_HOST' => TlsDirectory::host(),
             'LDAP_PORT' => (string) $port,
             'LDAP_USESSL' => 'true',
             'LDAP_TLS_CA_FILE' => $this->directory->caFile(),
             'LDAP_TLS_SKIP_VERIFY' => 'false',
-        ];
+        ]);
+    }
+
+    /**
+     * Starts a kernel with these variables and gives one account a local password.
+     *
+     * @param array<string, string> $settings
+     */
+    private function useSettings(array $settings): void
+    {
         $this->removeEnvironmentVariables(array_keys($settings));
         foreach ($settings as $name => $value) {
             $_ENV[$name] = $value;
@@ -128,8 +177,12 @@ final class LoginAnswerForMissingNameTest extends AbstractWebTestCase
 
         self::ensureKernelShutdown();
         parent::setUp();
-        self::assertNotNull($this->connection);
-        $this->connection->executeStatement('UPDATE users SET password = ? WHERE username = ?', [password_hash('local-login', PASSWORD_DEFAULT), self::LOCAL]);
+        // A new kernel for the next request would roll the password back.
+        $this->client->disableReboot();
+        $this->setStoredPassword(self::LOCAL_ID, password_hash(self::LOCAL_LOGIN, PASSWORD_DEFAULT));
+
+        $this->postLogin(self::LOCAL_LOGIN, self::LOCAL);
+        $this->assertStatusCode(200);
     }
 
     private function jsonAnswer(string $username, string $password): string

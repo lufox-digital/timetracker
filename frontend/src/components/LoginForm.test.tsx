@@ -282,7 +282,7 @@ describe('LoginForm', () => {
     fireEvent.submit(submit.form!)
     expect(fetchMock).toHaveBeenCalledTimes(1)
 
-    answer({ ok: false, status: 401, json: () => Promise.resolve({ ok: false, error: 'Invalid credentials.' }) })
+    answer({ ok: false, status: 401, json: () => Promise.resolve({ ok: false, error: 'Authentication failed. Please check your credentials.' }) })
     expect(await findByRole('alert')).toHaveTextContent('Login failed')
     expect(submit).not.toHaveAttribute('aria-disabled')
     expect(document.activeElement).toBe(submit)
@@ -318,7 +318,7 @@ describe('LoginForm', () => {
   })
 
   it('shows an inline error on failed authentication', async () => {
-    mockFetchOnce(401, { ok: false, error: 'Invalid credentials.' })
+    mockFetchOnce(401, { ok: false, error: 'Authentication failed. Please check your credentials.' })
     const { container, getByRole, findByRole, unmount } = render(() => <LoginForm config={config} />)
 
     fireEvent.input(container.querySelector('input[name="_username"]')!, { target: { value: 'developer' } })

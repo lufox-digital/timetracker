@@ -535,9 +535,9 @@ public function getPassword(): ?string
 - A directory that cannot be asked for a name (unreachable, certificate refused)
   gets one message of its own; it names neither the server nor the fault, only the
   log does
-- A failure while the directory checks the password gets the message for refused
-  credentials; only the log names the cause. A password that is far too long or
-  otherwise unusable is refused before any lookup
+- Refused credentials get one message for every name. A failure while the
+  directory checks the password gets it too; only the log names the cause. A
+  password that is far too long or otherwise unusable is refused before any lookup
 
 ```php
 catch (\Laminas\Ldap\Exception\LdapException $ldapException) {

@@ -30,6 +30,7 @@ use PHPUnit\Framework\MockObject\Stub;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
 use ReflectionClass;
+use ReflectionProperty;
 use RuntimeException;
 use Stringable;
 use Symfony\Component\DependencyInjection\ParameterBag\ParameterBagInterface;
@@ -76,6 +77,9 @@ final class LoginFormAuthenticatorTest extends TestCase
         $hasher->method('verify')->willReturn(false);
         $this->passwordHasherFactory = self::createStub(PasswordHasherFactoryInterface::class);
         $this->passwordHasherFactory->method('getPasswordHasher')->willReturn($hasher);
+
+        // The dummy hash lives as long as the process: another test may have set it.
+        new ReflectionProperty(LoginFormAuthenticator::class, 'dummyHash')->setValue(null, null);
     }
 
     private function makeSubject(): LoginFormAuthenticator
@@ -891,6 +895,7 @@ final class LoginFormAuthenticatorTest extends TestCase
         $request = new Request([], ['_username' => 'ldap.only', '_password' => 'secret', '_csrf_token' => 'token']);
 
         $this->expectException(CustomUserMessageAuthenticationException::class);
+        $this->expectExceptionMessageIsOrContains('Authentication failed. Please check your credentials.');
         $authenticator->authenticate($request);
     }
 
@@ -918,6 +923,7 @@ final class LoginFormAuthenticatorTest extends TestCase
         $request = new Request([], ['_username' => 'nobody', '_password' => 'secret', '_csrf_token' => 'token']);
 
         $this->expectException(CustomUserMessageAuthenticationException::class);
+        $this->expectExceptionMessageIsOrContains('Authentication failed. Please check your credentials.');
         $authenticator->authenticate($request);
     }
 }

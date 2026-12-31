@@ -34,6 +34,7 @@ use Symfony\Component\PasswordHasher\PasswordHasherInterface;
 use Symfony\Component\Routing\RouterInterface;
 use Symfony\Component\Security\Core\Authentication\Token\TokenInterface;
 use Symfony\Component\Security\Core\Exception\AuthenticationException;
+use Symfony\Component\Security\Core\Exception\BadCredentialsException;
 use Symfony\Component\Security\Core\Exception\CustomUserMessageAuthenticationException;
 use Symfony\Component\Security\Core\Exception\UserNotFoundException;
 use Symfony\Component\Security\Http\Authenticator\AbstractLoginFormAuthenticator;
@@ -156,7 +157,7 @@ class LoginFormAuthenticator extends AbstractLoginFormAuthenticator
             // (login_throttling only limits repeats, not per-name timing probes).
             $this->equalizePasswordTiming($password);
             $this->logger->info('Login attempt against a non-local account while LDAP is not configured (local-only mode).');
-            throw new CustomUserMessageAuthenticationException('Invalid credentials.');
+            throw new CustomUserMessageAuthenticationException(self::CREDENTIALS_REFUSED);
         }
 
         // Store the current password temporarily for the user loader
@@ -384,6 +385,11 @@ class LoginFormAuthenticator extends AbstractLoginFormAuthenticator
     #[Override]
     public function onAuthenticationFailure(Request $request, AuthenticationException $exception): Response
     {
+        // One text for refused credentials, also where Symfony refuses them.
+        if ($exception instanceof BadCredentialsException) {
+            $exception = new CustomUserMessageAuthenticationException(self::CREDENTIALS_REFUSED, [], $exception->getCode(), $exception);
+        }
+
         if (!ClientExpectation::isPage($request)) {
             // A throttled login carries the wait the SPA cannot know.
             $body = LoginThrottleWait::failureBody($exception);
