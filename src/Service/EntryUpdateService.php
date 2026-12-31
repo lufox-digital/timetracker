@@ -85,22 +85,7 @@ final readonly class EntryUpdateService
             return null;
         }
 
-        if ($durationMustFit && null !== $durationMinutes && null !== $start && null !== $end) {
-            if ($durationMinutes === $entry->getDuration() && $this->isShown($start, $entry->getStart()) && $this->isShown($end, $entry->getEnd())) {
-                // The client sends back what it read, so none of the three has changed.
-                [$start, $end, $durationMinutes] = [null, null, null];
-            } elseif (!$this->fits($durationMinutes, $start, $end)) {
-                throw new InvalidArgumentException('duration_minutes does not fit start and end. Leave out duration_minutes to set the times, or leave out end to set the duration.');
-            }
-        }
-
-        // A client reads the times without their seconds, so one time that it
-        // sends back as it read it has not changed. A pair is stored as sent.
-        if (null === $start || null === $end) {
-            $start = $this->unlessShown($start, $entry->getStart());
-            $end = $this->unlessShown($end, $entry->getEnd());
-        }
-
+        [$start, $end, $durationMinutes] = $this->changedTimes($entry, $start, $end, $durationMinutes, $durationMustFit);
         [$startTime, $endTime] = $this->resolveTimes($entry, $start, $end, $durationMinutes);
 
         $customerId = $this->customerIdFor($projectId, $entry);
@@ -133,6 +118,37 @@ final readonly class EntryUpdateService
         }
 
         return $entrySaveDto;
+    }
+
+    /**
+     * The given times and duration, with null for one that has not changed.
+     *
+     * @throws InvalidArgumentException when the duration must fit the two times and does not
+     *
+     * @return array{?string, ?string, ?int} start, end and duration
+     */
+    private function changedTimes(Entry $entry, ?string $start, ?string $end, ?int $durationMinutes, bool $durationMustFit): array
+    {
+        // A client reads the times without their seconds, so one time that it
+        // sends back as it read it has not changed. A pair is stored as sent.
+        if (null === $start || null === $end) {
+            return [$this->unlessShown($start, $entry->getStart()), $this->unlessShown($end, $entry->getEnd()), $durationMinutes];
+        }
+
+        if (!$durationMustFit || null === $durationMinutes) {
+            return [$start, $end, $durationMinutes];
+        }
+
+        // The client sends back what it read, so none of the three has changed.
+        if ($durationMinutes === $entry->getDuration() && $this->isShown($start, $entry->getStart()) && $this->isShown($end, $entry->getEnd())) {
+            return [null, null, null];
+        }
+
+        if (!$this->fits($durationMinutes, $start, $end)) {
+            throw new InvalidArgumentException('duration_minutes does not fit start and end. Leave out duration_minutes to set the times, or leave out end to set the duration.');
+        }
+
+        return [$start, $end, $durationMinutes];
     }
 
     /**
