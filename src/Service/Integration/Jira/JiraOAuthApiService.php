@@ -74,6 +74,8 @@ class JiraOAuthApiService
     /** Ids POST worklog/list takes per call; Jira answers more with a 400. */
     private const int WORKLOG_LIST_MAX_IDS = 1000;
 
+    private const string WORKLOG_LIST_URL = 'worklog/list';
+
     private const string MSG_RESOURCE_NOT_AVAILABLE = '404 - Resource is not available: (';
 
     private const string MSG_UNKNOWN_GUZZLE_EXCEPTION = 'Unknown Guzzle exception: ';
@@ -813,7 +815,7 @@ class JiraOAuthApiService
             return null;
         }
 
-        $listed = $this->getResponseArray('worklog/list', ['ids' => [$worklogId]]);
+        $listed = $this->getResponseArray(self::WORKLOG_LIST_URL, ['ids' => [$worklogId]]);
         if ([] === $listed) {
             return null;
         }
@@ -824,6 +826,12 @@ class JiraOAuthApiService
         }
 
         return $this->isEntryWorklog($entry, $workLog) ? $workLog : null;
+    }
+
+    /** Whether this Jira lists a worklog with this id, on whichever issue and of whichever entry. */
+    public function listsWorklog(int $worklogId): bool
+    {
+        return [] !== $this->getResponseArray(self::WORKLOG_LIST_URL, ['ids' => [$worklogId]]);
     }
 
     /**
@@ -1246,7 +1254,7 @@ class JiraOAuthApiService
     {
         $worklogs = [];
         foreach (array_chunk($worklogIds, self::WORKLOG_LIST_MAX_IDS) as $chunk) {
-            foreach ($this->getResponseArray('worklog/list', ['ids' => $chunk]) as $listed) {
+            foreach ($this->getResponseArray(self::WORKLOG_LIST_URL, ['ids' => $chunk]) as $listed) {
                 $worklog = JiraWorkLog::fromApiResponse($listed);
                 if (null !== $worklog->id) {
                     $worklogs[$worklog->id] = $worklog;

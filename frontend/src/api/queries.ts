@@ -249,7 +249,7 @@ export interface SavedEntryResult {
   // Jira refused the user's token (#911): where to (re)connect each system.
   jiraAuthorization?: JiraAuthorizationNotice[]
   // Present when the entry was saved but a ticket system did not take a worklog for
-  // another reason than the user's token (#1251).
+  // another reason than the user's token, or did not delete one (#1251).
   worklogNotBooked?: WorklogNotBooked[]
 }
 
@@ -259,9 +259,12 @@ export interface WorklogNotBooked {
   // 'ticket_not_found': the ticket system has no such ticket, or hides it from the user.
   // 'failed': it refused the request or gave no usable answer.
   // 'parked': the worklog there is not as TimeTracker left it, so the save did not write it.
-  reason: 'ticket_not_found' | 'failed' | 'parked'
+  // 'ticket_kept': the save removed the ticket, which is back, as its worklog was not deleted.
+  // 'worklog_left': the save removed the ticket, and TimeTracker cannot delete its worklog.
+  reason: 'ticket_not_found' | 'failed' | 'parked' | 'ticket_kept' | 'worklog_left'
   ticket: string
-  ticketSystemId: number
+  // Null and empty when nothing names the ticket system of a 'worklog_left'.
+  ticketSystemId: number | null
   ticketSystemName: string
 }
 

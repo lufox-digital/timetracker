@@ -3039,7 +3039,7 @@ components:
 
     WorklogNotBooked:
       type: array
-      description: The worklogs a ticket system did not take for another reason than the user's token. The entry is saved all the same. Absent when there is none.
+      description: The worklogs a ticket system did not take, or did not delete when the ticket of the entry was removed. The entry is saved all the same. Absent when there is none.
       items:
         type: object
         properties:
@@ -3049,7 +3049,7 @@ components:
             example: 42
           reason:
             type: string
-            enum: [ticket_not_found, failed, parked]
+            enum: [ticket_not_found, failed, parked, ticket_kept, worklog_left]
             description: >-
               ticket_not_found: the ticket system has no such ticket, or the user may not see it.
               failed: it refused a request, did not answer in time, or gave an answer that cannot be read;
@@ -3057,14 +3057,21 @@ components:
               parked: the save wrote nothing, because the worklog was changed or removed there, or is still
               on the ticket before while there is no ticket with the new number. It stays so until the ticket
               is corrected, or a sync run or a person settles which version holds.
+              ticket_kept: the save removed the ticket, but its worklog could not be deleted, so the entry
+              has its ticket, project and customer back.
+              worklog_left: the save removed the ticket, and TimeTracker cannot delete the worklog, which stays.
           ticket:
             type: string
+            description: The ticket that the worklog is for; with worklog_left the removed one
             example: PHR-999
           ticketSystemId:
             type: integer
+            nullable: true
+            description: Null when nothing names the ticket system of a worklog_left
             example: 3
           ticketSystemName:
             type: string
+            description: Empty when ticketSystemId is null
             example: Acme Jira
 
     ChartDataSuccessResponse:

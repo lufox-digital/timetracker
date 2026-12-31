@@ -193,7 +193,7 @@ final class SaveEntryAction extends BaseTrackingController
             return new Error($exception->getMessage(), Response::HTTP_UNPROCESSABLE_ENTITY);
         }
 
-        return is_array($saved) ? $this->buildEntryResponse($saved['entry'], $entrySaveDto, $saved['notices']) : $saved;
+        return is_array($saved) ? $this->buildEntryResponse($saved['entry'], $saved['notices']) : $saved;
     }
 
     /**
@@ -218,7 +218,7 @@ final class SaveEntryAction extends BaseTrackingController
             return $this->saveFailure($throwable);
         }
 
-        return $this->buildEntryResponse($entry, $entrySaveDto, new WorklogNotices(
+        return $this->buildEntryResponse($entry, new WorklogNotices(
             $this->deferredEntryEvents?->ticketSystemsNeedingAuthorization() ?? [],
             $this->deferredEntryEvents?->worklogsNotBooked() ?? [],
         ));
@@ -901,7 +901,7 @@ final class SaveEntryAction extends BaseTrackingController
         }
     }
 
-    private function buildEntryResponse(Entry $entry, EntrySaveDto $entrySaveDto, WorklogNotices $worklogNotices): JsonResponse|Error
+    private function buildEntryResponse(Entry $entry, WorklogNotices $worklogNotices): JsonResponse|Error
     {
         $day = $entry->getDay();
         $start = $entry->getStart();
@@ -940,8 +940,8 @@ final class SaveEntryAction extends BaseTrackingController
             ],
         ];
 
-        // Include the ticket if present
-        if ('' !== $entrySaveDto->ticket && '0' !== $entrySaveDto->ticket) {
+        // Include the ticket if present: the one of the entry, which can keep a ticket that the save removes
+        if (!$this->isNoTicket($entry->getTicket())) {
             $data['result']['ticket'] = $entry->getTicket();
         }
 

@@ -40,6 +40,7 @@ use Doctrine\Persistence\ObjectManager;
 use Doctrine\Persistence\ObjectRepository;
 use Exception;
 use JsonException;
+use LogicException;
 use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -304,6 +305,50 @@ final class EntryEventSubscriberTest extends TestCase
 
         self::assertNull($entry->getWorklogId());
         self::assertFalse($entry->getSyncedToTicketsystem());
+    }
+
+    /** A worklog that the entry got after the snapshot is not the one of the removed ticket. */
+    public function testAWorklogLinkedAfterTheSnapshotIsNotTakenForTheOneOfTheRemovedTicket(): void
+    {
+        [$before, $user] = $this->createSyncableEntry();
+        $project = $before->getProject() ?? throw new LogicException('The stub has a project.');
+        $previousEntry = new Entry()->setTicket('ABC-1')->setWorklogId(555)->setUser($user)->setProject($project);
+        $entry = new Entry()->setTicket('')->setWorklogId(9001)->setUser($user)->setProject($project);
+        $this->worklogWriteService->expects(self::never())->method('delete');
+
+        $this->subscriber->onEntryUpdated(new EntryEvent($entry, ['previous' => $previousEntry]));
+
+        self::assertSame(9001, $entry->getWorklogId());
+    }
+
+    /** The caller of a send reads the failure, and the answer names the worklog (#1251). */
+    public function testAWorklogOfARemovedTicketThatNobodyDeletesIsAFailure(): void
+    {
+        [$before, $user] = $this->createSyncableEntry();
+        $project = $before->getProject() ?? throw new LogicException('The stub has a project.');
+        $previousEntry = new Entry()->setTicket('ABC-1')->setWorklogId(555)->setUser($user)->setProject($project);
+        $entry = new Entry()->setTicket('')->setWorklogId(555)->setUser($user)->setProject($project);
+        $this->jiraOAuthApiFactory->method('create')->willReturn($this->jiraOAuthApiService);
+        $this->worklogWriteService->method('delete')->willReturn(false);
+
+        $event = new EntryEvent($entry, ['previous' => $previousEntry]);
+        $this->subscriber->onEntryUpdated($event);
+
+        self::assertNotNull($event->getWorklogFailure());
+        self::assertSame([['worklog_left', 'ABC-1']], $this->notBookedOn($event));
+        self::assertSame(555, $entry->getWorklogId());
+    }
+
+    /** The withdrawal of agent time has asked Jira already. */
+    public function testAnEntryThatBecomesAgentWalltimeWithoutItsTicketAsksJiraOnce(): void
+    {
+        [$entry, $previousEntry] = $this->syncedEntryReattributedToAgent();
+        $entry->setTicket('');
+        $this->worklogWriteService->expects(self::once())->method('delete')->willThrowException(new JiraApiException('Jira unavailable', 503));
+
+        $this->subscriber->onEntryUpdated(new EntryEvent($entry, ['previous' => $previousEntry]));
+
+        self::assertSame(['', 555], [$entry->getTicket(), $entry->getWorklogId()]);
     }
 
     public function testOnEntryUpdatedKeepsTheWorklogLinkWhenTheWithdrawalFails(): void

@@ -36,9 +36,16 @@ export function WorklogNotBookedNotice(props: { notices: ShownWorklogNotice[]; o
 
 /** What the notices say, also to a screen reader; empty without notices. */
 export function worklogNoticeText(notices: WorklogNotBooked[] | undefined): string {
-  return (notices ?? []).map(({ reason, ticket, ticketSystemName: ticketSystem }) => reason === 'ticket_not_found'
-    ? m.worklog_ticket_not_found({ ticketSystem, ticket })
-    : m.worklog_not_confirmed({ ticketSystem, ticket })).join(' ')
+  return (notices ?? []).map(({ reason, ticket, ticketSystemName }) => {
+    // Empty when nothing names the ticket system; only a Jira has worklogs.
+    const names = { ticket, ticketSystem: ticketSystemName || 'Jira' }
+    switch (reason) {
+      case 'ticket_not_found': return m.worklog_ticket_not_found(names)
+      case 'ticket_kept': return m.worklog_ticket_kept(names)
+      case 'worklog_left': return m.worklog_left(names)
+      default: return m.worklog_not_confirmed(names)
+    }
+  }).join(' ')
 }
 
 /** The notices after a save of `savedId`: its answer replaces what earlier saves told about the same entries. */
