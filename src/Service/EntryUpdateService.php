@@ -61,7 +61,8 @@ final readonly class EntryUpdateService
      * @param int|null    $durationMinutes recompute end from start + duration
      * @param string|null $start           new start H:i, or null to keep
      * @param string|null $end             new end H:i, or null to keep
-     * @param bool        $durationMustFit refuse a duration that does not fit the start and end beside it
+     * @param bool        $durationMustFit refuse a duration that does not fit the end beside it, counted
+     *                                     from the given or the current start
      *
      * @throws InvalidArgumentException on a malformed time, an overrun day, a new
      *                                  time that leaves less than a minute, or a
@@ -123,29 +124,30 @@ final readonly class EntryUpdateService
     /**
      * The given times and duration, with null for one that has not changed.
      *
-     * @throws InvalidArgumentException when the duration must fit the two times and does not
+     * @throws InvalidArgumentException when the duration must fit the end beside it and does not
      *
      * @return array{?string, ?string, ?int} start, end and duration
      */
     private function changedTimes(Entry $entry, ?string $start, ?string $end, ?int $durationMinutes, bool $durationMustFit): array
     {
+        if ($durationMustFit && null !== $durationMinutes && null !== $end) {
+            // The client sends back what it read, so none of the values has changed.
+            if ($durationMinutes === $entry->getDuration() && $this->isShown($end, $entry->getEnd()) && null === $this->unlessShown($start, $entry->getStart())) {
+                return [null, null, null];
+            }
+
+            if (!$this->fits($durationMinutes, $start ?? $entry->getStart()->format('H:i:s'), $end)) {
+                throw new InvalidArgumentException('duration_minutes does not fit start and end. Leave out duration_minutes to set the times, or leave out end to set the duration.');
+            }
+
+            // Beside a kept start the duration would set the end again, with the seconds of the start.
+            return [$start, $end, null === $start ? null : $durationMinutes];
+        }
+
         // A client reads the times without their seconds, so one time that it
         // sends back as it read it has not changed. A pair is stored as sent.
         if (null === $start || null === $end) {
             return [$this->unlessShown($start, $entry->getStart()), $this->unlessShown($end, $entry->getEnd()), $durationMinutes];
-        }
-
-        if (!$durationMustFit || null === $durationMinutes) {
-            return [$start, $end, $durationMinutes];
-        }
-
-        // The client sends back what it read, so none of the three has changed.
-        if ($durationMinutes === $entry->getDuration() && $this->isShown($start, $entry->getStart()) && $this->isShown($end, $entry->getEnd())) {
-            return [null, null, null];
-        }
-
-        if (!$this->fits($durationMinutes, $start, $end)) {
-            throw new InvalidArgumentException('duration_minutes does not fit start and end. Leave out duration_minutes to set the times, or leave out end to set the duration.');
         }
 
         return [$start, $end, $durationMinutes];

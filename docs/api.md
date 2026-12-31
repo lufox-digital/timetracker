@@ -894,7 +894,7 @@ Each entry has the key `ruleOwned` ([ADR-031](adr/ADR-031-booking-rule-for-agent
 **Send only the fields that change.** The object that `GET` answered can go back as a whole, for example with another `description`. These rules hold then:
 
 - `start`, `end` and `duration_minutes` that all equal the answer of `GET` count as not sent: the times keep their seconds, and the duration stays.
-- When one of the three differs, all three must fit, otherwise the answer is `422`. Only full minutes count: from `09:00:59` to `11:00:00` it is 119. Leave out `duration_minutes` to set the times, or `end` to set the duration.
+- When one of the three differs, all three must fit, otherwise the answer is `422`. The same holds for `end` and `duration_minutes` without `start`: they must fit the stored start. Only full minutes count: from `09:00:59` to `11:00:00` it is 119. Leave out `duration_minutes` to set the times, or `end` to set the duration.
 - `start` and `end` without `duration_minutes` are stored as sent, so an entry loses the seconds that an imported worklog can have, and its duration is counted again. `durationMinutes` has no effect beside them.
 - `project_id` sets the customer of the project (not for a global project), also when it is the project that the entry already has.
 
