@@ -140,15 +140,20 @@ final class TwoFactorLoginFlowTest extends AbstractWebTestCase
     }
 
     /**
-     * Somebody is signed in, at least with the password, and ends a switch to another
-     * user that is not active. That is an error of the request and no missing login.
+     * Somebody is signed in and ends a switch to another user that is not active.
+     * That is an error of the request and no missing login.
      */
     public function testEndingASwitchThatIsNotActiveIsNoMissingLogin(): void
     {
         $this->client->request(Request::METHOD_GET, '/interpretation/time?simulateUserId=_exit', [], [], ['HTTP_ACCEPT' => '*/*']);
+
         $this->assertStatusCode(500);
         self::assertSame('Internal server error', $this->getJsonResponse($this->client->getResponse())['error'] ?? null);
+    }
 
+    /** The same while the second factor is missing. */
+    public function testEndingASwitchDuringTheChallengeIsNoMissingLogin(): void
+    {
         $this->enrolInTotp();
         $this->client->getCookieJar()->clear();
         $this->postLogin(self::VALID_LOGIN);
