@@ -435,6 +435,7 @@ final class DefaultControllerTest extends AbstractWebTestCase
 
         $response = $this->client->getResponse();
         self::assertSame(200, $response->getStatusCode());
+        self::assertSame('attachment; filename=unittest.csv', $response->headers->get('Content-Disposition'));
 
         $content = $response->getContent();
         self::assertIsString($content);

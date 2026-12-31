@@ -15,6 +15,7 @@ interface FakeResponse {
   url?: string
   contentType?: string
   disposition?: string
+  ticketsWithoutTitle?: string
   body?: string
 }
 
@@ -30,6 +31,10 @@ function mockFetch(fake: FakeResponse) {
         const name = h.toLowerCase()
         if (name === 'content-disposition') {
           return fake.disposition ?? null
+        }
+
+        if (name === 'x-tickets-without-title') {
+          return fake.ticketsWithoutTitle ?? null
         }
 
         return name === 'content-type' ? (fake.contentType ?? 'application/json') : null
@@ -105,11 +110,66 @@ describe('api/client', () => {
       expect((await getFile('/export/3')).filename).toBe('developer-2026-12.csv')
     })
 
+    it.each([
+      ["attachment; filename=max.m_ller.csv; filename*=UTF-8''max.m%C3%BCller.csv", 'max.müller.csv'],
+      ["attachment; filename=plain.csv; filename*=UTF-8''broken%C3", 'plain.csv'],
+      ['attachment; filename=2026_11_developer.xlsx', '2026_11_developer.xlsx'],
+      ['attachment; filename="2026_11_dev;ops.xlsx"', '2026_11_dev;ops.xlsx'],
+      ['attachment; filename="dev;ops-2026-12.csv"', 'dev;ops-2026-12.csv'],
+      ['attachment; filename="\\"dev\\"-2026-12.csv"', '"dev"-2026-12.csv'],
+      ['attachment; filename="2026_11_\\"dev\\".xlsx"', '2026_11_"dev".xlsx'],
+    ])('reads the file name of %s', async (disposition, filename) => {
+      mockFetch({ contentType: 'text/csv', disposition, body: 'a;b' })
+
+      expect((await getFile('/export/3')).filename).toBe(filename)
+    })
+
+    it('passes the headers on, for what the server says about the file', async () => {
+      mockFetch({ contentType: 'application/x-xlsx', ticketsWithoutTitle: '12', body: 'xlsx' })
+
+      expect((await getFile('/controlling/export')).headers.get('X-Tickets-Without-Title')).toBe('12')
+    })
+
     // A session waiting for its second factor is sent to the challenge page,
     // which must not be saved as the file.
     it('raises session-expired when the request was redirected to the 2FA challenge', async () => {
       mockFetch({ status: 200, redirected: true, url: 'http://localhost/2fa', contentType: 'text/html; charset=UTF-8', body: '<!doctype html>' })
       await expect(getFile('/export/x.csv')).rejects.toBeInstanceOf(SessionExpiredError)
+      expect(sessionExpired()).toBe(true)
+    })
+  })
+
+  describe('getFile refusals', () => {
+    it('asks for a JSON refusal and gives its message', async () => {
+      const fetchMock = mockFetch({ status: 502, body: '{"error":"Jira API error","message":"Could not read the label"}' })
+
+      await expect(getFile('/controlling/export', 'The export failed.')).rejects.toMatchObject({ status: 502, message: 'Could not read the label' })
+      expect(fetchMock.mock.calls[0]![1].headers.Accept).toContain('application/json')
+    })
+
+    it('gives the caller\'s text for a gateway\'s error page, never its HTML', async () => {
+      mockFetch({ status: 504, contentType: 'text/html', body: '<html>504 Gateway Time-out</html>' })
+
+      await expect(getFile('/controlling/export', 'The export failed.')).rejects.toMatchObject({ status: 504, message: 'The export failed.' })
+    })
+
+    it('gives the caller\'s text for an unexpected error, whose message is English for everybody', async () => {
+      mockFetch({ status: 500, body: '{"error":"Internal server error","message":"An unexpected error occurred. Please try again later."}' })
+
+      await expect(getFile('/controlling/export', 'Der Export ist fehlgeschlagen.')).rejects.toMatchObject({ status: 500, message: 'Der Export ist fehlgeschlagen.' })
+    })
+
+    it('is a JiraAuthorizationRequiredError, not a lost session, when Jira wants an authorization', async () => {
+      mockFetch({ status: 401, body: '{"error":"Jira authentication required","redirect_url":"https://timetracker.example.test/connect"}' })
+
+      await expect(getFile('/controlling/export')).rejects.toBeInstanceOf(JiraAuthorizationRequiredError)
+      expect(sessionExpired()).toBe(false)
+    })
+
+    it('raises session-expired on a bare 401', async () => {
+      mockFetch({ status: 401, contentType: 'text/plain', body: 'You need to login.' })
+
+      await expect(getFile('/controlling/export')).rejects.toBeInstanceOf(SessionExpiredError)
       expect(sessionExpired()).toBe(true)
     })
   })

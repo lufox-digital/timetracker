@@ -95,6 +95,23 @@ Before, `GET /scripts/timeSummaryForJira` required a login and returned the addr
 - Recreate the `app-pub` and `app-cache` volumes with the update, see [Upgrades](DEPLOYMENT_GUIDE.md#upgrades). An old `app-pub` keeps the script of the older version: both paths then answer 500, and the log names the file. An old `app-cache` keeps the routes and access rules of the older version.
 - Everybody who uses the userscript removes the old one in the script manager first and then installs it as described in [features.md](features.md#jira-cloud-time-display-userscript). Otherwise both scripts can run.
 
+## 2026-12-30 — next release: the billable filter of the billing export works or refuses (#1248)
+
+Before: `GET /controlling/export` with `billable=1` ignored the filter and answered 200 with every entry, and the billable column could say 0 for a billable ticket.
+
+Now: the file holds what was asked for; `billable=1` answers `422` when `APP_SHOW_BILLABLE_FIELD_IN_EXPORT` is off, `401` with `redirect_url` when the calling user has not authorized TimeTracker in Jira, and `502` when the labels cannot be read from Jira.
+
+### Impact
+
+- A script that sends `billable=1` gets fewer rows than before, or one of the three errors instead of a file.
+- The billable column is empty where Jira did not say whether the ticket is billable. It was 0.
+- With `APP_SHOW_BILLABLE_FIELD_IN_EXPORT` on, every export asks Jira for the labels, also without ticket titles.
+- Files exported with `billable=1` since v5.0.0 hold all entries of the period.
+
+### Migration
+
+Leave `billable` out on an instance that does not use the label. See [the parameters and errors](api.md#get-controllingexport).
+
 ## 2026-12-12 — v7.0.0: admin saves carry a version (#1134)
 
 The ten admin entities (activities, contracts, customers, holidays, Personio configurations, presets, projects, teams, ticket systems, users) have a `version`. A save that names an older version than the stored one is refused with `409 Conflict` instead of overwriting another admin's change. See [Saving a record another admin changed](api.md#saving-a-record-another-admin-changed-1134).

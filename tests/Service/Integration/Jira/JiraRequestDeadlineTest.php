@@ -9,7 +9,7 @@ declare(strict_types=1);
 
 namespace Tests\Service\Integration\Jira;
 
-use App\Exception\Integration\Jira\JiraApiException;
+use App\Exception\Integration\Jira\JiraRequestDeadlineException;
 use App\Service\Integration\Jira\JiraRequestDeadline;
 use DateTimeImmutable;
 use PHPUnit\Framework\Attributes\CoversClass;
@@ -57,7 +57,7 @@ final class JiraRequestDeadlineTest extends TestCase
         $this->deadline->start(20);
         $this->at(18);
 
-        $this->expectException(JiraApiException::class);
+        $this->expectException(JiraRequestDeadlineException::class);
         $this->expectExceptionMessageIsOrContains('the request was not sent');
 
         $this->deadline->requestSeconds();

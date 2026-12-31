@@ -318,15 +318,45 @@ paths:
           type: integer
           enum: [0,1]
           example: 1
+        description: Leave out the entries known to be not billable. Needs APP_SHOW_BILLABLE_FIELD_IN_EXPORT.
+      - in: query
+        name: tickettitles
+        required: false
+        schema:
+          type: integer
+          enum: [0,1]
+          default: 0
+        description: Include the ticket titles from Jira.
       responses:
         '401':
-          description: Error Unauthorized
+          description: Not logged in, or (with redirect_url) billable is 1 and the user has not authorized TimeTracker in Jira.
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/UnauthorizedResponse'
+                $ref: '#/components/schemas/JiraAuthorizationResponse'
+        '422':
+          description: Year or month out of range (plain text), or billable is 1 while APP_SHOW_BILLABLE_FIELD_IN_EXPORT is off (JSON).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+            text/html:
+              schema:
+                type: string
+        '502':
+          description: Billable is 1 and the labels could not be read from Jira, so billable entries could be missing.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '200':
           description: Download file
+          headers:
+            X-Tickets-Without-Title:
+              description: Number of tickets without a title in the file because Jira did not answer in time or could not be reached. Missing when there is none.
+              schema:
+                type: integer
+                example: 3000
 
   /customer/delete:
     post:
@@ -3718,6 +3748,19 @@ components:
         redirect_url:
           type: string
           description: Only when Jira refused the person's Jira token
+
+    JiraAuthorizationResponse:
+      type: object
+      properties:
+        error:
+          type: string
+          example: Jira authentication required
+        message:
+          type: string
+        redirect_url:
+          type: string
+          format: uri
+          description: Where the user authorizes TimeTracker in Jira. Missing when the user is not logged in.
 
     NoEntryForId:
       type: object

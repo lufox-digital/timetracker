@@ -141,6 +141,18 @@
   "billing_billable_only": "Limit export to billable entries",
   "billing_ticket_titles": "Insert ticket titles",
   "billing_export": "Export",
+  "billing_exporting": "Exporting…",
+  "billing_export_failed": "The export failed.",
+  "billing_tickets_without_title": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Jira could not be queried completely: {count} ticket has no title in this file. Try again later, or limit the export to one user, project or customer.",
+        "countPlural=other": "Jira could not be queried completely: {count} tickets have no title in this file. Try again later, or limit the export to one user, project or customer."
+      }
+    }
+  ],
   "help_title": "Help",
   "help_full": "Full help",
   "help_popover_label": "Help: {topic}",

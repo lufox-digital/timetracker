@@ -10,12 +10,15 @@ declare(strict_types=1);
 namespace Tests\Performance;
 
 use App\Controller\Controlling\ExportAction;
+use App\Dto\ExportTicketResult;
 use App\Entity\Activity;
 use App\Entity\Customer;
 use App\Entity\Entry;
 use App\Entity\Project;
 use App\Entity\User;
 use App\Service\ExportService;
+use App\Service\Integration\Jira\JiraRequestDeadline;
+use App\Service\SystemClock;
 use DateTime;
 use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
 use PHPUnit\Framework\TestCase;
@@ -354,16 +357,16 @@ final class ExportActionPerformanceTest extends TestCase
 
         // Mock export service
         $exportService = $this->createMock(ExportService::class);
+        $entries = $this->generateTestEntries($entryCount, $withTickets, $withStats);
         $exportService->method('exportEntries')
-            ->willReturn($this->generateTestEntries($entryCount, $withTickets, $withStats));
+            ->willReturn($entries);
         $exportService->method('enrichEntriesWithTicketInformation')
-            ->willReturnCallback(static function ($userId, $entries) {
-                return $entries; // Return entries as-is for performance testing
-            });
+            ->willReturn(new ExportTicketResult($entries));
         $exportService->method('getUsername')
             ->willReturn('perftest');
 
         $exportAction->setExportService($exportService);
+        $exportAction->setJiraRequestDeadline(new JiraRequestDeadline(new SystemClock()));
 
         // Mock kernel for template file path
         $kernel = $this->createMock(KernelInterface::class);
@@ -377,7 +380,7 @@ final class ExportActionPerformanceTest extends TestCase
 
         // Mock parameters
         $params = new ParameterBag([
-            'app_show_billable_field_in_export' => false,
+            'app_show_billable_field_in_export' => $withTickets,
         ]);
         $paramsProperty = $reflection->getProperty('params');
         $paramsProperty->setValue($exportAction, $params);

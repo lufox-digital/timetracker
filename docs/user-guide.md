@@ -323,11 +323,34 @@ workbook for controlling/invoicing:
    instance enables the billable field via `APP_SHOW_BILLABLE_FIELD_IN_EXPORT`)
    and/or **insert ticket titles** fetched from the ticket system. The titles
    and billable labels are read from Jira in searches of up to 500 tickets
-   each. If one of these searches fails, only its tickets are written without
-   title and label; the other tickets keep theirs. On Jira Server, a ticket
-   that does not exist in Jira does not make its search fail; it only gets no
-   title. How Jira Cloud answers a search with such a ticket is not measured.
-4. **Export** downloads the file.
+   each. On Jira Server, a ticket that does not exist in Jira does not make its
+   search fail; it only gets no title. How Jira Cloud answers a search with such
+   a ticket is not measured. All searches together get 15 seconds.
+   In an export that is not limited to billable entries, a failed search leaves
+   cells empty:
+   - Jira refuses a search: its tickets have no title and label, the others keep
+     theirs.
+   - Jira does not answer in time or cannot be reached: the remaining tickets of
+     this ticket system stay empty, too. If you asked for ticket titles, the page
+     says how many tickets have no title in the file. Try again later, or limit
+     the export to one user, project or customer.
+   - You have not connected Jira: all tickets of this ticket system stay empty.
+     The page does not say so.
+4. **Export** downloads the file. If the server cannot create it, the page shows
+   the reason.
+
+When the instance enables the billable field, the workbook has a *billable*
+column: `1` for a ticket with the `billable` label, `0` for a ticket without it
+and for an entry without a Jira ticket. It is also `0` for every ticket of a
+ticket system that is not a Jira with *Time booking* on, whatever label the ticket
+has. The cell is empty when Jira did not say, for example because the ticket was
+deleted or you may not see it.
+
+The export limited to billable entries leaves out the entries with `0`. Entries
+with an empty cell stay in the file: check them before you send an invoice. If one
+of the searches fails, there is no file but an error message, because billable
+entries could be missing. If you have not connected Jira yet, the
+message says so; connect it under *Settings*.
 
 The workbook is based on a template and includes a per-user statistics sheet
 (holidays, sickness).

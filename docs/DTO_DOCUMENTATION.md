@@ -556,7 +556,7 @@ public int $year = 0                     // Export year
 public int $month = 0                    // Export month
 public ?int $project = null              // Project filter
 public ?int $customer = null             // Customer filter
-public bool $billable = false            // Include billable entries only
+public bool $billable = false            // Only billable entries (422 unless APP_SHOW_BILLABLE_FIELD_IN_EXPORT is on)
 public bool $tickettitles = false        // Include ticket titles
 ```
 
@@ -571,6 +571,8 @@ public bool $tickettitles = false        // Include ticket titles
 ```
 
 **Static Factory**: `fromRequest(Request $request)` with safe type conversion and boolean parsing
+
+`ExportAction` turns `billable`, `tickettitles` and the instance setting into an `ExportTicketOptions` object, which tells `ExportService::enrichEntriesWithTicketInformation()` what to read from Jira. The service returns an `ExportTicketResult`: the entries, and the number of tickets for which Jira gave no answer.
 
 ---
 
