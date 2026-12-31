@@ -28,4 +28,10 @@ enum WorklogNotBookedReason: string
      * ticket before while the new one does not exist, so the save did not write it (ADR-023).
      */
     case PARKED = 'parked';
+
+    /** The save removed the ticket, but its worklog could not be deleted, so the entry has its ticket back. */
+    case TICKET_KEPT = 'ticket_kept';
+
+    /** The save removed the ticket, and TimeTracker cannot delete the worklog, which stays in the ticket system. */
+    case WORKLOG_LEFT = 'worklog_left';
 }

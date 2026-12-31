@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace App\EventSubscriber;
 
+use App\Entity\Customer;
 use App\Entity\Entry;
 use App\Entity\Project;
 use App\Entity\TicketSystem;
@@ -22,12 +23,14 @@ use App\Event\WorklogNotBooked;
 use App\Exception\Integration\Jira\JiraApiException;
 use App\Exception\Integration\Jira\JiraApiUnauthorizedException;
 use App\Exception\Integration\Jira\JiraTicketNotFoundException;
+use App\Service\AgentBooking\HumanShareCalculator;
 use App\Service\AgentBooking\SerialWorklogSender;
 use App\Service\Integration\Jira\JiraOAuthApiFactory;
 use App\Service\Integration\Jira\JiraOAuthApiService;
 use App\Service\Sync\InternalTicketRemapper;
 use App\Service\Sync\WorklogCreateReconciler;
 use App\Service\Sync\WorklogWriteService;
+use App\Service\Tracking\EntryVersionGuard;
 use Closure;
 use Doctrine\Persistence\ManagerRegistry;
 use Exception;
@@ -36,6 +39,7 @@ use Psr\Log\LoggerInterface;
 use Symfony\Component\EventDispatcher\EventSubscriberInterface;
 use Throwable;
 
+use function array_filter;
 use function in_array;
 use function spl_object_id;
 
@@ -141,9 +145,12 @@ class EntryEventSubscriber implements EventSubscriberInterface
         // Sync on every update (v4 parity): the lease-checked push creates a
         // new worklog or updates the existing one based on the worklog id,
         // so entries that were never synced are caught up on their next save.
-        if ($this->shouldAutoSync($entry)) {
+        $isTicketRemoved = $this->isTicketRemoved($entry, $previousEntry);
+        if ($isTicketRemoved || $this->shouldAutoSync($entry)) {
             try {
-                $this->syncWorklog($entryEvent, $entry, $previousEntry);
+                $isTicketRemoved
+                    ? $this->withdrawFromRemovedTicket($entryEvent, $entry, $previousEntry)
+                    : $this->syncWorklog($entryEvent, $entry, $previousEntry);
                 if (null === $entryEvent->getWorklogFailure()) {
                     $this->logger?->info('JIRA worklog updated');
                 }
@@ -540,6 +547,106 @@ class EntryEventSubscriber implements EventSubscriberInterface
         $objectManager->flush();
 
         return true;
+    }
+
+    /**
+     * Whether the save removed the ticket that has the worklog. One linked since the snapshot is another worklog.
+     *
+     * @phpstan-assert-if-true Entry $previousEntry
+     */
+    private function isTicketRemoved(Entry $entry, ?Entry $previousEntry): bool
+    {
+        return $previousEntry instanceof Entry
+            && EntrySource::AGENT !== $entry->getSource()
+            && in_array($entry->getTicket(), ['', '0'], true)
+            && !in_array($previousEntry->getTicket(), ['', '0'], true)
+            && null !== $previousEntry->getWorklogId()
+            && $entry->getWorklogId() === $previousEntry->getWorklogId();
+    }
+
+    /**
+     * Deletes the worklog of a removed ticket through the pre-save snapshot. The ticket stays at the
+     * entry until its worklog is deleted: when Jira fails, it goes back, and the next save that removes
+     * it tries again. When no ticket system takes the deletion, the answer names what stays there.
+     */
+    private function withdrawFromRemovedTicket(EntryEvent $entryEvent, Entry $entry, Entry $previousEntry): void
+    {
+        $worklogId = (int) $previousEntry->getWorklogId();
+        $objectManager = $this->managerRegistry->getManager();
+        $syncState = $this->managerRegistry->getRepository(WorklogSyncState::class)->findOneBy(['entry' => $entry]);
+        $reason = WorklogNotBookedReason::WORKLOG_LEFT;
+        $failure = 'No ticket system takes the deletion of the worklog.';
+        try {
+            if ($this->deleteWorklog($entryEvent, $previousEntry)) {
+                $entry->setWorklogId(null);
+                $this->worklogWriteService->storeWithdrawal($entry, $worklogId);
+                // A parked conflict goes with its worklog: "remote wins" on it would delete the entry. An
+                // entry linked to another worklog meanwhile took that link, and the state is about it.
+                if ($syncState instanceof WorklogSyncState && !$this->namesWorklog($entry)) {
+                    $objectManager->remove($syncState);
+                }
+
+                $objectManager->flush();
+
+                return;
+            }
+        } catch (JiraApiException|JsonException $exception) {
+            $failure = $exception->getMessage();
+            if ($this->giveTicketBack($entry, $previousEntry)) {
+                $reason = WorklogNotBookedReason::TICKET_KEPT;
+            }
+        }
+
+        $entryEvent->setWorklogFailure($failure);
+        $this->logger?->error('JIRA worklog of a removed ticket was not deleted', ['entry' => $entry->getId(), 'worklog' => $worklogId, 'reason' => $reason->value, 'error' => $failure]);
+        $entryEvent->reportWorklogNotBooked(new WorklogNotBooked($entry, $syncState?->getTicketSystem() ?? $this->ticketSystemOf($previousEntry), $reason, $previousEntry->getTicket()));
+    }
+
+    /**
+     * Puts the entry back on its ticket, with the project and the customer that the ticket belongs to. The
+     * agent entries of its unit are on one ticket with it (ADR-031), so they follow.
+     *
+     * @return bool false when the entry was changed or held by another write meanwhile, which stays
+     */
+    private function giveTicketBack(Entry $entry, Entry $previousEntry): bool
+    {
+        $objectManager = $this->managerRegistry->getManager();
+        $agentEntries = $this->managerRegistry->getRepository(Entry::class)->findBy(['pairedEntry' => $entry, 'source' => EntrySource::AGENT]);
+        $unit = [$entry, ...array_filter($agentEntries, static fn (Entry $agentEntry): bool => HumanShareCalculator::isAt($agentEntry, $entry))];
+        $ownedByRule = $entry->isOwnedByRule();
+        $project = $previousEntry->getProject() ?? $entry->getProject();
+        $customer = $previousEntry->getCustomer() ?? $entry->getCustomer();
+        if (!$project instanceof Project || !$customer instanceof Customer) {
+            return false;
+        }
+
+        return EntryVersionGuard::applyUnlessChanged($objectManager, $entry, static function () use ($objectManager, $entry, $previousEntry, $project, $customer, $unit, $ownedByRule): void {
+            foreach ($unit as $member) {
+                $member->setTicket($previousEntry->getTicket())
+                    ->setInternalJiraTicketOriginalKey($previousEntry->getInternalJiraTicketOriginalKey())
+                    ->setProject($project)
+                    ->setCustomer($customer);
+            }
+
+            if ($ownedByRule) {
+                // Nobody's edit, as in InternalTicketRemapper: the booking rule keeps the entry.
+                $objectManager->flush();
+                $entry->setRuleVersion($entry->getVersion());
+            }
+        });
+    }
+
+    /** The ticket system of the entry's ticket by its project, also when it books no time now. */
+    private function ticketSystemOf(Entry $entry): ?TicketSystem
+    {
+        $project = $entry->getProject();
+        if (!$project instanceof Project) {
+            return null;
+        }
+
+        $internal = $project->isInternalJiraTicket($entry->getTicket()) ? $this->internalTicketRemapper->internalTicketSystem($project) : null;
+
+        return $internal ?? $project->getTicketSystem();
     }
 
     private function shouldAutoSync(Entry $entry): bool

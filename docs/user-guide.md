@@ -534,13 +534,19 @@ projects:
 - **Worklog sync is automatic.** Saving, editing or deleting an entry with a
   ticket mirrors the change as a Jira worklog on that ticket — there is no
   per-entry sync checkbox. If you change an entry's ticket, the worklog on the
-  old ticket is cleaned up. The worklog is sent right after the entry is
-  stored, while the save is still answering: your entry always saves in
-  TimeTracker even if Jira is unreachable, but a slow Jira makes the answer
-  slow. After 20 seconds TimeTracker stops asking Jira.
+  old ticket is cleaned up. If you remove the ticket, its worklog is deleted;
+  when Jira does not do that now, the entry keeps its ticket and project, and a
+  notice says so: remove the ticket again later. When TimeTracker cannot delete
+  the worklog at all, for example because you denied the connection to Jira,
+  the ticket is removed and a notice says once that the worklog stays: delete
+  it in Jira. The worklog is sent right after the entry is stored, while the
+  save is still answering: your entry always saves in TimeTracker even if Jira
+  is unreachable, but a slow Jira makes the answer slow. After 20 seconds
+  TimeTracker stops asking Jira.
 - **A worklog that was not booked is shown.** The entry is saved, and the
   Worklog shows a notice that stays until you dismiss it, or until a later save
-  of the entry books its worklog. It says one of two things. Jira has no ticket
+  of the entry books its worklog. Besides the two cases of a removed ticket, it
+  says one of two things. Jira has no ticket
   with this number, or your account may not see it: check the ticket number.
   Or the worklog is not confirmed, because the request to Jira failed, or
   because somebody changed or removed the worklog in Jira: check it there. A

@@ -72,7 +72,7 @@ class EntryEvent extends Event
     /** The first reason of a ticket system stays: what fails after it is a consequence. */
     public function reportWorklogNotBooked(WorklogNotBooked $worklogNotBooked): void
     {
-        $this->worklogsNotBooked[(int) $worklogNotBooked->ticketSystem->getId()] ??= $worklogNotBooked;
+        $this->worklogsNotBooked[(int) $worklogNotBooked->ticketSystem?->getId()] ??= $worklogNotBooked;
     }
 
     /**

@@ -22,12 +22,17 @@ final readonly class WorklogNotBooked
     /** The ticket the worklog was sent for; a remap or a later save can give the entry another one. */
     public string $ticket;
 
+    /**
+     * @param TicketSystem|null $ticketSystem null when nothing names the one that has the worklog
+     * @param string|null       $ticket       null for the ticket of the entry
+     */
     public function __construct(
         public Entry $entry,
-        public TicketSystem $ticketSystem,
+        public ?TicketSystem $ticketSystem,
         public WorklogNotBookedReason $reason,
+        ?string $ticket = null,
     ) {
-        $this->ticket = $entry->getTicket();
+        $this->ticket = $ticket ?? $entry->getTicket();
     }
 
     /**
@@ -41,8 +46,8 @@ final readonly class WorklogNotBooked
             'entryId' => $this->entry->getId(),
             'reason' => $this->reason->value,
             'ticket' => $this->ticket,
-            'ticketSystemId' => $this->ticketSystem->getId(),
-            'ticketSystemName' => $this->ticketSystem->getName(),
+            'ticketSystemId' => $this->ticketSystem?->getId(),
+            'ticketSystemName' => $this->ticketSystem?->getName() ?? '',
         ];
     }
 }
