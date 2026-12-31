@@ -127,7 +127,10 @@ Tracked times can be shown on Jira Cloud ticket pages even when worklogs are
 not synced to that instance, using the userscript that your installation serves:
 
 1. Install a userscript manager: [Greasemonkey](https://addons.mozilla.org/firefox/addon/greasemonkey/),
-   Tampermonkey or Violentmonkey.
+   Tampermonkey or Violentmonkey. Chrome, Edge and other browsers based on
+   Chromium 138 or newer run userscripts only after you allow it once: open the
+   details of the script manager on the extensions page of the browser and switch
+   on "Allow User Scripts".
 2. Remove an older version of the script from the manager. Otherwise both can run.
 3. Open `https://<your-timetracker>/scripts/timeSummaryForJira.user.js`. The
    manager offers to install the script. The address of your installation is
