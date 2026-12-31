@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace Tests\Service\Ldap;
 
+use App\Exception\Ldap\LdapAuthenticationException;
 use App\Exception\Ldap\LdapConnectionException;
 use App\Service\Ldap\LdapClientService;
 use App\Service\Ldap\LdapTlsOptions;
@@ -24,12 +25,11 @@ use Symfony\Component\DependencyInjection\ParameterBag\ParameterBag;
 use Symfony\Component\ErrorHandler\BufferingLogger;
 use Tests\Fixtures\Ldap\TlsDirectory;
 
-use function array_filter;
 use function dirname;
 use function file_put_contents;
 use function getenv;
-use function is_array;
-use function json_encode;
+use function ldap_escape;
+use function print_r;
 use function sprintf;
 use function stream_get_contents;
 use function var_export;
@@ -114,7 +114,7 @@ final class LdapTlsIntegrationTest extends TestCase
 
         try {
             $this->client($port, $this->directory->caFile())->login();
-            self::fail('A server without a certificate must be refused.');
+            self::fail('A server without TLS must be refused.');
         } catch (LdapConnectionException $exception) {
             self::assertStringContainsString('SSL routines', $exception->getMessage());
             self::assertSame([[LogLevel::ERROR, 'LDAP: Read-only bind failed']], $this->problems());
@@ -135,12 +135,57 @@ final class LdapTlsIntegrationTest extends TestCase
         $this->assertRefused($this->client($port, $this->directory->caFile()), 'certificate has expired');
     }
 
-    /** The user's own bind opens a second connection, which can meet another server. */
-    public function testACertificateRefusedOnTheSecondConnectionIsNoWrongPassword(): void
+    /**
+     * The user's own bind opens a second connection, which can meet another
+     * server. Its failure is a refusal of the credentials; the log names the cause.
+     *
+     * @param 'expired certificate'|'no TLS'|'busy'|'unavailable'|'unwilling' $failure
+     */
+    #[DataProvider('secondConnectionProvider')]
+    public function testAFailedSecondConnectionRefusesTheCredentials(string $failure, string $reason, bool $isCertificate): void
     {
-        $port = $this->directory->serve($this->directory->certificate(), $this->directory->expiredCertificate());
+        $client = $this->client($this->directory->serveWithAFailingSecondConnection($failure), $this->directory->caFile());
 
-        $this->assertRefused($this->client($port, $this->directory->caFile()), 'certificate has expired');
+        try {
+            $client->login();
+            self::fail('The second connection must fail.');
+        } catch (LdapAuthenticationException $exception) {
+            self::assertStringContainsString($reason, $exception->getMessage());
+        }
+
+        $expected = [[LogLevel::ERROR, 'LDAP: User bind failed.']];
+        if ($isCertificate) {
+            $expected[] = [LogLevel::ERROR, self::REFUSED];
+        }
+
+        self::assertSame($expected, $this->problems());
+    }
+
+    public function testARefusedPasswordIsNoCertificateProblem(): void
+    {
+        $port = $this->directory->serve($this->directory->certificate());
+        $client = $this->client($port, $this->directory->caFile());
+
+        try {
+            new ReflectionMethod($client, 'verifyPassword')->invoke($client, ['dn' => ['uid=certificate,ou=users,dc=dev,dc=local']]);
+            self::fail('The password must be refused.');
+        } catch (LdapAuthenticationException $exception) {
+            self::assertSame(49, $exception->getCode());
+        }
+
+        self::assertSame([[LogLevel::WARNING, 'LDAP: User bind failed.']], $this->problems());
+    }
+
+    /**
+     * @return iterable<string, array{'expired certificate'|'no TLS'|'busy'|'unavailable'|'unwilling', string, bool}>
+     */
+    public static function secondConnectionProvider(): iterable
+    {
+        yield 'refused certificate' => ['expired certificate', 'certificate has expired', true];
+        yield 'failed handshake' => ['no TLS', 'SSL routines', false];
+        yield 'busy' => ['busy', '0x33', false];
+        yield 'unavailable' => ['unavailable', '0x34', false];
+        yield 'unwilling to perform' => ['unwilling', '0x35', false];
     }
 
     /** The search runs between the two binds, so the password was not checked yet. */
@@ -167,13 +212,20 @@ final class LdapTlsIntegrationTest extends TestCase
             self::fail('The search must fail.');
         } catch (LdapConnectionException $exception) {
             self::assertStringContainsString('No such object', $exception->getMessage());
-            // The filter carries what was typed as the username.
-            self::assertStringNotContainsString('uid=', $exception->getMessage());
+            // The filter carries what was typed as the username. Symfony logs the
+            // whole chain of exceptions.
+            for ($link = $exception; null !== $link; $link = $link->getPrevious()) {
+                self::assertStringNotContainsString('uid=', $link->getMessage());
+            }
         }
 
-        $errors = array_filter($this->logger->cleanLogs(), static fn (mixed $log): bool => is_array($log) && LogLevel::ERROR === $log[0]);
-        self::assertCount(1, $errors);
-        self::assertStringNotContainsString('uid=', (string) json_encode($errors));
+        // The production log writes the debug lines of a request with an error too.
+        $logs = print_r($this->logger->cleanLogs(), true);
+        self::assertStringContainsString('LDAP: Searching for user', $logs);
+        self::assertStringContainsString('LDAP: User search failed.', $logs);
+        self::assertStringNotContainsString('uid=', $logs);
+        self::assertStringNotContainsString('unittest', $logs);
+        self::assertStringNotContainsString(ldap_escape('unittest'), $logs);
     }
 
     public function testTheCheckCanBeSwitchedOffWithAWarning(): void
@@ -246,17 +298,31 @@ final class LdapTlsIntegrationTest extends TestCase
     {
         yield 'missing' => [null, 'LDAP_TLS_CA_FILE cannot be read'];
         yield 'not PEM' => ['DER data', 'LDAP_TLS_CA_FILE holds no certificate in PEM format'];
-        yield 'broken PEM' => [self::BROKEN_PEM, 'check LDAP_TLS_CA_FILE'];
+        yield 'broken PEM' => [self::BROKEN_PEM, 'check LDAP_HOST and LDAP_TLS_CA_FILE'];
     }
 
-    public function testAnUnusableCaFileAtTheUserBindIsNoWrongPassword(): void
+    /** ldap_connect() fails for both reasons in the same way. */
+    public function testAnUnusableHostNameIsNamedAsACause(): void
+    {
+        $this->expectException(LdapConnectionException::class);
+        $this->expectExceptionMessageIsOrContains('check LDAP_HOST and LDAP_TLS_CA_FILE');
+
+        $this->client(636, $this->directory->caFile())->setHost('two names')->login();
+    }
+
+    #[TestWith([self::BROKEN_PEM])]
+    #[TestWith([null])]
+    public function testAnUnusableCaFileAtTheUserBindRefusesTheCredentials(?string $content): void
     {
         $file = $this->directory->caFile() . '.unusable';
-        file_put_contents($file, self::BROKEN_PEM);
+        if (null !== $content) {
+            file_put_contents($file, $content);
+        }
+
         $client = $this->client(636, $file);
 
-        $this->expectException(LdapConnectionException::class);
-        $this->expectExceptionMessageIsOrContains('check LDAP_TLS_CA_FILE');
+        $this->expectException(LdapAuthenticationException::class);
+        $this->expectExceptionMessageIsOrContains('LDAP_TLS_CA_FILE');
 
         new ReflectionMethod($client, 'verifyPassword')->invoke($client, ['dn' => ['uid=unittest,ou=users,dc=dev,dc=local']]);
     }
@@ -335,6 +401,7 @@ final class LdapTlsIntegrationTest extends TestCase
             self::fail('The certificate must be refused.');
         } catch (LdapConnectionException $exception) {
             self::assertStringContainsString($reason, $exception->getMessage());
+            self::assertStringNotContainsString('LDAP_TLS_CA_FILE', $exception->getMessage());
         }
 
         self::assertContains([LogLevel::ERROR, self::REFUSED], $this->problems());

@@ -45,7 +45,9 @@ final readonly class LdapTlsOptions
      * libldap takes them from the process, not from the connection: ldap_connect()
      * builds a new TLS context from the global options after one of them was set.
      * All three are set each time, so neither an earlier connection nor
-     * LDAPTLS_REQCERT, LDAPTLS_CACERT, LDAPTLS_CACERTDIR or an ldap.conf decides.
+     * LDAPTLS_REQCERT, LDAPTLS_CACERT, LDAPTLS_CACERTDIR or their ldap.conf lines
+     * decide. LDAPTLS_CIPHER_SUITE stays with the operator; a list with anonymous
+     * suites leaves no certificate to check.
      *
      * @throws LdapConnectionException When the CA file is unusable or an option is refused
      */

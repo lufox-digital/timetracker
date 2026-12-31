@@ -16,7 +16,9 @@ declare(strict_types=1);
  * The key is in a file of the same name with ".key" at the end.
  * The first line of the output is the port. The first connection gets the first
  * file, the second one the second file; the last file serves all further ones.
- * With an empty name the server has no certificate, so the handshake fails.
+ * With an empty name the server does not speak TLS, so the handshake fails.
+ * With "=<code>" after the name the proxy answers the first request, a bind,
+ * itself with that LDAP result code.
  */
 
 /** @var list<string> $argv */
@@ -37,6 +39,8 @@ $peers = [];
 $streams = [];
 /** @var array<int, int> $requestsLeft by client stream */
 $requestsLeft = [];
+/** @var array<int, int> $bindResults by client stream */
+$bindResults = [];
 while (true) {
     $read = [$server, ...array_values($streams)];
     $write = null;
@@ -52,11 +56,16 @@ while (true) {
                 continue;
             }
 
-            $certificate = count($certificates) > 1 ? array_shift($certificates) : $certificates[0];
-            if ('' !== $certificate) {
-                stream_context_set_option($client, ['ssl' => ['local_cert' => $certificate, 'local_pk' => $certificate . '.key']]);
+            [$certificate, $bindResult] = explode('=', count($certificates) > 1 ? array_shift($certificates) : $certificates[0]) + [1 => null];
+            if ('' === $certificate) {
+                fread($client, 8192);
+                fwrite($client, "This is no TLS.\n");
+                fclose($client);
+
+                continue;
             }
 
+            stream_context_set_option($client, ['ssl' => ['local_cert' => $certificate, 'local_pk' => $certificate . '.key']]);
             // A client that refuses the certificate ends the handshake here.
             if (true !== @stream_socket_enable_crypto($client, true, \STREAM_CRYPTO_METHOD_TLS_SERVER)) {
                 fclose($client);
@@ -79,6 +88,10 @@ while (true) {
                 $requestsLeft[(int) $client] = (int) $requests;
             }
 
+            if (null !== $bindResult) {
+                $bindResults[(int) $client] = (int) $bindResult;
+            }
+
             continue;
         }
 
@@ -89,7 +102,10 @@ while (true) {
 
         $data = (string) stream_get_contents($stream);
         $isOver = feof($stream);
-        if ('' !== $data) {
+        if ('' !== $data && isset($bindResults[(int) $stream])) {
+            // BindResponse to message 1: result code, empty DN, empty text (RFC 4511).
+            fwrite($stream, "\x30\x0c\x02\x01\x01\x61\x07\x0a\x01" . pack('C', $bindResults[(int) $stream]) . "\x04\x00\x04\x00");
+        } elseif ('' !== $data) {
             $left = $requestsLeft[(int) $stream] ?? null;
             if (0 === $left) {
                 $isOver = true;
@@ -104,7 +120,7 @@ while (true) {
 
         if ($isOver) {
             foreach ([$stream, $peer] as $end) {
-                unset($streams[(int) $end], $peers[(int) $end], $requestsLeft[(int) $end]);
+                unset($streams[(int) $end], $peers[(int) $end], $requestsLeft[(int) $end], $bindResults[(int) $end]);
                 fclose($end);
             }
         }

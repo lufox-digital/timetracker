@@ -23,7 +23,6 @@ use Symfony\Component\Yaml\Yaml;
 use UnitEnum;
 
 use function array_slice;
-use function in_array;
 use function is_array;
 use function is_bool;
 use function is_float;
@@ -150,13 +149,15 @@ class LdapClientService
                 'baseDn' => $this->baseDn,
             ]);
 
-            throw $this->connectionFailure($ldapException);
+            throw new LdapConnectionException('No connection to LDAP: ' . $this->host . ': ' . $this->explainFailedBind($ldapException), $ldapException->getCode(), $ldapException);
         }
 
+        // Without the filter: it carries whatever was typed into the username field,
+        // and the production log writes the debug lines of a request with an error.
         $searchFilter = '(' . $this->userNameField . '=' . ldap_escape($this->userName) . ')';
         $this->logger->debug('LDAP: Searching for user', [
             'baseDn' => $this->baseDn,
-            'filter' => $searchFilter,
+            'userNameField' => $this->userNameField,
             'scope' => 'sub',
         ]);
 
@@ -168,8 +169,7 @@ class LdapClientService
                 ['cn', 'distinguishedName', 'dn'],
             );
         } catch (LdapException $ldapException) {
-            // Laminas appends the filter, which carries whatever was typed into the
-            // username field.
+            // Laminas appends the filter.
             $error = str_replace($searchFilter, '(filter)', $ldapException->getMessage());
             $this->logger->error('LDAP: User search failed.', [
                 'error' => $error,
@@ -180,7 +180,11 @@ class LdapClientService
                 'baseDn' => $this->baseDn,
             ]);
 
-            throw new LdapConnectionException('No answer to the LDAP search: ' . $this->host . ': ' . $error, $ldapException->getCode(), $ldapException);
+            // Not chained, for the same reason: Symfony logs the whole chain of a
+            // failed login, and the message of $ldapException holds the filter.
+            $searchFailure = new LdapConnectionException('No answer to the LDAP search: ' . $this->host . ': ' . $error, $ldapException->getCode());
+
+            throw $searchFailure;
         }
 
         if (!is_object($collection) || (0 === $collection->count())) {
@@ -220,10 +224,12 @@ class LdapClientService
     /**
      * Verify password by logging in to ldap using the user's name and password.
      *
+     * Every failure, one of the connection included, is a refusal of the
+     * credentials; the log names the cause.
+     *
      * @param array<string, array<int, string>> $ldapEntry
      *
      * @throws LdapAuthenticationException
-     * @throws LdapConnectionException
      *
      * @return true
      */
@@ -265,9 +271,8 @@ class LdapClientService
         $ldapOptions['username'] = $userDn;
         $ldapOptions['password'] = $this->userPass;
 
-        $ldap = $this->createLdap($ldapOptions);
-
         try {
+            $ldap = $this->createLdap($ldapOptions);
             $this->logger->debug('LDAP: Attempting user bind.', [
                 'host' => $this->host,
                 'port' => $this->port,
@@ -291,12 +296,11 @@ class LdapClientService
                 'bindDn' => $userDn,
             ]);
 
-            // Nobody answered whether the password is right.
-            if (in_array($ldapException->getCode(), [LdapException::LDAP_SERVER_DOWN, self::NOT_CONNECTED], true)) {
-                throw $this->connectionFailure($ldapException);
-            }
+            throw new LdapAuthenticationException('Login data could not be validated: ' . $this->explainFailedBind($ldapException), $ldapException->getCode(), $ldapException);
+        } catch (LdapConnectionException $connectionException) {
+            $this->logger->error('LDAP: User bind failed.', ['error' => $connectionException->getMessage(), 'bindDn' => $userDn]);
 
-            throw new LdapAuthenticationException('Login data could not be validated: ' . $ldapException->getMessage(), $ldapException->getCode(), $ldapException);
+            throw new LdapAuthenticationException('Login data could not be validated: ' . $connectionException->getMessage(), $connectionException->getCode(), $connectionException);
         }
 
         return true;
@@ -320,19 +324,19 @@ class LdapClientService
     }
 
     /**
-     * The error for a bind that got no answer. It names the CA file when no TLS
-     * context could be built with it: PEM markers do not prove a usable content.
+     * The text of a failed bind for the log. ldap_connect() fails in the same way
+     * for a host name that is none and for a CA file with damaged content.
      */
-    private function connectionFailure(LdapException $ldapException): LdapConnectionException
+    private function explainFailedBind(LdapException $ldapException): string
     {
         $this->logRefusedCertificate($ldapException);
 
         $reason = $ldapException->getMessage();
         if (self::NOT_CONNECTED === $ldapException->getCode() && $this->useSSL && !$this->tlsSkipVerify && '' !== $this->tlsCaFile) {
-            $reason .= sprintf(' (no TLS context, check LDAP_TLS_CA_FILE: %s)', $this->tlsCaFile);
+            $reason .= sprintf(' (check LDAP_HOST and LDAP_TLS_CA_FILE: %s)', $this->tlsCaFile);
         }
 
-        return new LdapConnectionException('No connection to LDAP: ' . $this->host . ': ' . $reason, $ldapException->getCode(), $ldapException);
+        return $reason;
     }
 
     /**
@@ -346,7 +350,8 @@ class LdapClientService
         $error = $ldapException->getMessage();
         $isCertificateError = str_contains($error, 'certificate')
             || (str_contains($error, '; error:') && !str_contains($error, 'SSL routines'));
-        if (!$this->useSSL || !$isCertificateError) {
+        // Other codes carry the DN of the bind in their text, which can hold any word.
+        if (!$this->useSSL || LdapException::LDAP_SERVER_DOWN !== $ldapException->getCode() || !$isCertificateError) {
             return;
         }
 

@@ -93,6 +93,28 @@ final class TlsDirectory
         return $this->store(self::FOREIGN_HOST, 'foreign', 1);
     }
 
+    /** A connection with this certificate whose bind gets the LDAP result code. */
+    public function answeringTheBindWith(int $resultCode): string
+    {
+        return $this->certificate() . '=' . $resultCode;
+    }
+
+    /**
+     * What a second connection can meet while the first one works.
+     *
+     * @param 'expired certificate'|'no TLS'|'busy'|'unavailable'|'unwilling' $failure
+     */
+    public function serveWithAFailingSecondConnection(string $failure): int
+    {
+        return $this->serve($this->certificate(), match ($failure) {
+            'expired certificate' => $this->expiredCertificate(),
+            'no TLS' => '',
+            'busy' => $this->answeringTheBindWith(51),
+            'unavailable' => $this->answeringTheBindWith(52),
+            'unwilling' => $this->answeringTheBindWith(53),
+        });
+    }
+
     public function expiredCertificate(): string
     {
         // Valid for zero days: it ends in the second it is made in.

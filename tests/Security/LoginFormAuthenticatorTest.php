@@ -236,6 +236,41 @@ final class LoginFormAuthenticatorTest extends TestCase
 
     // ==================== authenticate() LDAP tests ====================
 
+    #[DataProvider('unusablePasswordProvider')]
+    public function testAnUnusablePasswordIsRefusedBeforeAnyLookup(string $password): void
+    {
+        $this->entityManager->expects(self::never())->method('getRepository');
+        $request = new Request([], ['_username' => 'testuser', '_password' => $password, '_csrf_token' => 'token']);
+
+        $this->expectException(CustomUserMessageAuthenticationException::class);
+        $this->expectExceptionMessageIsOrContains('Authentication failed. Please check your credentials.');
+
+        $this->makeSubject()->authenticate($request);
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function unusablePasswordProvider(): iterable
+    {
+        yield 'null byte' => ["pass\0word"];
+        yield 'longer than a hasher accepts' => [str_repeat('a', 4097)];
+        yield 'counted in bytes' => [str_repeat('ä', 2049)];
+    }
+
+    public function testTheLongestPasswordReachesTheDirectory(): void
+    {
+        $this->configureDefaultLdapParams();
+        $this->configureLdapClientChaining();
+        $userRepo = self::createStub(UserRepository::class);
+        $userRepo->method('findOneBy')->willReturn(null);
+        $this->entityManager->method('getRepository')->willReturn($userRepo);
+
+        $passport = $this->makeSubject()->authenticate(new Request([], ['_username' => 'testuser', '_password' => str_repeat('a', 4096), '_csrf_token' => 'token']));
+
+        self::assertTrue($passport->hasBadge(\Symfony\Component\Security\Http\Authenticator\Passport\Badge\UserBadge::class));
+    }
+
     public function testAuthenticateReturnsExistingUser(): void
     {
         $this->configureDefaultLdapParams();
