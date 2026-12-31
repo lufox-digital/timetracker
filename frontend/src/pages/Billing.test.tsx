@@ -41,6 +41,7 @@ describe('Billing', () => {
   })
 
   afterEach(() => {
+    vi.useRealTimers()
     config.billableExportEnabled = true
     getJson.mockReset()
     getFile.mockReset()
@@ -67,19 +68,25 @@ describe('Billing', () => {
     unmount()
   })
 
-  it('offers all years and all months, and starts with the previous month', async () => {
+  it.each([
+    ['2026-07-15T12:00:00', '2026', '6'],
+    ['2027-01-15T12:00:00', '2026', '12'],
+  ])('offers all years and all months, and starts with the previous month (on %s)', async (now, previousYear, previousMonth) => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(now))
     const { getByRole, link, unmount } = await renderBilling()
     const year = getByRole('combobox', { name: 'Year' }) as HTMLSelectElement
     const month = getByRole('combobox', { name: 'Month' }) as HTMLSelectElement
 
     expect(year.options[0]).toHaveTextContent('All years')
     expect(month.options[0]).toHaveTextContent('All months')
-    expect(year.value).not.toBe('0')
-    expect(month.value).not.toBe('0')
+    expect([year.value, month.value]).toEqual([previousYear, previousMonth])
+    expect(new URL(link().href).searchParams.get('year')).toBe(previousYear)
+    expect(new URL(link().href).searchParams.get('month')).toBe(previousMonth)
 
     fireEvent.input(month, { target: { value: '0' } })
     expect(new URL(link().href).searchParams.get('month')).toBe('0')
-    expect(new URL(link().href).searchParams.get('year')).toBe(year.value)
+    expect(new URL(link().href).searchParams.get('year')).toBe(previousYear)
 
     unmount()
   })
