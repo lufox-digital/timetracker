@@ -21,6 +21,7 @@ use App\Service\Integration\Jira\JiraOAuthApiFactory;
 use App\Service\Integration\Jira\JiraOAuthApiService;
 use App\Service\Integration\Jira\JiraRequestDeadline;
 use App\ValueObject\Sync\SubticketSyncResult;
+use Doctrine\DBAL\Exception as DbalException;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\Persistence\ManagerRegistry;
 use GuzzleHttp\Exception\ConnectException;
@@ -104,6 +105,7 @@ class SubticketSyncService
      *                                                                        the result after it
      *
      * @throws SubticketSyncException When a failure closed the entity manager, so nothing more can be stored
+     * @throws DbalException          When $onProject reads from a database that does not answer
      *
      * @return list<SubticketSyncResult> One result for each project, in the given order
      */

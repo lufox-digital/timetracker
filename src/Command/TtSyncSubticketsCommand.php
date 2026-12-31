@@ -14,6 +14,7 @@ use App\Exception\SubticketSyncException;
 use App\Repository\ProjectRepository;
 use App\Service\SubticketSyncService;
 use App\ValueObject\Sync\SubticketSyncResult;
+use Doctrine\DBAL\Exception as DbalException;
 use InvalidArgumentException;
 use LogicException;
 use Symfony\Component\Console\Attribute\Argument;
@@ -52,7 +53,13 @@ class TtSyncSubticketsCommand extends Command
         $symfonyStyle = new SymfonyStyle($input, $output);
 
         if (null === $project || '' === $project) {
-            $projects = $this->subticketSyncService->startFullRun();
+            try {
+                $projects = $this->subticketSyncService->startFullRun();
+            } catch (SubticketSyncException $subticketSyncException) {
+                $symfonyStyle->error($subticketSyncException->getMessage());
+
+                return Command::FAILURE;
+            }
         } else {
             $projects = $this->findProjects($project);
             if ([] === $projects) {
@@ -82,6 +89,10 @@ class TtSyncSubticketsCommand extends Command
             );
         } catch (SubticketSyncException $subticketSyncException) {
             $symfonyStyle->error('The run ended early, because nothing more could be stored. ' . $subticketSyncException->getMessage());
+
+            return Command::FAILURE;
+        } catch (DbalException $dbalException) {
+            $symfonyStyle->error('The run ended early, because of a database error: ' . $dbalException->getMessage());
 
             return Command::FAILURE;
         }

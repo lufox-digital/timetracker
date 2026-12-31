@@ -22,16 +22,20 @@ use App\Service\Integration\Jira\JiraOAuthApiFactory;
 use App\Service\Integration\Jira\JiraOAuthApiService;
 use App\Service\Integration\Jira\JiraRequestDeadline;
 use App\Service\SubticketSyncService;
+use Doctrine\DBAL\Driver\AbstractException;
+use Doctrine\DBAL\Exception\ConnectionLost;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\Persistence\ManagerRegistry;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
+use RuntimeException;
 use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\Console\Tester\CommandTester;
 use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
 
 use function array_filter;
 use function array_values;
+use function preg_replace;
 
 /**
  * The command with the real sync service; only the project list and Jira are stand-ins.
@@ -93,6 +97,29 @@ final class TtSyncSubticketsCommandTest extends TestCase
         self::assertNull($this->projects[2]->getSubtickets(), 'the project after the failed one is not synced');
     }
 
+    public function testARunWhoseDatabaseGoesAwayEndsEarlyWithOne(): void
+    {
+        $customer = self::createStub(Customer::class);
+        $customer->method('getName')->willThrowException(new ConnectionLost(new class('MySQL server has gone away', null, 2006) extends AbstractException {}, null));
+        $this->projects[1]->setCustomer($customer);
+        $tester = $this->createTester();
+
+        self::assertSame(1, $tester->execute([]));
+        self::assertStringContainsString(
+            'The run ended early, because of a database error: An exception occurred in the driver: MySQL server has gone away',
+            (string) preg_replace('/\s+/', ' ', $tester->getDisplay()),
+        );
+    }
+
+    public function testARunThatCannotStartEndsWithOneAndAFixedText(): void
+    {
+        $tester = $this->createTester(starts: false);
+
+        self::assertSame(1, $tester->execute([]));
+        self::assertStringContainsString('An internal error occurred. The server log has the details.', $tester->getDisplay());
+        self::assertStringNotContainsString('Deadlock', $tester->getDisplay());
+    }
+
     public function testVerboseOutputNamesEachProjectAndItsNumberOfSubtickets(): void
     {
         $tester = $this->createTester();
@@ -151,9 +178,10 @@ final class TtSyncSubticketsCommandTest extends TestCase
         }
     }
 
-    private function createTester(bool $open = true): CommandTester
+    private function createTester(bool $open = true, bool $starts = true): CommandTester
     {
         $repository = self::createStub(ProjectRepository::class);
+        $repository->method('clearSubticketsWithoutMainTicket')->willReturnCallback(static fn (): int => $starts ? 0 : throw new RuntimeException('Deadlock found'));
         $repository->method('findForSubticketSync')->willReturnCallback(
             fn (): array => array_values(array_filter($this->projects, static fn (Project $project): bool => $project->getActive())),
         );
