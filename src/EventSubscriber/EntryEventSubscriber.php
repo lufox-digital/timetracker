@@ -145,7 +145,7 @@ class EntryEventSubscriber implements EventSubscriberInterface
         // Sync on every update (v4 parity): the lease-checked push creates a
         // new worklog or updates the existing one based on the worklog id,
         // so entries that were never synced are caught up on their next save.
-        if ($this->isTicketRemoved($entry, $previousEntry) || $this->shouldAutoSync($entry)) {
+        if ($this->shouldAutoSync($entry, $previousEntry)) {
             try {
                 $this->withdrawOrSync($entryEvent, $entry, $previousEntry);
                 if (null === $entryEvent->getWorklogFailure()) {
@@ -578,7 +578,6 @@ class EntryEventSubscriber implements EventSubscriberInterface
     private function isTicketRemoved(Entry $entry, ?Entry $previousEntry): bool
     {
         return $previousEntry instanceof Entry
-            && EntrySource::AGENT !== $entry->getSource()
             && in_array($entry->getTicket(), ['', '0'], true)
             && !in_array($previousEntry->getTicket(), ['', '0'], true)
             && null !== $previousEntry->getWorklogId()
@@ -649,7 +648,7 @@ class EntryEventSubscriber implements EventSubscriberInterface
         });
     }
 
-    private function shouldAutoSync(Entry $entry): bool
+    private function shouldAutoSync(Entry $entry, ?Entry $previousEntry = null): bool
     {
         $project = $entry->getProject();
         if (!$project instanceof Project) {
@@ -668,8 +667,9 @@ class EntryEventSubscriber implements EventSubscriberInterface
             return false;
         }
 
+        // Without a ticket, only the worklog of a ticket that the save removed is left to delete.
         if (in_array($entry->getTicket(), ['', '0'], true)) {
-            return false;
+            return $this->isTicketRemoved($entry, $previousEntry);
         }
 
         // At least one bookable target must exist; the per-system gates in
