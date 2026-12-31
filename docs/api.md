@@ -86,6 +86,7 @@ There are other answers with status `401`. Read the body before you sign in agai
 - `"message": "The API token is not valid."`, with `error="invalid_token"` in the header: the request carried a personal access token (`Bearer tt_pat_…`) that is unknown, expired or revoked, or an OAuth access token (`Bearer tt_oat_…`), which is valid only on `/mcp`. A `Bearer` value of another kind counts as no login (`You need to login.`)
 - `"twoFactorRequired": true`: the password was accepted, the second factor is missing
 - `"ok": false` with an `error`: [POST /login](#post-login) or [POST /2fa_check](#post-2fa_check) refused the login
+- `"error": "passkey_authentication_failed"`: `POST /login/passkey` refused the passkey, with `retryAfterMinutes` after too many failed logins. This answer has no `WWW-Authenticate` header
 - `"error": "Jira authentication required"` with a `redirect_url`: Jira refused the person's Jira token. The TimeTracker login is valid, and a new one does not help. This answer has no `WWW-Authenticate` header
 
 `/mcp` and `/oauth/authorize` have answers of their own ([ADR-030](adr/ADR-030-oauth-server-for-mcp-clients.md)).
@@ -1197,7 +1198,7 @@ Date,Start,End,Duration,Customer,Project,Activity,Description,Ticket
 - `_csrf_token`: The value of the field in the login form, always `csrf-token`
 - `_remember_me` (optional): `on` keeps the login for 30 days
 
-**Header**: `Origin` with the address of the TimeTracker. The [CSRF check](security.md#stateless-csrf-implementation) compares it with the host of the request. A browser sends it by itself; a program that sends neither `Origin` nor `Referer` is refused with `Invalid CSRF token.`, also with the right password.
+**Header**: `Origin` with the address of the TimeTracker. The [CSRF check](security.md#stateless-csrf-implementation) compares scheme, host and port with the address as the application sees it. Behind a proxy that ends TLS, the application sees `https` only when `TRUSTED_PROXY_LIST` or `TRUSTED_PROXY_ALL` is set, see [Reverse proxy and TLS](DEPLOYMENT_GUIDE.md#reverse-proxy-and-tls). A browser sends the header by itself; a program that sends neither a matching `Origin` nor a matching `Referer` is refused with `Invalid CSRF token.`, also with the right password.
 
 ```bash
 curl -c cookies.txt -H 'Accept: application/json' -H 'Origin: https://timetracker.example.com' \
@@ -1227,7 +1228,7 @@ For a script, a personal access token is the simpler way: it needs neither cooki
 **Form Data**:
 - `_auth_code`: Code of the authenticator app, or a backup code
 
-**Response**: as for `POST /login`; a wrong code answers a program with `401` `{"ok": false, "error": "…"}`, with `retryAfterMinutes` after too many wrong codes, and sends a form post back to `/2fa`.
+**Response**: as for `POST /login`; a wrong code sends a form post back to `/2fa` and answers a program with `401` and a fixed key in `error`: `{"ok": false, "error": "code_invalid"}`, or `code_reused` for a code that was used before. After too many wrong codes `error` is an English text, with `retryAfterMinutes`.
 
 ### GET /logout
 **Purpose**: Logout current user (intercepted by the firewall's logout handler; CSRF-protected via the `logout` token id, session invalidated)

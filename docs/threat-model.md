@@ -50,7 +50,7 @@ Four boundaries carry untrusted data: the browser, the MCP client, and the two o
 ### 2. LDAP injection during authentication
 
 **Threat** — a crafted username altering the LDAP filter to bind as somebody else.
-**Control** — username escaping in `LdapClientService` before the filter is built; see [`security.md`](security.md), *LdapAuthenticator*.
+**Control** — username escaping in `LdapClientService` before the filter is built; see [`security.md`](security.md), *LoginFormAuthenticator*.
 
 ### 3. Horizontal privilege escalation between users
 

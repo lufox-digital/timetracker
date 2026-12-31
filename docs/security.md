@@ -45,7 +45,7 @@ TimeTracker implements a comprehensive security architecture built on Symfony Se
 
 ### LDAP Integration
 
-The authentication system is built around LDAP integration using the `LdapAuthenticator` class:
+The authentication system is built around LDAP integration using the `LoginFormAuthenticator` class:
 
 **Key Features:**
 - External LDAP server authentication
@@ -268,9 +268,9 @@ logout:
 
 ## Security Components
 
-### 1. LdapAuthenticator
+### 1. LoginFormAuthenticator
 
-**Location:** `src/Security/LdapAuthenticator.php`
+**Location:** `src/Security/LoginFormAuthenticator.php`
 
 **Responsibilities:**
 - LDAP authentication handling
@@ -406,7 +406,7 @@ security:
             entry_point: form_login
 
             custom_authenticators:
-                - App\Security\LdapAuthenticator
+                - App\Security\LoginFormAuthenticator
 
             form_login:
                 login_path: _login
