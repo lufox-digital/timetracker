@@ -946,7 +946,7 @@
   "jira_auth_required": "Jira a besoin de votre autorisation. Connectez Jira dans Paramètres → Synchronisation.",
   "worklog_ticket_not_found": "Saisie enregistrée, mais aucun worklog n'a été enregistré : {ticketSystem} n'a pas de ticket {ticket}, ou votre compte n'a pas le droit de le voir. Vérifiez le numéro du ticket.",
   "worklog_not_confirmed": "Saisie enregistrée, mais le worklog du ticket {ticket} dans {ticketSystem} n'est pas confirmé : la demande a échoué, ou le worklog y a été modifié ou supprimé. Vérifiez le worklog dans ce système.",
-  "worklog_ticket_kept": "Saisie enregistrée, mais le ticket {ticket} est conservé, car son worklog dans {ticketSystem} n'a pas pu être supprimé. Réessayez plus tard.",
+  "worklog_ticket_kept": "Saisie enregistrée, mais elle conserve le ticket {ticket} avec son projet et son client, car le worklog dans {ticketSystem} n'a pas pu être supprimé. Réessayez plus tard.",
   "worklog_left": "Saisie enregistrée, mais le worklog du ticket retiré {ticket} reste dans {ticketSystem}, car TimeTracker ne peut pas l'y supprimer. Supprimez-le vous-même dans ce système.",
   "jira_connections_title": "Connexion à Jira",
   "jira_connections_intro": "TimeTracker enregistre vos worklogs dans Jira en votre nom. Si Jira n'accepte plus TimeTracker, les worklogs n'arrivent plus jusqu'à ce que vous vous reconnectiez.",

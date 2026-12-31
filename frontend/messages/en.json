@@ -946,7 +946,7 @@
   "jira_auth_required": "Jira needs your authorization. Connect Jira under Settings → Synchronization.",
   "worklog_ticket_not_found": "Entry saved, but no worklog was booked: {ticketSystem} has no ticket {ticket}, or your account may not see it. Check the ticket number.",
   "worklog_not_confirmed": "Entry saved, but the worklog for ticket {ticket} in {ticketSystem} is not confirmed: the request failed, or the worklog was changed or removed there. Check the worklog there.",
-  "worklog_ticket_kept": "Entry saved, but ticket {ticket} stays, because its worklog in {ticketSystem} could not be deleted. Try again later.",
+  "worklog_ticket_kept": "Entry saved, but it keeps ticket {ticket} with its project and customer, because the worklog in {ticketSystem} could not be deleted. Try again later.",
   "worklog_left": "Entry saved, but the worklog for the removed ticket {ticket} stays in {ticketSystem}, because TimeTracker cannot delete it there. Delete it there yourself.",
   "jira_connections_title": "Jira connection",
   "jira_connections_intro": "TimeTracker books your worklogs in Jira on your behalf. If Jira stops accepting TimeTracker, worklogs no longer arrive until you connect again.",
