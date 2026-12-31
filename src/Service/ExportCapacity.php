@@ -14,6 +14,7 @@ use function ini_parse_quantity;
 use function ini_set;
 use function intdiv;
 use function max;
+use function min;
 
 /**
  * How many entries fit into one billing export.
@@ -39,7 +40,8 @@ class ExportCapacity
     private const int MEMORY_WITHOUT_ENTRIES = 80 * 1024 * 1024;
 
     /**
-     * Raises the memory limit of this request to MEMORY where it is lower.
+     * Raises the memory limit of this request to MEMORY where it is lower, or to
+     * max_memory_limit where that is lower than MEMORY.
      *
      * @return int|null the number of entries that fit, null where the operator
      *                  allows more memory than MEMORY: then the operator's limit decides
@@ -51,9 +53,14 @@ class ExportCapacity
             return null;
         }
 
+        // Above max_memory_limit PHP keeps the old limit in force, although
+        // ini_set() does not fail and ini_get() then names another one.
+        $ceiling = ini_parse_quantity(ini_get('max_memory_limit'));
+        $target = $ceiling < 0 ? self::MEMORY : min(self::MEMORY, $ceiling);
+
         // A limit set with php_admin_value stays as it is.
-        if ($limit < self::MEMORY && false !== ini_set('memory_limit', (string) self::MEMORY)) {
-            $limit = self::MEMORY;
+        if ($limit < $target && false !== ini_set('memory_limit', (string) $target)) {
+            $limit = $target;
         }
 
         return self::entriesFor($limit);

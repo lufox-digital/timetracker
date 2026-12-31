@@ -27,6 +27,7 @@ use Tests\AbstractWebTestCase;
 use Tests\Traits\ExportedWorkbookTrait;
 
 use function array_map;
+use function count;
 use function range;
 use function sprintf;
 
@@ -53,7 +54,7 @@ final class ControllingExportPeriodTest extends AbstractWebTestCase
         $this->requestExport(['userid' => $userId, 'year' => $year, 'month' => $month]);
 
         self::assertSame(200, $this->client->getResponse()->getStatusCode());
-        self::assertSame('attachment;filename=' . $filename, $this->client->getResponse()->headers->get('Content-Disposition'));
+        self::assertSame('attachment; filename=' . $filename, $this->client->getResponse()->headers->get('Content-Disposition'));
         self::assertSame($days, $this->days());
     }
 
@@ -103,7 +104,7 @@ final class ControllingExportPeriodTest extends AbstractWebTestCase
     {
         $this->requestExport(['userid' => $userId, 'year' => '2019', 'month' => '1']);
 
-        self::assertSame('attachment;filename=' . $filename, $this->client->getResponse()->headers->get('Content-Disposition'));
+        self::assertSame('attachment; filename=' . $filename, $this->client->getResponse()->headers->get('Content-Disposition'));
     }
 
     /** @return iterable<string, array{0: int, 1: string}> */
@@ -145,6 +146,41 @@ final class ControllingExportPeriodTest extends AbstractWebTestCase
         $this->requestExport(['userid' => $userId, 'year' => '0']);
 
         self::assertCount(3, $this->days());
+    }
+
+    /**
+     * The message tells the user to choose a shorter period, a project or a customer.
+     *
+     * @param array<string, string> $filter
+     * @param list<string>          $days
+     */
+    #[DataProvider('narrowedPeriods')]
+    public function testSizeCheckAcceptsWhatTheFilterLeaves(array $filter, array $days): void
+    {
+        $this->requestNarrowedExport($filter, count($days));
+
+        self::assertSame(200, $this->client->getResponse()->getStatusCode());
+        self::assertSame($days, $this->days());
+    }
+
+    /**
+     * @param array<string, string> $filter
+     * @param list<string>          $days
+     */
+    #[DataProvider('narrowedPeriods')]
+    public function testSizeCheckRefusesOneEntryMore(array $filter, array $days): void
+    {
+        $this->requestNarrowedExport($filter, count($days) - 1);
+
+        self::assertSame(422, $this->client->getResponse()->getStatusCode());
+    }
+
+    /** @return iterable<string, array{0: array<string, string>, 1: list<string>}> */
+    public static function narrowedPeriods(): iterable
+    {
+        yield 'one year' => [['year' => '2021', 'month' => '0'], ['2021-07-03', '2021-03-01']];
+        yield 'one project' => [['year' => '0', 'project' => 'side project'], ['2018-02-01']];
+        yield 'one customer' => [['year' => '0', 'customer' => 'other customer'], ['2018-05-01', '2018-04-01']];
     }
 
     public function testOneMonthIsNeverRefused(): void
@@ -339,6 +375,40 @@ final class ControllingExportPeriodTest extends AbstractWebTestCase
         $entityManager->flush();
 
         return (int) $user->getId();
+    }
+
+    /**
+     * Exports the six entries of a user on three projects of two customers.
+     *
+     * @param array<string, string> $filter a project or customer by its key in $ids
+     */
+    private function requestNarrowedExport(array $filter, int $maxEntries): void
+    {
+        $userId = $this->createEntriesOfTwoYears();
+        $entityManager = self::getContainer()->get('doctrine')->getManager();
+        self::assertInstanceOf(EntityManagerInterface::class, $entityManager);
+        $user = $entityManager->find(User::class, $userId);
+        self::assertInstanceOf(User::class, $user);
+
+        $customer = $entityManager->getRepository(Customer::class)->findOneBy(['name' => 'Export Period Customer']);
+        self::assertInstanceOf(Customer::class, $customer);
+
+        $sideProject = new Project()->setName('Export Period Side Project')->setCustomer($customer);
+        $otherCustomer = new Customer()->setName('Export Period Other Customer');
+        $otherProject = new Project()->setName('Export Period Other Project')->setCustomer($otherCustomer);
+        foreach ([$sideProject, $otherCustomer, $otherProject] as $entity) {
+            $entityManager->persist($entity);
+        }
+
+        foreach ([['2018-02-01', $customer, $sideProject], ['2018-04-01', $otherCustomer, $otherProject], ['2018-05-01', $otherCustomer, $otherProject]] as [$day, $entryCustomer, $project]) {
+            $entityManager->persist($this->entry($user, $day)->setCustomer($entryCustomer)->setProject($project));
+        }
+
+        $entityManager->flush();
+        $ids = ['side project' => (int) $sideProject->getId(), 'other customer' => (int) $otherCustomer->getId()];
+        $this->useCapacity($maxEntries);
+
+        $this->requestExport(['userid' => $userId, ...array_map(static fn (string $value): int|string => $ids[$value] ?? $value, $filter)]);
     }
 
     /** @param array<string, int|string> $query */
