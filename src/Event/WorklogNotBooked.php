@@ -22,6 +22,8 @@ final readonly class WorklogNotBooked
     /** The ticket the worklog was sent for; a remap or a later save can give the entry another one. */
     public string $ticket;
 
+    public ?int $worklogId;
+
     /**
      * @param TicketSystem|null $ticketSystem null when nothing names the one that has the worklog
      * @param string|null       $ticket       null for the ticket of the entry
@@ -33,6 +35,7 @@ final readonly class WorklogNotBooked
         ?string $ticket = null,
     ) {
         $this->ticket = $ticket ?? $entry->getTicket();
+        $this->worklogId = $entry->getWorklogId();
     }
 
     /**

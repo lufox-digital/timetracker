@@ -22,6 +22,7 @@ use JsonException;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\AbstractWebTestCase;
+use Tests\Traits\BooksAgentWork;
 use Tests\Traits\SavesTrackingEntries;
 use Throwable;
 
@@ -36,6 +37,7 @@ use function array_column;
 #[CoversClass(SaveEntryAction::class)]
 final class SaveEntryKeptTicketTest extends AbstractWebTestCase
 {
+    use BooksAgentWork;
     use SavesTrackingEntries;
 
     /** @var Closure(): void */
@@ -63,6 +65,13 @@ final class SaveEntryKeptTicketTest extends AbstractWebTestCase
         $this->connection()->executeStatement("UPDATE projects SET ticket_system = 1, jira_id = 'EXT' WHERE id = 1");
         $this->logInSession('unittest');
         $this->client->disableReboot();
+    }
+
+    protected function tearDown(): void
+    {
+        $this->forgetAgentWork();
+
+        parent::tearDown();
     }
 
     /**
@@ -108,6 +117,47 @@ final class SaveEntryKeptTicketTest extends AbstractWebTestCase
         self::assertSame([['worklog_left', 'EXT-1']], [[...array_column($answer['worklogNotBooked'], 'reason'), ...array_column($answer['worklogNotBooked'], 'ticket')]]);
         $entry = $this->storedEntry($saved['id']);
         self::assertSame(['', 'C'], [$entry->getTicket(), $entry->getDescription()]);
+    }
+
+    /** An entry of the booking rule (ADR-031) is sent again after such a change, and that send still names the worklog. */
+    public function testARepeatedSendStillNamesTheWorklog(): void
+    {
+        $this->setBookingRule();
+        $unit = $this->storeUnit();
+        $this->entityManager()->clear();
+        $this->saved(['id' => $unit['human'], 'ticket' => 'EXT-1', 'date' => self::TODAY]);
+        $this->database()->executeStatement('UPDATE entries SET rule_version = version WHERE id = ?', [$unit['human']]);
+        $this->entityManager()->clear();
+        $this->onDelete = function () use ($unit): never {
+            $this->connection()->executeStatement("UPDATE entries SET description = 'C', version = version + 1, rule_version = version WHERE id = ?", [$unit['human']]);
+
+            throw new JiraApiException('Service unavailable', 503);
+        };
+
+        $answer = $this->save(['id' => $unit['human'], 'ticket' => '', 'date' => self::TODAY]);
+
+        $this->assertStatusCode(200);
+        self::assertIsArray($answer['worklogNotBooked'] ?? null);
+        self::assertSame(['worklog_left'], array_column($answer['worklogNotBooked'], 'reason'));
+        $row = $this->storedRow($unit['human']);
+        self::assertSame(['', 42, 'C'], [$row['ticket'], $row['worklog_id'], $row['description']]);
+    }
+
+    /** Another request linked the entry to another worklog meanwhile: the sync state is about that one. */
+    public function testTheSyncStateOfANewerLinkStays(): void
+    {
+        $saved = $this->saved(['ticket' => 'EXT-1']);
+        $this->connection()->executeStatement('DELETE FROM worklog_sync_state WHERE entry_id = ?', [$saved['id']]);
+        $this->connection()->executeStatement("INSERT INTO worklog_sync_state (entry_id, ticket_system_id, status, base_payload, base_updated_at, last_synced_at) VALUES (?, 1, 'in_sync', '{}', 'U1', NOW())", [$saved['id']]);
+        $this->onDelete = function () use ($saved): void {
+            $this->connection()->executeStatement('UPDATE entries SET worklog_id = 77 WHERE id = ?', [$saved['id']]);
+        };
+
+        $this->save($saved + ['ticket' => '']);
+
+        $this->assertStatusCode(200);
+        self::assertSame(77, $this->storedEntry($saved['id'])->getWorklogId());
+        self::assertEquals(1, $this->connection()->fetchOne('SELECT COUNT(*) FROM worklog_sync_state WHERE entry_id = ?', [$saved['id']]));
     }
 
     private function connection(): Connection

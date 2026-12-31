@@ -17,6 +17,7 @@ use App\EventSubscriber\EntryEventSubscriber;
 use App\Mcp\Tool\UpdateEntryTool;
 use App\Service\Integration\Jira\JiraOAuthApiFactory;
 use App\Service\Sync\SyncWorklogsService;
+use Closure;
 use DateTimeImmutable;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -46,6 +47,11 @@ final class SaveEntryRemovedTicketTest extends AbstractWebTestCase
 {
     use BooksAgentWork;
     use SavesTrackingEntries;
+
+    private const array DENIED_CONNECTION = [
+        'DELETE FROM users_ticket_systems WHERE user_id = 1 AND ticket_system_id = 1',
+        "INSERT INTO users_ticket_systems (user_id, ticket_system_id, accesstoken, tokensecret, avoidconnection) VALUES (1, 1, '', '', 1)",
+    ];
 
     private FileJira $jira;
 
@@ -117,6 +123,7 @@ final class SaveEntryRemovedTicketTest extends AbstractWebTestCase
         $this->assertStatusCode(200);
         self::assertSame([$this->notice($saved['id'], 'ticket_kept')], $answer['worklogNotBooked'] ?? null);
         self::assertArrayNotHasKey('jiraAuthorization', $answer);
+        self::assertSame('1', $this->number('SELECT COUNT(*) FROM worklog_sync_state WHERE entry_id = ?', $saved['id']));
         $row = $this->storedRow($saved['id']);
         self::assertSame(['SA-1', 1, 1, $worklogId, 'another text'], [$row['ticket'], $row['project_id'], $row['customer_id'], $row['worklog_id'], $row['description']]);
         self::assertSame($values['end'] ?? '10:00:00', $row['end']);
@@ -139,22 +146,16 @@ final class SaveEntryRemovedTicketTest extends AbstractWebTestCase
      */
     public function testTheWorklogIsDeletedOnTheJiraOfTheProjectBefore(): void
     {
-        $otherFile = (string) tempnam(sys_get_temp_dir(), 'jira');
-        try {
-            $other = new FileJira($otherFile);
+        $this->withAnotherJira(function (FileJira $other): void {
             $this->projectTwoHasNoTicketSystem();
-            $this->database()->executeStatement("INSERT INTO ticket_systems (id, name, type, book_time, url, login, password, public_key, private_key, ticketurl) VALUES (2, 'other Jira', 'JIRA', 1, 'https://other.example.com', '', '', '', '', '') ON DUPLICATE KEY UPDATE type = VALUES(type), book_time = VALUES(book_time)");
             $this->database()->executeStatement('UPDATE projects SET ticket_system = 2 WHERE id = 2');
             $this->entityManager()->clear();
-            $factory = self::getContainer()->get(JiraOAuthApiFactory::class);
-            self::assertInstanceOf(FileJiraApiFactory::class, $factory);
-            $factory->setJiraOf(2, $other);
             $saved = $this->saved(['ticket' => 'SA-1']);
             $this->jira->refuse(sprintf('DELETE issue/SA-1/worklog/%d', $this->worklogIdOf($saved['id'])));
 
             $answer = $this->save($saved + ['ticket' => '', 'project_id' => 2]);
 
-            self::assertSame([['entryId' => $saved['id'], 'reason' => 'ticket_kept', 'ticket' => 'SA-1', 'ticketSystemId' => 1, 'ticketSystemName' => 'testSystem']], $answer['worklogNotBooked'] ?? null);
+            self::assertSame([$this->notice($saved['id'], 'ticket_kept')], $answer['worklogNotBooked'] ?? null);
 
             $this->jira->refuse();
             $this->save(['id' => $saved['id'], 'ticket' => '', 'project_id' => 2]);
@@ -162,9 +163,65 @@ final class SaveEntryRemovedTicketTest extends AbstractWebTestCase
             self::assertSame([], $this->jira->worklogs());
             $this->assertUnlinked($saved['id']);
             self::assertSame(0, $other->calls());
-        } finally {
-            unlink($otherFile);
-        }
+        });
+    }
+
+    /** The internal Jira had the worklog and says that it is gone. What the project's own Jira says does not matter. */
+    public function testTheTicketSystemThatHadTheWorklogDecides(): void
+    {
+        $this->withAnotherJira(function (FileJira $other): void {
+            $this->mirrorProjectOne();
+            $this->database()->executeStatement('UPDATE projects SET ticket_system = 2 WHERE id = 1');
+            $this->entityManager()->clear();
+            $saved = $this->saved(['ticket' => 'EXT-1']);
+            $worklogId = $this->worklogIdOf($saved['id']);
+            $this->jira->request('DELETE', sprintf('issue/INT-7/worklog/%d', $worklogId), []);
+            $other->refuse(sprintf('DELETE issue/INT-7/worklog/%d', $worklogId));
+
+            $answer = $this->save(['id' => $saved['id'], 'ticket' => '']);
+
+            self::assertArrayNotHasKey('worklogNotBooked', $answer);
+            $this->assertUnlinked($saved['id']);
+        });
+    }
+
+    /** The project books on another Jira by now, which does not know the worklog. */
+    public function testAWorklogOnAFormerTicketSystemIsNamed(): void
+    {
+        $this->withAnotherJira(function (FileJira $other): void {
+            $saved = $this->saved(['ticket' => 'SA-1']);
+            $worklogId = $this->worklogIdOf($saved['id']);
+            $this->database()->executeStatement('UPDATE projects SET ticket_system = 2 WHERE id = 1');
+            $this->entityManager()->clear();
+
+            $answer = $this->save($saved + ['ticket' => '']);
+
+            self::assertSame([$this->notice($saved['id'], 'worklog_left')], $answer['worklogNotBooked'] ?? null);
+            self::assertSame(['', $worklogId], [$this->storedRow($saved['id'])['ticket'], $this->storedRow($saved['id'])['worklog_id']]);
+            self::assertSame(0, $other->calls());
+        });
+    }
+
+    /**
+     * A refused change of the ticket left the worklog on the ticket before, with the time before. It is not
+     * on the ticket that the entry loses, but Jira still has it.
+     */
+    public function testAWorklogOnAnotherTicketIsNamedWithThatTicket(): void
+    {
+        $saved = $this->saved(['ticket' => 'SA-1']);
+        $worklogId = $this->worklogIdOf($saved['id']);
+        $this->jira->refuse(sprintf('DELETE issue/SA-1/worklog/%d', $worklogId));
+        $this->save($saved + ['ticket' => 'SA-2', 'end' => '11:00:00']);
+        $this->jira->refuse(sprintf('DELETE issue/SA-2/worklog/%d', $worklogId));
+        $answer = $this->save(['id' => $saved['id'], 'ticket' => '', 'end' => '11:00:00']);
+        self::assertSame([array_replace($this->notice($saved['id'], 'ticket_kept'), ['ticket' => 'SA-2'])], $answer['worklogNotBooked'] ?? null, 'the ticket that stays');
+        $this->jira->refuse();
+
+        $answer = $this->save(['id' => $saved['id'], 'ticket' => '', 'end' => '11:00:00']);
+
+        self::assertSame([$this->notice($saved['id'], 'worklog_left')], $answer['worklogNotBooked'] ?? null);
+        self::assertSame(['', $worklogId], [$this->storedRow($saved['id'])['ticket'], $this->storedRow($saved['id'])['worklog_id']]);
+        self::assertCount(1, $this->jira->worklogs());
     }
 
     public function testAWorklogThatJiraNoLongerHasIsUnlinked(): void
@@ -184,7 +241,7 @@ final class SaveEntryRemovedTicketTest extends AbstractWebTestCase
     public static function nobodyDeletesProvider(): iterable
     {
         $known = ['ticketSystemId' => 1, 'ticketSystemName' => 'testSystem'];
-        yield 'the user denied the connection' => [['DELETE FROM users_ticket_systems WHERE user_id = 1 AND ticket_system_id = 1', "INSERT INTO users_ticket_systems (user_id, ticket_system_id, accesstoken, tokensecret, avoidconnection) VALUES (1, 1, '', '', 1)"], $known];
+        yield 'the user denied the connection' => [self::DENIED_CONNECTION, $known];
         yield 'time booking is off' => [['UPDATE ticket_systems SET book_time = 0 WHERE id = 1'], $known];
         yield 'the project has no ticket system any more' => [['UPDATE projects SET ticket_system = NULL WHERE id = 1'], $known];
         yield 'and nothing names the ticket system' => [['UPDATE projects SET ticket_system = NULL WHERE id = 1', 'DELETE FROM worklog_sync_state'], ['ticketSystemId' => null, 'ticketSystemName' => '']];
@@ -232,6 +289,29 @@ final class SaveEntryRemovedTicketTest extends AbstractWebTestCase
 
         self::assertSame([], $this->jira->worklogs());
         $this->assertUnlinked($saved['id']);
+    }
+
+    /** "Keep remote" on the conflict would ask Jira for an empty ticket and delete the entry. */
+    public function testAParkedConflictGoesWhenItsWorklogIsLeft(): void
+    {
+        $saved = $this->saved(['ticket' => 'SA-1']);
+        $this->jira->editWorklog($this->worklogIdOf($saved['id']), 'by somebody in Jira', 60);
+        $this->save($saved + ['ticket' => 'SA-1', 'end' => '11:00:00']);
+        self::assertSame('1', $this->number("SELECT COUNT(*) FROM worklog_sync_state WHERE status = 'conflict' AND entry_id = ?", $saved['id']));
+        foreach (self::DENIED_CONNECTION as $setting) {
+            $this->database()->executeStatement($setting);
+        }
+
+        $this->entityManager()->clear();
+
+        $answer = $this->save(['id' => $saved['id'], 'ticket' => '']);
+
+        self::assertSame([$this->notice($saved['id'], 'worklog_left')], $answer['worklogNotBooked'] ?? null);
+        self::assertSame('', $this->storedRow($saved['id'])['ticket']);
+        $this->client->request('GET', '/api/v2/worklog-sync/conflicts', [], [], ['HTTP_ACCEPT' => 'application/json']);
+        $this->assertStatusCode(200);
+        self::assertStringNotContainsString('SA-1', (string) $this->client->getResponse()->getContent());
+        self::assertSame('0', $this->number('SELECT COUNT(*) FROM worklog_sync_state WHERE entry_id = ?', $saved['id']));
     }
 
     public function testAnEntryWithoutAWorklogAsksNobody(): void
@@ -294,6 +374,24 @@ final class SaveEntryRemovedTicketTest extends AbstractWebTestCase
         self::assertSame(['INT-7', 'EXT-1'], [$row['ticket'], $row['internal_jira_ticket_original_key']]);
     }
 
+    /** Without a sync state, nothing tells in which Jira the worklog of a mirrored entry is. */
+    public function testAWorklogLeftOfAMirroredEntryNamesNoWrongJira(): void
+    {
+        $this->mirrorProjectOne();
+        $this->database()->executeStatement('UPDATE projects SET ticket_system = 1 WHERE id = 1');
+        $this->entityManager()->clear();
+        $saved = $this->saved(['ticket' => 'EXT-1']);
+        foreach (['DELETE FROM worklog_sync_state', ...self::DENIED_CONNECTION] as $setting) {
+            $this->database()->executeStatement($setting);
+        }
+
+        $this->entityManager()->clear();
+
+        $answer = $this->save(['id' => $saved['id'], 'ticket' => '']);
+
+        self::assertSame([array_replace($this->notice($saved['id'], 'worklog_left'), ['ticket' => 'INT-7', 'ticketSystemId' => null, 'ticketSystemName' => ''])], $answer['worklogNotBooked'] ?? null);
+    }
+
     /** ADR-031: the worklog is the one of the human entry, which follows its agent entry. */
     public function testTheWorklogOfAnAgentUnitIsDeleted(): void
     {
@@ -314,57 +412,53 @@ final class SaveEntryRemovedTicketTest extends AbstractWebTestCase
         self::assertSame($human['version'], $human['rule_version'], 'the rule still owns the entry');
     }
 
-    /**
-     * @return iterable<string, array{string|null}>
-     */
-    public static function unitProjectProvider(): iterable
-    {
-        yield 'the ticket only' => [null];
-        yield 'with another project' => ['2'];
-    }
-
-    /** ADR-031: the entries of a unit are on one ticket, so all of them get it back. */
-    #[DataProvider('unitProjectProvider')]
-    public function testAnAgentUnitKeepsItsTicketTogether(?string $project): void
+    /** ADR-031: the entries of a unit are on one ticket, so none of them gets it back alone. */
+    public function testAnAgentUnitLosesItsTicketTogether(): void
     {
         $this->projectTwoHasNoTicketSystem();
         $this->setBookingRule();
         $unit = $this->book(['start' => '10:05', 'ticket' => 'SA-1', 'description' => 'one']);
-        $this->jira->refuse(sprintf('DELETE issue/SA-1/worklog/%d', $this->worklogIdOf($unit['human'])));
+        $worklogId = $this->worklogIdOf($unit['human']);
+        $this->jira->refuse(sprintf('DELETE issue/SA-1/worklog/%d', $worklogId));
         $this->entityManager()->clear();
         $this->useToken(['entries:write', 'reporting:read']);
         $tool = self::getContainer()->get(UpdateEntryTool::class);
         self::assertInstanceOf(UpdateEntryTool::class, $tool);
 
-        $answer = $tool->updateEntry($unit['agent'], project: $project, ticket: '');
+        $answer = $tool->updateEntry($unit['agent'], project: '2', ticket: '');
 
-        self::assertEquals([$this->notice($unit['human'], 'ticket_kept')], $answer['worklogNotBooked'] ?? null);
+        self::assertEquals([$this->notice($unit['human'], 'worklog_left')], $answer['worklogNotBooked'] ?? null);
         self::assertIsArray($answer['result']);
-        self::assertSame(['SA-1', 1], [$answer['result']['ticket'] ?? null, $answer['result']['project']]);
+        self::assertArrayNotHasKey('ticket', $answer['result']);
         [$agent, $human] = [$this->storedRow($unit['agent']), $this->storedRow($unit['human'])];
-        self::assertSame([['SA-1', 1, 1], ['SA-1', 1, 1]], [[$agent['ticket'], $agent['project_id'], $agent['customer_id']], [$human['ticket'], $human['project_id'], $human['customer_id']]]);
+        self::assertSame([['', 2], ['', 2], $worklogId], [[$agent['ticket'], $agent['project_id']], [$human['ticket'], $human['project_id']], $human['worklog_id']]);
         self::assertSame($human['version'], $human['rule_version'], 'the rule still owns the entry');
-
-        $this->jira->refuse();
-        $tool->updateEntry($unit['agent'], ticket: '');
-
-        self::assertSame([], $this->jira->worklogs());
-        self::assertSame(['', ''], [$this->storedRow($unit['agent'])['ticket'], $this->storedRow($unit['human'])['ticket']]);
     }
 
-    /** The rule is off, and an agent entry got another ticket: only what the save moved goes back. */
-    public function testAnAgentEntryOnAnotherTicketStaysThere(): void
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function pairProvider(): iterable
+    {
+        yield 'an entry that the rule wrote, whose first agent entry is deleted' => ['rule_version = 2, paired_entry_id = NULL'];
+        yield 'an entry of a pair without the rule' => ['rule_version = NULL'];
+    }
+
+    /** The rule is off, so the agent entries do not follow, and each keeps the ticket it has. */
+    #[DataProvider('pairProvider')]
+    public function testAnEntryWithAgentEntriesLosesItsTicket(string $human): void
     {
         $unit = $this->storeUnit();
         $this->saved(['id' => $unit['human'], 'ticket' => 'SA-1']);
-        $this->database()->executeStatement("UPDATE entries SET ticket = 'SA-2' WHERE id = ?", [$unit['first']]);
+        $this->database()->executeStatement(sprintf('UPDATE entries SET %s WHERE id = ?', $human), [$unit['human']]);
+        $this->database()->executeStatement("UPDATE entries SET ticket = '' WHERE id = ?", [$unit['first']]);
         $this->jira->refuse(sprintf('DELETE issue/SA-1/worklog/%d', $this->worklogIdOf($unit['human'])));
         $this->entityManager()->clear();
 
         $answer = $this->save(['id' => $unit['human'], 'ticket' => '']);
 
-        self::assertSame([$this->notice($unit['human'], 'ticket_kept')], $answer['worklogNotBooked'] ?? null);
-        self::assertSame(['SA-1', 'SA-2'], [$this->storedRow($unit['human'])['ticket'], $this->storedRow($unit['first'])['ticket']]);
+        self::assertSame([$this->notice($unit['human'], 'worklog_left')], $answer['worklogNotBooked'] ?? null);
+        self::assertSame(['', '', 'SA-1'], [$this->storedRow($unit['human'])['ticket'], $this->storedRow($unit['first'])['ticket'], $this->storedRow($unit['second'])['ticket']]);
     }
 
     /** A sync run neither books the entry again nor misses its worklog. */
@@ -403,6 +497,24 @@ final class SaveEntryRemovedTicketTest extends AbstractWebTestCase
     private function notice(int $entryId, string $reason): array
     {
         return ['entryId' => $entryId, 'reason' => $reason, 'ticket' => 'SA-1', 'ticketSystemId' => 1, 'ticketSystemName' => 'testSystem'];
+    }
+
+    /**
+     * @param Closure(FileJira): void $test runs with a second Jira, as ticket system 2
+     */
+    private function withAnotherJira(Closure $test): void
+    {
+        $file = (string) tempnam(sys_get_temp_dir(), 'jira');
+        try {
+            $other = new FileJira($file);
+            $this->database()->executeStatement("INSERT INTO ticket_systems (id, name, type, book_time, url, login, password, public_key, private_key, ticketurl) VALUES (2, 'other Jira', 'JIRA', 1, 'https://other.example.com', '', '', '', '', '') ON DUPLICATE KEY UPDATE type = VALUES(type), book_time = VALUES(book_time)");
+            $factory = self::getContainer()->get(JiraOAuthApiFactory::class);
+            self::assertInstanceOf(FileJiraApiFactory::class, $factory);
+            $factory->setJiraOf(2, $other);
+            $test($other);
+        } finally {
+            unlink($file);
+        }
     }
 
     /** Project 2 belongs to the customer of project 1 unless another one is given, so an entry can change to it. */

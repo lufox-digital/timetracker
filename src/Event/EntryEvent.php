@@ -11,7 +11,10 @@ namespace App\Event;
 
 use App\Entity\Entry;
 use App\Entity\TicketSystem;
+use App\Enum\WorklogNotBookedReason;
 use Symfony\Contracts\EventDispatcher\Event;
+
+use function in_array;
 
 /**
  * Event dispatched for entry-related operations.
@@ -88,11 +91,14 @@ class EntryEvent extends Event
         return new WorklogNotices($this->getTicketSystemsNeedingAuthorization(), $this->getWorklogsNotBooked());
     }
 
-    /** One event can send its entry several times (ADR-031); what an earlier send left is settled by the next. */
+    /**
+     * One event can send its entry several times (ADR-031); what an earlier send left is settled by the next,
+     * except a worklog left on a removed ticket: an entry without a ticket is not sent.
+     */
     public function startSend(): void
     {
-        $this->worklogsNotBooked = [];
-        $this->worklogFailure = null;
+        $this->worklogsNotBooked = array_filter($this->worklogsNotBooked, static fn (WorklogNotBooked $left): bool => WorklogNotBookedReason::WORKLOG_LEFT === $left->reason && in_array($left->entry->getTicket(), ['', '0'], true) && $left->entry->getWorklogId() === $left->worklogId);
+        $this->worklogFailure = [] === $this->worklogsNotBooked ? null : $this->worklogFailure;
     }
 
     /** For a caller that goes on only when the ticket system confirmed the change (ADR-031). */

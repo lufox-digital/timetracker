@@ -826,6 +826,12 @@ class JiraOAuthApiService
         return $this->isEntryWorklog($entry, $workLog) ? $workLog : null;
     }
 
+    /** Whether this Jira lists a worklog with this id, on whichever issue and of whichever entry. */
+    public function listsWorklog(int $worklogId): bool
+    {
+        return [] !== $this->getResponseArray('worklog/list', ['ids' => [$worklogId]]);
+    }
+
     /**
      * Whether a worklog is the one the write path booked for this entry.
      *
