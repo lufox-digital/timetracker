@@ -99,6 +99,26 @@ Now: the file holds what was asked for; `billable=1` answers `422` when `APP_SHO
 
 Leave `billable` out on an instance that does not use the label. See [the parameters and errors](api.md#get-controllingexport).
 
+## 2026-12-30 — next release: the billing export covers all years and refuses what does not fit (#1247)
+
+Before: `GET /controlling/export` with `year=0` answered 422, and an export that was too large ended in an error 500 when PHP had no memory left.
+
+Now: `year=0` exports all years; an export over all months or all years with more than 20,000 entries answers `422` with a message, unless `memory_limit` is above 512 MB. See [the size of a billing export](configuration.md#size-of-a-billing-export).
+
+### Impact
+
+- An export of a whole year with more than 20,000 entries is refused also where `memory_limit` is exactly 512 MB and the export worked before.
+- The file name of an export for all users ends in `all`: `2026_11_all.xlsx`. It was `2026_11_.xlsx`. A user id that nobody has gives `user-<id>`.
+- The positional route without a year (`/controlling/export/8`) exports all years. It answered 422.
+- A `month` that is no number answers 422. It exported the whole year.
+- One export may use 512 MB of memory for its request, also where `memory_limit` is lower.
+
+### Migration
+
+- To keep larger yearly exports, set `memory_limit` above 512 MB, not to 512 MB.
+- Adapt scripts that rely on the file name, and always send a year on the positional route.
+- Plan the memory of the `app` container for exports that run at the same time: up to 512 MB each.
+
 ## 2026-12-12 — v7.0.0: admin saves carry a version (#1134)
 
 The ten admin entities (activities, contracts, customers, holidays, Personio configurations, presets, projects, teams, ticket systems, users) have a `version`. A save that names an older version than the stored one is refused with `409 Conflict` instead of overwriting another admin's change. See [Saving a record another admin changed](api.md#saving-a-record-another-admin-changed-1134).

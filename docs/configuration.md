@@ -142,11 +142,11 @@ users, 5,000 tickets, the billable filter and ticket titles:
 To allow larger exports, set `memory_limit` above 512 MB, for example `1G` (or
 `-1` for none), in a file under `/usr/local/etc/php/conf.d/` of the `app`
 container. The application then neither changes the limit nor refuses an export.
-A limit set with `php_admin_value` cannot be raised by the application; below
-512 MB fewer entries are possible. Larger exports, and slower servers, can also
-need a higher `max_execution_time`. nginx and any proxy in front of it then need a
-read timeout of at least the same length (60 seconds in nginx where nothing is
-set).
+The application cannot raise a limit set with `php_admin_value`, and raises it no
+further than `max_memory_limit`; below 512 MB fewer entries are possible. Larger
+exports, and slower servers, can also need a higher `max_execution_time`. nginx
+and any proxy in front of it then need a read timeout of at least the same length
+(60 seconds in nginx where nothing is set).
 
 ### Variables compose.yml does not forward
 

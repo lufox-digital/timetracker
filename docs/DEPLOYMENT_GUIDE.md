@@ -143,6 +143,8 @@ names, OAuth clients of `claude.ai` accepted and no booking rule. See
 | `TRUSTED_PROXY_ALL` | empty | Set to `1`, `true`, `yes` or `on` to trust the direct peer (use only behind a controlled proxy) |
 | `AUTO_MIGRATE` | `1` | Set `0` to skip automatic migrations on container start |
 
+A memory limit of the `app` container has to cover the billing exports that run at the same time, up to 512 MB each, besides the other PHP workers (see [the size of a billing export](configuration.md#size-of-a-billing-export)).
+
 ## Database
 
 ### Initial setup

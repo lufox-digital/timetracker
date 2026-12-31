@@ -202,7 +202,8 @@ return "strftime('%Y', {$field})";
 | `queryByFilterArray` | `(array $arFilter): Query` | Pagination-ready query |
 | `findOverlappingEntries` | `(User $user, string $day, string $start, string $end, ?int $excludeId): array` | Validation queries |
 | `getEntriesByUser` | `(User $user, int $days, bool $showFuture): array` | Recent entries |
-| `findByDate` | `(int $user, int $year, ?int $month, ?int $project, ?int $customer, ?array $arSort): array` | Date-based filtering |
+| `findByDate` | `(int $user, ?int $year, ?int $month, ?int $project, ?int $customer, ?array $arSort): array` | Date-based filtering; `$year` null is all years, 0 finds nothing |
+| `countByDate` | `(int $user, ?int $year, ?int $month, ?int $project, ?int $customer): int` | Number of entries `findByDate` finds |
 | `findByDatePaginated` | `(int $user, int $year, ?int $month, ?int $project, ?int $customer, ?array $arSort, int $offset, int $limit): array` | Memory-efficient date queries |
 | `getWorkByUser` | `(int $userId, Period $period): array` | Work statistics |
 | `getActivitiesWithTime` | `(string $ticket): array` | Ticket activity breakdown |
