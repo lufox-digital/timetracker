@@ -2607,18 +2607,18 @@ paths:
 
   /projects/syncsubtickets:
     post:
-      summary: Synchronize subticket information from Jira into TimeTracker for all projects
+      summary: Synchronize subticket information from Jira into TimeTracker for all active Jira projects with a ticket number
       tags:
       - Project
       responses:
         200:
-          description: OK
+          description: The run is over; projects that failed are listed and do not stop it. Projects that the 20 seconds for Jira were not enough for are listed as not tried.
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/SuccessResponse'
-        400:
-          description: Some error occured
+                $ref: '#/components/schemas/AllSubticketSyncResponse'
+        500:
+          description: The run ended early, because nothing more could be stored
           content:
             application/json:
               schema:
@@ -2644,7 +2644,31 @@ paths:
               schema:
                 $ref: '#/components/schemas/ProjectSubticketSyncResponse'
         400:
-          description: Some error occured
+          description: The project has no Jira ticket system or no project lead, or the Jira connection of the lead is missing or no longer valid
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        404:
+          description: The project does not exist
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        500:
+          description: An internal error occurred
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        502:
+          description: Jira did not give a usable answer, or 20 seconds are not enough to read the project
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        504:
+          description: Jira gave no answer in time or took no connection
           content:
             application/json:
               schema:
@@ -3405,8 +3429,9 @@ components:
           description: One or more Jira project keys (a letter, then letters or digits), separated by commas
         jiraTicket:
           type: string
+          nullable: true
           example: "TIM-12"
-          description: Specific ticket key this project is meant for, instead of a whole "jiraId". See "subtickets" property. May contain multiple issue keys separated by a comma.
+          description: Null without a ticket number. Specific ticket key this project is meant for, instead of a whole "jiraId". See "subtickets" property. May contain multiple issue keys separated by a comma.
         subtickets:
           type: array
           description: List of ticket keys that are considered to be children of the jiraTicket, e.g. child issues and issues within an epic. Includes the jiraTicket key itself.
@@ -3465,6 +3490,54 @@ components:
       required:
         - name
         - customer
+
+    AllSubticketSyncResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+          description: false when at least one project failed or was not tried
+        synced:
+          type: integer
+          description: Number of projects synchronized
+          example: 3
+        failed:
+          type: array
+          items:
+            type: object
+            properties:
+              project_id:
+                type: integer
+                example: 42
+              project:
+                type: string
+                example: "Website relaunch"
+              customer:
+                type: string
+                description: Name of the customer; a project name is unique only within a customer
+                example: "Acme"
+              reason:
+                type: string
+                description: In the language of the logged-in user
+                example: "Jira could not be reached or did not give a usable answer. The server log has the details."
+        not_tried:
+          type: array
+          description: Projects that the time of this request was not enough for; sync each with /projects/{projectId}/syncsubtickets
+          items:
+            type: object
+            properties:
+              project_id:
+                type: integer
+                example: 43
+              project:
+                type: string
+                example: "Shop"
+              customer:
+                type: string
+                example: "Acme"
+              ticket_system_id:
+                type: integer
+                example: 1
 
     ProjectSubticketSyncResponse:
       type: object

@@ -281,7 +281,7 @@ The application ships exactly two custom commands
 docker compose exec app bin/console tt:encrypt-jira-tokens
 
 # Update project subtickets from Jira (optionally for a single project)
-docker compose exec app bin/console tt:sync-subtickets [project-id]
+docker compose exec app bin/console tt:sync-subtickets [project id or name]
 
 # Standard maintenance
 docker compose exec app bin/console cache:clear

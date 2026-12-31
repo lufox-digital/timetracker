@@ -76,6 +76,41 @@ subtickets available"; the SolidJS rewrite carried over neither until
    admin, so an operator — and the cron documentation — can spot projects whose subtickets
    have gone stale.
 
+4. **Which projects a sync touches, and what a failure does** (amendment of 2026-12-30, #1222,
+   #1245, #1250). The toolbar action and the CLI without an argument are one full run: the
+   same selection (`ProjectRepository::findForSubticketSync`) and the same loop
+   (`SubticketSyncService::syncProjects`).
+   - A full run reads the **active** projects on a ticket system of **type Jira** that have a
+     **ticket number**. Projects without a ticket number have no subtickets: their list is
+     cleared by one statement, without a request. An inactive project keeps its last list;
+     its own button and `tt:sync-subtickets <id or name>` still sync it.
+   - A project that fails does not stop the run. The page and the CLI name each failed project
+     with the reason; the CLI ends with exit code 1. Every request has a time limit (10 seconds
+     to connect, 60 seconds in total). The run skips the other projects of a ticket system when
+     no connection is made, or when two answers in a row are missing: a time limit that passed,
+     or the 504 of a proxy before Jira. Each of the others could wait as long again. One missing
+     answer alone skips nothing, because a single large epic can be slow, and any answer in
+     between starts the count again.
+   - PHP ends a web request after 30 seconds. A web request (the toolbar action, the button of a
+     project, the save of a project) therefore gives all its requests to Jira together 20 seconds
+     (`JiraRequestDeadline`), and each at most 10. They end 25 seconds after the begin of the web
+     request in any case, because a second request of the same login first waits for the session.
+     The toolbar action stops at the project that
+     this time cuts off and names it and the rest as not tried. The page syncs those through the
+     route for one project, one after the other, so each gets a web request of its own; it shows
+     the progress and can be stopped. A longer limit for PHP was rejected, because every
+     installation and every proxy before it would have to set it. A background job was rejected,
+     because the application runs no worker. The CLI has no such total.
+   - A Jira connection that is missing or refused is reported with the name of the **project
+     lead** and of the ticket system, because only the lead can renew it. The message holds the
+     address in TimeTracker that starts the connection, because the list in the settings leaves
+     out a Jira that books no worklogs. Both cases have one text: a rejected token refresh
+     empties the stored tokens, so the first refusal is a missing connection from then on. The
+     authorize URL of Jira stays out of the message; it works only for the lead.
+   - No status of Jira becomes a status of TimeTracker. In particular the browser reads a 401
+     as a lost session, so a refused connection of the lead answers 400. The texts of Jira and
+     of the database go to the server log only.
+
 ## Consequences
 
 - A ticket from another Jira project can be tracked against a project once it appears in
@@ -87,4 +122,7 @@ subtickets available"; the SolidJS rewrite carried over neither until
   negligible for the project counts here. The backend validation applies the same two rules to
   the chosen project alone. It does not notice that another project lists the key.
 - The sync needs the project's lead user to hold a valid Jira OAuth token; a project without
-  a ticket system, lead, or token returns a 400 (surfaced inline in the admin), unchanged.
+  a ticket system, lead, or valid token returns a 400, and a Jira that gives no usable answer a
+  502 (both surfaced inline in the admin).
+- Subtickets that an inactive project gains after its last sync are unknown to the worklog
+  import, which resolves tickets to inactive projects as well.
