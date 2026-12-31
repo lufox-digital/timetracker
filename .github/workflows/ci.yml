@@ -92,6 +92,7 @@ jobs:
           COMPOSER_AUTH: '{"github-oauth":{"github.com":"${{ github.token }}"}}'
         run: |
           docker buildx bake app-e2e \
+            --allow "fs.write=$RUNNER_TEMP" \
             --set app-e2e.secrets=type=env,id=COMPOSER_AUTH \
             --set "app-e2e.output=type=docker,dest=$RUNNER_TEMP/e2e-image.tar"
           zstd -T0 --rm "$RUNNER_TEMP/e2e-image.tar"
