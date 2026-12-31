@@ -128,7 +128,9 @@ RUN bun install --cwd frontend --frozen-lockfile --ignore-scripts
 COPY --chown=app:app composer.json composer.lock symfony.lock ./
 
 # laminas-ldap 2.20 does not allow PHP 8.6. php+ ignores upper bounds only.
-RUN composer install --no-dev --no-scripts --no-autoloader --ignore-platform-req=php+
+# COMPOSER_AUTH is an optional login for the package downloads; ci.yml passes one.
+RUN --mount=type=secret,id=COMPOSER_AUTH,env=COMPOSER_AUTH \
+    composer install --no-dev --no-scripts --no-autoloader --ignore-platform-req=php+
 
 # Copy application code
 COPY --chown=app:app . .
@@ -251,7 +253,8 @@ FROM devtools AS dev
 COPY --from=deps --chown=app:app /var/www/html /var/www/html
 
 # Install dev dependencies
-RUN composer install --ignore-platform-req=php+
+RUN --mount=type=secret,id=COMPOSER_AUTH,env=COMPOSER_AUTH \
+    composer install --ignore-platform-req=php+
 
 RUN git config --global --add safe.directory '*'
 

@@ -35,7 +35,7 @@ Node 26, Composer 2, pinned Xdebug) and published to GHCR by
 | `production`, `latest` | `main` branch | Production deployments |
 | `X.Y.Z`, `X.Y`, `X` | git tags `vX.Y.Z` | Version-pinned production deployments |
 | `sha-<commit>`, branch names | every push | Reproducible/preview deployments |
-| `e2e`, `e2e-<sha>` | every push | CI test image (Playwright, Xdebug) |
+| `e2e`, `e2e-<sha>` | every push | Test image (Playwright, Xdebug); the test jobs of `ci.yml` use a build of their own run |
 | `profiling`, `profiling-<sha>` | every push | Prod-like image with the admin-gated Symfony profiler (see below) |
 
 The `dev` and `tools` images are for local development only and are built
