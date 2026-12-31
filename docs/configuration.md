@@ -380,7 +380,7 @@ allows anonymous suites (`aNULL`, `ADH`, `AECDH`, also as part of
 nothing to check. End a list of your own with `:!aNULL`.
 
 To test a server before you change a setting, use the command in
-[BREAKING-CHANGES.md](BREAKING-CHANGES.md#v800-the-certificate-of-the-ldap-server-is-checked).
+[BREAKING-CHANGES.md](BREAKING-CHANGES.md#2026-12-31--v800-the-certificate-of-the-ldap-server-is-checked).
 
 ## Jira / ticket systems (admin UI, not env vars)
 

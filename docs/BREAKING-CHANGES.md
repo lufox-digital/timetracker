@@ -1,6 +1,6 @@
 # Breaking Changes
 
-## v8.0.0: the certificate of the LDAP server is checked
+## 2026-12-31 — v8.0.0: the certificate of the LDAP server is checked
 
 With `LDAP_USESSL=true`, TimeTracker connects only to an LDAP server whose certificate is valid today, signed by a CA it trusts and issued for the name in `LDAP_HOST`. If your directory has a certificate of a private CA, do the steps below **before the update**. Until they are done, nobody can sign in with a directory password. Local accounts and passkeys do not need the directory, but they share the [login limit](TROUBLESHOOTING.md#login-limit-while-the-directory-is-down): after 25 refused logins within a minute from one address, every login from there waits for up to a minute.
 
@@ -64,7 +64,8 @@ services:
 ### Impact
 
 - `LDAPTLS_REQCERT`, `LDAPTLS_CACERT`, `LDAPTLS_CACERTDIR` and the same options in an `ldap.conf` have no effect on the check: the two settings of TimeTracker decide. A cipher list of the LDAP library still applies and can remove the check. See [Certificate of the LDAP server](configuration.md#certificate-of-the-ldap-server).
-- When the bind of `LDAP_READUSER` or the search for the name fails, the login page no longer says that the username or the password is wrong. An XHR login gets `"passwordLoginUnavailable": true` with status 401. A failure after that, on the connection that checks the password, still gets the message for wrong credentials. The log names the reason in both cases, see [LDAP certificate refused](TROUBLESHOOTING.md#ldap-certificate-refused).
+- When the bind of `LDAP_READUSER` or the search for the name fails, the login page no longer says that the username or the password is wrong. A program gets `401` with an `error` of its own and `"passwordLoginUnavailable": true` beside it, see [POST /login](api.md#post-login). A failure after that, on the connection that checks the password, still gets the message for wrong credentials. The log names the reason in both cases, see [LDAP certificate refused](TROUBLESHOOTING.md#ldap-certificate-refused).
+- Refused credentials have one `error`: `Authentication failed. Please check your credentials.` It replaces `Invalid credentials.` A program should read the status and `ok`, not the text.
 - A password that is far too long or otherwise unusable is refused at once, for every account.
 
 ### Reason

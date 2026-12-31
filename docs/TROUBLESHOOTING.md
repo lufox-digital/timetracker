@@ -185,7 +185,7 @@ blank), or the file is damaged.
 `openssl x509 -inform der -in ca.cer -out ldap-ca.pem` converts a DER file.
 
 Settings: [Certificate of the LDAP server](configuration.md#certificate-of-the-ldap-server).
-The command in [BREAKING-CHANGES.md](BREAKING-CHANGES.md#v800-the-certificate-of-the-ldap-server-is-checked)
+The command in [BREAKING-CHANGES.md](BREAKING-CHANGES.md#2026-12-31--v800-the-certificate-of-the-ldap-server-is-checked)
 tests a server without a login.
 
 ## Frontend build issues (blank UI, 404 on /build-ui assets)

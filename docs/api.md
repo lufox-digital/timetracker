@@ -1301,9 +1301,10 @@ For a script, a personal access token is the simpler way: it needs neither cooki
 | password right, second factor missing | `401` `{"ok": false, "twoFactorRequired": true}` | `302` to `/2fa` |
 | refused | `401` `{"ok": false, "error": "…"}` | `302` to `/login`, which shows the error |
 
-`error` is an English text. Two more fields can come with it:
+`error` is an English text. Refused credentials get `Authentication failed. Please check your credentials.` for every name. One more field can come with `error`, each in its own case only:
 - `retryAfterMinutes`: too many failed logins; the number of minutes to wait, or `null` when it is not known
 - `passkeyRequired: true`: the password is right, but the account has to sign in with its passkey
+- `passwordLoginUnavailable: true`: the LDAP directory cannot be asked, so the password was not checked. Each attempt counts as a failed login ([login limit](TROUBLESHOOTING.md#login-limit-while-the-directory-is-down)); the log names the cause
 
 *The `_login`/`_logout` routes are defined in `config/routes.yaml` (no `#[Route]` attribute on `SecurityController`).*
 

@@ -2029,6 +2029,9 @@ paths:
                   passkeyRequired:
                     type: boolean
                     description: Only when the password is right and the account has to sign in with its passkey
+                  passwordLoginUnavailable:
+                    type: boolean
+                    description: Only when the LDAP directory cannot be asked, so the password was not checked
 
   /logout:
     get:
