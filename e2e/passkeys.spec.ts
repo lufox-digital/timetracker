@@ -116,7 +116,7 @@ test.describe('Passkeys', () => {
 
     const answer = passkeySignIn(page);
     // The overlay closes before the app fetches its data again, and a fetch
-    // without a session (302) opens it again.
+    // without a session (401) opens it again.
     const refetch = page.waitForResponse(
       (response) => new URL(response.url()).pathname.startsWith('/getData/') && response.status() === 200
     );

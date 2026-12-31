@@ -21,7 +21,7 @@ Node 26 (`.nvmrc`); the Playwright tooling is the only npm usage at the repo roo
   for `www-data` (`chmod -R a+rwX var`, else every page answers 500 with
   `Failed to open stream: Permission denied` on `var/log/test.log`), `vendor/`
   (`make composer-install`; the repo is bind-mounted) and `public/build-ui`
-  (`cd frontend && bun run build`). `make e2e-up` stops waiting after 60 s
+  (`make npm-build`). `make e2e-up` stops waiting after 60 s
   without failing; a 500 from `/login` is most often one of these, not a slow
   start — for any other cause read `docker compose --profile e2e logs app-e2e`
   and `var/log/test.log`
@@ -84,7 +84,8 @@ provides the initial value, so your setting survives reloads.
 - Only the browser knows that mapping. `page.request`, and with it
   `helpers/api.ts` and `helpers/admin-fixtures.ts`, does not reach the app in this
   project, and an absolute `E2E_BASE_URL` has no session cookie in CI. Use the
-  page, or `page.evaluate(() => fetch('/path'))`
+  page, or `page.evaluate(async () => (await fetch('/path')).status)`: read the
+  status or the JSON inside the callback, a `Response` does not come back from it
 - The virtual authenticator (`helpers/passkeys.ts`) answers the autofill request of
   the login page and of the session-expired overlay without a click. A test of
   either button calls `withoutPasskeyAutofill(page)` before its first
