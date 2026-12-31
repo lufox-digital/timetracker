@@ -109,15 +109,9 @@ final class ExportAction extends BaseController
         // Create DTO from query params (which now includes mapped path params)
         $exportQueryDto = ExportQueryDto::fromRequest($request);
 
-        // Validate month parameter
-        if ($exportQueryDto->month < 0 || $exportQueryDto->month > 12) {
-            return new Response('Month must be between 0 and 12 (0 means all months)', \Symfony\Component\HttpFoundation\Response::HTTP_UNPROCESSABLE_ENTITY);
-        }
-
-        // Validate year parameter (reasonable range). A missing year is refused as
-        // well: a misspelt parameter name must not export everything.
-        if (null === $exportQueryDto->year || (!$exportQueryDto->isAllYears() && ($exportQueryDto->year < 1900 || $exportQueryDto->year > 2100))) {
-            return new Response('Year must be 0 (all years) or between 1900 and 2100', \Symfony\Component\HttpFoundation\Response::HTTP_UNPROCESSABLE_ENTITY);
+        $invalidPeriod = $this->refuseInvalidPeriod($exportQueryDto);
+        if ($invalidPeriod instanceof Response) {
+            return $invalidPeriod;
         }
 
         $showBillableField = $this->params->has('app_show_billable_field_in_export')
@@ -134,15 +128,9 @@ final class ExportAction extends BaseController
         $month = null === $year ? 0 : $exportQueryDto->month;
 
         $service = $this->export;
-        $maxEntries = $this->exportCapacity->reserve();
-        if (null !== $maxEntries && $exportQueryDto->isLongPeriod()) {
-            $entryCount = $service->countEntries($exportQueryDto->userid, $year, $month, $exportQueryDto->project, $exportQueryDto->customer);
-            if ($entryCount > $maxEntries) {
-                return new Error(
-                    $this->translate('The export has %entries% entries, at most %limit% are possible. Please choose a shorter period, a project, a customer or a user.', ['%entries%' => $entryCount, '%limit%' => $maxEntries]),
-                    \Symfony\Component\HttpFoundation\Response::HTTP_UNPROCESSABLE_ENTITY,
-                );
-            }
+        $tooLarge = $this->refuseTooManyEntries($exportQueryDto, $year, $month);
+        if ($tooLarge instanceof Error) {
+            return $tooLarge;
         }
 
         /** @var array<int, Entry> $entries */
@@ -227,6 +215,41 @@ final class ExportAction extends BaseController
         }
 
         return $response;
+    }
+
+    private function refuseInvalidPeriod(ExportQueryDto $exportQueryDto): ?Response
+    {
+        // Validate month parameter
+        if ($exportQueryDto->month < 0 || $exportQueryDto->month > 12) {
+            return new Response('Month must be between 0 and 12 (0 means all months)', \Symfony\Component\HttpFoundation\Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+
+        // Validate year parameter (reasonable range). A missing year is refused as
+        // well: a misspelt parameter name must not export everything.
+        if (null === $exportQueryDto->year || (!$exportQueryDto->isAllYears() && ($exportQueryDto->year < 1900 || $exportQueryDto->year > 2100))) {
+            return new Response('Year must be 0 (all years) or between 1900 and 2100', \Symfony\Component\HttpFoundation\Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+
+        return null;
+    }
+
+    /**
+     * Raises the memory limit for the export, and refuses a long period that still does not fit.
+     */
+    private function refuseTooManyEntries(ExportQueryDto $exportQueryDto, ?int $year, int $month): ?Error
+    {
+        $maxEntries = $this->exportCapacity->reserve();
+        if (null !== $maxEntries && $exportQueryDto->isLongPeriod()) {
+            $entryCount = $this->export->countEntries($exportQueryDto->userid, $year, $month, $exportQueryDto->project, $exportQueryDto->customer);
+            if ($entryCount > $maxEntries) {
+                return new Error(
+                    $this->translate('The export has %entries% entries, at most %limit% are possible. Please choose a shorter period, a project, a customer or a user.', ['%entries%' => $entryCount, '%limit%' => $maxEntries]),
+                    \Symfony\Component\HttpFoundation\Response::HTTP_UNPROCESSABLE_ENTITY,
+                );
+            }
+        }
+
+        return null;
     }
 
     private function mapLegacyPathParameters(Request $request): void
