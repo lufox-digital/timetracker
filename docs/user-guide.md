@@ -336,7 +336,8 @@ workbook for controlling/invoicing:
    - Jira does not answer in time or cannot be reached: the remaining tickets of
      this ticket system stay empty, too. If you asked for ticket titles, the page
      says how many tickets have no title in the file. Try again later, or limit
-     the export to one user, project or customer.
+     the export to one user, project or customer. Instead of all months or all
+     years you can also choose a shorter period.
    - You have not connected Jira: all tickets of this ticket system stay empty.
      The page does not say so.
 4. **Export** downloads the file. If the server cannot create it, the page shows
