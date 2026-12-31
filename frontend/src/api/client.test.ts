@@ -114,6 +114,10 @@ describe('api/client', () => {
       ["attachment; filename=max.m_ller.csv; filename*=UTF-8''max.m%C3%BCller.csv", 'max.müller.csv'],
       ["attachment; filename=plain.csv; filename*=UTF-8''broken%C3", 'plain.csv'],
       ['attachment; filename=2026_11_developer.xlsx', '2026_11_developer.xlsx'],
+      ['attachment; filename="2026_11_dev;ops.xlsx"', '2026_11_dev;ops.xlsx'],
+      ['attachment; filename="dev;ops-2026-12.csv"', 'dev;ops-2026-12.csv'],
+      ['attachment; filename="\\"dev\\"-2026-12.csv"', '"dev"-2026-12.csv'],
+      ['attachment; filename="2026_11_\\"dev\\".xlsx"', '2026_11_"dev".xlsx'],
     ])('reads the file name of %s', async (disposition, filename) => {
       mockFetch({ contentType: 'text/csv', disposition, body: 'a;b' })
 

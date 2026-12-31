@@ -142,7 +142,7 @@ final class ExportAction extends BaseController
             ], \Symfony\Component\HttpFoundation\Response::HTTP_UNAUTHORIZED);
         } catch (ExportTicketDataException $exportTicketDataException) {
             return new Error(
-                $this->translate('The billable labels could not be read from "%ticketSystem%", so billable entries could be missing in the export. Please try again later, choose a shorter period, or export without the billable filter.', ['%ticketSystem%' => $exportTicketDataException->ticketSystem]),
+                $this->translate('The billable labels could not be read from "%ticketSystem%", so billable entries could be missing in the export. Please try again later, limit the export to one user, project or customer, or export without the billable filter.', ['%ticketSystem%' => $exportTicketDataException->ticketSystem]),
                 \Symfony\Component\HttpFoundation\Response::HTTP_BAD_GATEWAY,
             );
         }

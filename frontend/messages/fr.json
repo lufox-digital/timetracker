@@ -148,8 +148,8 @@
       "declarations": ["input count", "local countPlural = count: plural"],
       "selectors": ["countPlural"],
       "match": {
-        "countPlural=one": "Jira n'a pas répondu à temps : {count} ticket n'a pas de titre dans ce fichier. Essayez une période plus courte.",
-        "countPlural=other": "Jira n'a pas répondu à temps : {count} tickets n'ont pas de titre dans ce fichier. Essayez une période plus courte."
+        "countPlural=one": "Jira n'a pas pu être interrogé entièrement : {count} ticket n'a pas de titre dans ce fichier. Réessayez plus tard ou limitez l'export à un utilisateur, un projet ou un client.",
+        "countPlural=other": "Jira n'a pas pu être interrogé entièrement : {count} tickets n'ont pas de titre dans ce fichier. Réessayez plus tard ou limitez l'export à un utilisateur, un projet ou un client."
       }
     }
   ],

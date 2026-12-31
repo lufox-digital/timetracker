@@ -145,7 +145,9 @@ function attachmentName(disposition: string): string | undefined {
     }
   }
 
-  return /filename="?([^";]+)"?/i.exec(disposition)?.[1]
+  const quoted = /filename="((?:[^"\\]|\\.)*)"/i.exec(disposition)?.[1]
+
+  return quoted ? quoted.replace(/\\(.)/g, '$1') : /filename=([^";]+)/i.exec(disposition)?.[1]
 }
 
 /**

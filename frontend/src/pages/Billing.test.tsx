@@ -77,7 +77,7 @@ describe('Billing', () => {
     await waitFor(() => expect(downloadBlob).toHaveBeenCalledWith(blob, '2026_11_developer.xlsx'))
     expect(getFile).toHaveBeenCalledWith(link().getAttribute('href'), 'The export failed.')
     await waitFor(() => expect(link()).not.toHaveAttribute('aria-disabled'))
-    expect(queryByText(/Jira did not answer/)).toBeNull()
+    expect(queryByText(/Jira could not be queried/)).toBeNull()
 
     unmount()
   })
@@ -104,24 +104,24 @@ describe('Billing', () => {
     const { container, link, findByText, queryByText, unmount } = await renderBilling()
 
     fireEvent.click(link())
-    const notice = await findByText('Jira did not answer in time: 3000 tickets have no title in this file. Try a shorter period.')
+    const notice = await findByText('Jira could not be queried completely: 3000 tickets have no title in this file. Try again later, or limit the export to one user, project or customer.')
     expect(notice).toHaveAttribute('role', 'status')
     expect(downloadBlob).toHaveBeenCalledTimes(1)
     expect(await axe(container)).toHaveNoViolations()
 
     fireEvent.click(link())
-    await waitFor(() => expect(queryByText(/Jira did not answer/)).toBeNull())
+    await waitFor(() => expect(queryByText(/Jira could not be queried/)).toBeNull())
 
     unmount()
   })
 
   it.each([
-    ['en', 1, 'Jira did not answer in time: 1 ticket has no title in this file. Try a shorter period.'],
-    ['de', 2, 'Jira hat nicht rechtzeitig geantwortet: 2 Tickets haben in dieser Datei keinen Titel. Versuchen Sie es mit einem kürzeren Zeitraum.'],
-    ['es', 2, 'Jira no respondió a tiempo: 2 tickets no tienen título en este archivo. Pruebe con un periodo más corto.'],
-    ['fr', 2, "Jira n'a pas répondu à temps : 2 tickets n'ont pas de titre dans ce fichier. Essayez une période plus courte."],
-    ['ru', 21, 'Jira не ответила вовремя: у 21 тикета в этом файле нет названия. Попробуйте более короткий период.'],
-    ['ru', 5, 'Jira не ответила вовремя: у 5 тикетов в этом файле нет названия. Попробуйте более короткий период.'],
+    ['en', 1, 'Jira could not be queried completely: 1 ticket has no title in this file. Try again later, or limit the export to one user, project or customer.'],
+    ['de', 2, 'Jira konnte nicht vollständig abgefragt werden: 2 Tickets haben in dieser Datei keinen Titel. Versuchen Sie es später erneut oder schränken Sie den Export auf einen Mitarbeiter, ein Projekt oder einen Kunden ein.'],
+    ['es', 2, 'No se pudo consultar Jira por completo: 2 tickets no tienen título en este archivo. Inténtelo de nuevo más tarde o limite la exportación a un usuario, un proyecto o un cliente.'],
+    ['fr', 2, "Jira n'a pas pu être interrogé entièrement : 2 tickets n'ont pas de titre dans ce fichier. Réessayez plus tard ou limitez l'export à un utilisateur, un projet ou un client."],
+    ['ru', 21, 'Не удалось получить все данные из Jira: у 21 тикета в этом файле нет названия. Повторите попытку позже или ограничьте экспорт одним пользователем, проектом или клиентом.'],
+    ['ru', 5, 'Не удалось получить все данные из Jira: у 5 тикетов в этом файле нет названия. Повторите попытку позже или ограничьте экспорт одним пользователем, проектом или клиентом.'],
   ] as const)('has the notice in %s for %d tickets', (locale, count, text) => {
     expect(m.billing_tickets_without_title({ count }, { locale })).toBe(text)
   })

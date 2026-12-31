@@ -198,7 +198,7 @@ final class ControllingExportTicketOptionsTest extends AbstractWebTestCase
 
         $this->assertStatusCode(502);
         // The seeded user reads German.
-        self::assertStringStartsWith('Die Kennzeichnung „billable“ konnte nicht aus „Export Options Jira“ gelesen werden.', $this->jsonAnswer()['message'] ?? '');
+        self::assertSame('Die Kennzeichnung „billable“ konnte nicht aus „Export Options Jira“ gelesen werden. Im Export könnten deshalb abrechenbare Einträge fehlen. Bitte versuchen Sie es später erneut, schränken Sie den Export auf einen Mitarbeiter, ein Projekt oder einen Kunden ein oder exportieren Sie ohne die Einschränkung auf abrechenbare Einträge.', $this->jsonAnswer()['message'] ?? null);
     }
 
     #[DataProvider('acceptHeaders')]
