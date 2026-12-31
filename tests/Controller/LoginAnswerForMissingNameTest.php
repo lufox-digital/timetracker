@@ -42,6 +42,8 @@ final class LoginAnswerForMissingNameTest extends AbstractWebTestCase
 
     private const string GENERAL_ANSWER = '{"ok":false,"error":"Authentication failed. Please check your credentials."}';
 
+    private const string UNAVAILABLE_TEXT = 'Signing in with a password is not possible at the moment. Your username and password are not the cause. Please contact your administrator. If you have set up a passkey, you can sign in with it.';
+
     private const string EXISTING = 'unittest';
 
     private const string MISSING = 'nosuchname';
@@ -137,12 +139,46 @@ final class LoginAnswerForMissingNameTest extends AbstractWebTestCase
         $this->assertOneAnswer('en', 'Authentication failed. Please check your credentials.');
     }
 
+    /** The password was not checked, so the answer says that it is not the cause. */
+    public function testADirectoryThatCannotBeAskedLooksTheSameForEveryName(): void
+    {
+        $this->useDirectory($this->directory->serve($this->directory->expiredCertificate()));
+        $expected = '{"ok":false,"error":"' . self::UNAVAILABLE_TEXT . '","passwordLoginUnavailable":true}';
+
+        $pages = [];
+        foreach ([self::EXISTING, self::MISSING] as $name) {
+            self::assertSame($expected, $this->jsonAnswer($name, 'test123'), $name);
+            self::assertSame($expected, $this->programAnswer($name, 'test123'), $name);
+            $pages[$name] = $this->page($name, 'test123');
+        }
+
+        self::assertStringContainsString(self::UNAVAILABLE_TEXT, $pages[self::EXISTING]);
+        self::assertSame($pages[self::EXISTING], $pages[self::MISSING]);
+    }
+
+    /** Each refusal has the fields of its own case only. */
+    public function testTheLoginLimitLooksTheSameForEveryNameWhileTheDirectoryIsDown(): void
+    {
+        $this->useDirectory($this->directory->serve($this->directory->expiredCertificate()));
+
+        foreach ([self::EXISTING, self::MISSING] as $name) {
+            for ($attempt = 1; $attempt <= 5; ++$attempt) {
+                self::assertStringEndsWith(',"passwordLoginUnavailable":true}', $this->programAnswer($name, 'test123'));
+            }
+
+            $expected = '{"ok":false,"error":"Too many failed login attempts, please try again in 1 minute.","retryAfterMinutes":1}';
+            self::assertSame($expected, $this->programAnswer($name, 'test123'), $name);
+            self::assertSame($expected, $this->jsonAnswer($name, 'test123'), $name);
+        }
+    }
+
     private function assertOneAnswer(string $language, string $text): void
     {
         $this->client->setServerParameter('HTTP_ACCEPT_LANGUAGE', $language);
         $pages = [];
         foreach ([self::EXISTING, self::MISSING, self::LOCAL] as $name) {
             self::assertSame(self::GENERAL_ANSWER, $this->jsonAnswer($name, 'wrong password'), $name);
+            self::assertSame(self::GENERAL_ANSWER, $this->programAnswer($name, 'wrong password'), $name);
             $pages[$name] = $this->page($name, 'wrong password');
         }
 
@@ -185,11 +221,28 @@ final class LoginAnswerForMissingNameTest extends AbstractWebTestCase
         $this->assertStatusCode(200);
     }
 
+    /** The answer to the web interface. */
     private function jsonAnswer(string $username, string $password): string
     {
         $this->client->getCookieJar()->clear();
         $this->postLogin($password, $username);
+
+        return $this->refusal();
+    }
+
+    /** The answer to a program that names JSON, without X-Requested-With. */
+    private function programAnswer(string $username, string $password): string
+    {
+        $this->client->getCookieJar()->clear();
+        $this->postLoginAccepting('application/json', $password, username: $username);
+
+        return $this->refusal();
+    }
+
+    private function refusal(): string
+    {
         $this->assertStatusCode(401);
+        self::assertSame('Bearer realm="TimeTracker"', $this->client->getResponse()->headers->get('WWW-Authenticate'));
 
         return (string) $this->client->getResponse()->getContent();
     }

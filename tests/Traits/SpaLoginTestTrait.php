@@ -44,9 +44,9 @@ trait SpaLoginTestTrait
      * Referer from its history, which a program does not send. So the history is
      * cleared, and the stateless CSRF check sees the given Origin only.
      */
-    private function postLoginAccepting(string $accept, string $password, ?string $origin = 'http://localhost'): void
+    private function postLoginAccepting(string $accept, string $password, ?string $origin = 'http://localhost', string $username = 'unittest'): void
     {
-        $parameters = $this->loginParameters($password, 'unittest');
+        $parameters = $this->loginParameters($password, $username);
         $this->client->getHistory()->clear();
 
         $server = ['HTTP_ACCEPT' => $accept];
