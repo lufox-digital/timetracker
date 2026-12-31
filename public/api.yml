@@ -333,16 +333,27 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/UnauthorizedResponse'
+                $ref: '#/components/schemas/JiraAuthorizationResponse'
         '422':
-          description: Year or month out of range, or billable is 1 while APP_SHOW_BILLABLE_FIELD_IN_EXPORT is off.
+          description: Year or month out of range (plain text), or billable is 1 while APP_SHOW_BILLABLE_FIELD_IN_EXPORT is off (JSON).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+            text/html:
+              schema:
+                type: string
         '502':
           description: Billable is 1 and the labels could not be read from Jira, so billable entries could be missing.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '200':
           description: Download file
           headers:
             X-Tickets-Without-Title:
-              description: Number of tickets without a title in the file because Jira did not answer in time. Missing when there is none.
+              description: Number of tickets without a title in the file because Jira did not answer in time or could not be reached. Missing when there is none.
               schema:
                 type: integer
                 example: 3000
@@ -3730,6 +3741,19 @@ components:
         redirect_url:
           type: string
           description: Only when Jira refused the person's Jira token
+
+    JiraAuthorizationResponse:
+      type: object
+      properties:
+        error:
+          type: string
+          example: Jira authentication required
+        message:
+          type: string
+        redirect_url:
+          type: string
+          format: uri
+          description: Where the user authorizes TimeTracker in Jira. Missing when the user is not logged in.
 
     NoEntryForId:
       type: object

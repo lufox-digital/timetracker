@@ -1232,7 +1232,7 @@ Date,Start,End,Duration,Customer,Project,Activity,Description,Ticket
 
 With `APP_SHOW_BILLABLE_FIELD_IN_EXPORT` the file has a billable column: 1, 0, or empty where Jira did not say. Labels and titles are read from Jira with the authorization of the calling user, in one search per 500 tickets, each read page by page. Without `billable` a search that fails leaves only its own tickets without label and title, and after a missing authorization or a search without an answer the ticket system is not asked again; on Jira Server, ticket keys that do not exist in Jira are ignored (not measured on Jira Cloud). All searches of one export together get 15 seconds and each request at most 10, because PHP ends the export after 30; what is not read by then counts as a failed search
 
-**Response (200 OK)**: XLSX file. With `tickettitles=1`, the header `X-Tickets-Without-Title` gives the number of tickets that have no title in the file because Jira did not answer in time or could not be reached. It is missing when there is none. A ticket that Jira does not know, a search that Jira refused and a missing authorization do not count
+**Response (200 OK)**: XLSX file. With `tickettitles=1`, the header `X-Tickets-Without-Title` gives the number of tickets that have no title in the file because Jira did not answer in time or could not be reached (`502`, `503` or `504` of a gateway in front of it included). It is missing when there is none. A ticket that Jira does not know, a search that Jira refused and a missing authorization do not count
 
 **Errors**:
 - `401` with `redirect_url`: `billable=1`, and the calling user has not authorized TimeTracker in Jira. Open `redirect_url` to do so
