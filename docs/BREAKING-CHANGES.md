@@ -68,6 +68,24 @@ With the old volume, every request and every console command fails with `Attempt
 
 Recreate the `app-pub` and `app-cache` volumes at this upgrade, and also at a rollback behind it: see [Upgrades](DEPLOYMENT_GUIDE.md#upgrades) and [Rollback](DEPLOYMENT_GUIDE.md#rollback).
 
+## 2026-12-30 — next release: a full subticket sync covers only active Jira projects (#1222, #1245, #1250)
+
+*Sync all subtickets*, `POST /projects/syncsubtickets` and `tt:sync-subtickets` without an argument sync the same projects: the active ones that have a ticket number and a ticket system of type Jira. A project that fails does not stop the run. See [subticket-sync.md](subticket-sync.md#which-projects-a-full-run-covers).
+
+### Impact
+
+- An inactive project is not part of a full run any more and keeps its last subtickets.
+- The first full run clears the subtickets of active projects without a ticket number.
+- `tt:sync-subtickets` goes on after a failure. It ends with exit code 1 when a project failed (before, usually 255). Its output can contain the user name of a project lead.
+- `POST /projects/{project}/syncsubtickets` does not pass on the status of Jira. It answers 400 when the Jira connection of the project lead is missing or refused (before, 401 for a refused one), 502 when Jira gives no usable answer, and 504 when it gives none in time.
+- Each request of a sync to Jira has a time limit; before, there was none. `tt:sync-subtickets` has 10 seconds to connect and 60 seconds in total for each request. The page, the button of a project and the save of a project have 10 seconds for each request and 20 seconds for all of them together.
+- `POST /projects/syncsubtickets` therefore spends at most 20 seconds on Jira. It names the projects that this time was not enough for under `not_tried`, and `success` is then `false`. The page syncs them one by one.
+- A project saved without a ticket number stores null instead of an empty text, so `GET /getAllProjects` answers null for `jiraTicket` and `jira_ticket`.
+
+### Migration
+
+Sync an inactive project by its ID or name: `tt:sync-subtickets 42`. A client that calls `POST /projects/syncsubtickets` calls `POST /projects/{project}/syncsubtickets` for each project under `not_tried`, or uses the command.
+
 ## 2026-12-30 — next release: PHP 8.6 required
 
 `composer.json` requires PHP `^8.6` ([ADR-032](adr/ADR-032-php-8-6-minimum-version.md)). It allowed 8.5 before, which no test covered.

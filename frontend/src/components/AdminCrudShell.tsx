@@ -18,11 +18,13 @@ import { getFitColumns, setFitColumns } from '../lib/adminColumnFit'
 import { createAdminTableLayout } from '../lib/adminTableLayout'
 import { formatNumberInput, parseNumberField } from '../lib/decimal'
 import { downloadBlob } from '../lib/downloadBlob'
+import { syncOneByOne, type FailedProject, type UntriedProject } from '../lib/subticketRun'
 import { AdminFitControl } from './AdminFitControl'
 import { CellOverflowTip } from './CellOverflowTip'
 import { DateField } from './DateField'
 import { PageDialog } from './PageDialog'
 import { RelationsPopover } from './RelationsPopover'
+import { SyncFailureReason } from './SyncFailureReason'
 import { m } from '../paraglide/messages.js'
 import { clearPendingAdd, pendingAdd } from '../admin/pendingAdd'
 import type { ColumnDef, EntityDescriptor, FieldDef, FormValues, OptionLookup } from '../admin/types'
@@ -62,6 +64,22 @@ function csvCell(value: string): string {
   return /[",\r\n]/.test(safe) ? `"${safe.replaceAll('"', '""')}"` : safe
 }
 
+
+interface SyncFailure {
+  reason: string
+  projects: string[]
+}
+
+// One line for each reason: a project lead without a Jira connection usually
+// stops several projects at once. A project name is unique only within a customer.
+function groupByReason(failed: readonly FailedProject[]): SyncFailure[] {
+  const byReason = new Map<string, string[]>()
+  for (const { project, customer, reason } of failed) {
+    byReason.set(reason, [...(byReason.get(reason) ?? []), `${project} (${customer})`])
+  }
+
+  return [...byReason].map(([reason, projects]) => ({ reason, projects }))
+}
 
 /** On/off indicator for a boolean column: a green dot for true, empty for false,
  *  with visually-hidden Yes/No so it isn't colour-only (WCAG 1.4.1). */
@@ -739,6 +757,7 @@ export function AdminCrudShell(props: {
     if (build === undefined) {
       return
     }
+    setError('')
     try {
       const result = await postJson<{ success?: boolean; subtickets?: string[] }>(build(row), {})
       await refreshAfterMutation()
@@ -748,10 +767,41 @@ export function AdminCrudShell(props: {
     }
   }
 
-  // Toolbar: sync every project's subtickets in one pass. Confirmed because it
-  // fans out to the ticket system for all projects and can take a while.
+  // Toolbar: sync the subtickets of all active Jira projects with a ticket number in
+  // one pass. Confirmed because it asks Jira for each of them and can take a while.
+  // The server stops before its time for one request ends and names the projects it
+  // did not get to; the page then syncs those one by one, with a progress bar.
   const [syncAllError, setSyncAllError] = createSignal('')
+  const [syncAllFailures, setSyncAllFailures] = createSignal<SyncFailure[]>([])
   const [syncAllPending, setSyncAllPending] = createSignal(false)
+  const [syncAllProgress, setSyncAllProgress] = createSignal<{ done: number; total: number } | null>(null)
+  const [syncAllStopped, setSyncAllStopped] = createSignal(false)
+  let syncAllButton: HTMLButtonElement | undefined
+  let syncAllStopButton: HTMLButtonElement | undefined
+  let leftThePage = false
+  onCleanup(() => { leftThePage = true })
+
+  async function syncUntried(untried: UntriedProject[], done: number): Promise<FailedProject[]> {
+    const build = props.descriptor.syncSubticketsEndpoint
+    if (build === undefined || untried.length === 0) {
+      return []
+    }
+    setSyncAllStopped(false)
+    setSyncAllProgress({ done, total: done + untried.length })
+    const failed = await syncOneByOne(untried, {
+      sync: (id) => postJson(build({ id }), {}),
+      onDone: () => setSyncAllProgress((now) => now && { ...now, done: now.done + 1 }),
+      isStopped: () => leftThePage || syncAllStopped(),
+    })
+    const stopHadFocus = document.activeElement === syncAllStopButton
+    setSyncAllProgress(null)
+    if (stopHadFocus) {
+      syncAllButton?.focus()
+    }
+
+    return failed
+  }
+
   async function syncAllSubtickets() {
     const endpoint = props.descriptor.syncAllSubticketsEndpoint
     if (endpoint === undefined || syncAllPending() || !window.confirm(m.admin_sync_all_confirm())) {
@@ -762,16 +812,24 @@ export function AdminCrudShell(props: {
     try {
       // The endpoint answers 200 with { success:false } when at least one project
       // failed (e.g. no token) — report that as a partial result, not a clean sweep.
-      const result = await postJson<{ success?: boolean }>(endpoint, {})
+      const result = await postJson<{ success?: boolean; synced?: number; failed?: FailedProject[]; not_tried?: UntriedProject[] }>(endpoint, {})
+      const untried = result?.not_tried ?? []
+      const failed = [...(result?.failed ?? [])]
+      failed.push(...await syncUntried(untried, (result?.synced ?? 0) + failed.length))
       await refreshAfterMutation()
-      if (result?.success === false) {
+      if (failed.length > 0 || (result?.success === false && untried.length === 0)) {
         setSyncAllError(m.admin_subtickets_synced_partial())
+        setSyncAllFailures(groupByReason(failed))
       } else {
         setSyncAllError('')
+        setSyncAllFailures([])
         flashNotice(m.admin_subtickets_synced_all())
       }
     } catch (caught) {
       setSyncAllError(apiErrorMessage(caught, m.app_load_error()))
+      setSyncAllFailures([])
+      // A run that ended early has stored the projects before the failure.
+      await refreshAfterMutation()
     } finally {
       setSyncAllPending(false)
     }
@@ -875,19 +933,42 @@ export function AdminCrudShell(props: {
           )}
         </Show>
         <Show when={props.descriptor.syncAllSubticketsEndpoint !== undefined}>
-          <button type="button" class="action-button" aria-disabled={syncAllPending()} onClick={() => void syncAllSubtickets()}>
+          <button ref={syncAllButton} type="button" class="action-button" aria-disabled={syncAllPending()} onClick={() => void syncAllSubtickets()}>
             {m.admin_sync_all_subtickets()}
           </button>
         </Show>
       </div>
 
+      <Show when={syncAllProgress()}>
+        {(progress) => (
+          <div class="admin-sync-progress">
+            <label>
+              {m.admin_sync_progress({ done: String(progress().done), total: String(progress().total) })}
+              <progress value={progress().done} max={progress().total} />
+            </label>
+            <button ref={syncAllStopButton} type="button" class="action-button" aria-disabled={syncAllStopped()} onClick={() => setSyncAllStopped(true)}>
+              {m.admin_sync_stop()}
+            </button>
+          </div>
+        )}
+      </Show>
+
       {/* Shell-level errors (e.g. a failed bulk action) as a prominent full-width
           banner — the old inline toolbar text was easy to miss. */}
       <Show when={syncAllError()}>
-        <p class="admin-error-banner" role="alert">{syncAllError()}</p>
+        <div class="admin-error-banner" role="alert">
+          <p>{syncAllError()}</p>
+          <Show when={syncAllFailures().length > 0}>
+            <ul>
+              <For each={syncAllFailures()}>
+                {(failure) => <li><strong>{failure.projects.join(', ')}</strong>: <SyncFailureReason text={failure.reason} /></li>}
+              </For>
+            </ul>
+          </Show>
+        </div>
       </Show>
       <Show when={error()}>
-        <p class="admin-error-banner" role="alert">{error()}</p>
+        <p class="admin-error-banner" role="alert"><SyncFailureReason text={error()} /></p>
       </Show>
 
       <Show when={!list.isError} fallback={<p role="alert">{m.app_load_error()}</p>}>

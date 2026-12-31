@@ -10,114 +10,218 @@ declare(strict_types=1);
 namespace Tests\Command;
 
 use App\Command\TtSyncSubticketsCommand;
+use App\Entity\Customer;
 use App\Entity\Project;
+use App\Entity\TicketSystem;
+use App\Entity\User;
+use App\Enum\TicketSystemType;
+use App\Exception\Integration\Jira\JiraApiUnauthorizedException;
+use App\Repository\ProjectRepository;
+use App\Service\FrozenClock;
+use App\Service\Integration\Jira\JiraOAuthApiFactory;
+use App\Service\Integration\Jira\JiraOAuthApiService;
+use App\Service\Integration\Jira\JiraRequestDeadline;
 use App\Service\SubticketSyncService;
+use Doctrine\DBAL\Driver\AbstractException;
+use Doctrine\DBAL\Exception\ConnectionLost;
 use Doctrine\ORM\EntityManagerInterface;
-use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
-use PHPUnit\Framework\MockObject\MockObject;
-use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
-use Symfony\Component\Console\Application;
+use Doctrine\Persistence\ManagerRegistry;
+use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\TestCase;
+use RuntimeException;
+use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\Console\Tester\CommandTester;
+use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
+
+use function array_filter;
+use function array_values;
+use function preg_replace;
 
 /**
- * @internal
+ * The command with the real sync service; only the project list and Jira are stand-ins.
  *
- * @coversNothing
+ * @internal
  */
-#[AllowMockObjectsWithoutExpectations]
-final class TtSyncSubticketsCommandTest extends KernelTestCase
+#[CoversClass(TtSyncSubticketsCommand::class)]
+final class TtSyncSubticketsCommandTest extends TestCase
 {
-    protected static function ensureKernelShutdown(): void
+    private const string AUTHORIZE_URL = 'https://jira.example.com/authorize?state=secret-state';
+
+    /** @var list<Project> */
+    private array $projects = [];
+
+    protected function setUp(): void
     {
-        $wasBooted = self::$booted;
-        parent::ensureKernelShutdown();
-        if ($wasBooted) {
-            @restore_exception_handler();
+        $this->projects = [
+            $this->createProject(1, 'Alpha', 'Acme', 'X-1'),
+            $this->createProject(2, 'Beta', 'Acme', 'REFUSED-1'),
+            $this->createProject(3, 'Gamma', 'Globex', 'Y-1'),
+            $this->createProject(4, 'Alpha', 'Globex', 'Z-1')->setActive(false),
+            $this->createProject(5, '2024', 'Acme', 'N-1'),
+        ];
+    }
+
+    public function testASuccessfulRunPrintsNothingAndEndsWithZero(): void
+    {
+        $this->projects = [$this->projects[0], $this->projects[2]];
+        $tester = $this->createTester();
+
+        self::assertSame(0, $tester->execute([]));
+        self::assertSame('', $tester->getDisplay());
+        self::assertSame('X-1,X-1-SUB', $this->projects[0]->getSubtickets());
+        self::assertSame('Y-1,Y-1-SUB', $this->projects[1]->getSubtickets());
+    }
+
+    public function testARunGoesOnAfterAFailureAndEndsWithOne(): void
+    {
+        $tester = $this->createTester();
+
+        self::assertSame(1, $tester->execute([]));
+
+        $display = $tester->getDisplay();
+        self::assertStringContainsString(
+            '2 Beta (Acme): The Jira connection of pat.lead (project lead) to "Jira" is missing or no longer valid. pat.lead has to open this address in TimeTracker and allow the access: /jira/connect/3',
+            $display,
+        );
+        self::assertStringContainsString('1 of 4 projects could not be synced.', $display);
+        self::assertStringNotContainsString('secret-state', $display);
+        self::assertSame('Y-1,Y-1-SUB', $this->projects[2]->getSubtickets(), 'the project after the failed one is synced');
+    }
+
+    public function testARunThatCanStoreNothingMoreEndsEarlyWithOne(): void
+    {
+        $tester = $this->createTester(open: false);
+
+        self::assertSame(1, $tester->execute([]));
+        self::assertStringContainsString('The run ended early, because nothing more could be stored.', $tester->getDisplay());
+        self::assertNull($this->projects[2]->getSubtickets(), 'the project after the failed one is not synced');
+    }
+
+    public function testARunWhoseDatabaseGoesAwayEndsEarlyWithOne(): void
+    {
+        $customer = self::createStub(Customer::class);
+        $customer->method('getName')->willThrowException(new ConnectionLost(new class('MySQL server has gone away', null, 2006) extends AbstractException {}, null));
+        $this->projects[1]->setCustomer($customer);
+        $tester = $this->createTester();
+
+        self::assertSame(1, $tester->execute([]));
+        self::assertStringContainsString(
+            'The run ended early, because of a database error: An exception occurred in the driver: MySQL server has gone away',
+            (string) preg_replace('/\s+/', ' ', $tester->getDisplay()),
+        );
+    }
+
+    public function testARunThatCannotStartEndsWithOneAndAFixedText(): void
+    {
+        $tester = $this->createTester(starts: false);
+
+        self::assertSame(1, $tester->execute([]));
+        self::assertStringContainsString('An internal error occurred. The server log has the details.', $tester->getDisplay());
+        self::assertStringNotContainsString('Deadlock', $tester->getDisplay());
+    }
+
+    public function testVerboseOutputNamesEachProjectAndItsNumberOfSubtickets(): void
+    {
+        $tester = $this->createTester();
+        $tester->execute([], ['verbosity' => OutputInterface::VERBOSITY_VERBOSE]);
+
+        $display = $tester->getDisplay();
+        self::assertStringContainsString("Found 4 projects to sync\n", $display);
+        self::assertStringContainsString("Syncing 1 Alpha\n 2 subtickets found\nSyncing 2 Beta\n2 Beta (Acme): ", $display);
+        self::assertStringNotContainsString('X-1-SUB', $display);
+    }
+
+    public function testVeryVerboseOutputListsTheSubtickets(): void
+    {
+        $tester = $this->createTester();
+        $tester->execute([], ['verbosity' => OutputInterface::VERBOSITY_VERY_VERBOSE]);
+
+        self::assertStringContainsString("Syncing 1 Alpha\n 2 subtickets found\n X-1,X-1-SUB\n", $tester->getDisplay());
+    }
+
+    public function testASingleProjectIsFoundByItsId(): void
+    {
+        self::assertSame(0, $this->createTester()->execute(['project' => '3']));
+        self::assertSame('Y-1,Y-1-SUB', $this->projects[2]->getSubtickets());
+        self::assertNull($this->projects[0]->getSubtickets());
+    }
+
+    public function testASingleProjectIsFoundByItsNameAlsoWhenItIsInactiveOrANumber(): void
+    {
+        $this->projects[2]->setActive(false);
+
+        self::assertSame(0, $this->createTester()->execute(['project' => 'Gamma']));
+        self::assertSame('Y-1,Y-1-SUB', $this->projects[2]->getSubtickets());
+
+        self::assertSame(0, $this->createTester()->execute(['project' => '2024']));
+        self::assertSame('N-1,N-1-SUB', $this->projects[4]->getSubtickets());
+    }
+
+    public function testANameOfSeveralProjectsListsThemAndSyncsNone(): void
+    {
+        $tester = $this->createTester();
+
+        self::assertSame(1, $tester->execute(['project' => 'Alpha']));
+
+        self::assertMatchesRegularExpression('/1 +Alpha +Acme/', $tester->getDisplay());
+        self::assertMatchesRegularExpression('/4 +Alpha +Globex/', $tester->getDisplay());
+        self::assertNull($this->projects[0]->getSubtickets());
+    }
+
+    public function testFailsWhenTheProjectIsNotFound(): void
+    {
+        foreach (['999', 'Unknown'] as $unknown) {
+            $tester = $this->createTester();
+
+            self::assertSame(1, $tester->execute(['project' => $unknown]));
+            self::assertStringContainsString('Project does not exist', $tester->getDisplay());
         }
     }
 
-    public function testRunsForAllProjectsWithTicketSystem(): void
+    private function createTester(bool $open = true, bool $starts = true): CommandTester
     {
-        self::bootKernel();
+        $repository = self::createStub(ProjectRepository::class);
+        $repository->method('clearSubticketsWithoutMainTicket')->willReturnCallback(static fn (): int => $starts ? 0 : throw new RuntimeException('Deadlock found'));
+        $repository->method('findForSubticketSync')->willReturnCallback(
+            fn (): array => array_values(array_filter($this->projects, static fn (Project $project): bool => $project->getActive())),
+        );
+        $repository->method('findOneById')->willReturnCallback(
+            fn (int $id): ?Project => array_find($this->projects, static fn (Project $project): bool => $project->getId() === $id),
+        );
+        $repository->method('findBy')->willReturnCallback(
+            fn (array $criteria): array => array_values(array_filter($this->projects, static fn (Project $project): bool => $project->getName() === $criteria['name'])),
+        );
 
-        /** @var SubticketSyncService&MockObject $mock */
-        $mock = $this->getMockBuilder(SubticketSyncService::class)
-            ->disableOriginalConstructor()
-            ->getMock();
-        $mock->expects(self::exactly(2))
-            ->method('syncProjectSubtickets')
-            ->willReturnOnConsecutiveCalls(['X-1', 'X-2'], []);
+        $entityManager = self::createStub(EntityManagerInterface::class);
+        $entityManager->method('isOpen')->willReturn($open);
+        $registry = self::createStub(ManagerRegistry::class);
+        $registry->method('getRepository')->willReturn($repository);
+        $registry->method('getManager')->willReturn($entityManager);
 
-        // Repository mock that returns a minimal query builder-like object
-        $project = new Project()->setId(1)->setName('Alpha');
-        $p2 = new Project()->setId(2)->setName('Beta');
-        $projectRepo = $this->getMockBuilder(\Doctrine\ORM\EntityRepository::class)
-            ->disableOriginalConstructor()
-            ->onlyMethods(['createQueryBuilder'])
-            ->getMock();
+        $api = self::createStub(JiraOAuthApiService::class);
+        $api->method('boundRequests')->willReturnSelf();
+        $api->method('getSubtickets')->willReturnCallback(static fn (string $mainTicket): array => 'REFUSED-1' === $mainTicket
+            ? throw new JiraApiUnauthorizedException('401 - Unauthorized. Please authorize: ' . self::AUTHORIZE_URL, 401, self::AUTHORIZE_URL) : [$mainTicket . '-SUB']);
+        $factory = self::createStub(JiraOAuthApiFactory::class);
+        $factory->method('create')->willReturn($api);
 
-        $queryMock = $this->getMockBuilder(\Doctrine\ORM\Query::class)
-            ->disableOriginalConstructor()
-            ->onlyMethods(['getResult'])
-            ->getMock();
-        $queryMock->method('getResult')->willReturn([$project, $p2]);
+        $urlGenerator = self::createStub(UrlGeneratorInterface::class);
+        $urlGenerator->method('generate')->willReturn('/jira/connect/3');
 
-        $qbMock = $this->getMockBuilder(\Doctrine\ORM\QueryBuilder::class)
-            ->disableOriginalConstructor()
-            ->onlyMethods(['where', 'getQuery'])
-            ->getMock();
-        $qbMock->method('where')->willReturn($qbMock);
-        $qbMock->method('getQuery')->willReturn($queryMock);
-
-        $projectRepo->method('createQueryBuilder')->willReturn($qbMock);
-
-        /** @var EntityManagerInterface&MockObject $em */
-        /** @var EntityManagerInterface&MockObject $em */
-        $em = $this->getMockBuilder(EntityManagerInterface::class)
-            ->disableOriginalConstructor()
-            ->getMock();
-        $em->method('getRepository')->willReturn($projectRepo);
-
-        $ttSyncSubticketsCommand = new TtSyncSubticketsCommand($mock, $em);
-        $application = new Application();
-        $application->addCommand($ttSyncSubticketsCommand);
-
-        $commandTester = new CommandTester($application->find('tt:sync-subtickets'));
-        $exitCode = $commandTester->execute([]);
-
-        self::assertSame(0, $exitCode);
+        return new CommandTester(new TtSyncSubticketsCommand(
+            new SubticketSyncService($registry, $factory, new FrozenClock('2024-01-15 12:00:00'), $urlGenerator, new JiraRequestDeadline(new FrozenClock('2024-01-15 12:00:00'))),
+            $repository,
+        ));
     }
 
-    public function testFailsWhenProjectIdNotFound(): void
+    private function createProject(int $id, string $name, string $customer, string $jiraTicket): Project
     {
-        self::bootKernel();
+        $lead = self::createStub(User::class);
+        $lead->method('getUsername')->willReturn('pat.lead');
+        $lead->method('getTicketSystemAccessToken')->willReturn('token');
 
-        /** @var SubticketSyncService&MockObject $mock */
-        $mock = $this->getMockBuilder(SubticketSyncService::class)
-            ->disableOriginalConstructor()
-            ->getMock();
-
-        // Repository mock with find() returning null
-        $projectRepo = $this->getMockBuilder(\Doctrine\ORM\EntityRepository::class)
-            ->disableOriginalConstructor()
-            ->onlyMethods(['find'])
-            ->getMock();
-        $projectRepo->method('find')->willReturn(null);
-
-        /** @var EntityManagerInterface&MockObject $em */
-        $em = $this->getMockBuilder(EntityManagerInterface::class)
-            ->disableOriginalConstructor()
-            ->getMock();
-        $em->method('getRepository')->willReturn($projectRepo);
-
-        $ttSyncSubticketsCommand = new TtSyncSubticketsCommand($mock, $em);
-        $application = new Application();
-        $application->addCommand($ttSyncSubticketsCommand);
-
-        $commandTester = new CommandTester($application->find('tt:sync-subtickets'));
-        $exitCode = $commandTester->execute(['project' => 999]);
-
-        self::assertSame(1, $exitCode);
-        self::assertStringContainsString('Project does not exist', $commandTester->getDisplay());
+        return new Project()->setId($id)->setName($name)->setCustomer(new Customer()->setName($customer))->setActive(true)
+            ->setTicketSystem(new TicketSystem()->setName('Jira')->setType(TicketSystemType::JIRA))
+            ->setProjectLead($lead)->setJiraTicket($jiraTicket);
     }
 }

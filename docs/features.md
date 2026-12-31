@@ -109,8 +109,9 @@ Worklog entries are always personal — users only manage their own entries.
   never block saving.
 - **Per-user OAuth authorization** per ticket system; TimeTracker sends the
   user to Jira's authorize page on first use and stores the token encrypted.
-- **Subticket sync** per project or across all projects (admin buttons, the
-  `tt:sync-subtickets` console command for cron, and on project save). Synced
+- **Subticket sync** per project or across all active Jira projects with a
+  ticket number (admin buttons, the `tt:sync-subtickets` console command for
+  cron, and on project save). Synced
   subtickets resolve a typed ticket to its project — an exact subticket match wins
   over the `jira_id` prefix — so tickets from another Jira project can be tracked
   without widening the prefix list. See [subticket-sync.md](subticket-sync.md)

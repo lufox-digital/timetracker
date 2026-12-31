@@ -258,6 +258,38 @@ final class ControllingExportTicketOptionsTest extends AbstractWebTestCase
         self::assertSame([10, 7], $seconds);
     }
 
+    /** A second request of the same login waits for the session until the first one is answered. */
+    #[DataProvider('exportsWithoutTime')]
+    public function testAnExportThatWaitedTooLongForTheSessionAsksJiraNothing(bool $billable, int $status, ?string $header): void
+    {
+        $this->useSetting(true);
+        $userId = $this->createEntries();
+        $deadline = self::getContainer()->get(JiraRequestDeadline::class);
+        self::assertInstanceOf(JiraRequestDeadline::class, $deadline);
+        $clock = self::getContainer()->get(ClockInterface::class);
+        self::assertInstanceOf(TestClock::class, $clock);
+        $jira = self::createStub(JiraOAuthApiService::class);
+        $jira->method('searchAllIssues')->willReturnCallback(static function () use ($deadline): array {
+            $deadline->requestSeconds();
+
+            return [];
+        });
+        $this->useJira($jira);
+        $this->client->setServerParameters(['REQUEST_TIME_FLOAT' => $clock->now()->getTimestamp() - 24.0]);
+
+        $this->requestExport($userId, $billable, true);
+
+        $this->assertStatusCode($status);
+        self::assertSame($header, $this->client->getResponse()->headers->get('X-Tickets-Without-Title'));
+    }
+
+    /** @return iterable<string, array{0: bool, 1: int, 2: string|null}> */
+    public static function exportsWithoutTime(): iterable
+    {
+        yield 'the file names the number of tickets without a title' => [false, 200, '3'];
+        yield 'no file that could lack billable entries' => [true, 502, null];
+    }
+
     #[DataProvider('missingAnswers')]
     public function testAnswerSaysHowManyTicketsHaveNoTitle(bool $titles, Throwable $failure, ?string $header): void
     {

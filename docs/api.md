@@ -644,11 +644,27 @@ An edit names the holiday by its `id`, which stays the same when the holiday mov
 
 ### Synchronization Operations
 
-#### GET /projects/syncsubtickets
-**Purpose**: Sync subttickets for all projects
+#### POST /projects/syncsubtickets
+**Purpose**: Sync the subtickets of all active projects that have a ticket number and a ticket system of type Jira
 
-#### GET /projects/{project}/syncsubtickets
-**Purpose**: Sync subtickers for specific project
+The answer is 200 also when projects failed; `success` is then `false`. The request spends at most 20 seconds on Jira. `not_tried` names the projects that this time was not enough for; sync them one by one with the next route:
+```json
+{
+  "success": false,
+  "synced": 3,
+  "failed": [
+    {"project_id": 42, "project": "Website relaunch", "customer": "Acme", "reason": "The project has no project lead. …"}
+  ],
+  "not_tried": [
+    {"project_id": 43, "project": "Shop", "customer": "Acme", "ticket_system_id": 1}
+  ]
+}
+```
+
+#### POST /projects/{project}/syncsubtickets
+**Purpose**: Sync the subtickets of one project, also of an inactive one
+
+A failure answers 400 (the project or the Jira connection of its lead is not set up), 404 (no such project), 502 (Jira gave no usable answer, or 20 seconds are not enough for the project), 504 (Jira gave no answer in time or took no connection) or 500, with a `message` in the language of the user. See [Subticket sync](subticket-sync.md#troubleshooting).
 
 **Parameters**:
 - `project`: Project ID

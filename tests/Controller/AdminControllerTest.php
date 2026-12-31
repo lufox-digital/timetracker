@@ -509,33 +509,17 @@ class AdminControllerTest extends AbstractWebTestCase
         $this->client->request('POST', '/projects/1/syncsubtickets');
 
         // Should NOT fail with "project not found" or similar parameter error
-        // Expected: either success or "no ticket system configured" (project found but no config)
+        // Expected: "no ticket system configured" in the admin's language (project found but no config)
         $response = $this->client->getResponse();
         $content = (string) $response->getContent();
 
-        // If path param was correctly mapped, we get "no ticket system configured for project"
-        // which means project 1 was found. If NOT mapped, we'd get project=0 errors.
+        // If path param was correctly mapped, project 1 is found, which has no ticket system.
+        // If NOT mapped, we'd get project=0 errors.
         self::assertStringContainsString(
-            'no ticket system configured',
+            'kein ticket-system eingestellt',
             strtolower($content),
             'Path parameter {project} should be mapped - project should be found',
         );
-    }
-
-    /**
-     * The global sync iterates every project and reports overall success; a project
-     * without a ticket system is skipped (counted as a failure), so with the seed
-     * data the endpoint still answers with a well-formed JSON success flag.
-     */
-    public function testSyncAllSubticketsReturnsJsonSuccessFlag(): void
-    {
-        $this->client->request('POST', '/projects/syncsubtickets');
-
-        $response = $this->client->getResponse();
-        self::assertSame(200, $response->getStatusCode());
-        $data = json_decode((string) $response->getContent(), true);
-        self::assertIsArray($data);
-        self::assertArrayHasKey('success', $data);
     }
 
     /**

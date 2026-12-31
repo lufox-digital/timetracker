@@ -11,6 +11,7 @@ namespace Tests\Controller\Tracking;
 
 use App\Controller\Tracking\SaveEntryAction;
 use App\EventSubscriber\EntryEventSubscriber;
+use App\Service\ClockInterface;
 use App\Service\Integration\Jira\JiraOAuthApiFactory;
 use App\Service\Integration\Jira\JiraRequestDeadline;
 use PHPUnit\Framework\Attributes\CoversClass;
@@ -381,6 +382,26 @@ final class SaveEntryWorklogNotBookedTest extends AbstractWebTestCase
         $deadline = self::getContainer()->get(JiraRequestDeadline::class);
         self::assertInstanceOf(JiraRequestDeadline::class, $deadline);
         self::assertSame(JiraRequestDeadline::REQUEST_SECONDS, $deadline->requestSeconds());
+    }
+
+    /** A second request of the same login waits for the session until the first one is answered. */
+    public function testASaveThatWaitedTooLongForTheSessionStoresTheEntryAndAsksNothing(): void
+    {
+        $clock = self::getContainer()->get(ClockInterface::class);
+        self::assertInstanceOf(ClockInterface::class, $clock);
+        $this->client->setServerParameters(['REQUEST_TIME_FLOAT' => $clock->now()->getTimestamp() - 24.0]);
+
+        $answer = $this->save(['ticket' => 'SA-1']);
+
+        $this->assertStatusCode(200);
+        $id = $this->idIn($answer);
+        self::assertSame([$this->notBooked($id, 'failed', 'SA-1')], $answer['worklogNotBooked'] ?? null);
+        self::assertSame([], $this->jira->worklogs());
+
+        $this->client->setServerParameters([]);
+        $answer = $this->save(['id' => $id, 'ticket' => 'SA-1']);
+        self::assertArrayNotHasKey('worklogNotBooked', $answer);
+        self::assertCount(1, $this->jira->worklogs());
     }
 
     public function testACorrectedTicketIsBookedAndNamedNoMore(): void

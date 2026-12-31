@@ -235,7 +235,7 @@ Jira sync uses per-user OAuth tokens stored (encrypted) in the
 - **Subticket mapping outdated:**
 
   ```bash
-  docker compose exec app bin/console tt:sync-subtickets [project-id]
+  docker compose exec app bin/console tt:sync-subtickets [project id or name]
   ```
 
 ## Locale / language quirks

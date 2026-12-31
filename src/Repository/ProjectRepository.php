@@ -11,12 +11,16 @@ namespace App\Repository;
 
 use App\Entity\Project;
 use App\Entity\TicketSystem;
+use App\Enum\TicketSystemType;
+use DateTimeImmutable;
 use Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository;
+use Doctrine\DBAL\Types\Types;
 use Doctrine\Persistence\ManagerRegistry;
 
 use function assert;
 use function count;
 use function is_array;
+use function is_int;
 
 /**
  * @extends ServiceEntityRepository<Project>
@@ -195,6 +199,49 @@ class ProjectRepository extends ServiceEntityRepository
             $jiraIds,
             static fn (string $jiraId): bool => isset($claimed[$jiraId]),
         )));
+    }
+
+    /**
+     * The projects whose subtickets a full sync reads from Jira: active, on a Jira ticket
+     * system and with a ticket number (ADR-020).
+     *
+     * @return list<Project>
+     */
+    public function findForSubticketSync(): array
+    {
+        /** @var list<Project> */
+        return $this->createQueryBuilder('p')
+            ->addSelect('t')
+            ->join('p.ticketSystem', 't')
+            ->where('t.type = :type')
+            ->andWhere('p.active = true')
+            ->andWhere("TRIM(p.jiraTicket) != ''")
+            ->setParameter('type', TicketSystemType::JIRA->value)
+            ->orderBy('p.id', 'ASC')
+            ->getQuery()
+            ->getResult();
+    }
+
+    /**
+     * Clears the subtickets of the active projects that have none, because they have no ticket number.
+     *
+     * @return int the number of projects cleared
+     */
+    public function clearSubticketsWithoutMainTicket(DateTimeImmutable $syncedAt): int
+    {
+        $cleared = $this->createQueryBuilder('p')
+            ->update()
+            ->set('p.subtickets', "''")
+            ->set('p.subticketsSyncedAt', ':syncedAt')
+            ->where("p.jiraTicket IS NULL OR TRIM(p.jiraTicket) = ''")
+            ->andWhere("p.subtickets != ''")
+            ->andWhere('p.active = true')
+            ->setParameter('syncedAt', $syncedAt, Types::DATETIME_IMMUTABLE)
+            ->getQuery()
+            ->execute();
+        assert(is_int($cleared));
+
+        return $cleared;
     }
 
     /**

@@ -449,11 +449,11 @@ class Project extends Base implements AdminVersioned
     /**
      * Sets the project's jira ticket.
      *
-     * @param string|null $jiraTicket the jira ticket to be set
+     * @param string|null $jiraTicket the jira ticket to be set; an empty one is stored as null
      */
     public function setJiraTicket(?string $jiraTicket): static
     {
-        $this->jiraTicket = $jiraTicket;
+        $this->jiraTicket = '' === $jiraTicket ? null : $jiraTicket;
 
         return $this;
     }

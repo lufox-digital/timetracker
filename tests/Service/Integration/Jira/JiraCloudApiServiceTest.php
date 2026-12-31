@@ -15,6 +15,7 @@ use App\Entity\User;
 use App\Entity\UserTicketsystem;
 use App\Exception\Integration\Jira\JiraApiException;
 use App\Exception\Integration\Jira\JiraApiUnauthorizedException;
+use App\Exception\SubticketSyncException;
 use App\Service\FrozenClock;
 use App\Service\Integration\Jira\CloudOAuthStateCodec;
 use App\Service\Integration\Jira\JiraCloudApiService;
@@ -568,12 +569,13 @@ final class JiraCloudApiServiceTest extends TestCase
             ->setJiraTicket('ABC-1')->setSubtickets('ABC-99')->setSubticketsSyncedAt($previousSync);
         $factory = self::createStub(JiraOAuthApiFactory::class);
         $factory->method('create')->willReturn($this->createService());
-        $sync = new SubticketSyncService($this->managerRegistry, $factory, $this->clock);
+        $sync = new SubticketSyncService($this->managerRegistry, $factory, $this->clock, $this->router, new JiraRequestDeadline($this->clock));
 
         try {
             $sync->syncProjectSubtickets($project);
             self::fail('An incomplete search must abort the project sync.');
-        } catch (JiraApiException) {
+        } catch (SubticketSyncException $subticketSyncException) {
+            self::assertInstanceOf(JiraApiException::class, $subticketSyncException->getPrevious());
             self::assertCount(3, $this->restRequests);
             self::assertSame('ABC-99', $project->getSubtickets());
             self::assertSame($previousSync, $project->getSubticketsSyncedAt());

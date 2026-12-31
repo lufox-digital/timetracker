@@ -611,7 +611,7 @@ public int $project = 0                  // Project ID for sync operation
 
 **Usage Context**:
 - **Controller**: `SyncProjectSubticketsAction` (built with `AdminSyncDto::fromRequest()`)
-- **HTTP Method**: GET
+- **HTTP Method**: POST
 - **Endpoint**: `/projects/{project}/syncsubtickets` (the `project` id comes from the route path)
 
 ---

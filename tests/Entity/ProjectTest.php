@@ -221,6 +221,12 @@ final class ProjectTest extends TestCase
         self::assertSame('TEST-123', $project->getJiraTicket());
     }
 
+    public function testAnEmptyJiraTicketIsStoredAsNull(): void
+    {
+        self::assertNull(new Project()->setJiraTicket('TEST-123')->setJiraTicket('')->getJiraTicket());
+        self::assertNull(new Project()->setJiraTicket('TEST-123')->setJiraTicket(null)->getJiraTicket());
+    }
+
     // ==================== Subtickets tests ====================
 
     public function testSubticketsIsNullByDefault(): void

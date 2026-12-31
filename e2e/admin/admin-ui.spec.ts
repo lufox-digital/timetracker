@@ -91,7 +91,7 @@ test('bulk subticket sync keeps a partial failure visible until a successful ret
   page.once('dialog', (confirmation) => confirmation.accept());
   await sync.focus();
   await sync.press('Enter');
-  const status = page.getByRole('status').filter({ hasText: /Subtickets für alle Projekte synchronisiert|Subtickets synced for all projects/i });
+  const status = page.getByRole('status').filter({ hasText: /Subtickets für alle aktiven Jira-Projekte mit Ticketnummer synchronisiert|Subtickets synced for all active Jira projects with a ticket number/i });
   await expect(status).toBeVisible({ timeout: 15000 });
   await expect(alert).toHaveCount(0);
   expect(attempts).toBe(2);

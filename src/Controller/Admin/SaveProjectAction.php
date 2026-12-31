@@ -16,6 +16,7 @@ use App\Entity\Project;
 use App\Entity\TicketSystem;
 use App\Entity\User;
 use App\Enum\BillingType;
+use App\Exception\SubticketSyncException;
 use App\Model\JsonResponse;
 use App\Model\Response;
 use App\Repository\ProjectRepository;
@@ -192,17 +193,20 @@ final class SaveProjectAction extends BaseController
 
     /**
      * Returns the error message when the subticket sync fails, null on success.
+     *
+     * @throws Exception
      */
     private function trySyncSubtickets(Project $project): ?string
     {
         try {
             if (null !== $project->getId()) {
+                $this->subticketSyncService->limitToWebRequest();
                 $this->subticketSyncService->syncProjectSubtickets($project);
             }
 
             return null;
-        } catch (Exception $exception) {
-            return $exception->getMessage();
+        } catch (SubticketSyncException $subticketSyncException) {
+            return $this->translate($subticketSyncException->messageId, $subticketSyncException->parameters);
         }
     }
 
