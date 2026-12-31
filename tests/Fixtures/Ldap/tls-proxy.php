@@ -67,7 +67,7 @@ while (true) {
 
             stream_context_set_option($client, ['ssl' => ['local_cert' => $certificate, 'local_pk' => $certificate . '.key']]);
             // A client that refuses the certificate ends the handshake here.
-            if (true !== @stream_socket_enable_crypto($client, true, \STREAM_CRYPTO_METHOD_TLS_SERVER)) {
+            if (true !== @stream_socket_enable_crypto($client, true, \STREAM_CRYPTO_METHOD_TLSv1_2_SERVER | \STREAM_CRYPTO_METHOD_TLSv1_3_SERVER)) {
                 fclose($client);
 
                 continue;
