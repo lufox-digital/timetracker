@@ -344,8 +344,8 @@ Defaults in [.env](../.env) target the bundled `ldap-dev` container:
 
 With `LDAP_USESSL=true`, a connection is made only when the certificate of the
 server is valid today, signed by a trusted CA and issued for the name in
-`LDAP_HOST`. Otherwise no password is sent, the login page asks the user to
-contact the administrator, and the log names the reason
+`LDAP_HOST`. Otherwise no password is sent, the login is refused, and the log
+names the reason
 ([LDAP certificate refused](TROUBLESHOOTING.md#ldap-certificate-refused)).
 
 - **Public CA:** no setting. The CA list of the image is used.
@@ -372,8 +372,12 @@ contact the administrator, and the log names the reason
 
 These two settings win over the variables of the LDAP library:
 `LDAPTLS_REQCERT`, `LDAPTLS_CACERT`, `LDAPTLS_CACERTDIR` and the same options in
-an `ldap.conf` neither switch the check off nor add a CA. Its other options, for
-example `LDAPTLS_CIPHER_SUITE`, still apply.
+an `ldap.conf` neither switch the check off nor add a CA. The other options of
+the library still apply. One of them can remove the check without a warning in the
+log: a list in `LDAPTLS_CIPHER_SUITE` (`TLS_CIPHER_SUITE` in an `ldap.conf`) that
+allows anonymous suites (`aNULL`, `ADH`, `AECDH`, also as part of
+`ALL:@SECLEVEL=0`). With such a suite the server sends no certificate, so there is
+nothing to check. End a list of your own with `:!aNULL`.
 
 To test a server before you change a setting, use the command in
 [BREAKING-CHANGES.md](BREAKING-CHANGES.md#v800-the-certificate-of-the-ldap-server-is-checked).

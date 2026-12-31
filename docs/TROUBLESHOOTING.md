@@ -140,11 +140,15 @@ Login always goes through [`src/Security/LoginFormAuthenticator.php`](../src/Sec
    `LDAP_HOST` empty, a login to a non-local account are not written.
    An LDAP error is written with the debug context of the request.
 7. **"Signing in with a password is not possible at the moment":** the directory
-   could not be asked, so the password was not checked. The log line
-   `LDAP connection failed` names the reason: the server is unreachable, refuses
-   `LDAP_READUSER` or the search below `LDAP_BASEDN`, or its
-   [certificate was refused](#ldap-certificate-refused). See also the
-   [login limit](#login-limit-while-the-directory-is-down).
+   could not be asked for the name. The log line `LDAP connection failed` names
+   the reason: the server is unreachable, refuses `LDAP_READUSER` or the search
+   below `LDAP_BASEDN`, or its [certificate was refused](#ldap-certificate-refused).
+   See also the [login limit](#login-limit-while-the-directory-is-down).
+8. **"Authentication failed. Please check your credentials." although they are
+   right:** the password is checked on a second connection, which can fail alone,
+   for example when `LDAP_HOST` leads to several servers. The log line
+   `LDAP: User bind failed.` names the reason; a refused password is a warning with
+   code 49, everything else is an error.
 
 ### Login limit while the directory is down
 
@@ -170,11 +174,14 @@ line `LDAP: The certificate of the LDAP server was refused.` holds the reason in
 | `unable to get issuer certificate` | `LDAP_TLS_CA_FILE` holds the issuing CA without the root | Put the root certificate into the file too |
 | `signature failure`, or another error without `SSL routines` | `LDAP_TLS_CA_FILE` holds a CA of the same name with another key, for example the one before a renewal | Replace the file with the present CA certificate |
 | `hostname does not match` | `LDAP_HOST` is not a name in the certificate | Set `LDAP_HOST` to a name in the certificate; an IP address works only if the certificate contains it |
+| `hostname does not match` for `LDAP_HOST=localhost` | The LDAP library does not look for `localhost` in the certificate but for the host name of the machine, here the container | Use a name from the certificate that leads to the same address, for example with `extra_hosts: ["ldap.example.com:127.0.0.1"]` |
 | `certificate has expired` | The certificate, or the one of its CA, is too old | Renew it on the LDAP server |
 
-`LDAP_TLS_CA_FILE cannot be read`, `holds no certificate in PEM format` or
-`check LDAP_TLS_CA_FILE` in the line `LDAP connection failed`: look at the
-mount, the file permissions (the container runs as uid 1000) and the format.
+`LDAP_TLS_CA_FILE cannot be read` or `holds no certificate in PEM format` in the
+line `LDAP connection failed`: look at the mount, the file permissions (the
+container runs as uid 1000) and the format. `check LDAP_HOST and LDAP_TLS_CA_FILE`
+has two possible causes: `LDAP_HOST` is not one plain host name (no `ldaps://`, no
+blank), or the file is damaged.
 `openssl x509 -inform der -in ca.cer -out ldap-ca.pem` converts a DER file.
 
 Settings: [Certificate of the LDAP server](configuration.md#certificate-of-the-ldap-server).

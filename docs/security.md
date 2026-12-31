@@ -87,9 +87,10 @@ ldap_create_user: true
 ```
 
 With `ldap_usessl`, the certificate of the LDAP server is checked before a
-password is sent: validity, CA and host name. `ldap_tls_skip_verify` is the only
-way to switch the check off, and it writes a warning at each login. Neither
-`LDAPTLS_REQCERT` nor an `ldap.conf` does. See
+password is sent: validity, CA and host name. `ldap_tls_skip_verify` switches the
+check off and writes a warning at each login; `LDAPTLS_REQCERT` does not. A cipher
+list of the operator with anonymous suites (`LDAPTLS_CIPHER_SUITE`) removes the
+certificate and with it the check. See
 [Certificate of the LDAP server](configuration.md#certificate-of-the-ldap-server).
 
 ### User Creation Process
@@ -531,8 +532,12 @@ public function getPassword(): ?string
 - Generic error messages to prevent information leakage
 - Detailed logging for security events
 - No sensitive data in user-facing errors
-- A directory that cannot be asked (unreachable, certificate refused) gets one
-  message of its own; it names neither the server nor the fault, only the log does
+- A directory that cannot be asked for a name (unreachable, certificate refused)
+  gets one message of its own; it names neither the server nor the fault, only the
+  log does
+- A failure while the directory checks the password gets the message for refused
+  credentials; only the log names the cause. A password that is far too long or
+  otherwise unusable is refused before any lookup
 
 ```php
 catch (\Laminas\Ldap\Exception\LdapException $ldapException) {

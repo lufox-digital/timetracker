@@ -54,7 +54,7 @@ Four boundaries carry untrusted data: the browser, the MCP client, and the two o
 
 **Threat** — the application sends the passwords to a server that is not the directory.
 **Control** — with `LDAP_USESSL=true`, `LdapTlsOptions` makes every connection depend on the certificate of the server: validity, CA and host name.
-**Residual risk** — two deployment decisions. `LDAP_USESSL` ships as `false`, and `LDAP_TLS_SKIP_VERIFY=true` switches the check off with a warning in the log.
+**Residual risk** — three deployment decisions. `LDAP_USESSL` ships as `false`, `LDAP_TLS_SKIP_VERIFY=true` switches the check off with a warning in the log, and a cipher list with anonymous suites in `LDAPTLS_CIPHER_SUITE` removes it without one.
 
 ### 3. Horizontal privilege escalation between users
 

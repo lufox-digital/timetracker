@@ -30,6 +30,7 @@ docker compose exec app php -r '
 | `… unable to get issuer certificate` | The root certificate is missing in the CA file: step 2 |
 | `CA FILE NOT USABLE` | The path is wrong, the file is not readable for the user of the container, or it is not PEM: step 2 |
 | `… hostname does not match …` | Set `LDAP_HOST` to a name that the certificate contains, and run the command with that name. An IP address works only if the certificate contains it |
+| `… hostname does not match …` for `localhost` | The LDAP library does not look for `localhost` in the certificate but for the host name of the machine, here the container. Use a name from the certificate that leads to the same address, for example with `extra_hosts: ["ldap.example.com:127.0.0.1"]` |
 | `… certificate has expired` | Renew the certificate of the LDAP server |
 | `Can't contact LDAP server` or `HOST NAME NOT USABLE` | Not about the certificate: wrong name or port, or no TLS on this port |
 
@@ -62,8 +63,9 @@ services:
 
 ### Impact
 
-- `LDAPTLS_REQCERT`, `LDAPTLS_CACERT`, `LDAPTLS_CACERTDIR` and an `ldap.conf` have no effect on the check: the two settings of TimeTracker decide. See [Certificate of the LDAP server](configuration.md#certificate-of-the-ldap-server).
-- When the directory cannot be asked, the login page no longer says that the username or the password is wrong. An XHR login gets `"passwordLoginUnavailable": true` with status 401. The log names the reason, see [LDAP certificate refused](TROUBLESHOOTING.md#ldap-certificate-refused).
+- `LDAPTLS_REQCERT`, `LDAPTLS_CACERT`, `LDAPTLS_CACERTDIR` and the same options in an `ldap.conf` have no effect on the check: the two settings of TimeTracker decide. A cipher list of the LDAP library still applies and can remove the check. See [Certificate of the LDAP server](configuration.md#certificate-of-the-ldap-server).
+- When the bind of `LDAP_READUSER` or the search for the name fails, the login page no longer says that the username or the password is wrong. An XHR login gets `"passwordLoginUnavailable": true` with status 401. A failure after that, on the connection that checks the password, still gets the message for wrong credentials. The log names the reason in both cases, see [LDAP certificate refused](TROUBLESHOOTING.md#ldap-certificate-refused).
+- A password that is far too long or otherwise unusable is refused at once, for every account.
 
 ### Reason
 
