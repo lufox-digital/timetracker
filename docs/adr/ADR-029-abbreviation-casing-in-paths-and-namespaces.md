@@ -27,7 +27,7 @@ The main reason is that the project follows Symfony's coding style (`AGENTS.md`:
 
 A second reason is that this rule needs no decision per word and can therefore be checked by a machine. "Capitals for abbreviations" needs somebody to decide whether `ID`, `URL`, `OAuth` or `Jira` count, and that decision is exactly what came out differently for `DTO` and `Dto`. "Spell it like a word" reduces to: no directory name contains two capitals in a row.
 
-**`scripts/path-case-check.py` enforces it**, in the `Lint & Static Analysis` CI job and as the first CaptainHook pre-commit action. It reads `git ls-files` and fails when
+**`scripts/path-case-check.py` enforces it**, in the `Repository Checks` CI job and as the first CaptainHook pre-commit action. It reads `git ls-files` and fails when
 
 1. two tracked paths, files or directories anywhere in the repository, differ only in letter case, or
 2. a directory below the PSR-4 roots `src/` and `tests/` contains two or more consecutive capitals.

@@ -23,8 +23,9 @@ use function str_contains;
 
 /**
  * One job of ci.yml builds the E2E image, and every job that runs a command in
- * it loads that build. No registry holds an image of the commit: Docker Publish
- * pushes none for a pull request and does not run for the merge queue.
+ * it loads that build. For a pull request and in the merge queue, no registry
+ * holds an image of the commit: Docker Publish pushes none for the first and
+ * does not run for the second.
  *
  * @internal
  */
@@ -117,7 +118,7 @@ final class CiE2eImageTest extends TestCase
     {
         $dockerfile = $this->read('Dockerfile');
 
-        self::assertSame(2, preg_match_all('/^RUN --mount=type=secret,id=COMPOSER_AUTH,env=COMPOSER_AUTH \\\\\n    composer install /m', $dockerfile));
+        self::assertSame(2, preg_match_all('/^RUN --mount=type=secret,id=COMPOSER_AUTH,env=COMPOSER_AUTH \\\\\n {4}composer install /m', $dockerfile));
         self::assertSame(0, preg_match_all('/^\s*(?:ARG|ENV)\s+COMPOSER_AUTH/m', $dockerfile));
     }
 
