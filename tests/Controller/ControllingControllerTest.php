@@ -226,7 +226,7 @@ final class ControllingControllerTest extends AbstractWebTestCase
         $contentDisposition = $response->headers->get('Content-disposition');
         self::assertStringStartsWith('attachment;', (string) $contentDisposition);
         self::assertStringContainsString(
-            'attachment;filename=2023_10_unittest.xlsx', // Expect mocked username
+            'attachment; filename=2023_10_unittest.xlsx', // Expect mocked username
             (string) $contentDisposition,
         );
         // ... (rest of assertions)

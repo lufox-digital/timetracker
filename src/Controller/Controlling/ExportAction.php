@@ -23,6 +23,7 @@ use App\Response\Error;
 use App\Security\ApiToken\RequireScope;
 use App\Service\ExportService as Export;
 use App\Service\Integration\Jira\JiraRequestDeadline;
+use App\Util\AttachmentHeader;
 use App\Util\PhpSpreadsheet\LOReadFilter;
 use DateTimeInterface;
 use InvalidArgumentException;
@@ -47,7 +48,7 @@ final class ExportAction extends BaseController
     /** Seconds an export waits for all its requests to Jira; PHP ends it after 30, and the file is built after them. */
     public const int JIRA_SECONDS = 15;
 
-    /** Number of tickets that have no title in the file because Jira did not answer in time. Missing when there is none. */
+    /** Number of tickets that have no title in the file because Jira did not answer in time or could not be reached. Missing when there is none. */
     public const string HEADER_TICKETS_WITHOUT_TITLE = 'X-Tickets-Without-Title';
 
     private Export $export;
@@ -338,7 +339,7 @@ final class ExportAction extends BaseController
 
         $response = new Response();
         $response->headers->set('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-        $response->headers->set('Content-disposition', 'attachment;filename=' . $filename . '.xlsx');
+        $response->headers->set('Content-Disposition', AttachmentHeader::for($filename . '.xlsx'));
 
         $fileContents = file_get_contents($filePath);
         $response->setContent(false !== $fileContents ? $fileContents : '');

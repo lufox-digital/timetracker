@@ -20,6 +20,7 @@ use App\Enum\TicketSystemType;
 use App\Exception\Integration\Jira\JiraApiException;
 use App\Exception\Integration\Jira\JiraApiUnauthorizedException;
 use App\Exception\Integration\Jira\JiraRequestDeadlineException;
+use App\Service\ClockInterface;
 use App\Service\Integration\Jira\JiraOAuthApiFactory;
 use App\Service\Integration\Jira\JiraOAuthApiService;
 use App\Service\Integration\Jira\JiraRequestDeadline;
@@ -31,6 +32,7 @@ use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\HttpFoundation\Request;
 use Tests\AbstractWebTestCase;
+use Tests\Service\TestClock;
 use Throwable;
 
 use function array_filter;
@@ -220,6 +222,18 @@ final class ControllingExportTicketOptionsTest extends AbstractWebTestCase
         yield 'the page' => ['application/json, */*'];
     }
 
+    /** User names have no character rule, and a page that fetches the file reads the header as Latin-1. */
+    public function testFilenameKeepsAUserNameOutsideAscii(): void
+    {
+        $this->useSetting(false);
+        $userId = $this->createEntries('max.müller');
+
+        $this->requestExport($userId, false, false);
+
+        $this->assertStatusCode(200);
+        self::assertSame("attachment; filename=2022_03_max.m_ller.xlsx; filename*=utf-8''2022_03_max.m%C3%BCller.xlsx", $this->client->getResponse()->headers->get('Content-Disposition'));
+    }
+
     /** PHP ends the request after 30 seconds, so the searches must not take all of them. */
     public function testTheSearchesOfAnExportHaveATimeLimit(): void
     {
@@ -227,9 +241,13 @@ final class ControllingExportTicketOptionsTest extends AbstractWebTestCase
         $userId = $this->createEntries();
         $deadline = self::getContainer()->get(JiraRequestDeadline::class);
         self::assertInstanceOf(JiraRequestDeadline::class, $deadline);
+        $clock = self::getContainer()->get(ClockInterface::class);
+        self::assertInstanceOf(TestClock::class, $clock);
         $seconds = [];
         $jira = self::createStub(JiraOAuthApiService::class);
-        $jira->method('searchAllIssues')->willReturnCallback(static function () use ($deadline, &$seconds): array {
+        $jira->method('searchAllIssues')->willReturnCallback(static function () use ($clock, $deadline, &$seconds): array {
+            $seconds[] = $deadline->requestSeconds();
+            $clock->setTestNow($clock->now()->modify('+8 seconds'));
             $seconds[] = $deadline->requestSeconds();
 
             return [];
@@ -239,7 +257,8 @@ final class ControllingExportTicketOptionsTest extends AbstractWebTestCase
         $this->requestExport($userId, false, true);
 
         $this->assertStatusCode(200);
-        self::assertSame([JiraRequestDeadline::REQUEST_SECONDS], $seconds);
+        // 15 seconds in all, at most 10 for one request.
+        self::assertSame([10, 7], $seconds);
     }
 
     #[DataProvider('missingAnswers')]
@@ -332,12 +351,12 @@ final class ControllingExportTicketOptionsTest extends AbstractWebTestCase
      * Books TT-1, TT-2, an entry without a ticket and TT-9 for a new user, in the
      * order the export lists them (latest start first).
      */
-    private function createEntries(): int
+    private function createEntries(string $username = 'export.options'): int
     {
         $entityManager = self::getContainer()->get('doctrine')->getManager();
         self::assertInstanceOf(EntityManagerInterface::class, $entityManager);
 
-        $user = new User()->setUsername('export.options')->setAbbr('EXO');
+        $user = new User()->setUsername($username)->setAbbr('EXO');
         $customer = new Customer()->setName('Export Options Customer');
         $ticketSystem = new TicketSystem()
             ->setName('Export Options Jira')

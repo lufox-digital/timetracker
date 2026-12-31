@@ -15,6 +15,7 @@ use App\Entity\User;
 use App\Model\Response;
 use App\Repository\EntryRepository;
 use App\Security\ApiToken\RequireScope;
+use App\Util\AttachmentHeader;
 use Exception;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\Routing\Attribute\Route;
@@ -54,7 +55,7 @@ final class ExportCsvAction extends BaseController
 
         $response = new Response();
         $response->headers->set('Content-Type', 'text/csv; charset=utf-8');
-        $response->headers->set('Content-disposition', 'attachment;filename=' . $filename);
+        $response->headers->set('Content-Disposition', AttachmentHeader::for($filename));
         $response->setContent(chr(239) . chr(187) . chr(191) . $content);
 
         return $response;

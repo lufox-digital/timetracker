@@ -34,6 +34,7 @@ use GuzzleHttp\Exception\GuzzleException;
 use GuzzleHttp\Exception\ResponseTimeoutException;
 use JsonException;
 use Psr\Log\LoggerInterface;
+use Psr\Log\LogLevel;
 use Psr\Log\NullLogger;
 
 use function array_chunk;
@@ -399,7 +400,9 @@ class ExportService
             try {
                 $ticketData += $this->searchTickets($jiraOAuthApiService, $chunk, $fields);
             } catch (Exception $exception) {
-                $this->logger->warning('Export: could not read the Jira data of one ticket chunk', [
+                // A failure that ends the export is an error: production drops lower levels.
+                $level = $failOnError && !$exception instanceof JiraApiUnauthorizedException ? LogLevel::ERROR : LogLevel::WARNING;
+                $this->logger->log($level, 'Export: could not read the Jira data of one ticket chunk', [
                     'ticketSystemId' => $ticketSystem->getId(),
                     'chunk' => $index + 1,
                     'chunks' => count($chunks),
@@ -460,7 +463,8 @@ class ExportService
 
     /**
      * Whether Jira gave no complete answer in time. A request that got an answer
-     * fails with its HTTP status as code, also when the answer broke off.
+     * fails with its HTTP status as code, also when the answer broke off. The
+     * statuses 502, 503 and 504 come from a gateway that did not reach Jira.
      */
     private function gaveNoAnswer(Exception $exception): bool
     {
@@ -468,7 +472,7 @@ class ExportService
 
         return $exception instanceof JiraRequestDeadlineException
             || $previous instanceof ResponseTimeoutException
-            || ($previous instanceof GuzzleException && 0 === $exception->getCode());
+            || ($previous instanceof GuzzleException && in_array($exception->getCode(), [0, 502, 503, 504], true));
     }
 
     /**
