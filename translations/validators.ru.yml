@@ -25,3 +25,4 @@
 "Password must be at least 8 characters.": "Пароль должен содержать не менее 8 символов."
 "Authentication source must be either local or LDAP.": "Источник аутентификации должен быть локальным или LDAP."
 "An LDAP account has no local password — choose local authentication to set one.": "У LDAP-учётной записи нет локального пароля — выберите локальную аутентификацию, чтобы задать его."
+"duration_minutes and durationMinutes are two names of one value. Send one of them.": "duration_minutes и durationMinutes — два имени одного значения. Отправьте только одно из них."

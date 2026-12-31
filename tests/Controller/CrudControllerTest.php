@@ -12,6 +12,7 @@ namespace Tests\Controller;
 use Tests\AbstractWebTestCase;
 
 use function array_column;
+use function array_keys;
 use function count;
 use function json_encode;
 
@@ -43,6 +44,17 @@ final class CrudControllerTest extends AbstractWebTestCase
                 'durationMinutes' => 50,
             ],
         ]);
+
+        // The grid and clients of this route depend on each name. GET /api/v2/entries/{id}
+        // is the place for another form.
+        $data = $this->getJsonResponse($this->client->getResponse())['data'] ?? null;
+        self::assertIsArray($data);
+        self::assertSame([
+            'id', 'date', 'start', 'end', 'user', 'customer', 'project', 'activity', 'description', 'ticket',
+            'duration', 'durationMinutes', 'class', 'worklog', 'extTicket', 'source', 'estimated', 'pairedEntry',
+            'version', 'ruleOwned',
+        ], array_keys($data));
+        self::assertSame('00:50', $data['duration']);
     }
 
     public function testGetActionNoEntry(): void

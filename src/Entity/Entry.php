@@ -546,6 +546,17 @@ class Entry extends Base
     }
 
     /**
+     * The booked minutes from start to end on one day. A minute counts when it is
+     * full, seconds included.
+     */
+    public static function minutesBetween(DateTimeInterface $start, DateTimeInterface $end): int
+    {
+        $interval = $start->diff($end);
+
+        return $interval->h * 60 + $interval->i;
+    }
+
+    /**
      * Calculate difference between start and end.
      *
      * @throws Exception

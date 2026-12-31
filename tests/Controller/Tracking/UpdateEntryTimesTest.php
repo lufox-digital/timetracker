@@ -15,6 +15,7 @@ use App\Service\EntryUpdateService;
 use Mcp\Exception\ToolCallException;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use Tests\AbstractWebTestCase;
 use Tests\Traits\BooksAgentWork;
 use Tests\Traits\MintsApiTokens;
@@ -104,6 +105,74 @@ final class UpdateEntryTimesTest extends AbstractWebTestCase
 
         $this->assertStatusCode(200);
         self::assertSame($expected, $this->storedTimes($id));
+    }
+
+    /**
+     * GET shows the times without their seconds and the duration that was counted
+     * with them. The object can go back as it is, and only the text changes.
+     */
+    #[TestWith(['10:05:59', '10:16:00', 10])]
+    #[TestWith(['10:05:59', '10:16:59', 11])]
+    #[TestWith(['08:00:30', '09:00:00', 60])]
+    #[TestWith(['09:00:00', '09:00:30', 0])]
+    public function testAnObjectOfGetGoesBackWithAnotherText(string $start, string $end, int $duration): void
+    {
+        $id = $this->storeEntry($start, $end, $duration);
+        $path = sprintf('/api/v2/entries/%d', $id);
+        self::assertSame(200, $this->requestWithToken($path, $this->mintToken(['entries:read'])));
+        $entry = $this->getJsonResponse($this->client->getResponse());
+
+        $this->patchJsonWithToken($path, $this->mintToken(['entries:write']), ['description' => 'new'] + $entry);
+
+        $this->assertStatusCode(200);
+        self::assertSame([$start, $end, $duration], $this->storedTimes($id));
+        self::assertSame('new', $this->storedRow($id)['description']);
+    }
+
+    /**
+     * One time beside a duration: an end must fit the stored start 10:05:59, and a
+     * start drops nothing, because the duration sets the end.
+     *
+     * @param array{start?: string, end?: string, duration_minutes: int} $changes
+     * @param array{string, string, int}                                 $expected
+     */
+    #[TestWith([['end' => '10:30', 'duration_minutes' => 24], ['10:05:59', '10:30:00', 24]])]
+    #[TestWith([['end' => '10:16', 'duration_minutes' => 10], ['10:05:59', '10:16:00', 10]])]
+    #[TestWith([['start' => '10:01', 'duration_minutes' => 30], ['10:01:00', '10:31:00', 30]])]
+    #[TestWith([['start' => '10:05', 'duration_minutes' => 30], ['10:05:59', '10:35:59', 30]])]
+    public function testOneTimeBesideADurationThatFits(array $changes, array $expected): void
+    {
+        $id = $this->storeEntry('10:05:59', '10:16:00', 10);
+
+        $this->patchJsonWithToken(sprintf('/api/v2/entries/%d', $id), $this->mintToken(['entries:write']), $changes);
+
+        $this->assertStatusCode(200);
+        self::assertSame($expected, $this->storedTimes($id));
+    }
+
+    /**
+     * One changed value of the three ends the exception: the times are new, and all must fit.
+     *
+     * @param array<string, int|string> $changes
+     */
+    #[TestWith([['start' => '10:05', 'end' => '10:16', 'duration_minutes' => 30]])]
+    #[TestWith([['start' => '10:05', 'end' => '10:16', 'duration_minutes' => 0]])]
+    #[TestWith([['start' => '10:05:00', 'end' => '10:05:30', 'duration_minutes' => 0]])]
+    #[TestWith([['duration_minutes' => 0]])]
+    #[TestWith([['start' => '0', 'end' => '11:00', 'duration_minutes' => 30]])]
+    #[TestWith([['start' => '10:05', 'end' => '', 'duration_minutes' => 30]])]
+    #[TestWith([['end' => '10:30', 'duration_minutes' => 5]])]
+    #[TestWith([['end' => '10:16', 'duration_minutes' => 30]])]
+    #[TestWith([['end' => '', 'duration_minutes' => 30]])]
+    #[TestWith([['end' => '10:06', 'duration_minutes' => 0]])]
+    public function testADurationThatDoesNotFitChangesNothing(array $changes): void
+    {
+        $id = $this->storeEntry('10:05:59', '10:16:00', 10);
+
+        $this->patchJsonWithToken(sprintf('/api/v2/entries/%d', $id), $this->mintToken(['entries:write']), $changes);
+
+        $this->assertStatusCode(422);
+        self::assertSame(['10:05:59', '10:16:00', 10], $this->storedTimes($id));
     }
 
     /**

@@ -63,6 +63,7 @@ v2 endpoints carry `#[RequireScope('resource:action')]` (ADR-021) and, for admin
 |---|---|---|
 | `GET /api/v2/time-balance` | `TimeBalanceService` | `GET /getTimeSummary` |
 | `GET /api/v2/entries/{id}/summary` | `EntrySummaryService` (owner-scoped) | `POST /getSummary` |
+| `GET /api/v2/entries/{id}` | `EntryRepository`, `EntryDto` | — (new: one entry in the wire format of §4; `GET /tracking/entry/{id}` stays as the row of the tracking grid, which `GET /api/v2/day` and the answer of `PATCH /api/v2/entries/{id}` hold too) |
 | `GET /api/v2/day` | new day-summary service | — (new: today's entries + budgets) |
 | `POST /api/v2/projects`, `/customers`, `/users` + activate/deactivate | admin services | new (on/offboarding) |
 

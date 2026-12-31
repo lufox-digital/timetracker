@@ -148,6 +148,17 @@ Every response now carries `X-Frame-Options: DENY`, `X-Content-Type-Options: nos
 
 `Referrer-Policy: same-origin` stops sending the referrer to other origins. An external analytics or support tool that attributed traffic by referrer no longer receives one.
 
+## 2026-07-04 — v6.0.0: `GET /tracking/entry/{id}` answers with the row of the grid (#417, noted late: #1252)
+
+This entry was missing in v6.0.0. Version 5 had no such address; when v6.0.0 brought it back, its answer was no longer the one of version 4.
+
+- **Before** (version 4): `date` as `2026-09-07`, `duration` as minutes (`20`), `durationString`, and the names `user_id`, `project_id`, `customer_id`, `activity_id`, `worklog_id`.
+- **Now** (since v6.0.0): `date` as `07/09/2026`, `duration` as text (`"00:20"`) with the minutes in `durationMinutes`, and the names `user`, `project`, `customer`, `activity`, `worklog`.
+
+### Migration
+
+A client of version 4 changes to `GET /api/v2/entries/{id}`, which has the date format and the `*_id` names of version 4. [api.md](api.md#get-apiv2entriesid) lists the four parts that differ. `GET /tracking/entry/{id}` keeps its form, because the web interface and clients written since v6.0.0 depend on it.
+
 ## 2025-09-01 — AccessDenied subscriber and PL role attribute adoption
 
 - Added `App\EventSubscriber\AccessDeniedSubscriber` to convert authorization denials into a legacy 403 with message "You are not allowed to perform this action." while we migrate to attribute-based security. This preserves UI/test expectations during the transition.
