@@ -946,6 +946,8 @@
   "jira_auth_required": "Jira benötigt Ihre Autorisierung. Verbinden Sie Jira unter Einstellungen → Synchronisation.",
   "worklog_ticket_not_found": "Eintrag gespeichert, aber kein Worklog gebucht: In {ticketSystem} gibt es das Ticket {ticket} nicht, oder Ihr Konto darf es nicht sehen. Prüfen Sie die Ticketnummer.",
   "worklog_not_confirmed": "Eintrag gespeichert, aber der Worklog für das Ticket {ticket} in {ticketSystem} ist nicht bestätigt: Die Anfrage ist fehlgeschlagen, oder der Worklog wurde dort geändert oder gelöscht. Prüfen Sie den Worklog dort.",
+  "worklog_ticket_kept": "Eintrag gespeichert, aber das Ticket {ticket} bleibt, weil sein Worklog in {ticketSystem} nicht gelöscht werden konnte. Versuchen Sie es später noch einmal.",
+  "worklog_left": "Eintrag gespeichert, aber der Worklog für das entfernte Ticket {ticket} bleibt in {ticketSystem}, weil TimeTracker ihn dort nicht löschen kann. Löschen Sie ihn dort selbst.",
   "jira_connections_title": "Jira-Verbindung",
   "jira_connections_intro": "TimeTracker bucht Ihre Worklogs in Jira in Ihrem Namen. Akzeptiert Jira TimeTracker nicht mehr, kommen keine Worklogs an, bis Sie erneut verbinden.",
   "jira_connections_connected": "Eine Jira-Autorisierung ist gespeichert.",

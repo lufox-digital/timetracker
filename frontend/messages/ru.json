@@ -950,6 +950,8 @@
   "jira_auth_required": "Jira требует вашей авторизации. Подключите Jira в разделе Настройки → Синхронизация.",
   "worklog_ticket_not_found": "Запись сохранена, но worklog не создан: в {ticketSystem} нет тикета {ticket}, или ваша учётная запись не может его видеть. Проверьте номер тикета.",
   "worklog_not_confirmed": "Запись сохранена, но worklog для тикета {ticket} в {ticketSystem} не подтверждён: запрос не выполнен, или worklog там изменён либо удалён. Проверьте worklog в этой системе.",
+  "worklog_ticket_kept": "Запись сохранена, но тикет {ticket} остаётся, потому что его worklog в {ticketSystem} не удалось удалить. Повторите попытку позже.",
+  "worklog_left": "Запись сохранена, но worklog удалённого из записи тикета {ticket} остаётся в {ticketSystem}, потому что TimeTracker не может его там удалить. Удалите его там сами.",
   "jira_connections_title": "Подключение к Jira",
   "jira_connections_intro": "TimeTracker вносит ваши worklog в Jira от вашего имени. Если Jira перестанет принимать TimeTracker, worklog не будут поступать, пока вы не подключитесь заново.",
   "jira_connections_connected": "Авторизация Jira сохранена.",

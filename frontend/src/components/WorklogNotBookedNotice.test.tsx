@@ -28,6 +28,11 @@ describe('WorklogNotBookedNotice (#1251)', () => {
     expect([...container.querySelectorAll('p')].map((p) => p.textContent)).toEqual([MISSING_TEXT, FAILED_TEXT])
   })
 
+  it('tells what became of a removed ticket, also when no ticket system is named', () => {
+    expect(worklogNoticeText([{ ...failed, reason: 'ticket_kept' }])).toBe('Entry saved, but ticket ABC-2 stays, because its worklog in Acme Jira could not be deleted. Try again later.')
+    expect(worklogNoticeText([{ ...failed, reason: 'worklog_left', ticketSystemId: null, ticketSystemName: '' }])).toBe('Entry saved, but the worklog for the removed ticket ABC-2 stays in Jira, because TimeTracker cannot delete it there. Delete it there yourself.')
+  })
+
   it('renders nothing without notices', () => {
     const { container } = render(() => <WorklogNotBookedNotice notices={[]} onDismiss={() => {}} />)
 
