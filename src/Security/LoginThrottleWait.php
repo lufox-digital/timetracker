@@ -27,8 +27,10 @@ use function strtr;
 final class LoginThrottleWait
 {
     /**
-     * The JSON body of a refused login: the English reason with its values filled
-     * in, and the wait of a throttled one.
+     * The JSON body of a refused login: the message key of the exception with its
+     * values filled in, and the wait of a throttled one. The key is an English
+     * sentence, except for a wrong second factor, where it is a fixed key of the
+     * 2FA bundle (code_invalid, code_reused).
      *
      * @return array{ok: false, error: string, retryAfterMinutes?: int|null}
      */

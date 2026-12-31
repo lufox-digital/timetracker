@@ -131,12 +131,32 @@ final class TwoFactorLoginFlowTest extends AbstractWebTestCase
 
         $this->client->request(Request::METHOD_POST, self::CHECK_PATH, ['_auth_code' => '000000'], [], ['HTTP_ACCEPT' => 'application/json']);
         $this->assertStatusCode(401);
-        self::assertFalse($this->getJsonResponse($this->client->getResponse())['ok'] ?? true);
+        self::assertSame(['ok' => false, 'error' => 'code_invalid'], $this->getJsonResponse($this->client->getResponse()));
         self::assertSame('Bearer realm="TimeTracker"', $this->client->getResponse()->headers->get('WWW-Authenticate'));
 
         $this->client->request(Request::METHOD_POST, self::CHECK_PATH, ['_auth_code' => TOTP::createFromSecret($secret, new NativeClock())->now()], [], ['HTTP_ACCEPT' => 'application/json']);
         $this->assertStatusCode(200);
         self::assertSame(['ok' => true, 'redirect' => '/'], $this->getJsonResponse($this->client->getResponse()));
+    }
+
+    /**
+     * Somebody is signed in, at least with the password, and ends a switch to another
+     * user that is not active. That is an error of the request and no missing login.
+     */
+    public function testEndingASwitchThatIsNotActiveIsNoMissingLogin(): void
+    {
+        $this->client->request(Request::METHOD_GET, '/interpretation/time?simulateUserId=_exit', [], [], ['HTTP_ACCEPT' => '*/*']);
+        $this->assertStatusCode(500);
+        self::assertSame('Internal server error', $this->getJsonResponse($this->client->getResponse())['error'] ?? null);
+
+        $this->enrolInTotp();
+        $this->client->getCookieJar()->clear();
+        $this->postLogin(self::VALID_LOGIN);
+        $this->assertStatusCode(401);
+
+        $this->client->request(Request::METHOD_GET, self::PROBE_PATH . '?simulateUserId=_exit', [], [], ['HTTP_ACCEPT' => 'application/json']);
+        $this->assertStatusCode(500);
+        self::assertSame('Internal server error', $this->getJsonResponse($this->client->getResponse())['error'] ?? null);
     }
 
     /**

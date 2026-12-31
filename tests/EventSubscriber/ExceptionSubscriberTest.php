@@ -92,7 +92,8 @@ final class ExceptionSubscriberTest extends TestCase
     }
 
     /**
-     * The firewall answers these two, so they are no errors of the application.
+     * The firewall answers these two when nobody is signed in, so they are no errors
+     * of the application.
      */
     #[Test]
     #[TestWith([new AccessDeniedException()])]
