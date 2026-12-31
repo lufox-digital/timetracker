@@ -400,18 +400,10 @@ class ExportService
             try {
                 $ticketData += $this->searchTickets($jiraOAuthApiService, $chunk, $fields);
             } catch (Exception $exception) {
-                // A failure that ends the export is an error: production drops lower levels.
-                $level = $failOnError && !$exception instanceof JiraApiUnauthorizedException ? LogLevel::ERROR : LogLevel::WARNING;
-                $this->logger->log($level, 'Export: could not read the Jira data of one ticket chunk', [
-                    'ticketSystemId' => $ticketSystem->getId(),
-                    'chunk' => $index + 1,
-                    'chunks' => count($chunks),
-                    'firstTicket' => $chunk[0],
-                    'exception' => $exception,
-                ]);
+                $this->logFailedSearch($exception, $ticketSystem, $chunks, $index, $failOnError);
 
                 if ($failOnError) {
-                    throw $exception instanceof JiraApiUnauthorizedException ? $exception : new ExportTicketDataException($ticketSystem->getName(), $exception);
+                    throw $this->exportFailure($exception, $ticketSystem);
                 }
 
                 if ($exception instanceof JiraApiUnauthorizedException) {
@@ -427,6 +419,30 @@ class ExportService
         }
 
         return [$ticketData, $unanswered];
+    }
+
+    /**
+     * @param list<list<string>> $chunks
+     */
+    private function logFailedSearch(Exception $exception, TicketSystem $ticketSystem, array $chunks, int $index, bool $failOnError): void
+    {
+        // A failure that ends the export is an error: production drops lower levels.
+        $level = $failOnError && !$exception instanceof JiraApiUnauthorizedException ? LogLevel::ERROR : LogLevel::WARNING;
+        $this->logger->log($level, 'Export: could not read the Jira data of one ticket chunk', [
+            'ticketSystemId' => $ticketSystem->getId(),
+            'chunk' => $index + 1,
+            'chunks' => count($chunks),
+            'firstTicket' => $chunks[$index][0],
+            'exception' => $exception,
+        ]);
+    }
+
+    /**
+     * The exception that ends the export after a failed search.
+     */
+    private function exportFailure(Exception $exception, TicketSystem $ticketSystem): JiraApiUnauthorizedException|ExportTicketDataException
+    {
+        return $exception instanceof JiraApiUnauthorizedException ? $exception : new ExportTicketDataException($ticketSystem->getName(), $exception);
     }
 
     /**
