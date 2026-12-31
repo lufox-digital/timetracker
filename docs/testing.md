@@ -191,14 +191,16 @@ CI is authoritative for test results. Workflows in
 [.github/workflows/](../.github/workflows/):
 
 - **[ci.yml](../.github/workflows/ci.yml)** — the main pipeline on pushes and PRs:
-  - `setup`: install composer/npm deps, build the Vite UI, share as artifact
+  - `repository-checks`: licence headers, path casing, tests of `scripts/`
+  - `e2e-image`: builds the test image once and hands it to `lint`, `test-unit`,
+    `schema-drift`, `test-integration` and `e2e` as an artifact, kept for one day
   - `frontend`: bun — oxlint, tsc, Vitest, Vite build
   - `lint`: composer validate + audit, PHPStan, PHPat, PHP-CS-Fixer, Rector
     (dry-run), Twig lint
   - `test-unit`: PHPUnit `unit` suite with coverage → Codecov (flag `unit`)
   - `test-integration`: `integration,controller,api-functional` suites against
     `db_unittest` → Codecov (flag `integration`)
-  - `e2e`: Playwright in **10 shards** against the e2e stack, backend coverage
+  - `e2e`: Playwright in **4 shards** against the e2e stack, backend coverage
     via `coverage.php` → Codecov (flag `e2e`)
   - `ci-success`: aggregate gate
 - **[security.yml](../.github/workflows/security.yml)** — npm dependency audit

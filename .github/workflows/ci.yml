@@ -68,18 +68,18 @@ jobs:
       - name: Build (Vite)
         run: bun run build
 
-  lint:
-    name: Lint & Static Analysis
+  # These checks run on the runner's own python3. They need no image, so a
+  # missing licence header fails without waiting for one.
+  repository-checks:
+    name: Repository Checks
     runs-on: ubuntu-latest
     permissions:
       contents: read
-    timeout-minutes: 10
+    timeout-minutes: 5
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # Runs on the runner's own python3 before the container work starts, so a
-      # missing licence header fails in seconds rather than after the image pull.
       - name: SPDX headers
         run: python3 scripts/spdx-headers.py --check
 
@@ -91,11 +91,67 @@ jobs:
       - name: Tests for repository scripts
         run: python3 -m unittest discover -s scripts/tests -v
 
+  # The jobs below run their commands in this image. It is built once per run
+  # and handed over as an artifact: Docker Publish pushes no image for a pull
+  # request and does not run for the merge queue. An artifact also works for a
+  # fork, whose token cannot push to the registry.
+  e2e-image:
+    name: E2E Image
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
-      - name: Pull E2E image
-        run: (docker pull ghcr.io/lufox-digital/timetracker:e2e-${{ github.sha }} && docker tag ghcr.io/lufox-digital/timetracker:e2e-${{ github.sha }} ghcr.io/lufox-digital/timetracker:e2e) || docker buildx bake app-e2e --load
+      # The login goes in as a build secret, which no layer keeps. It is the
+      # read-only token of this job.
+      - name: Build E2E image
+        env:
+          COMPOSER_AUTH: '{"github-oauth":{"github.com":"${{ github.token }}"}}'
+        run: |
+          docker buildx bake app-e2e \
+            --allow "fs.write=$RUNNER_TEMP" \
+            --set app-e2e.secrets=type=env,id=COMPOSER_AUTH \
+            --set "app-e2e.output=type=docker,dest=$RUNNER_TEMP/e2e-image.tar"
+          zstd -T0 --rm "$RUNNER_TEMP/e2e-image.tar"
+
+      # One day covers a re-run of failed jobs. After it, re-run all jobs.
+      - name: Upload E2E image
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-image
+          path: ${{ runner.temp }}/e2e-image.tar.zst
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+
+  lint:
+    name: Lint & Static Analysis
+    needs: e2e-image
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Download E2E image
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: e2e-image
+          path: ${{ runner.temp }}
+
+      - name: Load E2E image
+        run: |
+          zstd -d --rm "$RUNNER_TEMP/e2e-image.tar.zst"
+          docker load --input "$RUNNER_TEMP/e2e-image.tar"
+          rm "$RUNNER_TEMP/e2e-image.tar"
 
       # Persist the PHP static-analysis tool caches across runs so PHPStan runs
       # incrementally (cold ~148s -> warm ~87s). The app-e2e container runs as
@@ -137,9 +193,10 @@ jobs:
       - name: Install PHP dependencies
         env:
           COMPOSE_PROFILES: e2e
+          COMPOSER_AUTH: '{"github-oauth":{"github.com":"${{ github.token }}"}}'
         run: |
           # php+ (the upper bound only) until laminas-ldap declares PHP 8.6 support
-          docker compose run --rm app-e2e composer install --no-interaction --prefer-dist --ignore-platform-req=php+
+          docker compose run --rm -e COMPOSER_AUTH app-e2e composer install --no-interaction --prefer-dist --ignore-platform-req=php+
 
       - name: Warmup Symfony cache
         env:
@@ -203,6 +260,7 @@ jobs:
 
   test-unit:
     name: Unit Tests
+    needs: e2e-image
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -222,11 +280,17 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Download E2E image
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: e2e-image
+          path: ${{ runner.temp }}
 
-      - name: Pull E2E image
-        run: (docker pull ghcr.io/lufox-digital/timetracker:e2e-${{ github.sha }} && docker tag ghcr.io/lufox-digital/timetracker:e2e-${{ github.sha }} ghcr.io/lufox-digital/timetracker:e2e) || docker buildx bake app-e2e --load
+      - name: Load E2E image
+        run: |
+          zstd -d --rm "$RUNNER_TEMP/e2e-image.tar.zst"
+          docker load --input "$RUNNER_TEMP/e2e-image.tar"
+          rm "$RUNNER_TEMP/e2e-image.tar"
 
       # Owned by the image's user rather than made world-writable
       # (githubactions:S2612), the same way the schema-drift job does it:
@@ -242,9 +306,10 @@ jobs:
       - name: Install PHP dependencies
         env:
           COMPOSE_PROFILES: e2e
+          COMPOSER_AUTH: '{"github-oauth":{"github.com":"${{ github.token }}"}}'
         run: |
           # php+ (the upper bound only) until laminas-ldap declares PHP 8.6 support
-          docker compose run --rm app-e2e composer install --no-interaction --prefer-dist --ignore-platform-req=php+
+          docker compose run --rm -e COMPOSER_AUTH app-e2e composer install --no-interaction --prefer-dist --ignore-platform-req=php+
 
       - name: Warmup Symfony cache
         env:
@@ -289,6 +354,7 @@ jobs:
 
   schema-drift:
     name: Schema Drift (full.sql vs migrations)
+    needs: e2e-image
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -297,11 +363,17 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Download E2E image
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: e2e-image
+          path: ${{ runner.temp }}
 
-      - name: Pull E2E image
-        run: (docker pull ghcr.io/lufox-digital/timetracker:e2e-${{ github.sha }} && docker tag ghcr.io/lufox-digital/timetracker:e2e-${{ github.sha }} ghcr.io/lufox-digital/timetracker:e2e) || docker buildx bake app-e2e --load
+      - name: Load E2E image
+        run: |
+          zstd -d --rm "$RUNNER_TEMP/e2e-image.tar.zst"
+          docker load --input "$RUNNER_TEMP/e2e-image.tar"
+          rm "$RUNNER_TEMP/e2e-image.tar"
 
       # Owned by the image's user rather than made world-writable: this job only
       # needs the bind mount writable for composer and the Symfony cache.
@@ -319,7 +391,8 @@ jobs:
       - name: Install PHP dependencies
         env:
           COMPOSE_PROFILES: e2e
-        run: docker compose run --rm app-e2e composer install --no-interaction --prefer-dist --ignore-platform-req=php+
+          COMPOSER_AUTH: '{"github-oauth":{"github.com":"${{ github.token }}"}}'
+        run: docker compose run --rm -e COMPOSER_AUTH app-e2e composer install --no-interaction --prefer-dist --ignore-platform-req=php+
 
       # The throwaway database gets a per-run password, so none is written down
       # here. compose reads UNITTEST_DB_ROOT_PASSWORD for db_unittest's root, and
@@ -359,6 +432,7 @@ jobs:
 
   test-integration:
     name: Integration Tests
+    needs: e2e-image
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -373,11 +447,17 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Download E2E image
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: e2e-image
+          path: ${{ runner.temp }}
 
-      - name: Pull E2E image
-        run: (docker pull ghcr.io/lufox-digital/timetracker:e2e-${{ github.sha }} && docker tag ghcr.io/lufox-digital/timetracker:e2e-${{ github.sha }} ghcr.io/lufox-digital/timetracker:e2e) || docker buildx bake app-e2e --load
+      - name: Load E2E image
+        run: |
+          zstd -d --rm "$RUNNER_TEMP/e2e-image.tar.zst"
+          docker load --input "$RUNNER_TEMP/e2e-image.tar"
+          rm "$RUNNER_TEMP/e2e-image.tar"
 
       # Owned by the image's user rather than made world-writable
       # (githubactions:S2612), the same way the schema-drift job does it:
@@ -394,9 +474,10 @@ jobs:
       - name: Install PHP dependencies
         env:
           COMPOSE_PROFILES: e2e
+          COMPOSER_AUTH: '{"github-oauth":{"github.com":"${{ github.token }}"}}'
         run: |
           # php+ (the upper bound only) until laminas-ldap declares PHP 8.6 support
-          docker compose run --rm app-e2e composer install --no-interaction --prefer-dist --ignore-platform-req=php+
+          docker compose run --rm -e COMPOSER_AUTH app-e2e composer install --no-interaction --prefer-dist --ignore-platform-req=php+
 
       - name: Warmup Symfony cache
         env:
@@ -445,6 +526,7 @@ jobs:
 
   e2e:
     name: E2E Tests (${{ matrix.shard }}/${{ strategy.job-total }})
+    needs: e2e-image
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -457,11 +539,17 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Download E2E image
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: e2e-image
+          path: ${{ runner.temp }}
 
-      - name: Pull E2E image
-        run: (docker pull ghcr.io/lufox-digital/timetracker:e2e-${{ github.sha }} && docker tag ghcr.io/lufox-digital/timetracker:e2e-${{ github.sha }} ghcr.io/lufox-digital/timetracker:e2e) || docker buildx bake app-e2e --load
+      - name: Load E2E image
+        run: |
+          zstd -d --rm "$RUNNER_TEMP/e2e-image.tar.zst"
+          docker load --input "$RUNNER_TEMP/e2e-image.tar"
+          rm "$RUNNER_TEMP/e2e-image.tar"
 
       # Owned by the image's user rather than made world-writable
       # (githubactions:S2612), the same way the schema-drift job does it:
@@ -476,9 +564,10 @@ jobs:
       - name: Install PHP dependencies
         env:
           COMPOSE_PROFILES: e2e
+          COMPOSER_AUTH: '{"github-oauth":{"github.com":"${{ github.token }}"}}'
         run: |
           # php+ (the upper bound only) until laminas-ldap declares PHP 8.6 support
-          docker compose run --rm app-e2e composer install --no-interaction --prefer-dist --ignore-platform-req=php+
+          docker compose run --rm -e COMPOSER_AUTH app-e2e composer install --no-interaction --prefer-dist --ignore-platform-req=php+
 
       - name: Build SolidJS UI assets (Vite)
         env:
@@ -595,7 +684,7 @@ jobs:
     permissions:
       contents: read
     if: always()
-    needs: [frontend, lint, test-unit, test-integration, e2e, schema-drift]
+    needs: [frontend, repository-checks, e2e-image, lint, test-unit, test-integration, e2e, schema-drift]
     steps:
       - name: Verify all jobs succeeded
         # Pass the results through env (never interpolate ${{ }} into the shell —
