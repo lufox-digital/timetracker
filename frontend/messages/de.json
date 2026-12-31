@@ -138,6 +138,8 @@
   "billing_year": "Jahr",
   "billing_month": "Monat",
   "billing_all": "Alle",
+  "billing_all_years": "Alle Jahre",
+  "billing_all_months": "Alle Monate",
   "billing_billable_only": "Nur abrechenbare Einträge exportieren",
   "billing_ticket_titles": "Tickettitel einfügen",
   "billing_export": "Exportieren",

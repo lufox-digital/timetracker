@@ -274,7 +274,7 @@ paths:
 
   /controlling/export/{userid}/{year}/{month}/{project}/{customer}/{billable}:
    get:
-      summary: Export monthly bill
+      summary: Export the bookings of a month, a year or all years as XLSX
       tags:
         - Data
       parameters:
@@ -289,7 +289,9 @@ paths:
         required: true
         schema:
           type: integer
+          default: 0
           example: 2019
+        description: 1900 to 2100, or 0 for all years.
       - in: path
         name: month
         required: true
@@ -297,6 +299,7 @@ paths:
           type: integer
           default: 0
           example: 10
+        description: 1 to 12, or 0 for all months. Has no effect when year is 0.
       - in: path
         name: project
         required: true
@@ -335,7 +338,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/JiraAuthorizationResponse'
         '422':
-          description: Year or month out of range (plain text), or billable is 1 while APP_SHOW_BILLABLE_FIELD_IN_EXPORT is off (JSON).
+          description: Year or month is no number or out of range (plain text); billable is 1 while APP_SHOW_BILLABLE_FIELD_IN_EXPORT is off, or the export has too many entries (JSON).
           content:
             application/json:
               schema:

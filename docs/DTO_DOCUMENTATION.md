@@ -552,8 +552,8 @@ public ?int $start = null                // Row-offset pagination parameter
 **Properties**:
 ```php
 public int $userid = 0                   // Target user ID
-public int $year = 0                     // Export year
-public int $month = 0                    // Export month
+public ?int $year = null                 // Export year, 0 = all years, null = not given (422)
+public int $month = 0                    // Export month, 0 = all months
 public ?int $project = null              // Project filter
 public ?int $customer = null             // Customer filter
 public bool $billable = false            // Only billable entries (422 unless APP_SHOW_BILLABLE_FIELD_IN_EXPORT is on)
@@ -570,7 +570,7 @@ public bool $tickettitles = false        // Include ticket titles
 /controlling/export?userid=8&year=2024&month=9&customer=5&billable=true&tickettitles=true
 ```
 
-**Static Factory**: `fromRequest(Request $request)` with safe type conversion and boolean parsing
+**Static Factory**: `fromRequest(Request $request)` with safe type conversion and boolean parsing. A year or month that is no number becomes -1, which `ExportAction` refuses: read as 0 it would export everything.
 
 `ExportAction` turns `billable`, `tickettitles` and the instance setting into an `ExportTicketOptions` object, which tells `ExportService::enrichEntriesWithTicketInformation()` what to read from Jira. The service returns an `ExportTicketResult`: the entries, and the number of tickets for which Jira gave no answer.
 

@@ -24,30 +24,25 @@ use App\Service\ClockInterface;
 use App\Service\Integration\Jira\JiraOAuthApiFactory;
 use App\Service\Integration\Jira\JiraOAuthApiService;
 use App\Service\Integration\Jira\JiraRequestDeadline;
-use App\Util\PhpSpreadsheet\LOReadFilter;
 use DateTime;
 use Doctrine\ORM\EntityManagerInterface;
-use PhpOffice\PhpSpreadsheet\IOFactory;
 use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\HttpFoundation\Request;
 use Tests\AbstractWebTestCase;
 use Tests\Service\TestClock;
+use Tests\Traits\ExportedWorkbookTrait;
 use Throwable;
 
 use function array_filter;
 use function array_map;
 use function array_values;
 use function explode;
-use function file_put_contents;
 use function in_array;
 use function is_string;
 use function json_decode;
 use function sprintf;
 use function substr;
-use function sys_get_temp_dir;
-use function tempnam;
-use function unlink;
 
 use const JSON_THROW_ON_ERROR;
 
@@ -61,6 +56,8 @@ use const JSON_THROW_ON_ERROR;
  */
 final class ControllingExportTicketOptionsTest extends AbstractWebTestCase
 {
+    use ExportedWorkbookTrait;
+
     private const string SETTING = 'APP_SHOW_BILLABLE_FIELD_IN_EXPORT';
 
     private const string CONNECT_URL = 'https://timetracker.example.test/jira/connect/1';
@@ -105,7 +102,7 @@ final class ControllingExportTicketOptionsTest extends AbstractWebTestCase
         $this->requestExport($userId, $billable, $titles);
 
         $this->assertStatusCode(200);
-        $sheet = $this->exportedSheet();
+        $sheet = $this->exportedWorkbook()->getSheet(0);
         self::assertSame($headings, [$sheet->getCell('N2')->getValue(), $sheet->getCell('O2')->getValue()]);
         self::assertSame($rows, $this->ticketColumns($sheet));
         self::assertSame($searches, $this->searchedFields);
@@ -298,7 +295,7 @@ final class ControllingExportTicketOptionsTest extends AbstractWebTestCase
             ['TT-2', null, null],
             [null, 0, null],
             ['TT-9', null, null],
-        ], $this->ticketColumns($this->exportedSheet()));
+        ], $this->ticketColumns($this->exportedWorkbook()->getSheet(0)));
     }
 
     /** @return iterable<string, array{0: Throwable}> */
@@ -401,21 +398,6 @@ final class ControllingExportTicketOptionsTest extends AbstractWebTestCase
             'billable' => $billable ? '1' : '0',
             'tickettitles' => $titles ? '1' : '0',
         ], [], null === $accept ? [] : ['HTTP_ACCEPT' => $accept]);
-    }
-
-    private function exportedSheet(): Worksheet
-    {
-        $path = (string) tempnam(sys_get_temp_dir(), 'export-options-');
-        file_put_contents($path, (string) $this->client->getResponse()->getContent());
-
-        try {
-            $reader = IOFactory::createReader('Xlsx');
-            $reader->setReadFilter(new LOReadFilter());
-
-            return $reader->load($path)->getSheet(0);
-        } finally {
-            unlink($path);
-        }
     }
 
     /**

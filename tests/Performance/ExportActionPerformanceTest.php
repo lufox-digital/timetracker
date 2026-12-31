@@ -16,6 +16,7 @@ use App\Entity\Customer;
 use App\Entity\Entry;
 use App\Entity\Project;
 use App\Entity\User;
+use App\Service\ExportCapacity;
 use App\Service\ExportService;
 use App\Service\Integration\Jira\JiraRequestDeadline;
 use App\Service\SystemClock;
@@ -367,6 +368,7 @@ final class ExportActionPerformanceTest extends TestCase
 
         $exportAction->setExportService($exportService);
         $exportAction->setJiraRequestDeadline(new JiraRequestDeadline(new SystemClock()));
+        $exportAction->setExportCapacity(new ExportCapacity());
 
         // Mock kernel for template file path
         $kernel = $this->createMock(KernelInterface::class);

@@ -41,6 +41,7 @@ describe('Billing', () => {
   })
 
   afterEach(() => {
+    vi.useRealTimers()
     config.billableExportEnabled = true
     getJson.mockReset()
     getFile.mockReset()
@@ -63,6 +64,47 @@ describe('Billing', () => {
     expect(queryByRole('checkbox', { name: 'Limit export to billable entries' })).toBeNull()
     expect(getByRole('checkbox', { name: 'Insert ticket titles' })).toBeInTheDocument()
     expect(new URL(link().href).searchParams.get('billable')).toBe('0')
+
+    unmount()
+  })
+
+  it.each([
+    ['2026-07-15T12:00:00', '2026', '6'],
+    ['2027-01-15T12:00:00', '2026', '12'],
+  ])('offers all years and all months, and starts with the previous month (on %s)', async (now, previousYear, previousMonth) => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(now))
+    const { getByRole, link, unmount } = await renderBilling()
+    const year = getByRole('combobox', { name: 'Year' }) as HTMLSelectElement
+    const month = getByRole('combobox', { name: 'Month' }) as HTMLSelectElement
+
+    expect(year.options[0]).toHaveTextContent('All years')
+    expect(month.options[0]).toHaveTextContent('All months')
+    expect([year.value, month.value]).toEqual([previousYear, previousMonth])
+    expect(new URL(link().href).searchParams.get('year')).toBe(previousYear)
+    expect(new URL(link().href).searchParams.get('month')).toBe(previousMonth)
+
+    fireEvent.input(month, { target: { value: '0' } })
+    expect(new URL(link().href).searchParams.get('month')).toBe('0')
+    expect(new URL(link().href).searchParams.get('year')).toBe(previousYear)
+
+    unmount()
+  })
+
+  it('exports whole years once all years are chosen', async () => {
+    const { getByRole, link, unmount } = await renderBilling()
+    const year = getByRole('combobox', { name: 'Year' }) as HTMLSelectElement
+    const month = getByRole('combobox', { name: 'Month' }) as HTMLSelectElement
+    const thisYear = year.value
+
+    fireEvent.input(year, { target: { value: '0' } })
+    expect(new URL(link().href).searchParams.get('year')).toBe('0')
+    expect(new URL(link().href).searchParams.get('month')).toBe('0')
+    expect(month.value).toBe('0')
+    expect(month).toBeDisabled()
+
+    fireEvent.input(year, { target: { value: thisYear } })
+    expect(month).not.toBeDisabled()
 
     unmount()
   })

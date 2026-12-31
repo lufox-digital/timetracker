@@ -12,12 +12,14 @@ namespace Tests\Util;
 use App\Util\AttachmentHeader;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
 /**
  * @internal
  */
 #[CoversClass(AttachmentHeader::class)]
+#[Group('unit')]
 final class AttachmentHeaderTest extends TestCase
 {
     #[DataProvider('names')]

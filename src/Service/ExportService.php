@@ -222,18 +222,32 @@ class ExportService
     }
 
     /**
-     * Export entries for a specific user and month.
+     * Export entries for a specific user and period.
      *
+     * @param int                        $userId 0 for all users
+     * @param int|null                   $year   null for all years; the month then has no effect
+     * @param int                        $month  0 for all months
      * @param array<string, string>|null $arSort Sorting configuration
      *
      * @return Entry[]
      */
-    public function exportEntries(int $userId, int $year, int $month, ?int $projectId = null, ?int $customerId = null, ?array $arSort = null): array
+    public function exportEntries(int $userId, ?int $year, int $month, ?int $projectId = null, ?int $customerId = null, ?array $arSort = null): array
     {
         $objectRepository = $this->managerRegistry->getRepository(Entry::class);
         assert($objectRepository instanceof EntryRepository);
 
         return $objectRepository->findByDate($userId, $year, $month, $projectId, $customerId, $arSort);
+    }
+
+    /**
+     * Counts the entries exportEntries() returns for the same period and filters.
+     */
+    public function countEntries(int $userId, ?int $year, int $month, ?int $projectId = null, ?int $customerId = null): int
+    {
+        $objectRepository = $this->managerRegistry->getRepository(Entry::class);
+        assert($objectRepository instanceof EntryRepository);
+
+        return $objectRepository->countByDate($userId, $year, $month, $projectId, $customerId);
     }
 
     /**

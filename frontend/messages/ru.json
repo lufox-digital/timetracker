@@ -140,6 +140,8 @@
   "billing_year": "Год",
   "billing_month": "Месяц",
   "billing_all": "Все",
+  "billing_all_years": "Все годы",
+  "billing_all_months": "Все месяцы",
   "billing_billable_only": "Экспортировать только оплачиваемые записи",
   "billing_ticket_titles": "Вставлять названия тикетов",
   "billing_export": "Экспортировать",
