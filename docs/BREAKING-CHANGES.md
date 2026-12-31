@@ -1,5 +1,18 @@
 # Breaking Changes
 
+## 2026-12-31 — v8.0.0: a save can keep a ticket that it removes (#1279)
+
+- **Before**: `/tracking/save`, `PATCH /api/v2/entries/{id}` and the MCP tool `update_entry` stored an empty ticket, and its worklog stayed in Jira without a word.
+- **Now**: they delete the worklog, and when Jira does not do that, they answer `200` with an entry that keeps its ticket, project and customer.
+
+### Impact
+
+A client that removes a ticket and takes `200` for "stored as sent" can hold a wrong ticket, project or customer. Clients that do not remove tickets are not affected.
+
+### Migration
+
+Compare `ticket`, `project` and `customer` in `result` with what you sent, and read `worklogNotBooked`: `ticket_kept` means that the ticket is still there and can be removed later, `worklog_left` that it is gone and its worklog has to be deleted in Jira by hand. See [POST /tracking/save](api.md#post-trackingsave).
+
 ## 2026-12-30 — v8.0.0: a program without a valid login gets 401 instead of a redirect (#1253)
 
 - **Before**: every protected address answered a request without a valid login with `302 Found` to `/login`, whoever asked.
