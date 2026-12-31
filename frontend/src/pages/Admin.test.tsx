@@ -507,7 +507,7 @@ describe('Admin', () => {
     expect(postJson).toHaveBeenCalledTimes(2)
     expect(getByRole('alert')).toHaveTextContent('Some projects could not be synced.')
     finishRetry()
-    expect(await findByText('Subtickets synced for all projects.')).toHaveAttribute('role', 'status')
+    expect(await findByText('Subtickets synced for all active Jira projects with a ticket number.')).toHaveAttribute('role', 'status')
     expect(retry).toHaveAttribute('aria-disabled', 'false')
     expect(queryByRole('alert')).toBeNull()
 
@@ -537,6 +537,143 @@ describe('Admin', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('names the failed projects of a sync-all under each reason, and drops them after a success', async () => {
+    mockEndpoints()
+    const noConnection = 'The Jira connection of pat.lead (project lead) to "Acme Jira" is missing. pat.lead has to open this address: /jira/connect/3'
+    postJson.mockResolvedValueOnce({
+      success: false,
+      synced: 1,
+      failed: [
+        { project_id: 4, project: 'Support', customer: 'Acme', reason: noConnection },
+        { project_id: 5, project: 'Shop', customer: 'Acme', reason: 'Jira could not be reached.' },
+        { project_id: 6, project: 'Support', customer: 'Globex', reason: noConnection },
+      ],
+    }).mockResolvedValueOnce({ success: true, synced: 4, failed: [] })
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const { getByRole, findByRole, queryByRole, unmount } = renderAdmin('/admin/projects')
+    await waitFor(() => expect(getByRole('gridcell', { name: 'Site' })).toBeInTheDocument())
+
+    fireEvent.click(getByRole('button', { name: 'Sync all subtickets' }))
+
+    const alert = await findByRole('alert')
+    expect(alert).toHaveTextContent('Some projects could not be synced.')
+    expect(within(alert).getAllByRole('listitem').map((item) => item.textContent)).toEqual([
+      `Support (Acme), Support (Globex): ${noConnection}`,
+      'Shop (Acme): Jira could not be reached.',
+    ])
+    const links = within(alert).getAllByRole('link')
+    expect(links.map((link) => [link.textContent, link.getAttribute('href')])).toEqual([['/jira/connect/3', '/jira/connect/3']])
+    links[0]!.focus()
+    expect(links[0]).toHaveFocus()
+
+    fireEvent.click(getByRole('button', { name: 'Sync all subtickets' }))
+    await waitFor(() => expect(queryByRole('alert')).toBeNull())
+    expect(postJson).toHaveBeenCalledTimes(2)
+
+    unmount()
+  })
+
+  it('syncs the projects that the first request had no time for one by one, with progress and a stop button', async () => {
+    mockEndpoints()
+    const answers: ((value: unknown) => void)[] = []
+    postJson.mockImplementation((path: string) => path === '/projects/syncsubtickets'
+      ? Promise.resolve({
+        success: false,
+        synced: 2,
+        failed: [{ project_id: 1, project: 'Old', customer: 'Acme', reason: 'No lead.' }],
+        not_tried: [4, 5, 6].map((id) => ({ project_id: id, project: `P${id}`, customer: 'Acme', ticket_system_id: 1 })),
+      })
+      : new Promise((resolve) => { answers.push(resolve) }))
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const { getByRole, findByRole, queryByRole, unmount } = renderAdmin('/admin/projects')
+    await waitFor(() => expect(getByRole('gridcell', { name: 'Site' })).toBeInTheDocument())
+    const all = getByRole('button', { name: 'Sync all subtickets' })
+
+    fireEvent.click(all)
+
+    const progress = await findByRole('progressbar', { name: 'Syncing subtickets: 3 of 6 projects' })
+    expect(progress).toHaveAttribute('value', '3')
+    expect(progress).toHaveAttribute('max', '6')
+    expect(postJson).toHaveBeenLastCalledWith('/projects/4/syncsubtickets', {})
+    expect(postJson).toHaveBeenCalledTimes(2)
+
+    answers[0]!({ success: true })
+    await waitFor(() => expect(getByRole('progressbar')).toHaveAccessibleName('Syncing subtickets: 4 of 6 projects'))
+    expect(postJson).toHaveBeenLastCalledWith('/projects/5/syncsubtickets', {})
+
+    const stop = getByRole('button', { name: 'Stop the sync' })
+    stop.focus()
+    fireEvent.click(stop)
+    expect(stop).toHaveAttribute('aria-disabled', 'true')
+    answers[1]!({ success: true })
+
+    const alert = await findByRole('alert')
+    expect(within(alert).getAllByRole('listitem').map((item) => item.textContent)).toEqual([
+      'Old (Acme): No lead.',
+      'P6 (Acme): Not synced, because the sync was stopped.',
+    ])
+    expect(postJson).toHaveBeenCalledTimes(3)
+    expect(queryByRole('progressbar')).toBeNull()
+    expect(all).toHaveFocus()
+    expect(all).toHaveAttribute('aria-disabled', 'false')
+
+    unmount()
+  })
+
+  it('reports success when the projects of the second step are synced as well', async () => {
+    mockEndpoints()
+    postJson.mockImplementation((path: string) => Promise.resolve(path === '/projects/syncsubtickets'
+      ? { success: false, synced: 1, failed: [], not_tried: [{ project_id: 4, project: 'P4', customer: 'Acme', ticket_system_id: 1 }] }
+      : { success: true }))
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const { getByRole, findByText, queryByRole, unmount } = renderAdmin('/admin/projects')
+    await waitFor(() => expect(getByRole('gridcell', { name: 'Site' })).toBeInTheDocument())
+
+    fireEvent.click(getByRole('button', { name: 'Sync all subtickets' }))
+
+    await findByText('Subtickets synced for all active Jira projects with a ticket number.')
+    expect(queryByRole('alert')).toBeNull()
+
+    unmount()
+  })
+
+  it('sends no more requests after the page is left', async () => {
+    mockEndpoints()
+    let answer!: (value: unknown) => void
+    postJson.mockReturnValue(new Promise((resolve) => { answer = resolve }))
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const { getByRole, unmount } = renderAdmin('/admin/projects')
+    await waitFor(() => expect(getByRole('gridcell', { name: 'Site' })).toBeInTheDocument())
+    fireEvent.click(getByRole('button', { name: 'Sync all subtickets' }))
+
+    unmount()
+    answer({ success: false, synced: 0, failed: [], not_tried: [{ project_id: 4, project: 'P4', customer: 'Acme', ticket_system_id: 1 }] })
+    await new Promise((resolve) => { setTimeout(resolve, 20) })
+
+    expect(postJson).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows why the sync of one project was refused until it succeeds', async () => {
+    mockEndpoints()
+    postJson.mockRejectedValueOnce(new ApiError(400, 'The Jira connection of pat.lead (project lead) to "/jira/connect/9" is missing. pat.lead has to open this address: /jira/connect/12'))
+      .mockResolvedValueOnce({ success: true, subtickets: ['ABC-1'] })
+    const { getByRole, findByRole, findByText, queryByRole, unmount } = renderAdmin('/admin/projects')
+    await waitFor(() => expect(getByRole('gridcell', { name: 'Site' })).toBeInTheDocument())
+
+    fireEvent.click(getByRole('button', { name: /^Sync subtickets: / }))
+
+    const alert = await findByRole('alert')
+    expect(alert).toHaveTextContent('The Jira connection of pat.lead (project lead) to "/jira/connect/9" is missing. pat.lead has to open this address: /jira/connect/12')
+    // Only the address that the server put at the end is a link, not a name that looks like one.
+    expect(within(alert).getAllByRole('link').map((link) => link.getAttribute('href'))).toEqual(['/jira/connect/12'])
+
+    fireEvent.click(getByRole('button', { name: /^Sync subtickets: / }))
+    await findByText('Synced 1 subtickets.')
+    expect(queryByRole('alert')).toBeNull()
+
+    unmount()
   })
 
   it('does not sync all when the confirm dialog is cancelled', async () => {
