@@ -191,20 +191,27 @@ final class ExportWorkflowIntegrationTest extends AbstractWebTestCase
         $jiraApiFactory = self::createStub(JiraOAuthApiFactory::class);
         $jiraApiFactory->method('create')->willReturn($jiraApi);
         self::getContainer()->set(JiraOAuthApiFactory::class, $jiraApiFactory);
-        $previousSetting = $_ENV['APP_SHOW_BILLABLE_FIELD_IN_EXPORT'] ?? 'false';
+        $previousSetting = $_ENV['APP_SHOW_BILLABLE_FIELD_IN_EXPORT'] ?? null;
         $_ENV['APP_SHOW_BILLABLE_FIELD_IN_EXPORT'] = 'true';
 
         $this->stopwatch->start('enrichment_integration');
         $memoryBefore = memory_get_usage(true);
 
-        $this->client->request('GET', '/controlling/export', [
-            'userid' => 1,
-            'year' => 2025,
-            'month' => 8,
-            'billable' => '1',
-            'tickettitles' => '1',
-        ]);
-        $_ENV['APP_SHOW_BILLABLE_FIELD_IN_EXPORT'] = $previousSetting;
+        try {
+            $this->client->request('GET', '/controlling/export', [
+                'userid' => 1,
+                'year' => 2025,
+                'month' => 8,
+                'billable' => '1',
+                'tickettitles' => '1',
+            ]);
+        } finally {
+            if (null === $previousSetting) {
+                unset($_ENV['APP_SHOW_BILLABLE_FIELD_IN_EXPORT']);
+            } else {
+                $_ENV['APP_SHOW_BILLABLE_FIELD_IN_EXPORT'] = $previousSetting;
+            }
+        }
 
         $memoryAfter = memory_get_usage(true);
         $event = $this->stopwatch->stop('enrichment_integration');

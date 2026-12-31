@@ -156,12 +156,12 @@ test.describe('Controlling Export', () => {
     await page.goto('/ui/billing');
     await page.waitForSelector('form.stack-form', { timeout: 15000 });
 
-    const selects = page.locator('form.stack-form select');
-    await selects.nth(0).selectOption('0'); // all years
-    await expect(selects.nth(1)).toBeDisabled();
-    await expect(selects.nth(1)).toHaveValue('0');
+    await page.getByRole('combobox', { name: 'Jahr', exact: true }).selectOption('0'); // all years
+    const month = page.getByRole('combobox', { name: 'Monat', exact: true });
+    await expect(month).toBeDisabled();
+    await expect(month).toHaveValue('0');
 
-    const exportLink = page.locator('a.primary-button[download]');
+    const exportLink = page.getByRole('link', { name: 'Exportieren', exact: true });
     await expect(exportLink).toHaveAttribute('href', /[?&]year=0&month=0&/);
 
     const downloadPromise = page.waitForEvent('download', { timeout: 30000 });
