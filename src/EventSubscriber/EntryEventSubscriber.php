@@ -688,6 +688,23 @@ class EntryEventSubscriber implements EventSubscriberInterface
         return null !== $entry->getWorklogId();
     }
 
+    /**
+     * An entry without a ticket can name a worklog that was left in Jira. When somebody deleted it there, the
+     * entry is unlinked, so that the push books it on its new ticket. The push moves one that is still there.
+     */
+    private function unlinkDeletedWorklog(JiraOAuthApiService $api, Entry $entry, ?Entry $previousEntry): void
+    {
+        $worklogId = $previousEntry?->getWorklogId();
+        if (null === $worklogId || $entry->getWorklogId() !== $worklogId || !in_array($previousEntry->getTicket(), ['', '0'], true)
+            || !$api->canWriteWorklogs() || $api->listsWorklog($worklogId)
+        ) {
+            return;
+        }
+
+        $entry->setWorklogId(null);
+        $this->worklogWriteService->storeWithdrawal($entry, $worklogId);
+    }
+
     private function bookWorklog(EntryEvent $entryEvent, Entry $entry, ?Entry $previousEntry, User $user, TicketSystem $ticketSystem): void
     {
         if (in_array($entry->getTicket(), ['', '0'], true)) {
@@ -695,6 +712,7 @@ class EntryEventSubscriber implements EventSubscriberInterface
         }
 
         $api = $this->jiraApi($user, $ticketSystem);
+        $this->unlinkDeletedWorklog($api, $entry, $previousEntry);
 
         // v4 parity (CrudController::shouldTicketBeDeleted): when the ticket
         // changed, the worklog on the previous ticket is removed; a new one

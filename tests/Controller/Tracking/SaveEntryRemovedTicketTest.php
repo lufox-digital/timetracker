@@ -27,6 +27,8 @@ use Tests\Fixtures\Jira\FileJiraApiFactory;
 use Tests\Traits\BooksAgentWork;
 use Tests\Traits\SavesTrackingEntries;
 
+use function array_column;
+use function array_key_first;
 use function array_map;
 use function array_replace;
 use function is_array;
@@ -461,6 +463,77 @@ final class SaveEntryRemovedTicketTest extends AbstractWebTestCase
         self::assertSame(['', '', 'SA-1'], [$this->storedRow($unit['human'])['ticket'], $this->storedRow($unit['first'])['ticket'], $this->storedRow($unit['second'])['ticket']]);
     }
 
+    /**
+     * @return iterable<string, array{bool}>
+     */
+    public static function deletedByHandProvider(): iterable
+    {
+        yield 'the worklog is deleted by hand, as the notice says' => [true];
+        yield 'the worklog is still there and moves' => [false];
+    }
+
+    #[DataProvider('deletedByHandProvider')]
+    public function testANewTicketAfterAWorklogWasLeftHasOneWorklog(bool $isDeletedByHand): void
+    {
+        $saved = $this->saved(['ticket' => 'SA-1']);
+        $worklogId = $this->worklogIdOf($saved['id']);
+        $this->database()->executeStatement('UPDATE ticket_systems SET book_time = 0 WHERE id = 1');
+        $this->entityManager()->clear();
+        $answer = $this->save($saved + ['ticket' => '']);
+        self::assertSame([$this->notice($saved['id'], 'worklog_left')], $answer['worklogNotBooked'] ?? null);
+        $this->database()->executeStatement('UPDATE ticket_systems SET book_time = 1 WHERE id = 1');
+        $this->entityManager()->clear();
+        if ($isDeletedByHand) {
+            $this->jira->request('DELETE', sprintf('issue/SA-1/worklog/%d', $worklogId), []);
+        }
+
+        $answer = $this->save(['id' => $saved['id'], 'ticket' => 'SA-2']);
+
+        self::assertArrayNotHasKey('worklogNotBooked', $answer);
+        $this->assertOnlyWorklogIsOn('SA-2', $saved['id']);
+    }
+
+    /** The unlinking is stored before the booking, so a booking that fails leaves an entry that is not sent yet. */
+    public function testAFailedBookingOnTheNewTicketLeavesAnUnsentEntry(): void
+    {
+        $saved = $this->saved(['ticket' => 'SA-1']);
+        $worklogId = $this->worklogIdOf($saved['id']);
+        $this->database()->executeStatement("UPDATE entries SET ticket = '' WHERE id = ?", [$saved['id']]);
+        $this->jira->request('DELETE', sprintf('issue/SA-1/worklog/%d', $worklogId), []);
+        $this->jira->refuse('POST issue/SA-2/worklog');
+        $this->entityManager()->clear();
+
+        $this->save(['id' => $saved['id'], 'ticket' => 'SA-2']);
+
+        $this->assertStatusCode(200);
+        $row = $this->storedRow($saved['id']);
+        self::assertSame([null, 0], [$row['worklog_id'], $row['synced_to_ticketsystem']]);
+    }
+
+    #[DataProvider('deletedByHandProvider')]
+    public function testANewTicketOfAnAgentUnitHasOneWorklog(bool $isDeletedByHand): void
+    {
+        $this->setBookingRule();
+        $unit = $this->book(['start' => '10:05', 'ticket' => 'SA-1', 'description' => 'one']);
+        $deletion = sprintf('issue/SA-1/worklog/%d', $this->worklogIdOf($unit['human']));
+        $this->jira->refuse('DELETE ' . $deletion);
+        $this->entityManager()->clear();
+        $this->useToken(['entries:write', 'reporting:read']);
+        $tool = self::getContainer()->get(UpdateEntryTool::class);
+        self::assertInstanceOf(UpdateEntryTool::class, $tool);
+        $answer = $tool->updateEntry($unit['agent'], ticket: '');
+        self::assertEquals([$this->notice($unit['human'], 'worklog_left')], $answer['worklogNotBooked'] ?? null);
+        $this->jira->refuse();
+        if ($isDeletedByHand) {
+            $this->jira->request('DELETE', $deletion, []);
+        }
+
+        $answer = $tool->updateEntry($unit['agent'], ticket: 'SA-2');
+
+        self::assertArrayNotHasKey('worklogNotBooked', $answer);
+        $this->assertOnlyWorklogIsOn('SA-2', $unit['human']);
+    }
+
     /** A sync run neither books the entry again nor misses its worklog. */
     public function testALaterSyncRunLeavesTheEntryAlone(): void
     {
@@ -497,6 +570,13 @@ final class SaveEntryRemovedTicketTest extends AbstractWebTestCase
     private function notice(int $entryId, string $reason): array
     {
         return ['entryId' => $entryId, 'reason' => $reason, 'ticket' => 'SA-1', 'ticketSystemId' => 1, 'ticketSystemName' => 'testSystem'];
+    }
+
+    private function assertOnlyWorklogIsOn(string $ticket, int $entryId): void
+    {
+        $worklogs = $this->jira->worklogs();
+        self::assertSame([$ticket], array_column($worklogs, 'issue'));
+        self::assertSame(array_key_first($worklogs), $this->storedRow($entryId)['worklog_id']);
     }
 
     /**
