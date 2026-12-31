@@ -223,7 +223,7 @@ class ProjectRepository extends ServiceEntityRepository
     }
 
     /**
-     * Clears the subtickets of the projects that have none, because they have no ticket number.
+     * Clears the subtickets of the active projects that have none, because they have no ticket number.
      *
      * @return int the number of projects cleared
      */
@@ -235,6 +235,7 @@ class ProjectRepository extends ServiceEntityRepository
             ->set('p.subticketsSyncedAt', ':syncedAt')
             ->where("p.jiraTicket IS NULL OR TRIM(p.jiraTicket) = ''")
             ->andWhere("p.subtickets != ''")
+            ->andWhere('p.active = true')
             ->setParameter('syncedAt', $syncedAt, Types::DATETIME_IMMUTABLE)
             ->getQuery()
             ->execute();

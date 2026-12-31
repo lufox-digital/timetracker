@@ -67,8 +67,8 @@ projects keep their last subtickets.
 
 A project that fails keeps its last subtickets too, and the run goes on with the next one. The run
 skips the other projects of a Jira and reports them with the same reason when that Jira takes no
-connection, or when two of its answers in a row do not come in time (a `504` of a proxy before Jira
-counts as well). A request of the command has 60 seconds, one of a web request 10 seconds.
+connection, or when two projects in a row end with an answer that does not come in time (a `504` of a
+proxy before Jira counts as well). A request of the command has 60 seconds, one of a web request 10 seconds.
 
 The command prints one line for each failed project (ID, name, customer and reason) and ends with
 exit code **1** if at least one failed or the run ended early, otherwise with **0** and without

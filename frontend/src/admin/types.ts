@@ -160,8 +160,9 @@ export interface EntityDescriptor {
   syncSubticketsEndpoint?: (row: Record<string, unknown>) => string
   /**
    * Optional toolbar "Sync all subtickets" action (Projects): POST here to sync
-   * the subtickets of all active Jira projects with a ticket number in one pass, then
-   * refresh. Confirmed first — it asks Jira for each of them and can take a while.
+   * the subtickets of all active Jira projects with a ticket number. The answer names
+   * the projects its time was not enough for; the shell syncs these one by one, then
+   * refreshes. Confirmed first — it asks Jira for each of them and can take a while.
    */
   syncAllSubticketsEndpoint?: string
 }

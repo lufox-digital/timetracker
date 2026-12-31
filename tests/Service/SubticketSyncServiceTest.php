@@ -574,6 +574,25 @@ final class SubticketSyncServiceTest extends TestCase
         self::assertSame([$project], $this->createService($registry, self::createStub(JiraOAuthApiFactory::class))->startFullRun());
     }
 
+    public function testAFullRunThatCannotStartAnswersAFixedText(): void
+    {
+        $cause = new RuntimeException('Deadlock found when trying to get lock');
+        $repository = self::createStub(ProjectRepository::class);
+        $repository->method('clearSubticketsWithoutMainTicket')->willThrowException($cause);
+        $registry = self::createStub(ManagerRegistry::class);
+        $registry->method('getRepository')->willReturn($repository);
+        $logger = $this->createMock(LoggerInterface::class);
+        $logger->expects(self::once())->method('error')->with(self::anything(), ['exception' => $cause]);
+
+        try {
+            $this->createService($registry, self::createStub(JiraOAuthApiFactory::class), $logger)->startFullRun();
+            self::fail('A run that cannot start must say so.');
+        } catch (SubticketSyncException $subticketSyncException) {
+            self::assertSame(500, $subticketSyncException->getCode());
+            self::assertSame('An internal error occurred. The server log has the details.', $subticketSyncException->getMessage());
+        }
+    }
+
     /** @var list<string> the main tickets Jira was asked for, in order */
     private array $askedTickets = [];
 

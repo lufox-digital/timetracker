@@ -828,6 +828,8 @@ export function AdminCrudShell(props: {
     } catch (caught) {
       setSyncAllError(apiErrorMessage(caught, m.app_load_error()))
       setSyncAllFailures([])
+      // A run that ended early has stored the projects before the failure.
+      await refreshAfterMutation()
     } finally {
       setSyncAllPending(false)
     }

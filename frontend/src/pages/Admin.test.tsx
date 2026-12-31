@@ -539,6 +539,23 @@ describe('Admin', () => {
     }
   })
 
+  it('reads the projects again after a sync-all that ended early', async () => {
+    mockEndpoints()
+    postJson.mockRejectedValue(new Error('An internal error occurred.'))
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const { getByRole, findByRole, unmount } = renderAdmin('/admin/projects')
+    await waitFor(() => expect(getByRole('gridcell', { name: 'Site' })).toBeInTheDocument())
+    const reads = () => getJson.mock.calls.filter(([path]) => String(path).startsWith('/getAllProjects')).length
+    const before = reads()
+
+    fireEvent.click(getByRole('button', { name: 'Sync all subtickets' }))
+
+    expect(await findByRole('alert')).toBeInTheDocument()
+    await waitFor(() => expect(reads()).toBeGreaterThan(before))
+
+    unmount()
+  })
+
   it('names the failed projects of a sync-all under each reason, and drops them after a success', async () => {
     mockEndpoints()
     const noConnection = 'The Jira connection of pat.lead (project lead) to "Acme Jira" is missing. pat.lead has to open this address: /jira/connect/3'

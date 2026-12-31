@@ -75,7 +75,7 @@ Recreate the `app-pub` and `app-cache` volumes at this upgrade, and also at a ro
 ### Impact
 
 - An inactive project is not part of a full run any more and keeps its last subtickets.
-- The first full run clears the subtickets of projects without a ticket number.
+- The first full run clears the subtickets of active projects without a ticket number.
 - `tt:sync-subtickets` goes on after a failure. It ends with exit code 1 when a project failed (before, usually 255). Its output can contain the user name of a project lead.
 - `POST /projects/{project}/syncsubtickets` does not pass on the status of Jira. It answers 400 when the Jira connection of the project lead is missing or refused (before, 401 for a refused one), 502 when Jira gives no usable answer, and 504 when it gives none in time.
 - Each request of a sync to Jira has a time limit; before, there was none. `tt:sync-subtickets` has 10 seconds to connect and 60 seconds in total for each request. The page, the button of a project and the save of a project have 10 seconds for each request and 20 seconds for all of them together.

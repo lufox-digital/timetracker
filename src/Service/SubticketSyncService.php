@@ -68,8 +68,10 @@ class SubticketSyncService
     }
 
     /**
-     * Clears the subtickets of projects without a main ticket, which needs no Jira, and
+     * Clears the subtickets of active projects without a main ticket, which needs no Jira, and
      * returns the projects that a full run has to read from Jira.
+     *
+     * @throws SubticketSyncException When the database refuses it
      *
      * @return list<Project>
      */
@@ -77,9 +79,16 @@ class SubticketSyncService
     {
         $projectRepository = $this->managerRegistry->getRepository(Project::class);
         assert($projectRepository instanceof ProjectRepository);
-        $projectRepository->clearSubticketsWithoutMainTicket($this->clock->now());
 
-        return $projectRepository->findForSubticketSync();
+        try {
+            $projectRepository->clearSubticketsWithoutMainTicket($this->clock->now());
+
+            return $projectRepository->findForSubticketSync();
+        } catch (Throwable $throwable) {
+            $this->logger->error('A full subticket sync could not start', ['exception' => $throwable]);
+
+            throw new SubticketSyncException('An internal error occurred. The server log has the details.', 500, [], $throwable);
+        }
     }
 
     /**

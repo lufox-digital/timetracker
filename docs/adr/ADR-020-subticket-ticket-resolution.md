@@ -81,16 +81,17 @@ subtickets available"; the SolidJS rewrite carried over neither until
    same selection (`ProjectRepository::findForSubticketSync`) and the same loop
    (`SubticketSyncService::syncProjects`).
    - A full run reads the **active** projects on a ticket system of **type Jira** that have a
-     **ticket number**. Projects without a ticket number have no subtickets: their list is
-     cleared by one statement, without a request. An inactive project keeps its last list;
+     **ticket number**. Active projects without a ticket number have no subtickets: their list
+     is cleared by one statement, without a request. An inactive project keeps its last list;
      its own button and `tt:sync-subtickets <id or name>` still sync it.
    - A project that fails does not stop the run. The page and the CLI name each failed project
      with the reason; the CLI ends with exit code 1. Every request has a time limit (10 seconds
      to connect, 60 seconds in total). The run skips the other projects of a ticket system when
-     no connection is made, or when two answers in a row are missing: a time limit that passed,
-     or the 504 of a proxy before Jira. Each of the others could wait as long again. One missing
-     answer alone skips nothing, because a single large epic can be slow, and any answer in
-     between starts the count again.
+     no connection is made, or when two projects in a row end with a missing answer: a time limit
+     that passed, or the 504 of a proxy before Jira. Each of the others could wait as long again.
+     One such project alone skips nothing, because a single large epic can be slow. A project in
+     between that ends with an answer of Jira starts the count again. On the page a refused
+     connection does not, because it has the same status as a missing setting.
    - PHP ends a web request after 30 seconds. A web request (the toolbar action, the button of a
      project, the save of a project) therefore gives all its requests to Jira together 20 seconds
      (`JiraRequestDeadline`), and each at most 10. They end 25 seconds after the begin of the web

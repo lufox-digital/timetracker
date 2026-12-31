@@ -82,6 +82,7 @@ final class ProjectSubticketSyncQueriesTest extends AbstractWebTestCase
         $emptyNumber = $this->createProject('empty ticket number', $this->jira, '', subtickets: 'OLD-2');
         $withNumber = $this->createProject('ticket number', $this->jira, 'ABC-1', subtickets: 'ABC-2');
         $nothingToClear = $this->createProject('nothing to clear', $this->jira, '', subtickets: '');
+        $inactive = $this->createProject('inactive', $this->jira, null, active: false, subtickets: 'OLD-3');
         $at = new DateTimeImmutable('2026-03-04 05:06:07');
 
         self::assertSame(2, $this->projectRepository->clearSubticketsWithoutMainTicket($at));
@@ -90,6 +91,7 @@ final class ProjectSubticketSyncQueriesTest extends AbstractWebTestCase
         self::assertSame(['', '2026-03-04 05:06:07'], $this->stored($emptyNumber));
         self::assertSame(['ABC-2', null], $this->stored($withNumber));
         self::assertSame(['', null], $this->stored($nothingToClear));
+        self::assertSame(['OLD-3', null], $this->stored($inactive));
     }
 
     private function createProject(string $name, ?TicketSystem $ticketSystem, ?string $jiraTicket, bool $active = true, ?string $subtickets = null): int
