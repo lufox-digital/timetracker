@@ -20,8 +20,8 @@ describe('loginThrottleMessage', () => {
 
   it('is null for any other refusal', () => {
     expect(loginThrottleMessage(null)).toBeNull()
-    expect(loginThrottleMessage('Invalid credentials.')).toBeNull()
-    expect(loginThrottleMessage({ ok: false, error: 'Invalid credentials.' })).toBeNull()
+    expect(loginThrottleMessage('Authentication failed. Please check your credentials.')).toBeNull()
+    expect(loginThrottleMessage({ ok: false, error: 'Authentication failed. Please check your credentials.' })).toBeNull()
   })
 })
 

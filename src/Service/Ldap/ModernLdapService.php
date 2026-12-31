@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace App\Service\Ldap;
 
+use App\Exception\Ldap\LdapConnectionException;
 use App\Service\TypeSafety\ArrayTypeHelper;
 use Exception;
 use InvalidArgumentException;
@@ -240,11 +241,19 @@ class ModernLdapService
     /**
      * Gets LDAP connection with user credentials.
      *
+     * @throws LdapConnectionException
      * @throws LdapException
      */
     private function getConnection(): Ldap
     {
         if (!$this->ldap instanceof Ldap) {
+            if (true === $this->config['useSsl']) {
+                new LdapTlsOptions(
+                    ArrayTypeHelper::getString($this->config, 'tlsCaFile', '') ?? '',
+                    true === $this->config['tlsSkipVerify'],
+                )->apply();
+            }
+
             $options = $this->buildLdapOptions();
             $this->ldap = new Ldap($options);
         }
@@ -446,6 +455,9 @@ class ModernLdapService
         $userNameField = $this->parameterBag->get('ldap_usernamefield');
         $userNameFieldValue = is_scalar($userNameField) ? (string) $userNameField : 'uid';
 
+        $tlsCaFile = $this->parameterBag->get('ldap_tls_ca_file');
+        $tlsCaFileValue = is_scalar($tlsCaFile) ? (string) $tlsCaFile : '';
+
         return [
             'host' => $hostValue,
             'port' => $portValue,
@@ -454,6 +466,8 @@ class ModernLdapService
             'baseDn' => $baseDnValue,
             'userNameField' => $userNameFieldValue,
             'useSsl' => $useSslValue,
+            'tlsCaFile' => $tlsCaFileValue,
+            'tlsSkipVerify' => true === $this->parameterBag->get('ldap_tls_skip_verify'),
         ];
     }
 }

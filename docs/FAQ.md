@@ -39,6 +39,9 @@ login page. *Stay signed in* keeps the session for 30 days on that browser.
 - **Wrong credentials:** the login checks your directory (LDAP/AD) password —
   the same one you use for other company systems. TimeTracker itself cannot
   reset it; use your organization's usual password process.
+- **"Signing in with a password is not possible at the moment":** TimeTracker
+  cannot reach your company directory or does not trust it. Your password is not
+  the cause; tell your administrator.
 - **"This account has been deactivated":** an administrator has disabled your
   account (Administration → Users → Active). Ask an admin to re-activate it.
 - **First-ever login fails although the password is right:** if the instance

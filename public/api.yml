@@ -1401,7 +1401,7 @@ paths:
 
   /getUsers:
     get:
-      summary: Returns a list of users
+      summary: Returns all users to project leads and admins, and to everybody else only their own account
       tags:
         - User
       responses:
@@ -1415,6 +1415,7 @@ paths:
   /interpretation/activity:
     get:
       summary: Data for the 'effort by activity' diagram
+      description: Project leads and admins get the entries of everybody, other accounts only their own.
       tags:
         - Activity
       parameters:
@@ -1457,6 +1458,7 @@ paths:
   /interpretation/customer:
     get:
       summary: Data for the 'effort by customer' diagram
+      description: Project leads and admins get the entries of everybody, other accounts only their own.
       tags:
         - Customer
       parameters:
@@ -1498,6 +1500,7 @@ paths:
   /interpretation/entries:
     get:
       summary: Data for the 'last entries' diagram
+      description: Project leads and admins get the entries of everybody, other accounts only their own.
       tags:
         - Entries
       parameters:
@@ -1577,6 +1580,7 @@ paths:
   /interpretation/project:
     get:
       summary: Data for the 'effort by project' diagram
+      description: Project leads and admins get the entries of everybody, other accounts only their own.
       tags:
         - Project
       parameters:
@@ -1617,6 +1621,7 @@ paths:
   /interpretation/ticket:
     get:
       summary: Data for the 'effort by ticket' diagram
+      description: Project leads and admins get the entries of everybody, other accounts only their own.
       tags:
         - Ticketsystem
       parameters:
@@ -1658,6 +1663,7 @@ paths:
   /interpretation/time:
     get:
       summary: Data for the 'Hours - Day' diagram
+      description: Project leads and admins get the entries of everybody, other accounts only their own.
       tags:
         - Entries
       parameters:
@@ -1711,6 +1717,7 @@ paths:
   /interpretation/user:
     get:
       summary: Time evaluation of users
+      description: Project leads and admins get the entries of everybody, other accounts only their own.
       tags:
         - User
       parameters:
@@ -2022,6 +2029,9 @@ paths:
                   passkeyRequired:
                     type: boolean
                     description: Only when the password is right and the account has to sign in with its passkey
+                  passwordLoginUnavailable:
+                    type: boolean
+                    description: Only when the LDAP directory cannot be asked, so the password was not checked
 
   /logout:
     get:

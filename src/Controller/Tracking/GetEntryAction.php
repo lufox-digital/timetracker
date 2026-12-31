@@ -39,11 +39,9 @@ final class GetEntryAction extends BaseTrackingController
             );
         }
 
-        // A normal developer may only view their own entries; admins and project
-        // leads (ROLE_ADMIN — PL carries it for v4 compatibility) may view any.
+        // Everybody reads their own entries, project leads and admins read any.
         if ($entry->getUserId() !== $currentUser?->getId()
-            && !$this->isGranted('ROLE_ADMIN')
-            && (!$currentUser instanceof User || !$currentUser->getType()->isPl())
+            && (!$currentUser instanceof User || !$currentUser->getType()->maySeeOtherUsers())
         ) {
             return new Error(
                 $this->translate('You are not allowed to view this entry.'),

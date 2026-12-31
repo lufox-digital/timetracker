@@ -162,9 +162,9 @@ export const activitiesQuery = optionSourceQuery('activities', '/getActivities',
 // The work-log grid serves every user, so it uses the open /getCustomers
 // (user-scoped) rather than the ROLE_ADMIN /getAllCustomers.
 export const trackingCustomersQuery = optionSourceQuery('tracking-customers', '/getCustomers', 'customer')
-// The users a non-admin may filter by: the open /getUsers answers a developer
-// with only themselves and other users with everyone (GetUsersAction). Its own
-// cache key keeps it apart from the ROLE_ADMIN /getAllUsers source (#1073).
+// The users a non-admin may filter by: the open /getUsers answers everybody
+// except PL and ADMIN with only themselves (GetUsersAction). Its own cache key
+// keeps it apart from the ROLE_ADMIN /getAllUsers source (#1073).
 export const visibleUsersQuery = optionSourceQuery('visible-users', '/getUsers', 'user', 'username')
 
 // ── Time-tracking work-log entries (the /ui/tracking grid) ───────────────────

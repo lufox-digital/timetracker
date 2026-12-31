@@ -9,9 +9,12 @@ declare(strict_types=1);
 
 namespace Tests\Controller;
 
+use App\Security\LoginFormAuthenticator;
+use ReflectionClassConstant;
 use RuntimeException;
 use Symfony\Component\HttpKernel\Event\RequestEvent;
 use Symfony\Component\HttpKernel\KernelEvents;
+use Symfony\Component\Security\Core\Exception\CustomUserMessageAuthenticationException;
 use Symfony\Component\Security\Core\Exception\TooManyLoginAttemptsAuthenticationException;
 use Symfony\Component\Security\Http\SecurityRequestAttributes;
 use Symfony\Contracts\Translation\TranslatorInterface;
@@ -170,6 +173,43 @@ final class SecurityControllerTest extends AbstractWebTestCase
         self::assertStringContainsString('3', $expected);
         self::assertStringNotContainsString('%minutes%', $content);
         self::assertStringContainsString('<p class="form-status is-error" role="alert">' . htmlspecialchars($expected) . '</p>', $content);
+    }
+
+    /**
+     * The refusal for a directory that could not be asked, in the no-JS form.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('provideDirectoryUnavailable')]
+    public function testLoginPageDoesNotBlameThePasswordForTheDirectory(string $language, string $expected): void
+    {
+        self::ensureKernelShutdown();
+        $kernelBrowser = self::createClient();
+        $container = $kernelBrowser->getContainer();
+        $message = new ReflectionClassConstant(LoginFormAuthenticator::class, 'DIRECTORY_UNAVAILABLE')->getValue();
+        self::assertIsString($message);
+        $exception = new CustomUserMessageAuthenticationException($message);
+        $container->get('event_dispatcher')->addListener(
+            KernelEvents::REQUEST,
+            static function (RequestEvent $event) use ($exception): void {
+                $event->getRequest()->attributes->set(SecurityRequestAttributes::AUTHENTICATION_ERROR, $exception);
+            },
+        );
+
+        $kernelBrowser->request(\Symfony\Component\HttpFoundation\Request::METHOD_GET, '/login', server: ['HTTP_ACCEPT_LANGUAGE' => $language]);
+
+        self::assertResponseIsSuccessful();
+        self::assertStringContainsString('<p class="form-status is-error" role="alert">' . $expected, (string) $kernelBrowser->getResponse()->getContent());
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     */
+    public static function provideDirectoryUnavailable(): iterable
+    {
+        yield 'German' => ['de', 'Die Anmeldung mit Passwort ist zurzeit nicht möglich.'];
+        yield 'English' => ['en', 'Signing in with a password is not possible at the moment.'];
+        yield 'Spanish' => ['es', 'En este momento no es posible iniciar sesión con contraseña.'];
+        yield 'French' => ['fr', 'La connexion par mot de passe n&#039;est pas possible pour le moment.'];
+        yield 'Russian' => ['ru', 'Вход по паролю сейчас невозможен.'];
     }
 
     /**

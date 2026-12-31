@@ -108,7 +108,7 @@ make reset-test-db
 Login always goes through [`src/Security/LoginFormAuthenticator.php`](../src/Security/LoginFormAuthenticator.php), which binds against LDAP via `App\Service\Ldap\LdapClientService` (the class was renamed; its log lines still say `LdapAuthenticator`).
 
 1. **Check the `LDAP_*` variables** (`.env` / `.env.local`): `LDAP_HOST`,
-   `LDAP_PORT`, `LDAP_USESSL`, `LDAP_READUSER`, `LDAP_READPASS`, `LDAP_BASEDN`,
+   `LDAP_PORT`, `LDAP_USESSL`, `LDAP_TLS_CA_FILE`, `LDAP_READUSER`, `LDAP_READPASS`, `LDAP_BASEDN`,
    `LDAP_USERNAMEFIELD` (use `sAMAccountName` for Active Directory, `uid`
    otherwise), `LDAP_CREATE_USER`.
 2. **Local development** ships an OpenLDAP server (`ldap-dev` service) with
@@ -139,6 +139,54 @@ Login always goes through [`src/Security/LoginFormAuthenticator.php`](../src/Sec
    password of a local account, a deactivated account (step 4) and, with
    `LDAP_HOST` empty, a login to a non-local account are not written.
    An LDAP error is written with the debug context of the request.
+7. **"Signing in with a password is not possible at the moment":** the directory
+   could not be asked for the name. The log line `LDAP connection failed` names
+   the reason: the server is unreachable, refuses `LDAP_READUSER` or the search
+   below `LDAP_BASEDN`, or its [certificate was refused](#ldap-certificate-refused).
+   See also the [login limit](#login-limit-while-the-directory-is-down).
+8. **"Authentication failed. Please check your credentials." although they are
+   right:** the password is checked on a second connection, which can fail alone,
+   for example when `LDAP_HOST` leads to several servers. The log line
+   `LDAP: User bind failed.` names the reason; a refused password is a warning with
+   code 49, everything else is an error.
+
+### Login limit while the directory is down
+
+A login that fails because of the directory counts like one with a wrong
+password. After 5 of them within a minute for one username, or 25 for all
+usernames together from one client address, the next login from there gets "Too
+many failed login attempts" for up to a minute. The limit of the address holds
+for local accounts and passkeys too. An office behind one public address can
+reach it, and so can a whole installation whose reverse proxy is not in
+`TRUSTED_PROXY_LIST`. An administrator who needs a local account for the repair
+signs in from another address or waits a minute without further attempts from
+this one.
+
+### LDAP certificate refused
+
+With `LDAP_USESSL=true` the certificate of the LDAP server is checked. The log
+line `LDAP: The certificate of the LDAP server was refused.` holds the reason in
+`error` and the CA that was used in `trustedCa`:
+
+| `error` contains | Cause | Repair |
+|------------------|-------|--------|
+| `self-signed certificate`, `unable to get local issuer certificate` | The CA is not trusted | Name the certificate of the private CA in `LDAP_TLS_CA_FILE`. If it is there already, the file holds another CA, or the certificate of the issuing CA is missing in it |
+| `unable to get issuer certificate` | `LDAP_TLS_CA_FILE` holds the issuing CA without the root | Put the root certificate into the file too |
+| `signature failure`, or another error without `SSL routines` | `LDAP_TLS_CA_FILE` holds a CA of the same name with another key, for example the one before a renewal | Replace the file with the present CA certificate |
+| `hostname does not match` | `LDAP_HOST` is not a name in the certificate | Set `LDAP_HOST` to a name in the certificate; an IP address works only if the certificate contains it |
+| `hostname does not match` for `LDAP_HOST=localhost` | The LDAP library does not look for `localhost` in the certificate but for the host name of the machine, here the container | Use a name from the certificate that leads to the same address, for example with `extra_hosts: ["ldap.example.com:127.0.0.1"]` |
+| `certificate has expired` | The certificate, or the one of its CA, is too old | Renew it on the LDAP server |
+
+`LDAP_TLS_CA_FILE cannot be read` or `holds no certificate in PEM format` in the
+line `LDAP connection failed`: look at the mount, the file permissions (the
+container runs as uid 1000) and the format. `check LDAP_HOST and LDAP_TLS_CA_FILE`
+has two possible causes: `LDAP_HOST` is not one plain host name (no `ldaps://`, no
+blank), or the file is damaged.
+`openssl x509 -inform der -in ca.cer -out ldap-ca.pem` converts a DER file.
+
+Settings: [Certificate of the LDAP server](configuration.md#certificate-of-the-ldap-server).
+The command in [BREAKING-CHANGES.md](BREAKING-CHANGES.md#2026-12-31--v800-the-certificate-of-the-ldap-server-is-checked)
+tests a server without a login.
 
 ## Frontend build issues (blank UI, 404 on /build-ui assets)
 

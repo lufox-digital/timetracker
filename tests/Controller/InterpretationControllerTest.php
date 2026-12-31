@@ -18,6 +18,7 @@ use function count;
 use function is_array;
 use function is_string;
 use function rsort;
+use function sprintf;
 
 /**
  * @internal
@@ -109,6 +110,92 @@ final class InterpretationControllerTest extends AbstractWebTestCase
         $names = array_column($json, 'name');
         self::assertContains('developer', $names);
         self::assertNotContains('unittest', $names);
+    }
+
+    /**
+     * Only the types that UserType::maySeeOtherUsers() lists see other people.
+     */
+    #[DataProvider('ownEntriesOnlyProvider')]
+    public function testAnAccountThatMayNotSeeOthersGetsNothingOfThem(string $type, string $path): void
+    {
+        self::assertNotNull($this->connection);
+        $this->connection->executeStatement('UPDATE users SET type = ? WHERE id = 2', [$type]);
+        $this->logInSession('developer');
+
+        // User 1 has entries in the fixtures.
+        $this->client->request(\Symfony\Component\HttpFoundation\Request::METHOD_GET, $path, ['user' => 1]);
+
+        $this->assertStatusCode(200);
+        self::assertSame([], $this->getJsonResponse($this->client->getResponse()));
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     */
+    public static function ownEntriesOnlyProvider(): iterable
+    {
+        foreach (['USER', 'DEV', ''] as $type) {
+            foreach (['entries', 'customer', 'project', 'activity', 'ticket', 'user', 'time'] as $view) {
+                yield sprintf('%s, %s', '' === $type ? 'not configured' : $type, $view) => [$type, '/interpretation/' . $view];
+            }
+        }
+    }
+
+    /**
+     * The target hours follow the contract of the one person whose entries are
+     * shown. User 2 has 2 hours on a Monday in January 2020.
+     */
+    #[DataProvider('targetHoursProvider')]
+    public function testTheTargetHoursAreThoseOfTheOnlyVisiblePerson(string $type, int $expected): void
+    {
+        self::assertNotNull($this->connection);
+        $this->connection->executeStatement('UPDATE users SET type = ? WHERE id = 2', [$type]);
+        $this->connection->executeStatement(
+            "INSERT INTO entries (day, start, end, customer_id, project_id, activity_id, description, ticket, duration, user_id, class, synced_to_ticketsystem, internal_jira_ticket_original_key)
+             VALUES ('2020-01-06', '08:00:00', '10:00:00', 1, 1, 1, 'mon', 'OWN-1', 120, 2, 1, 0, '')",
+        );
+        $this->logInSession('developer');
+
+        $this->client->request(\Symfony\Component\HttpFoundation\Request::METHOD_GET, '/interpretation/time', ['ticket' => 'OWN-1']);
+
+        $this->assertStatusCode(200);
+        $this->assertJsonStructure([['name' => '20-01-06', 'hours' => 2, 'expected' => $expected]], $this->getJsonResponse($this->client->getResponse()));
+    }
+
+    /**
+     * @return iterable<string, array{string, int}>
+     */
+    public static function targetHoursProvider(): iterable
+    {
+        yield 'USER' => ['USER', 2];
+        yield 'DEV' => ['DEV', 2];
+        yield 'not configured' => ['', 2];
+        yield 'PL sees everybody, so no contract applies' => ['PL', 0];
+    }
+
+    #[DataProvider('viewProvider')]
+    public function testAnAccountThatMaySeeOthersGetsTheirEntries(string $type, string $path): void
+    {
+        self::assertNotNull($this->connection);
+        $this->connection->executeStatement('UPDATE users SET type = ? WHERE id = 2', [$type]);
+        $this->logInSession('developer');
+
+        $this->client->request(\Symfony\Component\HttpFoundation\Request::METHOD_GET, $path, ['user' => 1]);
+
+        $this->assertStatusCode(200);
+        self::assertNotSame([], $this->getJsonResponse($this->client->getResponse()));
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     */
+    public static function viewProvider(): iterable
+    {
+        foreach (['PL', 'ADMIN'] as $type) {
+            foreach (['entries', 'customer', 'project', 'activity', 'ticket', 'user', 'time'] as $view) {
+                yield sprintf('%s, %s', $type, $view) => [$type, '/interpretation/' . $view];
+            }
+        }
     }
 
     public function testDevAccountSeesOnlyItsOwnEntries(): void

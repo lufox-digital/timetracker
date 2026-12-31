@@ -30,10 +30,15 @@ use function is_int;
 use function is_object;
 use function is_string;
 use function sprintf;
+use function str_contains;
+use function str_replace;
 use function strlen;
 
 class LdapClientService
 {
+    /** Code of Laminas when ldap_connect() fails, which is before any contact with the server. */
+    private const int NOT_CONNECTED = -1;
+
     /** @var string LDAP host name or IP (always set from the ldap_host env via setHost() before use). */
     protected $host = '';
 
@@ -62,6 +67,12 @@ class LdapClientService
 
     /** @var bool Use SSL for LDAP-connection. */
     protected $useSSL = false;
+
+    /** @var string PEM file with the CA certificates to trust; empty for the CA list of the system. */
+    protected string $tlsCaFile = '';
+
+    /** @var bool Accept every certificate of the LDAP server. */
+    protected bool $tlsSkipVerify = false;
 
     /** @var array<string> */
     protected $teams = [];
@@ -107,9 +118,14 @@ class LdapClientService
         }
 
         $ldapOptions = $this->getLdapOptions();
-        $ldap = new Ldap($ldapOptions);
-
-        putenv('LDAPTLS_REQCERT=never');
+        $ldap = $this->createLdap($ldapOptions);
+        if ($this->useSSL && $this->tlsSkipVerify) {
+            $this->logger->warning('LDAP: The certificate of the LDAP server is not checked.', [
+                'setting' => 'LDAP_TLS_SKIP_VERIFY',
+                'host' => $this->host,
+                'port' => $this->port,
+            ]);
+        }
 
         try {
             $this->logger->debug('LDAP: Attempting read-only bind', [
@@ -133,22 +149,43 @@ class LdapClientService
                 'baseDn' => $this->baseDn,
             ]);
 
-            throw new LdapConnectionException('No connection to LDAP: ' . $ldapOptions['host'] . ': ' . $ldapException->getMessage(), $ldapException->getCode(), $ldapException);
+            throw new LdapConnectionException('No connection to LDAP: ' . $this->host . ': ' . $this->explainFailedBind($ldapException), $ldapException->getCode(), $ldapException);
         }
 
+        // Without the filter: it carries whatever was typed into the username field,
+        // and the production log writes the debug lines of a request with an error.
         $searchFilter = '(' . $this->userNameField . '=' . ldap_escape($this->userName) . ')';
         $this->logger->debug('LDAP: Searching for user', [
             'baseDn' => $this->baseDn,
-            'filter' => $searchFilter,
+            'userNameField' => $this->userNameField,
             'scope' => 'sub',
         ]);
 
-        $collection = $ldap->search(
-            $searchFilter,
-            $this->baseDn,
-            Ldap::SEARCH_SCOPE_SUB,
-            ['cn', 'distinguishedName', 'dn'],
-        );
+        try {
+            $collection = $ldap->search(
+                $searchFilter,
+                $this->baseDn,
+                Ldap::SEARCH_SCOPE_SUB,
+                ['cn', 'distinguishedName', 'dn'],
+            );
+        } catch (LdapException $ldapException) {
+            // Laminas appends the filter.
+            $error = str_replace($searchFilter, '(filter)', $ldapException->getMessage());
+            $this->logger->error('LDAP: User search failed.', [
+                'error' => $error,
+                'code' => $ldapException->getCode(),
+                'host' => $this->host,
+                'port' => $this->port,
+                'useSSL' => $this->useSSL,
+                'baseDn' => $this->baseDn,
+            ]);
+
+            // Not chained, for the same reason: Symfony logs the whole chain of a
+            // failed login, and the message of $ldapException holds the filter.
+            $searchFailure = new LdapConnectionException('No answer to the LDAP search: ' . $this->host . ': ' . $error, $ldapException->getCode());
+
+            throw $searchFailure;
+        }
 
         if (!is_object($collection) || (0 === $collection->count())) {
             // Without the filter: it carries whatever was typed into the username
@@ -186,6 +223,9 @@ class LdapClientService
 
     /**
      * Verify password by logging in to ldap using the user's name and password.
+     *
+     * Every failure, one of the connection included, is a refusal of the
+     * credentials; the log names the cause.
      *
      * @param array<string, array<int, string>> $ldapEntry
      *
@@ -231,9 +271,8 @@ class LdapClientService
         $ldapOptions['username'] = $userDn;
         $ldapOptions['password'] = $this->userPass;
 
-        $ldap = new Ldap($ldapOptions);
-
         try {
+            $ldap = $this->createLdap($ldapOptions);
             $this->logger->debug('LDAP: Attempting user bind.', [
                 'host' => $this->host,
                 'port' => $this->port,
@@ -257,10 +296,72 @@ class LdapClientService
                 'bindDn' => $userDn,
             ]);
 
-            throw new LdapAuthenticationException('Login data could not be validated: ' . $ldapException->getMessage(), $ldapException->getCode(), $ldapException);
+            throw new LdapAuthenticationException('Login data could not be validated: ' . $this->explainFailedBind($ldapException), $ldapException->getCode(), $ldapException);
+        } catch (LdapConnectionException $connectionException) {
+            $this->logger->error('LDAP: User bind failed.', ['error' => $connectionException->getMessage(), 'bindDn' => $userDn]);
+
+            throw new LdapAuthenticationException('Login data could not be validated: ' . $connectionException->getMessage(), $connectionException->getCode(), $connectionException);
         }
 
         return true;
+    }
+
+    /**
+     * Every connection of this service comes from here, so none misses the TLS
+     * options. Laminas connects on bind().
+     *
+     * @param array<string, bool|int|string> $ldapOptions
+     *
+     * @throws LdapConnectionException
+     */
+    private function createLdap(array $ldapOptions): Ldap
+    {
+        if ($this->useSSL) {
+            new LdapTlsOptions($this->tlsCaFile, $this->tlsSkipVerify)->apply();
+        }
+
+        return new Ldap($ldapOptions);
+    }
+
+    /**
+     * The text of a failed bind for the log. ldap_connect() fails in the same way
+     * for a host name that is none and for a CA file with damaged content.
+     */
+    private function explainFailedBind(LdapException $ldapException): string
+    {
+        $this->logRefusedCertificate($ldapException);
+
+        $reason = $ldapException->getMessage();
+        if (self::NOT_CONNECTED === $ldapException->getCode() && $this->useSSL && !$this->tlsSkipVerify && '' !== $this->tlsCaFile) {
+            $reason .= sprintf(' (check LDAP_HOST and LDAP_TLS_CA_FILE: %s)', $this->tlsCaFile);
+        }
+
+        return $reason;
+    }
+
+    /**
+     * libldap reports a refused certificate as an unreachable server; only the
+     * text tells them apart. A CA with the right name and another key is reported
+     * without the word "certificate", as an error of the crypto library; other
+     * failures of the handshake come from its "SSL routines".
+     */
+    private function logRefusedCertificate(LdapException $ldapException): void
+    {
+        $error = $ldapException->getMessage();
+        $isCertificateError = str_contains($error, 'certificate')
+            || (str_contains($error, '; error:') && !str_contains($error, 'SSL routines'));
+        // Other codes carry the DN of the bind in their text, which can hold any word.
+        if (!$this->useSSL || LdapException::LDAP_SERVER_DOWN !== $ldapException->getCode() || !$isCertificateError) {
+            return;
+        }
+
+        $this->logger->error('LDAP: The certificate of the LDAP server was refused.', [
+            'error' => $error,
+            'host' => $this->host,
+            'port' => $this->port,
+            'trustedCa' => '' === $this->tlsCaFile ? 'CA list of the system' : $this->tlsCaFile,
+            'help' => 'docs/TROUBLESHOOTING.md#ldap-certificate-refused',
+        ]);
     }
 
     public function setUserName(string $username): static
@@ -385,6 +486,20 @@ class LdapClientService
     public function setUseSSL($useSSL): static
     {
         $this->useSSL = $this->toBoolValue($useSSL);
+
+        return $this;
+    }
+
+    public function setTlsCaFile(string $tlsCaFile): static
+    {
+        $this->tlsCaFile = $tlsCaFile;
+
+        return $this;
+    }
+
+    public function setTlsSkipVerify(bool $tlsSkipVerify): static
+    {
+        $this->tlsSkipVerify = $tlsSkipVerify;
 
         return $this;
     }

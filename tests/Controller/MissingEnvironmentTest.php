@@ -28,7 +28,7 @@ final class MissingEnvironmentTest extends AbstractWebTestCase
     #[Override]
     protected function setUp(): void
     {
-        $this->removeEnvironmentVariables(['REQUIRE_TWO_FACTOR', 'WEBAUTHN_RP_ID', 'WEBAUTHN_ALLOWED_ORIGINS', 'WEBAUTHN_LEGACY_RP_ID', 'WEBAUTHN_LEGACY_RP_ID_DEADLINE', 'MCP_ALLOWED_HOSTS']);
+        $this->removeEnvironmentVariables(['REQUIRE_TWO_FACTOR', 'WEBAUTHN_RP_ID', 'WEBAUTHN_ALLOWED_ORIGINS', 'WEBAUTHN_LEGACY_RP_ID', 'WEBAUTHN_LEGACY_RP_ID_DEADLINE', 'MCP_ALLOWED_HOSTS', 'LDAP_TLS_CA_FILE', 'LDAP_TLS_SKIP_VERIFY']);
         parent::setUp();
     }
 
@@ -60,6 +60,12 @@ final class MissingEnvironmentTest extends AbstractWebTestCase
         $options = $this->getJsonResponse($this->client->getResponse());
         self::assertIsArray($options['rp'] ?? null);
         self::assertSame('localhost', $options['rp']['id'] ?? null);
+    }
+
+    public function testTheCertificateOfTheLdapServerIsChecked(): void
+    {
+        self::assertFalse(self::getContainer()->getParameter('ldap_tls_skip_verify'));
+        self::assertSame('', self::getContainer()->getParameter('ldap_tls_ca_file'));
     }
 
     public function testPublishesNoOrigin(): void

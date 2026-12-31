@@ -84,6 +84,12 @@ final class GetStatusActionTest extends AbstractWebTestCase
         self::assertIsInt($apiTokenConfig['active']);
         self::assertSame('tt_pat_', $apiTokenConfig['prefix']);
 
+        // An administrator sees whether the certificate of the LDAP server is checked.
+        $authenticationConfig = $byId['authentication']['config'];
+        self::assertIsArray($authenticationConfig);
+        self::assertArrayHasKey('ldap_tls_ca_file', $authenticationConfig);
+        self::assertFalse($authenticationConfig['ldap_tls_skip_verify']);
+
         // Sessions are file-based and link ADR-019 — a regression guard against
         // silently reporting a shared backend that is not actually deployed.
         self::assertSame('ADR-019', $byId['sessions']['adr']);

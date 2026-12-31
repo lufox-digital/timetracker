@@ -58,8 +58,7 @@ final class GetAllEntriesAction extends BaseController
 
     private function entryPage(Request $request, InterpretationFiltersDto $interpretationFiltersDto, ?User $user): JsonResponse|Error
     {
-        // Check if user is either admin or PL type
-        if (!$this->isGranted('ROLE_ADMIN') && (!$user instanceof User || !$user->getType()->isPl())) {
+        if (!$user instanceof User || !$user->getType()->maySeeOtherUsers()) {
             return new Error($this->translate('You are not allowed to perform this action.'), Response::HTTP_FORBIDDEN);
         }
 

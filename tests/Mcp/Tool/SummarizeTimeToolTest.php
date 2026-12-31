@@ -12,6 +12,7 @@ namespace Tests\Mcp\Tool;
 use App\Mcp\Tool\LogTimeTool;
 use App\Mcp\Tool\SummarizeTimeTool;
 use Mcp\Exception\ToolCallException;
+use PHPUnit\Framework\Attributes\TestWith;
 use Tests\AbstractWebTestCase;
 use Tests\Traits\ActsAsApiTokenUser;
 
@@ -74,6 +75,36 @@ final class SummarizeTimeToolTest extends AbstractWebTestCase
 
         self::assertSame(['humanMinutes' => 20, 'agentMinutes' => 0, 'entries' => 1], $everyone['totals']);
         self::assertSame(['user' => 2], $everyone['scope']);
+    }
+
+    #[TestWith(['USER'])]
+    #[TestWith(['DEV'])]
+    #[TestWith([''])]
+    public function testAnAccountThatMayNotSeeOthersSeesOnlyItsOwnEntries(string $type): void
+    {
+        self::getContainer()->get('doctrine.dbal.default_connection')->executeStatement('UPDATE users SET type = ? WHERE id = 2', [$type]);
+        $this->useToken(['entries:write', 'reporting:read']);
+        self::getContainer()->get(LogTimeTool::class)->logTime(project: '1', activity: '1', start: '08:00', end: '09:00', date: self::DAY);
+        $this->useToken(['reporting:read'], 'developer');
+        $tool = self::getContainer()->get(SummarizeTimeTool::class);
+
+        $everyone = $tool->summarizeTime(from: self::DAY, to: self::DAY, allUsers: true);
+        self::assertSame(['humanMinutes' => 0, 'agentMinutes' => 0, 'entries' => 0], $everyone['totals']);
+        self::assertSame(['user' => 2], $everyone['scope']);
+        $this->assertToolError('only summarize its own time', static fn () => $tool->summarizeTime(user: 1));
+    }
+
+    public function testAProjectLeadSeesTheEntriesOfEverybody(): void
+    {
+        self::getContainer()->get('doctrine.dbal.default_connection')->executeStatement("UPDATE users SET type = 'PL' WHERE id = 2");
+        $this->useToken(['entries:write', 'reporting:read']);
+        self::getContainer()->get(LogTimeTool::class)->logTime(project: '1', activity: '1', start: '08:00', end: '09:00', date: self::DAY);
+        $this->useToken(['reporting:read'], 'developer');
+
+        $everyone = self::getContainer()->get(SummarizeTimeTool::class)->summarizeTime(from: self::DAY, to: self::DAY, allUsers: true);
+
+        self::assertSame(['humanMinutes' => 60, 'agentMinutes' => 0, 'entries' => 1], $everyone['totals']);
+        self::assertSame(['user' => null], $everyone['scope']);
     }
 
     public function testDevAccountCannotAskForAnotherUser(): void

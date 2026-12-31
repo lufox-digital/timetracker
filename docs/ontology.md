@@ -51,6 +51,8 @@ Two independent questions decide what a person can do.
 | `PL` | yes | yes, because `PL` currently also carries `ROLE_ADMIN` |
 | `ADMIN` | yes | yes |
 
+Only `PL` and `ADMIN` see the entries of other people, in the Evaluation and through the interfaces. Every other type sees only its own entries (`UserType::maySeeOtherUsers()`). There is one exception: `GET /getTicketTimeSummary/{ticket}` tells every login the names and the booked time of all people on a ticket, because the [userscript for Jira](features.md#jira-cloud-time-display-userscript) shows them.
+
 **Which customers and projects are offered for booking?** Teams and the *global* flags answer this.
 
 1. The tracking form offers a customer when the customer is **global**, or when the user and the customer share **at least one team**. The presets a user can pick follow the same rule.

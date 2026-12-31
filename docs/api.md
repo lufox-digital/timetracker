@@ -687,7 +687,7 @@ A failure answers 400 (the project or the Jira connection of its lead is not set
 - `days`: Number of recent days (default: 3)
 - `year`: Filter by year (triggers summary mode)
 - `month`: Filter by month (requires year)
-- `user`: User ID filter (for PL users, default: 0 = all)
+- `user`: User ID, in summary mode only, for project leads and admins (default: 0 = all). Everybody else gets their own sum
 - `customer`: Customer ID filter
 - `project`: Project ID filter
 
@@ -712,7 +712,7 @@ A failure answers 400 (the project or the Jira connection of its lead is not set
 **Response (200 OK)** - Filtered summary:
 ```json
 {
-  "totalWorkTime": 12600        // Total minutes worked
+  "totalWorkTime": 12600        // Booked human time in minutes
 }
 ```
 
@@ -786,7 +786,7 @@ Each entry has the key `ruleOwned` ([ADR-031](adr/ADR-031-booking-rule-for-agent
 ```
 
 ### GET /getUsers
-**Purpose**: Retrieve all users (username-sorted, current user moved to the top)
+**Purpose**: Retrieve the users that the caller may see: `PL` and `ADMIN` get all users (username-sorted, current user moved to the top), everybody else gets only their own account
 
 **Response (200 OK)**:
 ```json
@@ -975,10 +975,12 @@ An admin or project lead can read a foreign entry with `GET`, but not change it 
 `estimate.status`: `none` (no estimate), `ok`, `near` (≥ 90 %), `over` (at/above the estimate). `total` spans all users; `own` is the caller's share.
 
 ### GET /getTicketTimeSummary/{ticket}
-**Purpose**: Get time summary for specific ticket
+**Purpose**: Get the booked human time of a ticket, by activity and by person. The [userscript for Jira](features.md#jira-cloud-time-display-userscript) shows it.
+
+**Authentication**: Any login, or Bearer PAT with `reporting:read`. The answer names all people on the ticket, whatever the type of the caller
 
 **Parameters**:
-- `ticket`: Ticket identifier (optional)
+- `ticket`: Ticket identifier
 
 **Response (200 OK)**:
 ```json
@@ -992,6 +994,8 @@ An admin or project lead can read a foreign entry with `GET`, but not change it 
   }
 }
 ```
+
+`time` is a text for people with weeks, days, hours and minutes, where a day has 8 hours and a week 5 days. Calculate with `seconds`.
 
 **Response (404 Not Found)**: no times are booked on the ticket.
 
@@ -1019,7 +1023,7 @@ version. The log names the cause.
 
 ## Interpretation & Reporting APIs
 
-*Note: Interpretation endpoints require authentication; only `/interpretation/allEntries` requires a role. The group-by actions use `#[IsGranted('IS_AUTHENTICATED_REMEMBERED')]`. Visibility is scoped in code: in the group-by actions (`BaseInterpretationController::getEntries`) `DEV` users only see their own entries, and `allEntries` answers `403` to users who are neither `ROLE_ADMIN` nor `PL`.*
+*Note: Interpretation endpoints require authentication; only `/interpretation/allEntries` requires a role. The group-by actions use `#[IsGranted('IS_AUTHENTICATED_REMEMBERED')]`. Visibility is scoped in code: in the group-by actions (`BaseInterpretationController::getEntries`) only `PL` and `ADMIN` users see the entries of others, everybody else gets only their own, and `allEntries` answers `403` to everybody else.*
 
 ### GET /interpretation/allEntries
 **Purpose**: Retrieve the entries of all people, page by page
@@ -1180,7 +1184,7 @@ The other group-by addresses take the same parameters and, except for `/interpre
 ]
 ```
 
-`expected` is the working time of that day by contract. It is `0` on a public holiday, and can be `0` when the request does not name one `user`.
+`expected` is the working time of that day by contract. It is `0` on a public holiday, and for `PL` and `ADMIN` when the request does not name one `user`.
 
 ---
 
@@ -1297,9 +1301,10 @@ For a script, a personal access token is the simpler way: it needs neither cooki
 | password right, second factor missing | `401` `{"ok": false, "twoFactorRequired": true}` | `302` to `/2fa` |
 | refused | `401` `{"ok": false, "error": "…"}` | `302` to `/login`, which shows the error |
 
-`error` is an English text. Two more fields can come with it:
+`error` is an English text. Refused credentials get `Authentication failed. Please check your credentials.` for every name. One more field can come with `error`, each in its own case only:
 - `retryAfterMinutes`: too many failed logins; the number of minutes to wait, or `null` when it is not known
 - `passkeyRequired: true`: the password is right, but the account has to sign in with its passkey
+- `passwordLoginUnavailable: true`: the LDAP directory cannot be asked, so the password was not checked. Each attempt counts as a failed login ([login limit](TROUBLESHOOTING.md#login-limit-while-the-directory-is-down)); the log names the cause
 
 *The `_login`/`_logout` routes are defined in `config/routes.yaml` (no `#[Route]` attribute on `SecurityController`).*
 

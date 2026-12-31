@@ -30,6 +30,7 @@
   "login_submit": "Sign in",
   "login_submitting": "Signing in…",
   "login_error": "Login failed — please check your username and password.",
+  "login_password_unavailable": "Signing in with a password is not possible at the moment. Your username and password are not the cause. Please contact your administrator. If you have set up a passkey, you can sign in with it.",
   "login_throttled": [
     {
       "declarations": ["input minutes", "local minutesPlural = minutes: plural"],

@@ -282,7 +282,7 @@ describe('LoginForm', () => {
     fireEvent.submit(submit.form!)
     expect(fetchMock).toHaveBeenCalledTimes(1)
 
-    answer({ ok: false, status: 401, json: () => Promise.resolve({ ok: false, error: 'Invalid credentials.' }) })
+    answer({ ok: false, status: 401, json: () => Promise.resolve({ ok: false, error: 'Authentication failed. Please check your credentials.' }) })
     expect(await findByRole('alert')).toHaveTextContent('Login failed')
     expect(submit).not.toHaveAttribute('aria-disabled')
     expect(document.activeElement).toBe(submit)
@@ -318,7 +318,7 @@ describe('LoginForm', () => {
   })
 
   it('shows an inline error on failed authentication', async () => {
-    mockFetchOnce(401, { ok: false, error: 'Invalid credentials.' })
+    mockFetchOnce(401, { ok: false, error: 'Authentication failed. Please check your credentials.' })
     const { container, getByRole, findByRole, unmount } = render(() => <LoginForm config={config} />)
 
     fireEvent.input(container.querySelector('input[name="_username"]')!, { target: { value: 'developer' } })
@@ -339,6 +339,21 @@ describe('LoginForm', () => {
     fireEvent.click(getByRole('button', { name: 'Sign in' }))
 
     expect(await findByRole('alert')).toHaveTextContent('This account signs in with its passkey')
+
+    unmount()
+  })
+
+  it('does not blame the password when the server signals passwordLoginUnavailable', async () => {
+    mockFetchOnce(401, { ok: false, error: 'Signing in with a password is not possible at the moment.', passwordLoginUnavailable: true })
+    const { container, getByRole, findByRole, unmount } = render(() => <LoginForm config={config} />)
+
+    fireEvent.input(container.querySelector('input[name="_username"]')!, { target: { value: 'developer' } })
+    fireEvent.input(container.querySelector('input[name="_password"]')!, { target: { value: 'secret' } })
+    fireEvent.click(getByRole('button', { name: 'Sign in' }))
+
+    const alert = await findByRole('alert')
+    expect(alert).toHaveTextContent('Your username and password are not the cause. Please contact your administrator.')
+    expect(alert).not.toHaveTextContent('Login failed')
 
     unmount()
   })

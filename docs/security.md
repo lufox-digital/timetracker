@@ -75,14 +75,23 @@ LDAP settings are managed via environment variables:
 ```yaml
 # Example LDAP configuration
 ldap_host: "ldap.example.com"
-ldap_port: 389
+ldap_port: 636
 ldap_usessl: true
+ldap_tls_ca_file: ""         # PEM file of a private CA
+ldap_tls_skip_verify: false
 ldap_readuser: "cn=readonly,dc=example,dc=com"
 ldap_readpass: "password"
 ldap_basedn: "ou=users,dc=example,dc=com"
 ldap_usernamefield: "sAMAccountName"
 ldap_create_user: true
 ```
+
+With `ldap_usessl`, the certificate of the LDAP server is checked before a
+password is sent: validity, CA and host name. `ldap_tls_skip_verify` switches the
+check off and writes a warning at each login; `LDAPTLS_REQCERT` does not. A cipher
+list of the operator with anonymous suites (`LDAPTLS_CIPHER_SUITE`) removes the
+certificate and with it the check. See
+[Certificate of the LDAP server](configuration.md#certificate-of-the-ldap-server).
 
 ### User Creation Process
 
@@ -366,7 +375,7 @@ idempotent console command `bin/console tt:encrypt-jira-tokens`
 - Secure credential handling
 
 **Security Features:**
-- SSL/TLS support for LDAP connections
+- LDAPS with a check of the server certificate (`LdapTlsOptions`)
 - Secure credential storage
 - LDAP injection prevention
 - DN construction security
@@ -450,8 +459,10 @@ The test environment uses simplified authentication:
 ```env
 # LDAP Configuration
 LDAP_HOST=ldap.example.com
-LDAP_PORT=389
+LDAP_PORT=636
 LDAP_USESSL=true
+# Only for a private CA
+LDAP_TLS_CA_FILE=/run/ldap-ca.pem
 LDAP_READUSER=cn=readonly,dc=example,dc=com
 LDAP_READPASS=password
 LDAP_BASEDN=ou=users,dc=example,dc=com
@@ -521,6 +532,12 @@ public function getPassword(): ?string
 - Generic error messages to prevent information leakage
 - Detailed logging for security events
 - No sensitive data in user-facing errors
+- A directory that cannot be asked for a name (unreachable, certificate refused)
+  gets one message of its own; it names neither the server nor the fault, only the
+  log does
+- Refused credentials get one message for every name. A failure while the
+  directory checks the password gets it too; only the log names the cause. A
+  password that is far too long or otherwise unusable is refused before any lookup
 
 ```php
 catch (\Laminas\Ldap\Exception\LdapException $ldapException) {

@@ -12,6 +12,7 @@ namespace App\Security;
 use App\Entity\Team;
 use App\Entity\User;
 use App\Exception\Ldap\LdapAuthenticationException;
+use App\Exception\Ldap\LdapConnectionException;
 use App\Service\Ldap\LdapClientService;
 use App\Service\Security\TwoFactorStatusService;
 use App\Util\ClientExpectation;
@@ -29,9 +30,11 @@ use Symfony\Component\HttpFoundation\RedirectResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\PasswordHasher\Hasher\PasswordHasherFactoryInterface;
+use Symfony\Component\PasswordHasher\PasswordHasherInterface;
 use Symfony\Component\Routing\RouterInterface;
 use Symfony\Component\Security\Core\Authentication\Token\TokenInterface;
 use Symfony\Component\Security\Core\Exception\AuthenticationException;
+use Symfony\Component\Security\Core\Exception\BadCredentialsException;
 use Symfony\Component\Security\Core\Exception\CustomUserMessageAuthenticationException;
 use Symfony\Component\Security\Core\Exception\UserNotFoundException;
 use Symfony\Component\Security\Http\Authenticator\AbstractLoginFormAuthenticator;
@@ -49,6 +52,7 @@ use function is_int;
 use function is_scalar;
 use function is_string;
 use function sprintf;
+use function str_contains;
 use function strlen;
 
 /**
@@ -64,6 +68,16 @@ class LoginFormAuthenticator extends AbstractLoginFormAuthenticator
 
     /** Refusal for a password login that must use the account's passkey (mandatory 2FA). */
     private const string PASSKEY_REQUIRED = 'Sign in with your passkey.';
+
+    /** The one text for refused credentials. */
+    private const string CREDENTIALS_REFUSED = 'Authentication failed. Please check your credentials.';
+
+    /**
+     * Refusal when the directory could not be asked for the name. People who are
+     * not signed in see it: it names neither the directory nor the fault; the log
+     * does.
+     */
+    private const string DIRECTORY_UNAVAILABLE = 'Signing in with a password is not possible at the moment. Your username and password are not the cause. Please contact your administrator. If you have set up a passkey, you can sign in with it.';
 
     /** Lazily hashed dummy, reused to burn constant time on the no-such-account path. */
     private static ?string $dummyHash = null;
@@ -112,6 +126,12 @@ class LoginFormAuthenticator extends AbstractLoginFormAuthenticator
             throw new CustomUserMessageAuthenticationException('Invalid username format.');
         }
 
+        // Refused before any lookup, so the answer is the same for every name.
+        if (str_contains($password, "\0") || strlen($password) > PasswordHasherInterface::MAX_PASSWORD_LENGTH) {
+            $this->logger->warning('Unusable password refused', ['username' => substr($username, 0, 3) . '***']);
+            throw new CustomUserMessageAuthenticationException(self::CREDENTIALS_REFUSED);
+        }
+
         $sharedBadges = [
             new CsrfTokenBadge('authenticate', $csrfToken),
             new RememberMeBadge(),
@@ -137,7 +157,7 @@ class LoginFormAuthenticator extends AbstractLoginFormAuthenticator
             // (login_throttling only limits repeats, not per-name timing probes).
             $this->equalizePasswordTiming($password);
             $this->logger->info('Login attempt against a non-local account while LDAP is not configured (local-only mode).');
-            throw new CustomUserMessageAuthenticationException('Invalid credentials.');
+            throw new CustomUserMessageAuthenticationException(self::CREDENTIALS_REFUSED);
         }
 
         // Store the current password temporarily for the user loader
@@ -205,7 +225,15 @@ class LoginFormAuthenticator extends AbstractLoginFormAuthenticator
             ]);
 
             // Don't expose LDAP-specific errors to the user
-            throw new CustomUserMessageAuthenticationException('Authentication failed. Please check your credentials.', [], $ldapException->getCode(), $ldapException);
+            throw new CustomUserMessageAuthenticationException(self::CREDENTIALS_REFUSED, [], $ldapException->getCode(), $ldapException);
+        } catch (LdapConnectionException $connectionException) {
+            // The read-only bind or the search failed.
+            $this->logger->error('LDAP connection failed', [
+                'username' => substr($userIdentifier, 0, 3) . '***',
+                'error' => $connectionException->getMessage(),
+            ]);
+
+            throw new CustomUserMessageAuthenticationException(self::DIRECTORY_UNAVAILABLE, [], $connectionException->getCode(), $connectionException);
         } catch (LdapAuthenticationException $authenticationException) {
             // Usually an unknown username or a refused password; LdapClientService
             // reports any other failed user bind the same way. One answer for all,
@@ -216,7 +244,7 @@ class LoginFormAuthenticator extends AbstractLoginFormAuthenticator
                 'error' => $authenticationException->getMessage(),
             ]);
 
-            throw new CustomUserMessageAuthenticationException('Authentication failed. Please check your credentials.', [], $authenticationException->getCode(), $authenticationException);
+            throw new CustomUserMessageAuthenticationException(self::CREDENTIALS_REFUSED, [], $authenticationException->getCode(), $authenticationException);
         } catch (UserNotFoundException $userException) {
             // User not found and creation disabled
             $this->logger->warning('User not found in local database', ['username' => substr($userIdentifier, 0, 3) . '***']);
@@ -250,6 +278,8 @@ class LoginFormAuthenticator extends AbstractLoginFormAuthenticator
             ->setUserName($this->sanitizeLdapInput($userIdentifier))
             ->setUserPass($this->currentPassword ?? '')
             ->setUseSSL((bool) ($this->parameterBag->get('ldap_usessl') ?? false))
+            ->setTlsCaFile((string) (is_scalar($this->parameterBag->get('ldap_tls_ca_file')) ? $this->parameterBag->get('ldap_tls_ca_file') : ''))
+            ->setTlsSkipVerify(true === $this->parameterBag->get('ldap_tls_skip_verify'))
             ->setUserNameField((string) (is_scalar($this->parameterBag->get('ldap_usernamefield')) ? $this->parameterBag->get('ldap_usernamefield') : ''));
     }
 
@@ -355,12 +385,20 @@ class LoginFormAuthenticator extends AbstractLoginFormAuthenticator
     #[Override]
     public function onAuthenticationFailure(Request $request, AuthenticationException $exception): Response
     {
+        // One text for refused credentials, also where Symfony refuses them.
+        if ($exception instanceof BadCredentialsException) {
+            $exception = new CustomUserMessageAuthenticationException(self::CREDENTIALS_REFUSED, [], $exception->getCode(), $exception);
+        }
+
         if (!ClientExpectation::isPage($request)) {
             // A throttled login carries the wait the SPA cannot know.
             $body = LoginThrottleWait::failureBody($exception);
             if (self::PASSKEY_REQUIRED === $exception->getMessageKey()) {
                 // The SPA shows its own translated hint for this case.
                 $body['passkeyRequired'] = true;
+            }
+            if (self::DIRECTORY_UNAVAILABLE === $exception->getMessageKey()) {
+                $body['passwordLoginUnavailable'] = true;
             }
 
             return new JsonResponse($body, Response::HTTP_UNAUTHORIZED, ['WWW-Authenticate' => BearerChallenge::LOGIN_REQUIRED]);

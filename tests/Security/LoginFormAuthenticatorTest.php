@@ -13,6 +13,7 @@ use App\Entity\Team;
 use App\Entity\User;
 use App\Enum\UserType;
 use App\Exception\Ldap\LdapAuthenticationException;
+use App\Exception\Ldap\LdapConnectionException;
 use App\Repository\TeamRepository;
 use App\Repository\UserRepository;
 use App\Repository\WebauthnCredentialRepository;
@@ -29,6 +30,7 @@ use PHPUnit\Framework\MockObject\Stub;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
 use ReflectionClass;
+use ReflectionProperty;
 use RuntimeException;
 use Stringable;
 use Symfony\Component\DependencyInjection\ParameterBag\ParameterBagInterface;
@@ -75,6 +77,9 @@ final class LoginFormAuthenticatorTest extends TestCase
         $hasher->method('verify')->willReturn(false);
         $this->passwordHasherFactory = self::createStub(PasswordHasherFactoryInterface::class);
         $this->passwordHasherFactory->method('getPasswordHasher')->willReturn($hasher);
+
+        // The dummy hash lives as long as the process: another test may have set it.
+        new ReflectionProperty(LoginFormAuthenticator::class, 'dummyHash')->setValue(null, null);
     }
 
     private function makeSubject(): LoginFormAuthenticator
@@ -121,6 +126,8 @@ final class LoginFormAuthenticatorTest extends TestCase
         $this->ldapClient->method('setUserName')->willReturnSelf();
         $this->ldapClient->method('setUserPass')->willReturnSelf();
         $this->ldapClient->method('setUseSSL')->willReturnSelf();
+        $this->ldapClient->method('setTlsCaFile')->willReturnSelf();
+        $this->ldapClient->method('setTlsSkipVerify')->willReturnSelf();
         $this->ldapClient->method('setUserNameField')->willReturnSelf();
     }
 
@@ -232,6 +239,41 @@ final class LoginFormAuthenticatorTest extends TestCase
     }
 
     // ==================== authenticate() LDAP tests ====================
+
+    #[DataProvider('unusablePasswordProvider')]
+    public function testAnUnusablePasswordIsRefusedBeforeAnyLookup(string $password): void
+    {
+        $this->entityManager->expects(self::never())->method('getRepository');
+        $request = new Request([], ['_username' => 'testuser', '_password' => $password, '_csrf_token' => 'token']);
+
+        $this->expectException(CustomUserMessageAuthenticationException::class);
+        $this->expectExceptionMessageIsOrContains('Authentication failed. Please check your credentials.');
+
+        $this->makeSubject()->authenticate($request);
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function unusablePasswordProvider(): iterable
+    {
+        yield 'null byte' => ["pass\0word"];
+        yield 'longer than a hasher accepts' => [str_repeat('a', 4097)];
+        yield 'counted in bytes' => [str_repeat('ä', 2049)];
+    }
+
+    public function testTheLongestPasswordReachesTheDirectory(): void
+    {
+        $this->configureDefaultLdapParams();
+        $this->configureLdapClientChaining();
+        $userRepo = self::createStub(UserRepository::class);
+        $userRepo->method('findOneBy')->willReturn(null);
+        $this->entityManager->method('getRepository')->willReturn($userRepo);
+
+        $passport = $this->makeSubject()->authenticate(new Request([], ['_username' => 'testuser', '_password' => str_repeat('a', 4096), '_csrf_token' => 'token']));
+
+        self::assertTrue($passport->hasBadge(\Symfony\Component\Security\Http\Authenticator\Passport\Badge\UserBadge::class));
+    }
 
     public function testAuthenticateReturnsExistingUser(): void
     {
@@ -423,6 +465,79 @@ final class LoginFormAuthenticatorTest extends TestCase
     {
         yield 'unknown username' => ['Username unknown.'];
         yield 'refused password' => ['Login data could not be validated: 0x31 (Invalid credentials)'];
+    }
+
+    public function testAnUnreachableDirectoryIsNotReportedAsFailedCredentials(): void
+    {
+        $this->configureDefaultLdapParams();
+        $this->configureLdapClientChaining();
+        $this->ldapClient->method('login')->willThrowException(new LdapConnectionException('No connection to LDAP: ldap.example.com: certificate verify failed', 81));
+
+        $errors = [];
+        $this->logger->method('error')->willReturnCallback(static function (string|Stringable $message, array $context) use (&$errors): void {
+            $errors[] = [(string) $message, $context['error'] ?? null];
+        });
+
+        $authenticator = $this->makeSubject();
+        $request = new Request([], ['_username' => 'testuser', '_password' => 'pass', '_csrf_token' => 'token']);
+        $request->headers->set('X-Requested-With', 'XMLHttpRequest');
+        $userBadge = $authenticator->authenticate($request)->getBadge(\Symfony\Component\Security\Http\Authenticator\Passport\Badge\UserBadge::class);
+        self::assertNotNull($userBadge);
+
+        try {
+            $userBadge->getUser();
+            self::fail('The login must be refused.');
+        } catch (CustomUserMessageAuthenticationException $exception) {
+            $response = $authenticator->onAuthenticationFailure($request, $exception);
+        }
+
+        self::assertSame(
+            '{"ok":false,"error":"Signing in with a password is not possible at the moment. Your username and password are not the cause. Please contact your administrator. If you have set up a passkey, you can sign in with it.","passwordLoginUnavailable":true}',
+            $response->getContent(),
+        );
+        self::assertSame([['LDAP connection failed', 'No connection to LDAP: ldap.example.com: certificate verify failed']], $errors);
+    }
+
+    /**
+     * @param array{string, bool} $expected
+     */
+    #[DataProvider('tlsSettingsProvider')]
+    public function testTheTlsSettingsReachTheLdapClient(mixed $caFile, mixed $skipVerify, array $expected): void
+    {
+        $this->parameterBag->method('get')->willReturnMap([
+            ['ldap_host', 'ldap.example.com'],
+            ['ldap_tls_ca_file', $caFile],
+            ['ldap_tls_skip_verify', $skipVerify],
+        ]);
+        $this->configureLdapClientChaining();
+        $ldapClient = $this->createMock(LdapClientService::class);
+        foreach (['setHost', 'setPort', 'setReadUser', 'setReadPass', 'setBaseDn', 'setUserName', 'setUserPass', 'setUseSSL', 'setUserNameField'] as $setter) {
+            $ldapClient->method($setter)->willReturnSelf();
+        }
+
+        $ldapClient->expects(self::once())->method('setTlsCaFile')->with($expected[0])->willReturnSelf();
+        $ldapClient->expects(self::once())->method('setTlsSkipVerify')->with($expected[1])->willReturnSelf();
+        $ldapClient->method('login')->willThrowException(new LdapConnectionException('stop'));
+        $this->ldapClient = $ldapClient;
+
+        $userBadge = $this->makeSubject()
+            ->authenticate(new Request([], ['_username' => 'testuser', '_password' => 'pass', '_csrf_token' => 'token']))
+            ->getBadge(\Symfony\Component\Security\Http\Authenticator\Passport\Badge\UserBadge::class);
+        self::assertNotNull($userBadge);
+
+        $this->expectException(CustomUserMessageAuthenticationException::class);
+        $userBadge->getUser();
+    }
+
+    /**
+     * @return iterable<string, array{mixed, mixed, array{string, bool}}>
+     */
+    public static function tlsSettingsProvider(): iterable
+    {
+        yield 'defaults' => ['', false, ['', false]];
+        yield 'private CA' => ['/run/ldap-ca.pem', false, ['/run/ldap-ca.pem', false]];
+        yield 'switched off' => ['', true, ['', true]];
+        yield 'no parameters' => [null, null, ['', false]];
     }
 
     public function testAuthenticateHandlesUnexpectedException(): void
@@ -780,6 +895,7 @@ final class LoginFormAuthenticatorTest extends TestCase
         $request = new Request([], ['_username' => 'ldap.only', '_password' => 'secret', '_csrf_token' => 'token']);
 
         $this->expectException(CustomUserMessageAuthenticationException::class);
+        $this->expectExceptionMessageIsOrContains('Authentication failed. Please check your credentials.');
         $authenticator->authenticate($request);
     }
 
@@ -807,6 +923,7 @@ final class LoginFormAuthenticatorTest extends TestCase
         $request = new Request([], ['_username' => 'nobody', '_password' => 'secret', '_csrf_token' => 'token']);
 
         $this->expectException(CustomUserMessageAuthenticationException::class);
+        $this->expectExceptionMessageIsOrContains('Authentication failed. Please check your credentials.');
         $authenticator->authenticate($request);
     }
 }

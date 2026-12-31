@@ -29,6 +29,7 @@ use App\Util\PhpSpreadsheet\LOReadFilter;
 use DateTimeInterface;
 use InvalidArgumentException;
 use PhpOffice\PhpSpreadsheet\Calculation\Calculation;
+use PhpOffice\PhpSpreadsheet\Cell\DataType;
 use PhpOffice\PhpSpreadsheet\IOFactory;
 use PhpOffice\PhpSpreadsheet\Shared\Date;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
@@ -61,7 +62,7 @@ final class ExportAction extends BaseController
 
     private const int MIN_LAST_TOTALLED_LINE = 5000;
 
-    /** An abbreviation SUMIF takes literally: no comparison, no number, no wildcard. The library calculates the others. */
+    /** An abbreviation SUMIF compares letter by letter: no number, no wildcard. The library calculates the others. */
     private const string PLAIN_CRITERION = '/^\p{L}[^*?~]*$/u';
 
     private Export $export;
@@ -338,23 +339,23 @@ final class ExportAction extends BaseController
         $worksheet->setCellValue('B' . $lineNumber, $start);
         $worksheet->setCellValue('C' . $lineNumber, $end);
 
-        $worksheet->setCellValue('D' . $lineNumber, $this->resolveCustomerName($entry));
-        $worksheet->setCellValue('E' . $lineNumber, $this->resolveProjectName($entry));
-        $worksheet->setCellValue('F' . $lineNumber, $activityName);
-        $worksheet->setCellValue('G' . $lineNumber, $entry->getDescription());
-        $worksheet->setCellValue('H' . $lineNumber, $entry->getTicket());
+        self::setCellText($worksheet, 'D', $lineNumber, $this->resolveCustomerName($entry));
+        self::setCellText($worksheet, 'E', $lineNumber, $this->resolveProjectName($entry));
+        self::setCellText($worksheet, 'F', $lineNumber, $activityName);
+        self::setCellText($worksheet, 'G', $lineNumber, $entry->getDescription());
+        self::setCellText($worksheet, 'H', $lineNumber, $entry->getTicket());
         $this->setFormula($worksheet, 'I' . $lineNumber, '=C' . $lineNumber . '-B' . $lineNumber, $end - $start);
-        $worksheet->setCellValue('J' . $lineNumber, $abbr);
-        $worksheet->setCellValue('K' . $lineNumber, $entry->getExternalReporter());
-        $worksheet->setCellValue('L' . $lineNumber, $entry->getExternalSummary());
-        $worksheet->setCellValue('M' . $lineNumber, implode(', ', $entry->getExternalLabels()));
+        self::setCellText($worksheet, 'J', $lineNumber, $abbr);
+        self::setCellText($worksheet, 'K', $lineNumber, $entry->getExternalReporter());
+        self::setCellText($worksheet, 'L', $lineNumber, $entry->getExternalSummary());
+        self::setCellText($worksheet, 'M', $lineNumber, implode(', ', $entry->getExternalLabels()));
         // An empty cell: Jira did not say whether the ticket is billable.
         if ($showBillableField && null !== $entry->getBillable()) {
             $worksheet->setCellValue('N' . $lineNumber, (int) $entry->getBillable());
         }
 
         if ($showTicketTitles) {
-            $worksheet->setCellValue('O' . $lineNumber, $entry->getTicketTitle());
+            self::setCellText($worksheet, 'O', $lineNumber, $entry->getTicketTitle() ?? '');
         }
 
         return $end - $start;
@@ -416,9 +417,10 @@ final class ExportAction extends BaseController
         $lineNumber = 2;
         ksort($stats);
         foreach ($stats as $user => $userStats) {
-            $worksheet->setCellValue('A' . $lineNumber, $user);
+            self::setCellText($worksheet, 'A', $lineNumber, (string) $user);
             $worksheet->setCellValue('B' . $lineNumber, $month);
-            $formula = '=SUMIF(ZE!$J$' . self::FIRST_ENTRY_LINE . ':$J$' . $lastTotalledLine . ',A' . $lineNumber . ',ZE!$I$' . self::FIRST_ENTRY_LINE . ':$I$' . $lastTotalledLine . ')';
+            // With "=" in front, an abbreviation such as >1 is compared as it is.
+            $formula = '=SUMIF(ZE!$J$' . self::FIRST_ENTRY_LINE . ':$J$' . $lastTotalledLine . ',"="&A' . $lineNumber . ',ZE!$I$' . self::FIRST_ENTRY_LINE . ':$I$' . $lastTotalledLine . ')';
             $abbr = (string) $user;
             $userHours = $hours[mb_strtolower($abbr)] ?? 0.0;
             if ('' === $abbr) {
@@ -464,6 +466,15 @@ final class ExportAction extends BaseController
         unlink($filePath);
 
         return $response;
+    }
+
+    /**
+     * Writes a text as a text, whatever it looks like: setCellValue() chooses the
+     * type of the cell by the content.
+     */
+    private static function setCellText(Worksheet $worksheet, string $column, int $row, string $text): void
+    {
+        $worksheet->setCellValueExplicit($column . $row, $text, DataType::TYPE_STRING);
     }
 
     /**

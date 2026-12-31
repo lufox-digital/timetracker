@@ -30,6 +30,7 @@
   "login_submit": "Iniciar sesión",
   "login_submitting": "Iniciando sesión…",
   "login_error": "Error al iniciar sesión — compruebe su nombre de usuario y contraseña.",
+  "login_password_unavailable": "En este momento no es posible iniciar sesión con contraseña. Su nombre de usuario y su contraseña no son la causa. Póngase en contacto con su administrador. Si ha configurado una clave de acceso, puede iniciar sesión con ella.",
   "login_throttled": [
     {
       "declarations": ["input minutes", "local minutesPlural = minutes: plural"],

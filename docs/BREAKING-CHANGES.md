@@ -1,5 +1,121 @@
 # Breaking Changes
 
+## 2026-12-31 — v8.0.0: the certificate of the LDAP server is checked
+
+With `LDAP_USESSL=true`, TimeTracker connects only to an LDAP server whose certificate is valid today, signed by a CA it trusts and issued for the name in `LDAP_HOST`. If your directory has a certificate of a private CA, do the steps below **before the update**. Until they are done, nobody can sign in with a directory password. Local accounts and passkeys do not need the directory, but they share the [login limit](TROUBLESHOOTING.md#login-limit-while-the-directory-is-down): after 25 refused logins within a minute from one address, every login from there waits for up to a minute.
+
+With `LDAP_USESSL=false` no certificate is checked and no step is needed; only the answer for a directory that cannot be asked changes, see Impact. An empty `LDAP_HOST` is not affected.
+
+### Migration
+
+**1. Ask the installation that runs now.** Copy the command and replace only the host name at its end with your `LDAP_HOST`. If `LDAP_PORT` is not 636, append it: `ldap.example.com:3269`. The command changes nothing and sends no password.
+
+```bash
+docker compose exec app php -r '
+  ldap_set_option(null, LDAP_OPT_X_TLS_REQUIRE_CERT, LDAP_OPT_X_TLS_DEMAND);
+  ldap_set_option(null, LDAP_OPT_X_TLS_CACERTFILE, $argv[2] ?? "");
+  ldap_set_option(null, LDAP_OPT_X_TLS_CACERTDIR, "");
+  ldap_set_option(null, LDAP_OPT_NETWORK_TIMEOUT, 5);
+  $c = @ldap_connect("ldaps://$argv[1]") or exit((isset($argv[2]) ? "CA FILE" : "HOST NAME") . " NOT USABLE\n");
+  @ldap_bind($c);
+  ldap_get_option($c, LDAP_OPT_DIAGNOSTIC_MESSAGE, $m);
+  echo ldap_errno($c) < 0 ? "NOT ACCEPTED: " . ($m ?: ldap_error($c)) : "ACCEPTED", "\n";
+' ldap.example.com
+```
+
+| Answer | What to do |
+|--------|------------|
+| `ACCEPTED` | Nothing. Update without a new setting |
+| `… self-signed certificate …` or `… unable to get local issuer certificate` | Private CA: step 2. If the answer comes with the CA file, the file holds another CA, or the issuing CA is missing in it |
+| `… unable to get issuer certificate` | The root certificate is missing in the CA file: step 2 |
+| `… signature failure`, or another error without `SSL routines` | The CA file holds a CA of the same name with another key, for example the one before a renewal. Get the present one: step 2 |
+| `CA FILE NOT USABLE` | The path is wrong, the file is not readable for the user of the container, or it is not PEM: step 2 |
+| `… hostname does not match …` | Set `LDAP_HOST` to a name that the certificate contains, and run the command with that name. An IP address works only if the certificate contains it |
+| `… hostname does not match …` for `localhost` | The LDAP library does not look for `localhost` in the certificate but for the host name of the machine, here the container. Use a name from the certificate that leads to the same address, for example with `extra_hosts: ["ldap.example.com:127.0.0.1"]` |
+| `… certificate has expired` | Renew the certificate of the LDAP server |
+| `Can't contact LDAP server` or `HOST NAME NOT USABLE` | Not about the certificate: wrong name or port, or no TLS on this port |
+
+**2. Name the private CA.** Get its root certificate as a PEM file from the people who run the directory, not from the connection itself: a connection shows whatever certificate the other end sends. `openssl x509 -inform der -in ca.cer -out ldap-ca.pem` converts a DER file.
+
+If a second CA below the root issued the certificate of the server, put both into one file. A server that does not send the certificate of its issuing CA is accepted only this way: `cat root-ca.pem issuing-ca.pem > ldap-ca.pem`.
+
+Then test the file with the command of step 1 and its path as a second argument. It has to be readable for the user of the container; a CA certificate is not a secret.
+
+```bash
+chmod 644 ldap-ca.pem
+docker compose cp ldap-ca.pem app:/tmp/ldap-ca.pem
+# the command of step 1, ending in: ' ldap.example.com /tmp/ldap-ca.pem
+```
+
+When the answer is `ACCEPTED`, mount the file and set the variable in `compose.override.yml`:
+
+```yaml
+services:
+  app:
+    environment:
+      LDAP_TLS_CA_FILE: /run/ldap-ca.pem
+    volumes:
+      - ./ldap-ca.pem:/run/ldap-ca.pem:ro
+```
+
+**3. Update**, and recreate the `app-cache` volume as in every [upgrade](DEPLOYMENT_GUIDE.md#upgrades). Sign in with a directory account.
+
+**If the certificate cannot be repaired in time**, `LDAP_TLS_SKIP_VERIFY: "true"` in the same place switches the check off. Nothing then proves that the passwords go to your directory, so use it only until the certificate is right. Each login writes a warning to the log.
+
+### Impact
+
+- `LDAPTLS_REQCERT`, `LDAPTLS_CACERT`, `LDAPTLS_CACERTDIR` and the same options in an `ldap.conf` have no effect on the check: the two settings of TimeTracker decide. A cipher list of the LDAP library still applies and can remove the check. See [Certificate of the LDAP server](configuration.md#certificate-of-the-ldap-server).
+- When the bind of `LDAP_READUSER` or the search for the name fails, the login page no longer says that the username or the password is wrong. A program gets `401` with an `error` of its own and `"passwordLoginUnavailable": true` beside it, see [POST /login](api.md#post-login). A failure after that, on the connection that checks the password, still gets the message for wrong credentials. The log names the reason in both cases, see [LDAP certificate refused](TROUBLESHOOTING.md#ldap-certificate-refused).
+- Refused credentials have one `error`: `Authentication failed. Please check your credentials.` It replaces `Invalid credentials.` A program should read the status and `ok`, not the text.
+- A password that is far too long or otherwise unusable is refused at once, for every account.
+
+### Reason
+
+TLS keeps a password secret only from those who are not the other end. Without the check of the certificate, the other end can be anybody.
+
+## 2026-12-31 — v8.0.0: the text columns of the billing export are always text
+
+- **Before**: a customer, project, activity, description, ticket, abbreviation, external ticket field or ticket title that looks like a number was a number in the file of `GET /controlling/export`: `1.50` became `1.5`, and `1E5` became `100000`.
+- **Now**: these columns (D to H, J to M and O, and the abbreviation in the overview) hold the text as it was entered. Dates, times, hours and the billable column stay numbers.
+
+### Impact
+
+Only somebody who calculates with one of these columns, or a script that expects a number there, is affected.
+
+### Migration
+
+Convert the text where you calculate with it, for example with `=VALUE(G3)` in the spreadsheet.
+
+## 2026-12-31 — v8.0.0: only project leads and admins see the entries of other people
+
+- **Before**: the limit to the own entries did not cover every account type.
+- **Now**: accounts of type `PL` and `ADMIN` see the entries of everybody, every other account sees only its own.
+
+This holds for the Evaluation, for the names in its filter and for the interfaces that read the same data. The ticket summary for the [userscript for Jira](features.md#jira-cloud-time-display-userscript) is the exception: it shows every login the time of all people on a ticket.
+
+### Impact
+
+An account that is neither `PL` nor `ADMIN` can get fewer rows than before, with the same status. A report for a team then holds only the entries of the account itself.
+
+### Migration
+
+Give the account of a person or a script that reports on others the type `PL`. This type also opens Billing and Administration.
+
+## 2026-12-31 — v8.0.0: only project leads and admins get the summed time of other people
+
+- **Before**: the sum did not depend on the type of the account.
+- **Now**: accounts of type `PL` and `ADMIN` get the sum of the person that they choose, or of everybody; every other account gets its own sum.
+
+This is about the field `totalWorkTime` in the answer of `/getData`. The web interface does not use it.
+
+### Impact
+
+A script that reads the sum with an account of another type gets the same status and the same field as before, but the number is the time of the account itself. A report on a team or on another person is wrong then, without an error.
+
+### Migration
+
+Use an account of type `PL` or `ADMIN` for a script that sums the time of others.
+
 ## 2026-12-31 — v8.0.0: a save can keep a ticket that it removes (#1279)
 
 - **Before**: `/tracking/save`, `PATCH /api/v2/entries/{id}` and the MCP tool `update_entry` stored an empty ticket, and its worklog stayed in Jira without a word.

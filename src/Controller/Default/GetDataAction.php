@@ -55,8 +55,9 @@ final class GetDataAction extends BaseController
 
         if (null !== $year) {
             // Filtered request - use findByDate and calculate totalWorkTime
-            // If no user parameter provided, use 0 to search all users
-            $filterUserId = null !== $userParam ? (int) $userParam : 0;
+            // An admin or project lead chooses the user, 0 stands for all of them.
+            // Everybody else gets their own time.
+            $filterUserId = $user->getType()->maySeeOtherUsers() ? (int) $userParam : (int) $user->getId();
             $filterYear = (int) $year;
             $filterMonth = null !== $month ? (int) $month : null;
             $filterProject = null !== $project ? (int) $project : null;

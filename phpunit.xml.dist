@@ -46,6 +46,7 @@
             <directory>tests/ValueObject</directory>
             <!-- Exclude integration tests that require external services -->
             <exclude>tests/Service/Ldap/LdapClientServiceIntegrationTest.php</exclude>
+            <exclude>tests/Service/Ldap/LdapTlsIntegrationTest.php</exclude>
             <!-- Runs the sync services against the database. -->
             <exclude>tests/Service/Sync/SyncEntryChangedDuringRunTest.php</exclude>
             <exclude>tests/Service/Tracking/EntryVersionGuardTest.php</exclude>
@@ -130,6 +131,7 @@
             <file>tests/Security/RememberMeRedirectTest.php</file>
             <file>tests/Security/RememberMeFlowTest.php</file>
             <file>tests/Service/Ldap/LdapClientServiceIntegrationTest.php</file>
+            <file>tests/Service/Ldap/LdapTlsIntegrationTest.php</file>
             <directory>tests/Repository</directory>
             <directory>tests/EventListener</directory>
             <file>tests/Service/Sync/SyncEntryChangedDuringRunTest.php</file>
