@@ -772,7 +772,7 @@ Each entry has the key `ruleOwned` ([ADR-031](adr/ADR-031-booking-rule-for-agent
 **Authentication**: Required (`IS_AUTHENTICATED_FULLY`)
 
 ### POST /getSummary — deprecated
-**Deprecated** (ADR-022): superseded by [`GET /api/v2/entries/{id}/summary`](#get-apiv2entriesidsummary); removal in v7. Responses carry a `Deprecation: true` header.
+**Deprecated** (ADR-022): superseded by [`GET /api/v2/entries/{id}/summary`](#get-apiv2entriesidsummary); removal in v9. Responses carry a `Deprecation: true` header.
 
 **Purpose**: Per-scope booking totals (customer/project/activity/ticket) for one of the caller's own time entries — the tracking UI's "Info" popup
 
@@ -783,7 +783,7 @@ Each entry has the key `ruleOwned` ([ADR-031](adr/ADR-031-booking-rule-for-agent
 **Response (200 OK)**: `customer` / `project` / `activity` / `ticket` objects, each `{scope, name, entries, total, own, estimation}` (minutes); `project.quota` is a formatted percentage string when the project has an estimate
 
 ### GET /getTimeSummary — deprecated
-**Deprecated** (ADR-022): superseded by [`GET /api/v2/time-balance`](#get-apiv2time-balance); removal in v7. Responses carry a `Deprecation: true` header.
+**Deprecated** (ADR-022): superseded by [`GET /api/v2/time-balance`](#get-apiv2time-balance); removal in v9. Responses carry a `Deprecation: true` header.
 
 **Purpose**: Get worked minutes and target for today/week/month
 
@@ -916,121 +916,139 @@ version. The log names the cause.
 
 ## Interpretation & Reporting APIs
 
-*Note: Interpretation endpoints require authentication, not a specific role. The `/interpretation/allEntries` action uses `#[IsGranted('ROLE_USER')]`; the group-by actions use `#[IsGranted('IS_AUTHENTICATED_FULLY')]`. Visibility is scoped in code: in the group-by actions (`BaseInterpretationController::getEntries`) `DEV` users only see their own entries, and `allEntries` restricts results for users who are neither `ROLE_ADMIN` nor `PL`.*
+*Note: Interpretation endpoints require authentication; only `/interpretation/allEntries` requires a role. The group-by actions use `#[IsGranted('IS_AUTHENTICATED_REMEMBERED')]`. Visibility is scoped in code: in the group-by actions (`BaseInterpretationController::getEntries`) `DEV` users only see their own entries, and `allEntries` answers `403` to users who are neither `ROLE_ADMIN` nor `PL`.*
 
-### POST /interpretation/allEntries
-**Purpose**: Retrieve paginated entries with filtering
+### GET /interpretation/allEntries
+**Purpose**: Retrieve the entries of all people, page by page
 
-**Authentication**: Required (`ROLE_USER`; non-admin/non-PL users are limited to their own entries)
+**Authentication**: Session, or Bearer PAT with `reporting:read`. Only for admins and project leads, everybody else gets `403`
 
-**Note**: Despite the `POST` method, filters are read from the query string (`#[MapQueryString] InterpretationFiltersDto`).
+**Query Parameters** (one that is missing or empty does not filter, and neither does the ID `0`):
+- `datestart`, `dateend`: First and last day, only as YYYY-MM-DD. Another form (`30.09.2024`, `30.09.24`, `0`) is not refused, and the result is then undefined: the filter can match nothing, everything or another day
+- `user`: User ID
+- `customer_id` (or `customer`): Customer ID
+- `project_id` (or `project`): Project ID
+- `activity_id` (or `activity`): Activity ID
+- `maxResults`: Entries on a page (default: 50, no upper limit)
+- `page`: Number of the page, the first one is `0` (default)
 
-**Query Parameters** (InterpretationFiltersDto):
-- `page`: Page number (default: 1)
-- `limit`: Items per page (default: 25, max: 100)
-- `year`: Year filter
-- `month`: Month filter (1-12)
-- `user`: User ID filter
-- `customer`: Customer ID filter
-- `project`: Project ID filter
-- `activity`: Activity ID filter
-- `ticket`: Ticket filter
-- `description`: Description search
-- `start_date`: Start date filter (YYYY-MM-DD)
-- `end_date`: End date filter (YYYY-MM-DD)
+Other parameters do not filter. `team` and `start` must be integers when they are sent.
+
+**Order**: Newest first, by day, start and ID. The order is unique, so the pages hold each entry exactly once as long as nobody adds, moves or deletes an entry of the selection between two requests. For a report, choose a closed period with `datestart` and `dateend`, or read the period in one request with a `maxResults` that is large enough.
 
 **Response (200 OK)**:
 ```json
 {
+  "links": {
+    "self": "https://timetracker.example.com/interpretation/allEntries?project_id=12&page=1",
+    "last": "https://timetracker.example.com/interpretation/allEntries?project_id=12&page=9",
+    "prev": "https://timetracker.example.com/interpretation/allEntries?project_id=12&page=0",
+    "next": "https://timetracker.example.com/interpretation/allEntries?project_id=12&page=2"
+  },
   "data": [
     {
       "id": 123,
       "date": "2024-09-14",
-      "user": "john.doe",
-      "customer": "Customer Name",
-      "project": "Project Name",
-      "activity": "Development",
-      "duration": 480,
+      "start": "08:00",
+      "end": "16:00",
       "description": "Work description",
-      "ticket": "PROJ-456"
+      "ticket": "PROJ-456",
+      "duration": 480,
+      "durationMinutes": 480,
+      "durationString": "08:00",
+      "extTicket": null,
+      "source": "human",
+      "estimated": false,
+      "pairedEntry": null,
+      "version": 1,
+      "ruleOwned": null,
+      "user_id": 6,
+      "project_id": 12,
+      "customer_id": 5,
+      "activity_id": 2,
+      "worklog_id": null
     }
-  ],
-  "first": "/interpretation/allEntries?page=1",
-  "last": "/interpretation/allEntries?page=10",
-  "next": "/interpretation/allEntries?page=3",
-  "prev": "/interpretation/allEntries?page=1",
-  "total": 245,
-  "page": 2,
-  "limit": 25
+  ]
 }
 ```
 
+`prev` is `null` on the first page, `next` on the last one, and `last` when no entry matches.
+
 **Errors**:
-- `400 Bad Request`: Invalid page number
-- `403 Forbidden`: Not a project leader
-- `422 Unprocessable Entity`: Invalid date format
+- `400 Bad Request`: A value has the wrong type (`project_id=abc`), or `page` is negative or too large
+- `403 Forbidden`: Not an admin or project lead (`message` says so), or a token without `reporting:read` (the body is `{"error": "Forbidden"}`)
+
+### POST /interpretation/allEntries — deprecated
+**Deprecated** (ADR-022): alias of `GET` with the same answer; removal in v9. A successful response carries a `Deprecation: true` header.
+
+The filters are read from the query string only. A filter in the request body has no effect, and the answer then holds the entries of everybody.
 
 ### GET /interpretation/entries
-**Purpose**: Get recent entries for interpretation
+**Purpose**: Get the newest entries that match, at most 50
 
-**Authentication**: Required (`IS_AUTHENTICATED_FULLY`)
+**Authentication**: Required (`IS_AUTHENTICATED_REMEMBERED`)
 
-**Query Parameters**:
-- `limit`: Number of entries (default: 50)
+**Query Parameters**: `customer`, `project`, `team`, `user`, `activity`, `ticket`, `description` (at least one of these, else `406`), `datestart`, `dateend`, `year`, `month`
 
 **Response (200 OK)**:
 ```json
 [
   {
-    "id": 123,
-    "date": "2024-09-14",
-    "user": "john.doe",
-    "duration": 480,
-    "description": "Recent work"
+    "entry": {
+      "id": 123,
+      "date": "14/09/2024",
+      "start": "09:00",
+      "end": "17:00",
+      "user": 6,
+      "customer": 5,
+      "project": 12,
+      "activity": 2,
+      "description": "Recent work",
+      "ticket": "PROJ-456",
+      "duration": "08:00",
+      "durationMinutes": 480,
+      "class": 2,
+      "worklog": null,
+      "extTicket": null,
+      "source": "human",
+      "estimated": false,
+      "pairedEntry": null,
+      "version": 1,
+      "ruleOwned": null,
+      "quota": "100.00%"
+    }
   }
 ]
 ```
+
+`duration` is text here and `durationMinutes` the number, unlike in `/interpretation/allEntries`. `quota` is the share of the listed entries.
 
 ### GET /interpretation/user
 **Purpose**: Group entries by user
 
-**Authentication**: Required (`IS_AUTHENTICATED_FULLY`)
+**Authentication**: Required (`IS_AUTHENTICATED_REMEMBERED`)
 
-**Query Parameters**: Same as allEntries
+**Query Parameters**: `customer`, `project`, `team`, `user`, `activity`, `ticket`, `description` (at least one of these), `datestart`, `dateend`, `year`, `month`
 
 **Response (200 OK)**:
 ```json
 [
   {
-    "user": "john.doe",
-    "totalHours": 160.0,
-    "totalMinutes": 9600,
-    "entries": 48,
-    "averageDaily": 8.0
+    "id": 6,
+    "name": "john.doe",
+    "hours": 160,
+    "agentHours": 12.5,
+    "quota": "100.00%"
   }
 ]
 ```
+
+`hours` counts the entries of people and `agentHours` those of agents. `quota` is the share of all `hours` in the answer.
+
+The other group-by addresses take the same parameters and, except for `/interpretation/time`, answer the same fields, with the ID and the name of the group.
 
 ### GET /interpretation/customer
 **Purpose**: Group entries by customer
-
-**Response (200 OK)**:
-```json
-[
-  {
-    "customer": "Customer Name",
-    "totalHours": 240.0,
-    "totalMinutes": 14400,
-    "entries": 72,
-    "projects": [
-      {
-        "project": "Project Name",
-        "hours": 160.0
-      }
-    ]
-  }
-]
-```
 
 ### GET /interpretation/project
 **Purpose**: Group entries by project
@@ -1039,28 +1057,27 @@ version. The log names the cause.
 **Purpose**: Group entries by activity
 
 ### GET /interpretation/ticket
-**Purpose**: Group entries by ticket
+**Purpose**: Group entries by ticket (`name` is the ticket, `id` the ID of one of its entries)
 
 ### GET /interpretation/time
-**Purpose**: Group entries by time periods
+**Purpose**: Group entries by day
 
 **Response (200 OK)**:
 ```json
 [
   {
-    "period": "2024-09",
-    "totalHours": 168.0,
-    "workingDays": 21,
-    "averageDaily": 8.0,
-    "users": [
-      {
-        "user": "john.doe",
-        "hours": 168.0
-      }
-    ]
+    "id": null,
+    "name": "24-09-16",
+    "day": "16.09.",
+    "hours": 7.5,
+    "agentHours": 0,
+    "quota": "100.00%",
+    "expected": 8
   }
 ]
 ```
+
+`expected` is the working time of that day by contract. It is `0` on a public holiday, and can be `0` when the request does not name one `user`.
 
 ---
 
@@ -1330,7 +1347,7 @@ const customer = await fetch('/customer/save', {
 });
 
 // Get interpretation report
-const report = await fetch('/interpretation/allEntries?year=2024&month=9');
+const report = await fetch('/interpretation/allEntries?datestart=2024-09-01&dateend=2024-09-30');
 const reportData = await report.json();
 ```
 

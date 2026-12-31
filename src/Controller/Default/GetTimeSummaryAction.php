@@ -68,7 +68,7 @@ final class GetTimeSummaryAction extends BaseController
      */
     #[RequireScope('reporting:read')]
     #[Route(path: '/getTimeSummary', name: 'time_summary_attr', methods: ['GET'])]
-    #[Deprecated(message: 'superseded by GET /api/v2/time-balance (ADR-022); removal in v7')]
+    #[Deprecated(message: 'superseded by GET /api/v2/time-balance (ADR-022); removal in v9')]
     public function __invoke(#[CurrentUser] ?User $user = null): JsonResponse|RedirectResponse
     {
         if (!$user instanceof User) {

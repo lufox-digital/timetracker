@@ -72,6 +72,28 @@ final class PaginatedEntryCollectionTest extends TestCase
         self::assertArrayNotHasKey('class', $result[0]);
     }
 
+    public function testToArrayGivesTheDurationInMinutes(): void
+    {
+        $entry = new Entry();
+        $entry->setDay(new DateTime('2025-01-15'));
+        $entry->setStart(new DateTime('09:00:00'));
+        $entry->setEnd(new DateTime('10:05:00'));
+        $entry->calcDuration();
+
+        $collection = new PaginatedEntryCollection(
+            entries: [$entry],
+            totalCount: 1,
+            currentPage: 0,
+            maxResults: 10,
+        );
+
+        $result = $collection->toArray();
+
+        self::assertSame(65, $result[0]['duration'] ?? null);
+        self::assertSame(65, $result[0]['durationMinutes'] ?? null);
+        self::assertSame('01:05', $result[0]['durationString'] ?? null);
+    }
+
     public function testToArrayReturnsEmptyForEmptyCollection(): void
     {
         $collection = new PaginatedEntryCollection(

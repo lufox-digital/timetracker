@@ -1167,7 +1167,7 @@ paths:
   /getSummary:
     post:
       deprecated: true
-      summary: Returns a summary about the customer, project, activity and ticket. Deprecated (ADR-022) — superseded by GET /api/v2/entries/{id}/summary; removal in v7. Scoped to the caller's own entries.
+      summary: Returns a summary about the customer, project, activity and ticket. Deprecated (ADR-022) — superseded by GET /api/v2/entries/{id}/summary; removal in v9. Scoped to the caller's own entries.
       tags:
         - Summary
       requestBody:
@@ -1235,7 +1235,7 @@ paths:
   /getTimeSummary:
     get:
       deprecated: true
-      summary: Return a time summary for an entry. Deprecated (ADR-022) — superseded by GET /api/v2/time-balance; removal in v7.
+      summary: Return a time summary for an entry. Deprecated (ADR-022) — superseded by GET /api/v2/time-balance; removal in v9.
       tags:
         - Summary
       responses:
@@ -1484,11 +1484,15 @@ paths:
                         description:
                           type: string
                         ticket:
-                          type: integer
+                          type: string
                         duration:
                           type: string
-                        durationString:
-                          type: string
+                          description: The duration in string format (hh:mm), unlike /interpretation/allEntries
+                          example: "02:40"
+                        durationMinutes:
+                          type: integer
+                          description: The duration in minutes
+                          example: 160
                         class:
                           type: string
                         worklog:
@@ -1673,57 +1677,85 @@ paths:
                   $ref: '#/components/schemas/ChartDataSuccessResponse'
 
   /interpretation/allEntries:
-    get:
-      summary: Get all entries filtered by parameter. Not set parameter will not be searched (e.g. not declaring a project will return all projects). Data is sorted by descending id.
+    parameters:
+      - $ref: '#/components/parameters/datestart'
+      - $ref: '#/components/parameters/dateend'
+      - in: query
+        name: project_id
+        description: Project ID
+        schema:
+          type: integer
+          example: 1
+      - in: query
+        name: customer_id
+        description: Customer ID
+        schema:
+          type: integer
+          example: 1
+      - in: query
+        name: activity_id
+        description: Activity ID
+        schema:
+          type: integer
+          example: 1
+      - in: query
+        name: user
+        description: User ID
+        schema:
+          type: integer
+          example: 1
+      - in: query
+        name: maxResults
+        description: Number of entries on a page. There is no upper limit.
+        schema:
+          type: integer
+          default: 50
+          example: 50
+      - in: query
+        name: page
+        description: Number of the page, the first one is 0
+        schema:
+          type: integer
+          default: 0
+          example: 0
+    post:
+      deprecated: true
+      summary: Deprecated alias of GET (ADR-022), removal in v9. It reads the filters from the query string only and ignores the request body, so filters that are sent there have no effect. The answer is the one of GET plus the header `Deprecation`.
       tags:
         - Entries
-      parameters:
-        - $ref: '#/components/parameters/datestart'
-        - $ref: '#/components/parameters/dateend'
-        - in: query
-          name: project_id
-          description: Project ID
-          schema:
-            type: integer
-            example: 1
-        - in: query
-          name: customer_id
-          description: Customer ID
-          schema:
-            type: integer
-            example: 1
-        - in: query
-          name: activity_id
-          description: Activity ID
-          schema:
-            type: integer
-            example: 1
-        - in: query
-          name: maxResults
-          description: Number of returned entries, default = 50
-          schema:
-            type: integer
-            example: 50
-        - in: query
-          name: page
-          description: Offset
-          schema:
-            type: integer
-            example: 0
       responses:
-        '406':
-          description: Error Not Acceptable
-          content:
-            application/json:
+        '200':
+          description: OK, see GET
+          headers:
+            Deprecation:
               schema:
                 type: string
-                example: Error for databasequery
-        '403':
-          description: Error Forbidden
+                example: "true"
+        default:
+          description: See GET
+    get:
+      summary: Get all entries filtered by parameter. Not set parameter will not be searched (e.g. not declaring a project will return all projects). Newest first, sorted by day, start and id. For admins and project leads (requires reporting:read for tokens).
+      tags:
+        - Entries
+      responses:
+        '406':
+          description: The entries could not be read
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/ForbiddenResponse'
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Not an admin or project lead (field `message`), or a token without the scope (field `error`)
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - $ref: '#/components/schemas/ForbiddenResponse'
+                  - type: object
+                    properties:
+                      error:
+                        type: string
+                        example: Forbidden
         '401':
           description: Error Unauthorized
           content:
@@ -1731,7 +1763,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/UnauthorizedResponse'
         '400':
-          description: invalid parameter value
+          description: A value has the wrong type, or the page is negative or too large. A date in another form than YYYY-MM-DD is not refused, and the result is then undefined.
           content:
             application/json:
               schema:
@@ -1754,11 +1786,15 @@ paths:
                         type: string
                       last:
                         type: string
+                        nullable: true
+                        description: url of the last page or null if no entry matches
                       prev:
                         type: string
+                        nullable: true
                         description: url of previous entries set or null if no previous entries
                       next:
                         type: string
+                        nullable: true
                         description: url of next entries set or null if no more entries
                   data:
                     type: array
@@ -1789,16 +1825,38 @@ paths:
                           type: integer
                           description: The duration in minutes
                           example: 160
+                        durationMinutes:
+                          type: integer
+                          description: The same value as duration
+                          example: 160
                         durationString:
                           type: string
                           description: The duration in string format (hh:mm)
                           example: "02:40"
                         extTicket:
                           type: string
+                          nullable: true
                           description: String of the original jira key
                           example: ""
+                        source:
+                          type: string
+                          enum: [human, agent]
+                        estimated:
+                          type: boolean
+                        pairedEntry:
+                          type: integer
+                          nullable: true
+                          description: ID of the entry on the other side of an agent booking
+                        version:
+                          type: integer
+                          example: 1
+                        ruleOwned:
+                          type: boolean
+                          nullable: true
+                          description: Whether the booking rule for agent work still owns the entry, null when it never did (ADR-031)
                         user_id:
                           type: integer
+                          nullable: true
                           example: 2
                         project_id:
                           type: integer
@@ -1806,6 +1864,7 @@ paths:
                           nullable: true
                         customer_id:
                           type: integer
+                          nullable: true
                           example: 1
                         activity_id:
                           type: integer

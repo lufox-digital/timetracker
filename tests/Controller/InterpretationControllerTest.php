@@ -9,11 +9,15 @@ declare(strict_types=1);
 
 namespace Tests\Controller;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\AbstractWebTestCase;
+use Tests\Traits\MintsApiTokens;
 
 use function assert;
+use function count;
 use function is_array;
 use function is_string;
+use function rsort;
 
 /**
  * @internal
@@ -22,6 +26,8 @@ use function is_string;
  */
 final class InterpretationControllerTest extends AbstractWebTestCase
 {
+    use MintsApiTokens;
+
     public function testGetLastEntriesAction(): void
     {
         $testTicket = 'TST-' . substr(uniqid(), 0, 6);
@@ -332,40 +338,116 @@ final class InterpretationControllerTest extends AbstractWebTestCase
         $this->assertMessage('Diese Aktion ist nicht erlaubt.');
     }
 
-    public function testGetAllEntriesActionIgnoresInvalidDateString(): void
+    public function testGetAllEntriesAnswersGet(): void
     {
-        $parameter = [
-            'datestart=not a date',
-        ];
-        $this->client->request(\Symfony\Component\HttpFoundation\Request::METHOD_POST, '/interpretation/allEntries?' . implode('&', $parameter));
+        $this->client->request(\Symfony\Component\HttpFoundation\Request::METHOD_GET, '/interpretation/allEntries?maxResults=2&project_id=1');
 
-        // Invalid dates are now silently ignored (more robust behavior)
         $this->assertStatusCode(200);
-
-        // Verify response has expected JSON structure
-        $response = $this->client->getResponse();
-        $json = json_decode((string) $response->getContent(), true);
-        assert(is_array($json), 'Response should be an array');
-        self::assertArrayHasKey('links', $json);
-        self::assertArrayHasKey('data', $json);
+        self::assertFalse($this->client->getResponse()->headers->has('Deprecation'));
+        $json = $this->getJsonResponse($this->client->getResponse());
+        self::assertIsArray($json['links'] ?? null);
+        self::assertSame('http://localhost/interpretation/allEntries?maxResults=2&project_id=1&page=0', $json['links']['self'] ?? null);
+        self::assertIsArray($json['data'] ?? null);
+        self::assertNotSame([], $json['data']);
+        foreach ($json['data'] as $entry) {
+            self::assertIsArray($entry);
+            self::assertSame(1, $entry['project_id'] ?? null);
+            self::assertIsInt($entry['duration'] ?? null);
+        }
     }
 
-    public function testGetAllEntriesActionIgnoresInvalidDateInteger(): void
+    public function testGetAllEntriesByPostIsMarkedAsDeprecated(): void
     {
-        $parameter = [
-            'dateend=1',
-        ];
-        $this->client->request(\Symfony\Component\HttpFoundation\Request::METHOD_POST, '/interpretation/allEntries?' . implode('&', $parameter));
+        $this->client->request(\Symfony\Component\HttpFoundation\Request::METHOD_POST, '/interpretation/allEntries');
 
-        // Invalid dates are now silently ignored (more robust behavior)
         $this->assertStatusCode(200);
+        self::assertSame('true', $this->client->getResponse()->headers->get('Deprecation'));
+    }
 
-        // Verify response has expected JSON structure
-        $response = $this->client->getResponse();
-        $json = json_decode((string) $response->getContent(), true);
-        assert(is_array($json), 'Response should be an array');
+    #[DataProvider('reportingTokenProvider')]
+    public function testGetAllEntriesWithAToken(string $scope, int $expectedStatus): void
+    {
+        self::assertSame($expectedStatus, $this->requestWithToken('/interpretation/allEntries', $this->mintToken([$scope])));
+    }
+
+    /**
+     * @return iterable<string, array{string, int}>
+     */
+    public static function reportingTokenProvider(): iterable
+    {
+        yield 'reporting:read' => ['reporting:read', 200];
+        yield 'another scope' => ['entries:read', 403];
+    }
+
+    public function testGetAllEntriesWithAWrongTypeAnswers400(): void
+    {
+        $this->client->request(\Symfony\Component\HttpFoundation\Request::METHOD_GET, '/interpretation/allEntries?project_id=abc');
+        $this->assertStatusCode(400);
+
+        // An empty value is no filter, as clients send it for a field that nobody filled in.
+        $this->client->request(\Symfony\Component\HttpFoundation\Request::METHOD_GET, '/interpretation/allEntries?project_id=');
+        $this->assertStatusCode(200);
+    }
+
+    public function testGetAllEntriesPagesHaveEachEntryOnceWhenTheStartIsTheSame(): void
+    {
+        self::assertNotNull($this->connection);
+        $expected = [];
+        for ($i = 0; $i < 6; ++$i) {
+            $this->connection->executeStatement(
+                "INSERT INTO entries (day, start, end, customer_id, project_id, activity_id, description, ticket, duration, user_id, class, synced_to_ticketsystem, internal_jira_ticket_original_key)
+                 VALUES ('2022-05-02', '08:00:00', '08:50:00', 1, 1, 1, 'Same start', '', 50, 1, 1, 0, '')",
+            );
+            $expected[] = (int) $this->connection->lastInsertId();
+        }
+        rsort($expected);
+
+        $read = [];
+        for ($page = 0; $page < 3; ++$page) {
+            $this->client->request(\Symfony\Component\HttpFoundation\Request::METHOD_GET, '/interpretation/allEntries?datestart=2022-05-02&dateend=2022-05-02&maxResults=2&page=' . $page);
+            $this->assertStatusCode(200);
+            $json = $this->getJsonResponse($this->client->getResponse());
+            self::assertIsArray($json['data'] ?? null);
+            foreach ($json['data'] as $entry) {
+                self::assertIsArray($entry);
+                $read[] = $entry['id'] ?? null;
+            }
+        }
+
+        self::assertSame($expected, $read);
+    }
+
+    /**
+     * A date in another form than YYYY-MM-DD is not refused. The database converts
+     * it to a date: to another day, or, when it cannot read the value, to a date
+     * before every entry. docs/api.md promises none of these effects.
+     */
+    #[DataProvider('dateInAnotherFormProvider')]
+    public function testGetAllEntriesActionDoesNotRefuseADateInAnotherForm(string $parameter, bool $everyEntryMatches): void
+    {
+        self::assertNotNull($this->connection);
+        $count = count($this->connection->fetchFirstColumn('SELECT id FROM entries'));
+        self::assertGreaterThan(0, $count);
+
+        $this->client->request(\Symfony\Component\HttpFoundation\Request::METHOD_POST, '/interpretation/allEntries?' . $parameter);
+
+        $this->assertStatusCode(200);
+        $json = $this->getJsonResponse($this->client->getResponse());
         self::assertArrayHasKey('links', $json);
-        self::assertArrayHasKey('data', $json);
+        self::assertIsArray($json['data'] ?? null);
+        self::assertCount($everyEntryMatches ? $count : 0, $json['data']);
+    }
+
+    /** @return iterable<string, array{string, bool}> */
+    public static function dateInAnotherFormProvider(): iterable
+    {
+        yield 'text as first day lies before every entry' => ['datestart=not a date', true];
+        yield 'a German first day with two digits is read as 2031-12-24' => ['datestart=31.12.24', false];
+        yield 'text as last day lies before every entry' => ['dateend=not a date', false];
+        yield 'a German last day' => ['dateend=31.12.2030', false];
+        yield 'a German last day with two digits is read as 2031-12-24' => ['dateend=31.12.24', true];
+        yield 'a month as last day' => ['dateend=2030-12', false];
+        yield 'a number as last day' => ['dateend=1', false];
     }
 
     public function testGetAllEntriesActionReturnDataNoParameter(): void
@@ -450,6 +532,23 @@ final class InterpretationControllerTest extends AbstractWebTestCase
         $this->client->request(\Symfony\Component\HttpFoundation\Request::METHOD_POST, '/interpretation/allEntries?' . implode('&', $parameter));
         $this->assertStatusCode(400);
         $this->assertJsonStructure(['message' => 'page can not be negative.'], $this->getJsonResponse($this->client->getResponse()));
+    }
+
+    /** The number of the first row, page times maxResults, must fit into an integer. */
+    #[DataProvider('largePageProvider')]
+    public function testGetAllEntriesRefusesAPageThatIsTooLarge(string $parameter, int $status): void
+    {
+        $this->client->request(\Symfony\Component\HttpFoundation\Request::METHOD_GET, '/interpretation/allEntries?' . $parameter);
+
+        $this->assertStatusCode($status);
+    }
+
+    /** @return iterable<string, array{string, int}> */
+    public static function largePageProvider(): iterable
+    {
+        yield 'the first row does not fit' => ['page=9223372036854775807', 400];
+        yield 'the first row fits, one entry on a page' => ['page=9223372036854775807&maxResults=1', 200];
+        yield 'behind the last page' => ['page=1000000', 200];
     }
 
     public function testGetAllEntriesActionReturnLinksNoParameter(): void
