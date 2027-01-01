@@ -34,10 +34,11 @@ The implementation detail behind every control named here is in [`security.md`](
    MCP client ──────────────────────────────┤
                                             ├──LDAPS──▶  Corporate directory
                                             ├──HTTPS──▶  Jira (customer-side)
-                                            └──HTTPS──▶  Personio
+                                            ├──HTTPS──▶  Personio
+                                            └──HTTPS──▶  GitHub API (update check)
 ```
 
-Four boundaries carry untrusted data: the browser, the MCP client, and the two outbound integrations whose responses this application parses.
+Four boundaries carry untrusted data: the browser, the MCP client, and the outbound integrations whose responses this application parses. Jira and Personio are two of them. The update check is a small third one: only an administrator starts it, the address is fixed in the code, the request carries nothing but the commit of the running build, and the application reads one number from the answer.
 
 ## Threats and the control that answers each
 

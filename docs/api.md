@@ -1214,6 +1214,18 @@ The other group-by addresses take the same parameters and, except for `/interpre
 
 **Authentication**: Required (`ROLE_ADMIN`)
 
+### GET /admin/status/update
+**Purpose**: Update check of the status page. The server asks the GitHub API how many commits the running build is behind `main`. It keeps an answer for one hour and a failed check for five minutes
+
+**Authentication**: Required (`ROLE_ADMIN`)
+
+**Response (200 OK)**:
+```json
+{"state": "behind", "behind": 3}
+```
+
+`state` is `current`, `behind`, `unknown` (a build without a commit that GitHub knows) or `unavailable` (GitHub gave no usable answer within five seconds). `behind` is `null` for every state except `behind`.
+
 ---
 
 ## Configuration APIs

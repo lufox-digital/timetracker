@@ -66,6 +66,8 @@ final readonly class ReleaseSessionLockSubscriber implements EventSubscriberInte
         '_getAllHolidays_attr',
         '_getAllPresets_attr',
         '_getContracts_attr',
+        // Waits for GitHub, up to five seconds.
+        'admin_status_update_attr',
         // User-facing lookups (App\Controller\Default; IS_AUTHENTICATED_FULLY, not admin).
         '_getHolidays_attr',
         '_getContractHours_attr',
