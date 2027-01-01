@@ -125,7 +125,7 @@ final class McpHttpEndpointTest extends AbstractWebTestCase
         $instructions = $this->instructions();
 
         self::assertStringContainsString('20 percent, at least 3 minutes, per ticket and 45 minutes', $instructions);
-        self::assertStringContainsString('Pass agentWalltimeMinutes and start (HH:MM, when the agent began) to log_time.', $instructions);
+        self::assertStringContainsString('Pass agentWalltimeMinutes and end (HH:MM, the local time of the person now) to log_time, or start (when the agent began).', $instructions);
         self::assertStringContainsString('humanMinutes is not needed', $instructions);
         self::assertStringContainsString('A plain booking without agentWalltimeMinutes is only for work that a person reports.', $instructions);
         self::assertStringNotContainsString('removes both halves', $instructions);

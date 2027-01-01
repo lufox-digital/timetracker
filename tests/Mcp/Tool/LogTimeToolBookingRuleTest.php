@@ -412,15 +412,80 @@ final class LogTimeToolBookingRuleTest extends AbstractWebTestCase
         self::assertNotSame($first['human'], $this->book(['ticket' => 'EXT-1', 'start' => '10:15'])['human']);
     }
 
-    public function testStartIsRequired(): void
+    /**
+     * @return iterable<string, array{array<string, string|null>}>
+     */
+    public static function missingTimeProvider(): iterable
+    {
+        yield 'neither start nor end' => [['start' => null]];
+        yield 'empty texts' => [['start' => ' ', 'end' => '']];
+    }
+
+    /**
+     * @param array<string, string|null> $times
+     */
+    #[DataProvider('missingTimeProvider')]
+    public function testStartOrEndIsRequired(array $times): void
     {
         $before = $this->countEntries();
 
         try {
-            $this->book(['start' => null]);
-            self::fail('expected a ToolCallException for the missing start');
+            $this->book($times);
+            self::fail('expected a ToolCallException for the missing time');
         } catch (ToolCallException $toolCallException) {
-            self::assertStringContainsString('Provide start (HH:MM', $toolCallException->getMessage());
+            self::assertStringContainsString('Provide start (HH:MM, when the agent began) or end (HH:MM', $toolCallException->getMessage());
+        }
+
+        self::assertSame($before, $this->countEntries());
+    }
+
+    public function testTheStartIsCalculatedFromTheEnd(): void
+    {
+        $first = $this->book(['start' => '10:05', 'agentWalltimeMinutes' => 40, 'description' => 'one']);
+        $second = $this->book(['start' => null, 'end' => '11:20', 'agentWalltimeMinutes' => 50, 'description' => 'two']);
+
+        $agent = $this->storedRow($second['agent']);
+        self::assertSame(['10:30:00', '11:20:00', 50], [$agent['start'], $agent['end'], $agent['duration']]);
+        // The rule joins by the calculated start as by a given one.
+        self::assertSame($first['human'], $second['human']);
+    }
+
+    /** The end was never read beside a start. */
+    public function testAGivenStartWorksAsBefore(): void
+    {
+        $booking = $this->book(['start' => '10:05', 'end' => '18:00', 'agentWalltimeMinutes' => 40]);
+
+        $agent = $this->storedRow($booking['agent']);
+        self::assertSame(['10:05:00', '10:45:00', 40], [$agent['start'], $agent['end'], $agent['duration']]);
+    }
+
+    public function testACalculatedStartCanBeMidnight(): void
+    {
+        $agent = $this->storedRow($this->book(['start' => null, 'end' => '00:30', 'agentWalltimeMinutes' => 30])['agent']);
+
+        self::assertSame(['00:00:00', '00:30:00'], [$agent['start'], $agent['end']]);
+    }
+
+    /**
+     * @return iterable<string, array{string, int, string}>
+     */
+    public static function refusedEndProvider(): iterable
+    {
+        yield 'one minute before midnight' => ['00:30', 31, 'The work began before 00:00. Book the two days one by one'];
+        yield 'no time' => ['25:00', 30, 'Invalid end time "25:00"; use HH:MM.'];
+        yield 'no duration' => ['10:00', 0, 'agentWalltimeMinutes must be a positive number of minutes.'];
+    }
+
+    #[DataProvider('refusedEndProvider')]
+    public function testAnEndWithoutAUsableStartIsRefused(string $end, int $minutes, string $message): void
+    {
+        $before = $this->countEntries();
+
+        try {
+            $this->book(['start' => null, 'end' => $end, 'agentWalltimeMinutes' => $minutes]);
+            self::fail('expected a ToolCallException');
+        } catch (ToolCallException $toolCallException) {
+            self::assertStringContainsString($message, $toolCallException->getMessage());
         }
 
         self::assertSame($before, $this->countEntries());

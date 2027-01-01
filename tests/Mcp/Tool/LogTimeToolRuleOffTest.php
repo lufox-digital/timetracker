@@ -20,6 +20,7 @@ use Tests\Traits\SetsTheBookingRule;
 
 use function array_column;
 use function array_keys;
+use function array_map;
 use function array_replace;
 use function is_int;
 
@@ -83,6 +84,27 @@ final class LogTimeToolRuleOffTest extends AbstractWebTestCase
         [$secondAgent, $secondHuman] = $this->idsOf($second);
         self::assertNotContains($secondHuman, [$agent, $human]);
         self::assertSame([$secondHuman, $secondAgent], array_column($this->storedRows([$secondAgent, $secondHuman]), 'paired_entry_id'));
+    }
+
+    public function testTheStartOfBothEntriesIsCalculatedFromTheEnd(): void
+    {
+        $this->setBookingRule([]);
+        $this->useToken(['entries:write', 'reporting:read']);
+
+        $ids = $this->idsOf($this->tool()->logTime(project: '1', activity: '1', end: '10:45', date: '2023-10-24', agentWalltimeMinutes: 40, humanMinutes: 12));
+
+        self::assertSame([['10:05:00', '10:45:00'], ['10:05:00', '10:17:00']], array_map(static fn (array $row): array => [$row['start'], $row['end']], $this->storedRows($ids)));
+    }
+
+    /** As before: 09:00 for a booking without any time. */
+    public function testWithoutAnyTimeTheStartStaysTheDefault(): void
+    {
+        $this->setBookingRule([]);
+        $this->useToken(['entries:write', 'reporting:read']);
+
+        $ids = $this->idsOf($this->tool()->logTime(project: '1', activity: '1', date: '2023-10-24', agentWalltimeMinutes: 40, humanMinutes: 12));
+
+        self::assertSame(['09:00:00', '09:00:00'], array_column($this->storedRows($ids), 'start'));
     }
 
     public function testHumanMinutesStayRequired(): void

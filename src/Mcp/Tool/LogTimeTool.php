@@ -98,8 +98,12 @@ final readonly class LogTimeTool
      * source=human, estimated entry in one call. The responsible user is the
      * authenticated token owner (never a client-supplied id).
      *
-     * ADR-031: while the booking rule of the server is on, `start` is required with
-     * `agentWalltimeMinutes` and the server calculates the human minutes itself.
+     * ADR-031: while the booking rule of the server is on, `start` or `end` is required
+     * with `agentWalltimeMinutes` and the server calculates the human minutes itself.
+     *
+     * With `end` and without `start`, the agent time starts `agentWalltimeMinutes` before
+     * the end. The end comes from the caller and not from the clock of the server, because
+     * the server can run in another time zone than the person.
      *
      * @param array{prompts?: int, reviews?: int, interventions?: int}|null $touchpoints
      *
@@ -118,11 +122,11 @@ final readonly class LogTimeTool
         string $ticket = '',
         #[Schema(description: 'Duration in minutes. Provide this or start+end.', minimum: 1)]
         ?int $durationMinutes = null,
-        #[Schema(description: 'Start time HH:MM (24h). Defaults to 09:00 when only a duration is given. Required with agentWalltimeMinutes while the booking rule of the server is on.')]
+        #[Schema(description: 'Start time HH:MM (24h). Defaults to 09:00 when only a duration is given. With agentWalltimeMinutes: when the agent began, and end is not read; leave it out and pass end to have it calculated.')]
         ?string $start = null,
-        #[Schema(description: 'End time HH:MM (24h). Required if start is given without a duration.')]
+        #[Schema(description: 'End time HH:MM (24h). Required if start is given without a duration. With agentWalltimeMinutes and without start: the local time of the person now, from your own clock; the start is calculated from it.')]
         ?string $end = null,
-        #[Schema(description: 'Entry date YYYY-MM-DD. Defaults to today.')]
+        #[Schema(description: 'Entry date YYYY-MM-DD. Defaults to today by the clock of the server, which can run in another time zone: pass the local date of the person for a booking around midnight.')]
         ?string $date = null,
         #[Schema(description: 'What was done.')]
         string $description = '',
@@ -153,7 +157,7 @@ final readonly class LogTimeTool
                 $agentWalltimeMinutes,
                 $humanMinutes,
                 $touchpoints,
-                $start,
+                $this->startOfAgentWork($start, $end, $agentWalltimeMinutes),
             );
         }
 
@@ -297,7 +301,7 @@ final readonly class LogTimeTool
         $this->assertPositiveWalltime($agentWalltimeMinutes);
 
         if (null === $start || '' === trim($start)) {
-            throw new ToolCallException('Provide start (HH:MM, when the agent began) together with agentWalltimeMinutes: this server joins the bookings of a ticket by their start.');
+            throw new ToolCallException('Provide start (HH:MM, when the agent began) or end (HH:MM, the local time of the person now) together with agentWalltimeMinutes: this server joins the bookings of a ticket by their start.');
         }
 
         $agentWork = $this->agentWork($projectEntity, $activityEntity, $customer, $date, $ticket, $description, $agentWalltimeMinutes, $start);
@@ -376,6 +380,26 @@ final readonly class LogTimeTool
         if ($agentWalltimeMinutes <= 0) {
             throw new ToolCallException('agentWalltimeMinutes must be a positive number of minutes.');
         }
+    }
+
+    /**
+     * The start as given, or calculated from the end when only the end is given.
+     *
+     * @throws ToolCallException when the end is malformed or the start would lie on the day before
+     */
+    private function startOfAgentWork(?string $start, ?string $end, int $agentWalltimeMinutes): ?string
+    {
+        if ('' !== trim($start ?? '') || '' === trim($end ?? '')) {
+            return $start;
+        }
+
+        $this->assertPositiveWalltime($agentWalltimeMinutes);
+        $startMinutes = $this->minutesOfDay($end, 'end') - $agentWalltimeMinutes;
+        if ($startMinutes < 0) {
+            throw new ToolCallException('The work began before 00:00. Book the two days one by one, each with its own date and the minutes of that day.');
+        }
+
+        return sprintf('%02d:%02d', intdiv($startMinutes, 60), $startMinutes % 60);
     }
 
     /**
@@ -560,16 +584,16 @@ final readonly class LogTimeTool
     /**
      * @throws ToolCallException when $time is not a valid HH:MM[:SS] clock value
      */
-    private function minutesOfDay(string $time): int
+    private function minutesOfDay(string $time, string $name = 'start'): int
     {
         if (1 !== preg_match('/^(\d{1,2}):(\d{2})(?::\d{2})?$/', trim($time), $matches)) {
-            throw new ToolCallException(sprintf('Invalid start time "%s"; use HH:MM.', $time));
+            throw new ToolCallException(sprintf('Invalid %s time "%s"; use HH:MM.', $name, $time));
         }
 
         $hours = (int) $matches[1];
         $minutes = (int) $matches[2];
         if ($hours > 23 || $minutes > 59) {
-            throw new ToolCallException(sprintf('Invalid start time "%s"; use HH:MM.', $time));
+            throw new ToolCallException(sprintf('Invalid %s time "%s"; use HH:MM.', $name, $time));
         }
 
         return ($hours * 60) + $minutes;
