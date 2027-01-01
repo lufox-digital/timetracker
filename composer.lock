@@ -10337,20 +10337,19 @@
         },
         {
             "name": "web-auth/webauthn-lib",
-            "version": "5.3.19",
+            "version": "5.4.4",
             "source": {
                 "type": "git",
                 "url": "https://github.com/web-auth/webauthn-lib.git",
-                "reference": "5fb645912480c0bb4d33b4c3fe5895dc97f83237"
+                "reference": "c85706ebd331589775c167c138cf559f36e66804"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/web-auth/webauthn-lib/zipball/5fb645912480c0bb4d33b4c3fe5895dc97f83237",
-                "reference": "5fb645912480c0bb4d33b4c3fe5895dc97f83237",
+                "url": "https://api.github.com/repos/web-auth/webauthn-lib/zipball/c85706ebd331589775c167c138cf559f36e66804",
+                "reference": "c85706ebd331589775c167c138cf559f36e66804",
                 "shasum": ""
             },
             "require": {
-                "ext-json": "*",
                 "ext-openssl": "*",
                 "paragonie/constant_time_encoding": "^2.6|^3.0",
                 "php": ">=8.2",
@@ -10366,7 +10365,7 @@
                 "symfony/property-info": "^6.4|^7.0|^8.0",
                 "symfony/serializer": "^6.4|^7.0|^8.0",
                 "symfony/uid": "^6.4|^7.0|^8.0",
-                "web-auth/cose-lib": "^4.8"
+                "web-auth/cose-lib": "^4.9"
             },
             "suggest": {
                 "psr/log-implementation": "Recommended to receive logs from the library",
@@ -10407,7 +10406,7 @@
                 "webauthn"
             ],
             "support": {
-                "source": "https://github.com/web-auth/webauthn-lib/tree/5.3.19"
+                "source": "https://github.com/web-auth/webauthn-lib/tree/5.4.4"
             },
             "funding": [
                 {
@@ -10419,21 +10418,21 @@
                     "type": "patreon"
                 }
             ],
-            "time": "2026-12-04T09:04:46+00:00",
-            "published-time": "2026-12-12T08:56:32+00:00"
+            "time": "2026-12-25T14:25:48+00:00",
+            "published-time": "2026-12-29T21:50:35+00:00"
         },
         {
             "name": "web-auth/webauthn-symfony-bundle",
-            "version": "5.3.19",
+            "version": "5.4.4",
             "source": {
                 "type": "git",
                 "url": "https://github.com/web-auth/webauthn-symfony-bundle.git",
-                "reference": "9e27903ab2f75db60fb48a3178322084228ff6ab"
+                "reference": "9467846414694374af9c69e55d2ac3979b870002"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/web-auth/webauthn-symfony-bundle/zipball/9e27903ab2f75db60fb48a3178322084228ff6ab",
-                "reference": "9e27903ab2f75db60fb48a3178322084228ff6ab",
+                "url": "https://api.github.com/repos/web-auth/webauthn-symfony-bundle/zipball/9467846414694374af9c69e55d2ac3979b870002",
+                "reference": "9467846414694374af9c69e55d2ac3979b870002",
                 "shasum": ""
             },
             "require": {
@@ -10491,7 +10490,7 @@
                 "webauthn"
             ],
             "support": {
-                "source": "https://github.com/web-auth/webauthn-symfony-bundle/tree/5.3.19"
+                "source": "https://github.com/web-auth/webauthn-symfony-bundle/tree/5.4.4"
             },
             "funding": [
                 {
@@ -10503,8 +10502,8 @@
                     "type": "patreon"
                 }
             ],
-            "time": "2026-12-07T09:51:39+00:00",
-            "published-time": "2026-12-12T08:56:32+00:00"
+            "time": "2026-12-29T21:40:53+00:00",
+            "published-time": "2026-12-29T21:50:36+00:00"
         },
         {
             "name": "webmozart/assert",
