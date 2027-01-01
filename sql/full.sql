@@ -595,7 +595,8 @@ INSERT INTO `doctrine_migration_versions` (`version`, `executed_at`, `execution_
 ('DoctrineMigrations\\Version20261212_AdminVersion',            '2026-12-12 00:00:00', 0),
 ('DoctrineMigrations\\Version20261215_SyncRunWithoutTicketSystem', '2026-12-15 00:00:00', 0),
 ('DoctrineMigrations\\Version20261224_AddOAuthServer',           '2026-12-24 00:00:00', 0),
-('DoctrineMigrations\\Version20261230_AgentBookingRule',         '2026-12-30 00:00:00', 0);
+('DoctrineMigrations\\Version20261230_AgentBookingRule',         '2026-12-30 00:00:00', 0),
+('DoctrineMigrations\\Version20270101_NullableUserAbbr',         '2027-01-01 00:00:00', 0);
 
 
 -- EXPORT-VIEWS ---------------------------------------------------------------------------
