@@ -71,7 +71,7 @@ CREATE TABLE `webauthn_credentials` (
   `aaguid` tinytext NOT NULL,
   `credential_public_key` longtext NOT NULL,
   `user_handle` varchar(255) NOT NULL,
-  `counter` int(11) NOT NULL,
+  `counter` bigint(20) NOT NULL,
   `other_ui` json DEFAULT NULL,
   `backup_eligible` tinyint(1) DEFAULT NULL,
   `backup_status` tinyint(1) DEFAULT NULL,
@@ -596,6 +596,7 @@ INSERT INTO `doctrine_migration_versions` (`version`, `executed_at`, `execution_
 ('DoctrineMigrations\\Version20261215_SyncRunWithoutTicketSystem', '2026-12-15 00:00:00', 0),
 ('DoctrineMigrations\\Version20261224_AddOAuthServer',           '2026-12-24 00:00:00', 0),
 ('DoctrineMigrations\\Version20261230_AgentBookingRule',         '2026-12-30 00:00:00', 0),
+('DoctrineMigrations\\Version20261230_WidenWebauthnCounter',     '2026-12-30 00:00:00', 0),
 ('DoctrineMigrations\\Version20270101_NullableUserAbbr',         '2027-01-01 00:00:00', 0);
 
 

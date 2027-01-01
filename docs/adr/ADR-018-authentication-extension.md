@@ -297,7 +297,10 @@ listener refuses an assertion verified against it, for options fetched before
 the deadline. Rows that predate the column keep counting as the configured
 legacy RP ID, so they stay marked. `webauthn_credentials.rp_id` records each
 passkey's RP ID: written at registration, and on rows that predate the column at
-their next sign-in; until then such a row counts as the legacy RP ID. Without
+their next sign-in; until then such a row counts as the legacy RP ID. The column
+is the library's own `CredentialRecord::$rpId`, which the library fills from the
+verified creation options and never checks: every sign-in is verified against the
+RP ID of its login options, so a row without an RP ID keeps signing in. Without
 `WEBAUTHN_LEGACY_RP_ID`, or with it equal to `WEBAUTHN_RP_ID`, nothing changes.
 
 **Usernameless flow.** Registrations request discoverable credentials

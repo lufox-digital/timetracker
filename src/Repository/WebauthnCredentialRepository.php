@@ -70,9 +70,10 @@ class WebauthnCredentialRepository extends ServiceEntityRepository implements Pu
                 $credentialRecord->backupEligible,
                 $credentialRecord->backupStatus,
                 $credentialRecord->uvInitialized,
+                // The RP ID of the verified creation options, which carry the
+                // current one (webauthn.yaml).
+                $credentialRecord->rpId ?? $this->rpIds->current(),
             );
-            // Registration always runs with the current RP ID (webauthn.yaml).
-            $credentialRecord->setRpId($this->rpIds->current());
 
             // A new passkey changes the user's factors: invalidate their
             // remember-me cookies in the same flush (ADR-018 D4). Only here, not
