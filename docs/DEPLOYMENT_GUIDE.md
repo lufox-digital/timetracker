@@ -51,7 +51,10 @@ The production image:
 - applies pending database migrations on start via its entrypoint
   ([`docker/php/docker-entrypoint.sh`](../docker/php/docker-entrypoint.sh)),
 - carries build provenance (`APP_BUILD_REVISION`/`APP_BUILD_REF`/`APP_BUILD_DATE`),
-  shown read-only on the admin status page `/ui/admin/status`.
+  shown read-only on the admin status page `/ui/admin/status`. When an
+  administrator opens that page, the `app` container asks `api.github.com`
+  over HTTPS whether the build is behind `main`. Without that outgoing access
+  the page says that it could not check, and nothing else changes.
 
 ## Quick start
 

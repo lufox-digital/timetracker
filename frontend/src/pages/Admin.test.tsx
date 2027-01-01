@@ -2132,35 +2132,58 @@ describe('Admin status page', () => {
     unmount()
   })
 
-  it('flags an available update when the build is behind the latest commit', async () => {
-    // GitHub probe: latest main commit differs → behind, then the compare count.
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce({ ok: true, json: () => Promise.resolve({ sha: 'newcommitsha000' }) })
-      .mockResolvedValueOnce({ ok: true, json: () => Promise.resolve({ ahead_by: 3 }) })
-    vi.stubGlobal('fetch', fetchMock)
-    const repo = 'https://github.com/netresearch/timetracker'
-    getJson.mockImplementation((path: string) =>
-      path === '/admin/status'
-        ? Promise.resolve({
-            app: { title: 'TT', env: 'prod', debug: false, locale: 'en', version: '5.0.0' },
-            build: { revision: 'oldcommitsha000', ref: 'main', date: '2026-06-25T00:00:00Z', repositoryUrl: repo, commitUrl: `${repo}/commit/oldcommitsha000`, refUrl: `${repo}/tree/main`, releasesUrl: `${repo}/releases` },
-            php: { version: '8.5.0', extensions: [] },
-            symfony: { kernel: '7.3.0' },
-            packages: {},
-            database: { driver: 'mysql', platform: 'MariaDBPlatform', serverVersion: '11', host: 'db', port: '3306', name: 'tt' },
-            subsystems: [],
-            config: {},
-          })
-        : Promise.resolve([]),
-    )
-    const { getByText, unmount } = renderAdmin('/admin/status')
+  // The Content-Security-Policy lets the page ask the application only, and no unit test
+  // sees that header: e2e/admin/status-update-check.spec.ts covers it.
+  describe('update check', () => {
+    const repo = 'https://github.com/lufox-digital/timetracker'
+    const mountWithUpdate = (update: () => Promise<unknown>) => {
+      getJson.mockImplementation((path: string) => {
+        if (path === '/admin/status/update') return update()
+        if (path !== '/admin/status') return Promise.resolve([])
+        return Promise.resolve({
+          app: { title: 'TT', env: 'prod', debug: false, locale: 'en', version: '5.0.0' },
+          build: { revision: 'oldcommitsha000', ref: 'main', date: '2026-06-25T00:00:00Z', repositoryUrl: repo, commitUrl: `${repo}/commit/oldcommitsha000`, refUrl: `${repo}/tree/main`, releasesUrl: `${repo}/releases` },
+          php: { version: '8.5.0', extensions: [] },
+          symfony: { kernel: '7.3.0' },
+          packages: {},
+          database: { driver: 'mysql', platform: 'MariaDBPlatform', serverVersion: '11', host: 'db', port: '3306', name: 'tt' },
+          subsystems: [],
+          config: {},
+        })
+      })
+      return renderAdmin('/admin/status')
+    }
 
-    await waitFor(() => expect(getByText(/Update available/)).toBeInTheDocument())
-    expect(getByText(/3 commits behind/)).toBeInTheDocument()
+    it('names the number of commits and links the changes', async () => {
+      const { getByRole, getByText, unmount } = mountWithUpdate(() => Promise.resolve({ state: 'behind', behind: 3 }))
 
-    unmount()
-    vi.unstubAllGlobals()
+      await waitFor(() => expect(getByText('Update available (3 commits behind)')).toBeInTheDocument())
+      expect(getByRole('link', { name: 'View changes' })).toHaveAttribute('href', `${repo}/compare/oldcommitsha000...main`)
+
+      unmount()
+    })
+
+    it('says that it checks until the answer is there', async () => {
+      const { getByText, unmount } = mountWithUpdate(() => new Promise(() => {}))
+
+      await waitFor(() => expect(getByText('Checking for updates…')).toBeInTheDocument())
+
+      unmount()
+    })
+
+    it.each([
+      ['the newest build', () => Promise.resolve({ state: 'current', behind: null }), 'Up to date'],
+      ['a commit that GitHub does not know', () => Promise.resolve({ state: 'unknown', behind: null }), 'Unknown (local build)'],
+      ['a server without internet', () => Promise.resolve({ state: 'unavailable', behind: null }), 'Could not check for updates'],
+      ['a failed request', () => Promise.reject(new ApiError(500, 'boom')), 'Could not check for updates'],
+    ])('tells the result for %s', async (_case, update, text) => {
+      const { getByText, queryByRole, unmount } = mountWithUpdate(update)
+
+      await waitFor(() => expect(getByText(text)).toBeInTheDocument())
+      expect(queryByRole('link', { name: 'View changes' })).toBeNull()
+
+      unmount()
+    })
   })
 
   it('select-all picks only the current page, then offers selecting all matches (#6)', async () => {

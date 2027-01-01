@@ -38,9 +38,8 @@ interface StatusData {
 }
 
 interface UpdateStatus {
-  state: 'current' | 'behind'
+  state: 'current' | 'behind' | 'unknown' | 'unavailable'
   behind: number | null
-  compareUrl: string | null
 }
 
 // Translations for the fixed structural keys (app/php/symfony/database groups).
@@ -196,46 +195,13 @@ function SubsystemCards(props: Readonly<{ subsystems: Subsystem[] }>) {
   )
 }
 
-// Compare the running image's commit against the latest on the default branch,
-// using GitHub's public REST API from the admin's browser (the repo is public,
-// so no token is needed; unauthenticated calls are rate-limited but fine for an
-// occasional status view). Throws on transport/rate-limit errors → resource.error.
-async function fetchUpdateStatus(build: BuildInfo): Promise<UpdateStatus> {
-  const api = 'https://api.github.com/repos/lufox-digital/timetracker'
-  const accept = { Accept: 'application/vnd.github+json' }
-
-  const head = await fetch(`${api}/commits/main`, { headers: accept })
-  if (!head.ok) {
-    throw new Error(`github ${head.status}`)
-  }
-  const latest = String((await head.json()).sha)
-  // Both are normally full 40-char SHAs, but compare prefix-tolerantly so a
-  // short revision (or a short API sha) still matches rather than false-flagging.
-  const sameCommit =
-    Boolean(build.revision) && (latest === build.revision || latest.startsWith(build.revision!) || build.revision!.startsWith(latest))
-  if (!build.revision || sameCommit) {
-    return { state: 'current', behind: null, compareUrl: null }
-  }
-
-  let behind: number | null = null
-  try {
-    const compare = await fetch(`${api}/compare/${build.revision}...${latest}`, { headers: accept })
-    if (compare.ok) {
-      behind = Number((await compare.json()).ahead_by) || null
-    }
-  } catch {
-    // The commit count is a nice-to-have; the "behind" verdict already stands.
-  }
-
-  return { state: 'behind', behind, compareUrl: `${build.repositoryUrl}/compare/${build.revision}...${latest}` }
-}
-
 function BuildSection(props: Readonly<{ build: BuildInfo }>) {
-  // Only probe GitHub once we know our own commit; a local build (no revision)
-  // has nothing to compare and shows "unknown" (a false source skips the fetch).
+  // The application asks GitHub: the Content-Security-Policy does not let this page
+  // do it. A local build (no revision) has nothing to compare and shows "unknown"
+  // (a false source skips the request).
   const [update] = createResource(
-    () => (props.build.revision ? props.build : false),
-    (build) => fetchUpdateStatus(build),
+    () => Boolean(props.build.revision),
+    () => getJson<UpdateStatus>('/admin/status/update'),
   )
 
   return (
@@ -273,7 +239,7 @@ function BuildSection(props: Readonly<{ build: BuildInfo }>) {
           <Switch fallback={m.status_update_unknown()}>
             <Match when={!props.build.revision}>{m.status_update_unknown()}</Match>
             <Match when={update.loading}>{m.status_update_checking()}</Match>
-            <Match when={update.error}>{m.status_update_error()}</Match>
+            <Match when={update.error || update()?.state === 'unavailable'}>{m.status_update_error()}</Match>
             <Match when={update()?.state === 'current'}>
               <span class="status-update is-current">{m.status_update_current()}</span>
             </Match>
@@ -281,9 +247,10 @@ function BuildSection(props: Readonly<{ build: BuildInfo }>) {
               <span class="status-update is-behind">
                 {update()?.behind ? m.status_update_available_count({ count: String(update()?.behind) }) : m.status_update_available()}
               </span>
-              <Show when={update()?.compareUrl}>
-                {(url) => <> · <a href={url()} target="_blank" rel="noreferrer">{m.status_update_compare()}</a></>}
-              </Show>
+              {' · '}
+              <a href={`${props.build.repositoryUrl}/compare/${props.build.revision}...main`} target="_blank" rel="noreferrer">
+                {m.status_update_compare()}
+              </a>
             </Match>
           </Switch>
         </dd>

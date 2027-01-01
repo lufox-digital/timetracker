@@ -56,6 +56,7 @@ final class ReleaseSessionLockSubscriberTest extends TestCase
         yield 'presets (admin)' => ['_getAllPresets_attr'];
         yield 'contracts (admin)' => ['_getContracts_attr'];
         yield 'contract hours' => ['_getContractHours_attr'];
+        yield 'update check (admin)' => ['admin_status_update_attr'];
     }
 
     public function testLeavesOtherRoutesLocked(): void

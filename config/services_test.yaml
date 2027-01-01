@@ -4,6 +4,10 @@ parameters:
     app.worklog_create_attempts.allowed_outer_transactions: 1
     # Short enough for a test in which the request that waits gives up.
     app.agent_booking.send_lock_wait: 1
+    # No test asks GitHub: docker/nginx/e2e.conf names the stand-in of the browser
+    # tests, and without one nothing listens on the address.
+    app.update_check.no_stand_in: 'http://127.0.0.1:9'
+    app.update_check.api_url: '%env(default:app.update_check.no_stand_in:UPDATE_CHECK_API_URL)%'
 
 services:
     # Make services public in the test environment
