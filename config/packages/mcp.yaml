@@ -26,7 +26,7 @@ parameters:
             recent_entries: 'Pass source "human" to list_recent_entries to see the time of the person once; without it the agent entries are listed too, and several of them can belong to one human entry.'
             # {rule} stands for the present values.
             agent_sessions: >-
-                This server has a booking rule for agent sessions: {rule}. Pass agentWalltimeMinutes and start (HH:MM, when the agent began) to log_time.
+                This server has a booking rule for agent sessions: {rule}. Pass agentWalltimeMinutes and end (HH:MM, the local time of the person now) to log_time, or start (when the agent began).
                 The server calculates the human share, so humanMinutes is not needed, and it joins the sessions on one ticket that start in the same window, counted from midnight, into one human entry.
                 The answer names that entry and its minutes; tell the user.
                 delete_entry for the human entry deletes all its agent entries too; for one of several agent entries, the server calculates the human entry again.
