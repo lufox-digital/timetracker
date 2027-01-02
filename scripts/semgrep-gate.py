@@ -50,9 +50,7 @@ def resolve_report(arg: str) -> str:
     The gate reads the SARIF its own scan just wrote, which is always inside
     the workspace. Requiring that is a true invariant rather than a
     concession to a scanner: a gate pointed outside the tree it is gating is
-    a gate reading somebody else's findings. The sibling script
-    branch-coverage.py deliberately does NOT have this restriction — a
-    coverage report from another worktree is a legitimate thing to inspect.
+    a gate reading somebody else's findings.
     """
     try:
         path = os.path.realpath(arg, strict=True)

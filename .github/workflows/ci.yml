@@ -7,8 +7,9 @@ on:
     branches: ["**"]
   # Nightly full run WITH code coverage (#624 S9). PR/push runs skip xdebug
   # coverage instrumentation so they don't pay its overhead on the critical path;
-  # the schedule (and on-demand workflow_dispatch) re-collect it — with branch
-  # coverage (phpunit.xml.dist branchCoverage=true → Cobertura) — off that path.
+  # the schedule (and on-demand workflow_dispatch) re-collect it off that path.
+  # Line coverage only: with branch coverage one export test alone outlasts a job,
+  # and PHP crashes inside Xdebug 3.6.0alpha1 (exit code 139).
   schedule:
     - cron: "0 3 * * *"
   workflow_dispatch:
@@ -267,18 +268,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-    # 60 min for the nightly/dispatch coverage run. The "~6x slower" estimate this
-    # cap was built on was wrong by a factor of three: measured locally on
-    # 2026-09-17 in the :dev image, xdebug BRANCH coverage over the 1974 unit
-    # tests takes 33m36s (36m46s wall including container start and writing the
-    # Cobertura report) and peaks at 645 MB — worth watching against the 1G
-    # memory_limit the run below passes. The job's own overhead before the tests
-    # (checkout, image pull, composer, cache warmup) measured 87s on the real
-    # nightly, so ~39 min of 60 is used. The nightlies of 2026-09-17 and -16 were
-    # cancelled at 1816s and 1817s against the old 30-minute cap, so CI Success
-    # went red every night and the coverage upload never happened. The PR path
-    # skips coverage and finishes in ~90s, nowhere near this. See #624 S9.
-    timeout-minutes: 60
+    # Enough for the nightly run with line coverage and for the PR path without it.
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -324,8 +315,7 @@ jobs:
         env:
           COMPOSE_PROFILES: e2e
           # Coverage only on the nightly schedule / manual dispatch (#624 S9);
-          # PR & push run without xdebug instrumentation. Cobertura carries the
-          # branch coverage (phpunit.xml.dist branchCoverage=true) for Codecov.
+          # PR & push run without xdebug instrumentation.
           COVERAGE: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '1' || '0' }}
         run: |
           if [ "$COVERAGE" = "1" ]; then
@@ -345,15 +335,6 @@ jobs:
           flags: unit
           fail_ci_if_error: false
           verbose: true
-
-      # Codecov's branch column is structurally 0 for this project and will
-      # stay there: php-code-coverage writes branch data only in aggregate,
-      # never as the per-line attributes Codecov reads. The numbers are in the
-      # report we already produced, so read them there — see the script's
-      # header for the measurement behind that claim.
-      - name: Report unit branch coverage
-        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-        run: python3 scripts/branch-coverage.py --summary var/coverage/unit.xml
 
   schema-drift:
     name: Schema Drift (full.sql vs migrations)
@@ -439,13 +420,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-    # 90 min for the nightly/dispatch coverage run. The 25-minute cap was measured
-    # on 2026-09-17 with 827s of tests; the suite has since grown to 1623 tests
-    # (961 on 2026-11-30), and every nightly from 2026-12-01 on was cancelled.
-    # On 2026-12-15 and -17 the cap hit after 854 and 732 of 1623 tests, 22 min
-    # into PHPUnit, which extrapolates to 42-49 min for the whole suite. The PR
-    # path skips coverage. See #624 S9.
-    timeout-minutes: 90
+    # Enough for the nightly run with line coverage and for the PR path without it.
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -518,10 +494,6 @@ jobs:
           flags: integration
           fail_ci_if_error: false
           verbose: true
-
-      - name: Report integration branch coverage
-        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-        run: python3 scripts/branch-coverage.py --summary var/coverage/integration.xml
 
       - name: Stop database
         if: always()
