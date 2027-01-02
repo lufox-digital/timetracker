@@ -22,6 +22,7 @@ use function base64_encode;
 use function is_array;
 use function is_string;
 use function openssl_pkey_get_details;
+use function random_bytes;
 use function str_pad;
 
 use const STR_PAD_LEFT;
@@ -141,14 +142,45 @@ final class PasskeyStoredCredentialTest extends AbstractWebTestCase
         $this->assertStatusCode(401);
     }
 
+    /** A signed answer counts only for the challenge that this session asked for. */
+    #[DataProvider('wrongChallengeProvider')]
+    public function testAWrongChallengeIsRefused(bool $issuedToAnotherSession): void
+    {
+        $key = $this->newKey();
+        $this->storeCredential($key, self::RP_ID, 4);
+        $challenge = $issuedToAnotherSession
+            ? $this->post('/login/options', [])['challenge'] ?? null
+            : $this->base64Url(random_bytes(32));
+        self::assertIsString($challenge);
+
+        // The sign-in starts a session of its own and asks for its own options.
+        $this->signIn($key, 5, challenge: $challenge);
+
+        $this->assertStatusCode(401);
+        self::assertEquals(4, $this->storedRow()['counter'] ?? null);
+
+        // Only the challenge was wrong: the same passkey and counter sign in.
+        $this->signIn($key, 5);
+        $this->assertStatusCode(200);
+    }
+
+    /**
+     * @return Iterator<string, array{bool}>
+     */
+    public static function wrongChallengeProvider(): Iterator
+    {
+        yield 'never issued' => [false];
+        yield 'issued to another session' => [true];
+    }
+
     /**
      * @param int<0, 255> $flags
      *
      * @return array<mixed>
      */
-    private function signIn(OpenSSLAsymmetricKey $key, int $counter, int $flags = 0x05): array
+    private function signIn(OpenSSLAsymmetricKey $key, int $counter, int $flags = 0x05, ?string $challenge = null): array
     {
-        return $this->login($key, self::ORIGIN, $this->base64Url(self::HANDLE), self::RP_ID, self::CREDENTIAL_ID, counter: $counter, flags: $flags);
+        return $this->login($key, self::ORIGIN, $this->base64Url(self::HANDLE), self::RP_ID, self::CREDENTIAL_ID, counter: $counter, flags: $flags, challenge: $challenge);
     }
 
     /**
